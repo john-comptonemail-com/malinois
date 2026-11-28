@@ -130,7 +130,9 @@ engine's pending sweep asks iCloud which of its files it holds (the presence che
 phone's captures bound to the verified account: one fetch a pass, under the pass's own lease, for up to 20 of them,
 the oldest first), and the capture is marked lost only if iCloud holds none, its record reopened so the mark reaches
 the other devices; what iCloud holds becomes the record; no answer waits for the next pass or sweep. A capture that
-can never have gone up (recorded while iCloud backup was off, or tied to no account) is marked at once, as before. The
+can never have gone up (marked to stay on the phone: recorded while iCloud backup was off or, since 1.14, while the
+switch could not be read, ADR 0097; or tied to no account) is marked at once, as before, and the check passes over a
+record marked to stay whatever is flagged on it. The
 store's updates keep the mark and an owed check, and a capture awaiting its check takes no late camera file, as a
 marked one does. A capture an older version already marked stays marked. A receipt of a file that landed while iCloud
 was asked outweighs an empty answer sampled before it landed (codex-27). A capture whose upload history this phone

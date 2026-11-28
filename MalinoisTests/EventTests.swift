@@ -483,13 +483,13 @@ final class EventTests: XCTestCase {
     func testRecoveryWaitsForProtectedLogThenRecoversAfterUnlock() async throws {
         let (_, event, media, manifest) = try await pendingRecovery()
         let log = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent("events.json")
-        try FileManager.default.removeItem(at: log)
-        try FileManager.default.createDirectory(at: log, withIntermediateDirectories: false)
+        try JSONEncoder().encode([event]).write(to: log)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
         let locked = EventStore(protectedDataAvailable: { false })
         XCTAssertTrue(locked.events.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: manifest.path))
-        try FileManager.default.removeItem(at: log)
-        try JSONEncoder().encode([event]).write(to: log)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)   // the keys arrive
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         for _ in 0..<100 where locked.events.first?.mediaFilename == nil {
             try await Task.sleep(for: .milliseconds(10))
@@ -653,21 +653,19 @@ final class EventTests: XCTestCase {
         try assertKeepsItsPhoto(relaunched, fixture)
     }
 
-    /// codex-18, the launch before the first unlock: the log and the journal sealed, the load waits, and at the unlock
-    /// the incident keeps its photo too.
+    /// codex-18, the launch before the first unlock: the log sealed and the journal not yet there, the load waits, and
+    /// at the unlock, with the journal back, the incident keeps its photo too.
     @MainActor
     func testANormalizedOldLogKeepsAJournalOnlyIncidentsPhotoAfterTheUnlock() async throws {
         let fixture = try await oldLogWithAJournalOnlyIncident()
         let journal = fixture.log.deletingLastPathComponent().appendingPathComponent("events.journal")
-        let oldLog = try Data(contentsOf: fixture.log)
         let oldJournal = try Data(contentsOf: journal)
-        try FileManager.default.removeItem(at: fixture.log)
-        try FileManager.default.createDirectory(at: fixture.log, withIntermediateDirectories: false)   // cannot be read
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fixture.log.path)   // sealed, as at a locked launch
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fixture.log.path) }
         try FileManager.default.removeItem(at: journal)
         let locked = EventStore(protectedDataAvailable: { false })
         XCTAssertFalse(locked.hasReadTheLog, "the load waits for the unlock")
-        try FileManager.default.removeItem(at: fixture.log)
-        try oldLog.write(to: fixture.log)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fixture.log.path)   // the keys arrive
         try oldJournal.write(to: journal)
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         for _ in 0..<100 where !locked.hasReadTheLog {
@@ -685,19 +683,15 @@ final class EventTests: XCTestCase {
     func testANormalizedOldLogKeepsAJournalOnlyIncidentsPhotoAfterTheUnlockWithARecordQueued() async throws {
         let fixture = try await oldLogWithAJournalOnlyIncident()
         let journal = fixture.log.deletingLastPathComponent().appendingPathComponent("events.journal")
-        let oldLog = try Data(contentsOf: fixture.log)
-        let oldJournal = try Data(contentsOf: journal)
-        for url in [fixture.log, journal] {   // the log cannot be read, nor the journal written
-            try FileManager.default.removeItem(at: url)
-            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: false)
+        for url in [fixture.log, journal] {   // the log cannot be read, nor the journal written: both sealed, as when locked
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
         }
+        defer { for url in [fixture.log, journal] { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path) } }
         let locked = EventStore(protectedDataAvailable: { false })
         let queued = logEntry(1, stateChange: "interrupted")
         locked.add(queued)   // as a launch before the first unlock records an interrupted session
         XCTAssertFalse(locked.hasReadTheLog, "the load waits for the unlock")
-        for url in [fixture.log, journal] { try FileManager.default.removeItem(at: url) }
-        try oldLog.write(to: fixture.log)
-        try oldJournal.write(to: journal)
+        for url in [fixture.log, journal] { try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path) }   // the keys arrive
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         for _ in 0..<100 where !locked.hasReadTheLog {
             try await Task.sleep(for: .milliseconds(10))
@@ -1495,14 +1489,15 @@ final class EventTests: XCTestCase {
                        "an id persisted earlier in the burst then evicted STAYS retirable — replacing it orphaned its journal line and resurrected the event every launch")
     }
 
-    /// Ext-review #3's second path: a journal line whose event the cap immediately
-    /// re-evicts at recovery survived EVERY checkpoint — each launch resurrected it,
+    /// Ext-review #3's second path, as it reads since item 182 (the recovered event comes in last and stays first; the cap
+    /// takes the log's oldest arrival; gpt6.2-astra-i.14 named the old name's mismatch): a journal line whose event the cap
+    /// immediately re-evicted at recovery survived EVERY checkpoint — each launch resurrected it,
     /// evicted it again, and left the line standing: churn forever and an ever-growing
     /// journal. (The suite's own shared container demonstrated it live: orphaned lines
     /// accumulated across runs until every store init paid a visible recover-and-prune
     /// tax.) The persist that durably records the eviction now retires the line too.
     @MainActor
-    func testRecoveryRetiresTheLineOfAnEventTheCapImmediatelyEvicts() async throws {
+    func testRecoveryKeepsItsEventFirstAndRetiresItsLineOnceThePersistLands() async throws {
         // Fill the log to cap with fresh events so anything older is evicted on sight.
         let filler = EventStore()
         let base = Date()
@@ -1511,7 +1506,13 @@ final class EventTests: XCTestCase {
                              endDate: base.addingTimeInterval(Double(i)),
                              triggeredSensors: [.motion]))
         }
-        try await Task.sleep(nanoseconds: 300_000_000)   // let the burst's write tail settle
+        // The burst's writes land before the next store opens the folder: a drain of the store's queue, a turn for the
+        // journal's checkpoint, and a drain again (gpt6.2-astra-h.11). Whether that checkpoint has ended changes nothing
+        // this test asserts (gpt6.2-astra-i.14).
+        filler.drainIOForTesting()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        filler.drainIOForTesting()
+        try await Task.sleep(nanoseconds: 100_000_000)
         // Seed an orphan line: an OLD event whose metadata write "never landed".
         let old = Event(startDate: base.addingTimeInterval(-86_400),
                         endDate: base.addingTimeInterval(-86_400), triggeredSensors: [.motion])

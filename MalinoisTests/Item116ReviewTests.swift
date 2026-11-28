@@ -314,6 +314,7 @@ final class Item116ReviewTests: XCTestCase {
                                                           thermalState: { .nominal }))
         let marked = await waitUntil(timeout: 3) { relaunched.events.contains { $0.stateChange == "unsyncedRemoved" } }
         XCTAssertTrue(marked, "the removal at launch leaves the marker")
+        relaunched.drainIOForTesting()   // its save lands before the test ends, and with it the marker's allowance
         _ = engine
     }
 
@@ -346,7 +347,8 @@ final class Item116ReviewTests: XCTestCase {
 
     // MARK: - R9: the marker's daily limit
 
-    /// Disarmed, at most one marker a day, even across a relaunch.
+    /// Disarmed, at most one marker a day, even across a relaunch, once its entry is saved (round j2: the allowance is
+    /// spent for good only once a saved log has the entry).
     func testTheDailyMarkerLimitSurvivesARelaunch() async {
         let gate = CloudEnrollment(file: Self.enrollmentFile(), authenticate: { _ in true })
         let enrolled = await gate.enroll(account: "account-a", resolve: { "account-a" })
@@ -357,6 +359,9 @@ final class Item116ReviewTests: XCTestCase {
         gate.registerLocalEvent(two)
         first.engine.noteCountEviction([one])
         XCTAssertEqual(markers(first.store), 1)
+        first.store.drainIOForTesting()
+        let spent = await waitUntil(timeout: 2) { first.engine.lastUnsyncedRemovalMarker != nil }
+        XCTAssertTrue(spent, "the allowance is spent once a saved log has the entry")
         let relaunched = makeRig(gate: gate, store: first.store)   // a new engine: nothing kept in memory
         relaunched.engine.noteCountEviction([two])
         XCTAssertEqual(markers(first.store), 1, "one a day while disarmed, across a relaunch")
@@ -580,6 +585,7 @@ final class Item116ReviewTests: XCTestCase {
                                                           thermalState: { .nominal }))
         let marked = await waitUntil(timeout: 3) { relaunched.events.contains { $0.stateChange == "unsyncedRemoved" } }
         XCTAssertTrue(marked, "the incident's loss leaves the marker")
+        relaunched.drainIOForTesting()   // its save lands before the test ends, and with it the marker's allowance
         _ = engine
     }
 

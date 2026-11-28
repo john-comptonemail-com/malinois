@@ -14,8 +14,8 @@ extension MonitoringCloudCoordinator {
     /// (item 87) and refreshes Home's "Allow notifications" line once another device's records are in. The button ran
     /// only the retry and a plain pull before, so the line and the restore waited for a relaunch. The pull still asks
     /// for everything the log can hold, as the button's did, where the launch rule alone would ask a log that already
-    /// has records (a newly selected account) for one page. An owed reinstall record is written first (item 148's 5),
-    /// so it binds to the verified account and the retry can upload it.
+    /// has records (a newly selected account) for a hundred readable records of each type. An owed reinstall record is
+    /// written first (item 148's 5), so it binds to the verified account and the retry can upload it.
     func cloudAccessVerified() async {
         writeOwedReinstallRecord()
         await retryPendingSync()
@@ -25,7 +25,7 @@ extension MonitoringCloudCoordinator {
     /// Pure (unit-tested). How much the launch pull asks iCloud for: everything the local cap
     /// allows when the log is empty or a restore is owed — a fresh install, whose records are in
     /// iCloud, not missing, including one whose first pull could not reach it (item 89, C1) —
-    /// and one page otherwise, which is what the other devices did since.
+    /// and a hundred otherwise, which is what the other devices did since (records it can read, of each type).
     nonisolated static func launchSyncLimit(localEventCount: Int, restoreOwed: Bool = false,
                                             cap: Int, page: Int) -> Int {
         localEventCount == 0 || restoreOwed ? cap : page

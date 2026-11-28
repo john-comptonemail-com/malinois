@@ -39,7 +39,7 @@ extension MonitoringEngine {
     /// normal UI at the owner's own brightness. Deliberately narrower than `isActive`, which
     /// exists for the app-switcher cover and answers a different question.
     nonisolated static func enforcesCovertBrightness(_ state: MonitoringState) -> Bool {
-        state == .armed || state == .triggered
+        SessionPhase(state: state, sensorsStarted: false).covert   // ADR 0089
     }
 
     /// Pure (unit-tested). The covert screen's brightness ladder. The `recording` rung is
@@ -82,6 +82,10 @@ extension MonitoringEngine {
             // unsynced until they happened to browse the log (M3). No-op off Pro, and cheap
             // when nothing is pending.
             Task { await retryPendingSync() }
+            // The account state the screens read, which otherwise waits for Home or Settings to appear: iOS's notice of a
+            // sign-out made while the app was away may not reach it, so Home and the arm check read it again here, as
+            // Guided Access is below (GPT-6-m5.5).
+            Task { [cloud] in await cloud.refreshAccountState() }
             // Re-sample Guided Access (BACKLOG 24). `guidedAccessStatusDidChangeNotification`
             // is only delivered to a running process, so a toggle made while the app was
             // suspended is missed entirely and never replayed on resume. Without this, Home's
@@ -98,9 +102,19 @@ extension MonitoringEngine {
             // tripwires' own checks below, so the log reads in order: interrupted, resumed, and any trip.
             if let started = backgroundLapseStartedAt {
                 backgroundLapseStartedAt = nil
-                if armedSince != nil {
+                if sessionPhase.sensorsRunning {
                     logStateChange(Event.resumedKind(seconds: Int((lapseNow - started) / .seconds(1))))
                 }
+            }
+            // A plug-in or unplug made while the process was suspended reaches the camera-readiness setting too: iOS
+            // replays no battery notification (R3.3, below), so the charger is read now, as the notification would have
+            // reported it, before the tripwires' own checks (BACKLOG item 247's fable-b2). Test Sensors follows it as
+            // an armed session does (item 190's codex-2). Battery monitoring is switched on first, as the arm and Test
+            // Sensors read it: a Test Sensors recalibration stops every monitor, and the Power tripwire's stop switches
+            // it off, which would read as "not charging".
+            if sessionPhase.sensorsRunning || dryRunActive {
+                UIDevice.current.isBatteryMonitoringEnabled = true
+                handleBatteryStateChange(charging: chargingNow)
             }
             // The tripwires missed whatever happened while the process was suspended — a
             // Guided Access lock, an answered call — and iOS replays none of it. Let each
@@ -211,9 +225,12 @@ extension MonitoringEngine {
     func releaseCovertScreen() {
         UIScreen.main.brightness = Self.restoredBrightness(previous: previousBrightness)   // the user's level, floored
         retireRecoveryMarker(Self.armedMarkerKey)   // clean exit
+        liveArmedSession = nil   // the session ended with its "disarmed" entry, written before this (ADR 0095)
+        UserDefaults.standard.removeObject(forKey: Self.armedSessionKey)
         retireRecoveryMarker(Self.recoveryInProgressKey)   // and no owed recovery (F1)
         retireRecoveryMarker(Self.armingInProgressKey)   // and no countdown in flight (R3.2)
         clearBootStamp()
+        clearMonitoringRan()   // the time the five-minute check saved goes with the marker (ADR 0100)
     }
 
     /// Stores the current boot stamp beside whichever persistent session marker is being set

@@ -123,6 +123,7 @@ final class Item153BindingPruneTests: XCTestCase {
         try JSONEncoder().encode(events).write(to: root.appendingPathComponent("events.json"))
         let store = EventStore()
         XCTAssertTrue(store.hasReadTheLog, "the log was read from disk")
+        store.holdLinesForTheSigner([])   // the evidence signer has named its lines, none, as it does at its file's read
         return store
     }
 
@@ -180,7 +181,9 @@ final class Item153BindingPruneTests: XCTestCase {
         let enrollment = try await verified()
         let gone = record()
         enrollment.registerLocalEvent(gone)
-        let engine = makeEngine(store: EventStore(), enrollment: enrollment)
+        let store = EventStore()
+        store.holdLinesForTheSigner([])   // the signer has named its lines: only the log's reading is missing
+        let engine = makeEngine(store: store, enrollment: enrollment)
         engine.pruneCloudBindingsIfReadable()
         XCTAssertNotNil(try written().owners[gone.id.uuidString], "kept: the log was not read")
     }

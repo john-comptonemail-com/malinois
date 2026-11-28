@@ -190,7 +190,7 @@ final class MonitoringTripResponderTests: XCTestCase {
             protectedDataAvailable: { true }, thermalState: { .nominal })
         let rig = Rig(engine, camera: camera, observations: observations)
         rigs.append(rig)
-        rig.subscriptions.append(engine.$notificationAskDue.dropFirst().sink { _ in observations.health += 1 })
+        rig.subscriptions.append(engine.$notificationFacts.dropFirst().sink { _ in observations.health += 1 })
         engine.simulateConnectivityForTesting(online: true)
         try await require({
             observations.lookups >= 2 && observations.health >= 1

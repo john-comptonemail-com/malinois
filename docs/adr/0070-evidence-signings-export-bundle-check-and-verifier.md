@@ -14,6 +14,12 @@
   edit made just before Share "is in the bundle once the log's write of it has reached the signer" (no bundle is made
   until a revision has signed the record's facts as they are; a signature that failed leaves it so until the log's
   next write).
+- **Superseded in part by ADR 0093** (1.14's round e, BACKLOG item 252): section 2's window, "the status records of
+  the watch around it" (a session's bounds, and a record made outside a session shown alone); the rest of section 2
+  stands.
+- **Superseded in part by ADR 0095** (1.14's round f, BACKLOG item 252): section 2's window again, for records made from
+  1.14 on: the status entries that name the same armed session as the shared record; ADR 0093's rule for records made
+  before.
 - **Date:** 2026-11-01
 - **Summary:** The bundle's layout, the check that accounts for every counter of every key, and the verifier's report,
   as ADRs 0067 and 0068 and their amendments built them.

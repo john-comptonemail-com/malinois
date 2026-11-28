@@ -42,9 +42,12 @@
 		B1B2C3D4E5F6000000000311 /* CaptureFailureReason.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000311 /* CaptureFailureReason.swift */; };
 		B1B2C3D4E5F6000000000312 /* AlertRewrite.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000312 /* AlertRewrite.swift */; };
 		B1B2C3D4E5F6000000000004 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000004 /* AppSettings.swift */; };
+		C24800000000000000000014 /* ArmCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000004 /* ArmCheck.swift */; };
+		C24800000000000000000016 /* TestAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000006 /* TestAlert.swift */; };
 		C16000000000000000000063 /* BiometricBinding.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000053 /* BiometricBinding.swift */; };
 		B1B2C3D4E5F6000000000005 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000005 /* KeychainService.swift */; };
 		B1B2C3D4E5F6000000000006 /* EventStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000006 /* EventStore.swift */; };
+		C24700000000000000000031 /* ProtectedFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24700000000000000000021 /* ProtectedFile.swift */; };
 		B1B2C3D4E5F6000000000007 /* CameraController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000007 /* CameraController.swift */; };
 		B1B2C3D4E5F6000000000303 /* EvidenceCapturePipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000303 /* EvidenceCapturePipeline.swift */; };
 		B1B2C3D4E5F6000000000304 /* DisarmEntryCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000304 /* DisarmEntryCoordinator.swift */; };
@@ -74,6 +77,8 @@
 		C14100000000000000000014 /* MonitoringEngine+SirenRoute.swift in Sources */ = {isa = PBXBuildFile; fileRef = C14100000000000000000004 /* MonitoringEngine+SirenRoute.swift */; };
 		C13100000000000000000012 /* MonitoringEngine+FirstArmBriefing.swift in Sources */ = {isa = PBXBuildFile; fileRef = C13100000000000000000002 /* MonitoringEngine+FirstArmBriefing.swift */; };
 		C16000000000000000000049 /* MonitoringEngine+Retention.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000039 /* MonitoringEngine+Retention.swift */; };
+		C24800000000000000000012 /* MonitoringEngine+ArmedCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000002 /* MonitoringEngine+ArmedCheck.swift */; };
+		C24800000000000000000017 /* MonitoringEngine+TestAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000007 /* MonitoringEngine+TestAlert.swift */; };
 		C16000000000000000000047 /* MonitoringEngine+ClockWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000037 /* MonitoringEngine+ClockWatch.swift */; };
 		C16000000000000000000046 /* ClockWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000036 /* ClockWatch.swift */; };
 		C16000000000000000000045 /* MonitoringEngine+Thermal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000035 /* MonitoringEngine+Thermal.swift */; };
@@ -87,6 +92,7 @@
 		B1B2C3D4E5F600000000000F /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000000F /* RootView.swift */; };
 		B1B2C3D4E5F6000000000010 /* PINViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000010 /* PINViews.swift */; };
 		B1B2C3D4E5F6000000000011 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000011 /* HomeView.swift */; };
+		C24800000000000000000040 /* OtherDevicesSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000030 /* OtherDevicesSection.swift */; };
 		C18200000000000000000011 /* ScrollingIfNeeded.swift in Sources */ = {isa = PBXBuildFile; fileRef = C18200000000000000000001 /* ScrollingIfNeeded.swift */; };
 		C24600000000000000000011 /* MainActorBuilders.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24600000000000000000001 /* MainActorBuilders.swift */; };
 		C12000000000000000000011 /* OnScreenText.swift in Sources */ = {isa = PBXBuildFile; fileRef = C12000000000000000000001 /* OnScreenText.swift */; };
@@ -157,6 +163,42 @@
 		C24300000000000000000011 /* Item243RoundSTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24300000000000000000001 /* Item243RoundSTests.swift */; };
 		C24300000000000000000012 /* Item243RoundTTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24300000000000000000002 /* Item243RoundTTests.swift */; };
 		C24600000000000000000012 /* Item246RoundUTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24600000000000000000002 /* Item246RoundUTests.swift */; };
+		C24700000000000000000012 /* Item247RoundATests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24700000000000000000002 /* Item247RoundATests.swift */; };
+		C24700000000000000000013 /* Item247RoundBTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24700000000000000000003 /* Item247RoundBTests.swift */; };
+		C24700000000000000000014 /* Item247RoundB2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24700000000000000000004 /* Item247RoundB2Tests.swift */; };
+		C24700000000000000000015 /* Item247RoundCTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24700000000000000000005 /* Item247RoundCTests.swift */; };
+		C24700000000000000000016 /* Item247RoundC2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24700000000000000000006 /* Item247RoundC2Tests.swift */; };
+		C24700000000000000000017 /* Item247RoundC3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24700000000000000000007 /* Item247RoundC3Tests.swift */; };
+		C25000000000000000000011 /* Item250RoundDTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25000000000000000000001 /* Item250RoundDTests.swift */; };
+		C25000000000000000000012 /* Item250RoundD2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25000000000000000000002 /* Item250RoundD2Tests.swift */; };
+		C25000000000000000000013 /* Item250RoundD3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25000000000000000000003 /* Item250RoundD3Tests.swift */; };
+		C25000000000000000000014 /* Item250RoundD4Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25000000000000000000004 /* Item250RoundD4Tests.swift */; };
+		C25200000000000000000011 /* Item252RoundETests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000001 /* Item252RoundETests.swift */; };
+		C25200000000000000000012 /* Item252RoundFTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000002 /* Item252RoundFTests.swift */; };
+		C25200000000000000000013 /* Item252RoundGTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000003 /* Item252RoundGTests.swift */; };
+		C25200000000000000000014 /* Item252RoundHTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000004 /* Item252RoundHTests.swift */; };
+		C25200000000000000000015 /* Item252RoundITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000005 /* Item252RoundITests.swift */; };
+		C25200000000000000000016 /* Item252RoundJTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000006 /* Item252RoundJTests.swift */; };
+		C25200000000000000000017 /* Item252RoundJ2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000007 /* Item252RoundJ2Tests.swift */; };
+		C25200000000000000000018 /* Item252RoundJ4Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25200000000000000000008 /* Item252RoundJ4Tests.swift */; };
+		C24800000000000000000011 /* Item248RoundKTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000001 /* Item248RoundKTests.swift */; };
+		C24800000000000000000013 /* Item248RoundLTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000003 /* Item248RoundLTests.swift */; };
+		C24800000000000000000015 /* Item248RoundMTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000005 /* Item248RoundMTests.swift */; };
+		C24800000000000000000018 /* Item248RoundM2Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000008 /* Item248RoundM2Tests.swift */; };
+		C24800000000000000000019 /* Item248RoundM3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000009 /* Item248RoundM3Tests.swift */; };
+		C2480000000000000000001A /* Item248RoundM4Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2480000000000000000000A /* Item248RoundM4Tests.swift */; };
+		C2480000000000000000001B /* Item248RoundM5Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2480000000000000000000B /* Item248RoundM5Tests.swift */; };
+		C2480000000000000000001C /* Item248RoundM6Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2480000000000000000000C /* Item248RoundM6Tests.swift */; };
+		C2480000000000000000001D /* Item248RoundM7Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2480000000000000000000D /* Item248RoundM7Tests.swift */; };
+		C2480000000000000000001E /* Item248RoundM8Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2480000000000000000000E /* Item248RoundM8Tests.swift */; };
+		C2480000000000000000001F /* Item248RoundNTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2480000000000000000000F /* Item248RoundNTests.swift */; };
+		C24800000000000000000020 /* Item248RoundOTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000010 /* Item248RoundOTests.swift */; };
+		C24800000000000000000051 /* Item248RoundPTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000050 /* Item248RoundPTests.swift */; };
+		C24800000000000000000053 /* Item248RoundQTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000052 /* Item248RoundQTests.swift */; };
+		C24800000000000000000055 /* Item248RoundSTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000054 /* Item248RoundSTests.swift */; };
+		C25800000000000000000002 /* Item258RoundTTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25800000000000000000001 /* Item258RoundTTests.swift */; };
+		C25800000000000000000004 /* Item258RoundUTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25800000000000000000003 /* Item258RoundUTests.swift */; };
+		C25800000000000000000006 /* Item258RoundVTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C25800000000000000000005 /* Item258RoundVTests.swift */; };
 		C23900000000000000001001 /* Item239ReferenceStillTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23900000000000000000001 /* Item239ReferenceStillTests.swift */; };
 		C23900000000000000001002 /* Item239StillStorageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23900000000000000000002 /* Item239StillStorageTests.swift */; };
 		C23900000000000000001003 /* Item239VerifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23900000000000000000003 /* Item239VerifierTests.swift */; };
@@ -430,9 +472,12 @@
 		A1B2C3D4E5F6000000000311 /* CaptureFailureReason.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureFailureReason.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000312 /* AlertRewrite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertRewrite.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000004 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
+		C24800000000000000000004 /* ArmCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArmCheck.swift; sourceTree = "<group>"; };
+		C24800000000000000000006 /* TestAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestAlert.swift; sourceTree = "<group>"; };
 		C16000000000000000000053 /* BiometricBinding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiometricBinding.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000005 /* KeychainService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainService.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000006 /* EventStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventStore.swift; sourceTree = "<group>"; };
+		C24700000000000000000021 /* ProtectedFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProtectedFile.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000007 /* CameraController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CameraController.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000303 /* EvidenceCapturePipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EvidenceCapturePipeline.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000304 /* DisarmEntryCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisarmEntryCoordinator.swift; sourceTree = "<group>"; };
@@ -462,6 +507,8 @@
 		C14100000000000000000004 /* MonitoringEngine+SirenRoute.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+SirenRoute.swift"; sourceTree = "<group>"; };
 		C13100000000000000000002 /* MonitoringEngine+FirstArmBriefing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+FirstArmBriefing.swift"; sourceTree = "<group>"; };
 		C16000000000000000000039 /* MonitoringEngine+Retention.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+Retention.swift"; sourceTree = "<group>"; };
+		C24800000000000000000002 /* MonitoringEngine+ArmedCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+ArmedCheck.swift"; sourceTree = "<group>"; };
+		C24800000000000000000007 /* MonitoringEngine+TestAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+TestAlert.swift"; sourceTree = "<group>"; };
 		C16000000000000000000037 /* MonitoringEngine+ClockWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+ClockWatch.swift"; sourceTree = "<group>"; };
 		C16000000000000000000036 /* ClockWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClockWatch.swift; sourceTree = "<group>"; };
 		C16000000000000000000035 /* MonitoringEngine+Thermal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+Thermal.swift"; sourceTree = "<group>"; };
@@ -475,6 +522,7 @@
 		A1B2C3D4E5F600000000000F /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000010 /* PINViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PINViews.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000011 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
+		C24800000000000000000030 /* OtherDevicesSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OtherDevicesSection.swift; sourceTree = "<group>"; };
 		C18200000000000000000001 /* ScrollingIfNeeded.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScrollingIfNeeded.swift; sourceTree = "<group>"; };
 		C24600000000000000000001 /* MainActorBuilders.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainActorBuilders.swift; sourceTree = "<group>"; };
 		C12000000000000000000001 /* OnScreenText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnScreenText.swift; sourceTree = "<group>"; };
@@ -550,6 +598,42 @@
 		C24300000000000000000001 /* Item243RoundSTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item243RoundSTests.swift; sourceTree = "<group>"; };
 		C24300000000000000000002 /* Item243RoundTTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item243RoundTTests.swift; sourceTree = "<group>"; };
 		C24600000000000000000002 /* Item246RoundUTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item246RoundUTests.swift; sourceTree = "<group>"; };
+		C24700000000000000000002 /* Item247RoundATests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item247RoundATests.swift; sourceTree = "<group>"; };
+		C24700000000000000000003 /* Item247RoundBTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item247RoundBTests.swift; sourceTree = "<group>"; };
+		C24700000000000000000004 /* Item247RoundB2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item247RoundB2Tests.swift; sourceTree = "<group>"; };
+		C24700000000000000000005 /* Item247RoundCTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item247RoundCTests.swift; sourceTree = "<group>"; };
+		C24700000000000000000006 /* Item247RoundC2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item247RoundC2Tests.swift; sourceTree = "<group>"; };
+		C24700000000000000000007 /* Item247RoundC3Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item247RoundC3Tests.swift; sourceTree = "<group>"; };
+		C25000000000000000000001 /* Item250RoundDTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item250RoundDTests.swift; sourceTree = "<group>"; };
+		C25000000000000000000002 /* Item250RoundD2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item250RoundD2Tests.swift; sourceTree = "<group>"; };
+		C25000000000000000000003 /* Item250RoundD3Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item250RoundD3Tests.swift; sourceTree = "<group>"; };
+		C25000000000000000000004 /* Item250RoundD4Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item250RoundD4Tests.swift; sourceTree = "<group>"; };
+		C25200000000000000000001 /* Item252RoundETests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item252RoundETests.swift; sourceTree = "<group>"; };
+		C25200000000000000000002 /* Item252RoundFTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item252RoundFTests.swift; sourceTree = "<group>"; };
+		C25200000000000000000003 /* Item252RoundGTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item252RoundGTests.swift; sourceTree = "<group>"; };
+		C25200000000000000000004 /* Item252RoundHTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item252RoundHTests.swift; sourceTree = "<group>"; };
+		C25200000000000000000005 /* Item252RoundITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item252RoundITests.swift; sourceTree = "<group>"; };
+		C25200000000000000000006 /* Item252RoundJTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item252RoundJTests.swift; sourceTree = "<group>"; };
+		C25200000000000000000007 /* Item252RoundJ2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item252RoundJ2Tests.swift; sourceTree = "<group>"; };
+		C25200000000000000000008 /* Item252RoundJ4Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item252RoundJ4Tests.swift; sourceTree = "<group>"; };
+		C24800000000000000000001 /* Item248RoundKTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundKTests.swift; sourceTree = "<group>"; };
+		C24800000000000000000003 /* Item248RoundLTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundLTests.swift; sourceTree = "<group>"; };
+		C24800000000000000000005 /* Item248RoundMTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundMTests.swift; sourceTree = "<group>"; };
+		C24800000000000000000008 /* Item248RoundM2Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundM2Tests.swift; sourceTree = "<group>"; };
+		C24800000000000000000009 /* Item248RoundM3Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundM3Tests.swift; sourceTree = "<group>"; };
+		C2480000000000000000000A /* Item248RoundM4Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundM4Tests.swift; sourceTree = "<group>"; };
+		C2480000000000000000000B /* Item248RoundM5Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundM5Tests.swift; sourceTree = "<group>"; };
+		C2480000000000000000000C /* Item248RoundM6Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundM6Tests.swift; sourceTree = "<group>"; };
+		C2480000000000000000000D /* Item248RoundM7Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundM7Tests.swift; sourceTree = "<group>"; };
+		C2480000000000000000000E /* Item248RoundM8Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundM8Tests.swift; sourceTree = "<group>"; };
+		C2480000000000000000000F /* Item248RoundNTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundNTests.swift; sourceTree = "<group>"; };
+		C24800000000000000000010 /* Item248RoundOTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundOTests.swift; sourceTree = "<group>"; };
+		C24800000000000000000050 /* Item248RoundPTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundPTests.swift; sourceTree = "<group>"; };
+		C24800000000000000000052 /* Item248RoundQTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundQTests.swift; sourceTree = "<group>"; };
+		C24800000000000000000054 /* Item248RoundSTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item248RoundSTests.swift; sourceTree = "<group>"; };
+		C25800000000000000000001 /* Item258RoundTTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item258RoundTTests.swift; sourceTree = "<group>"; };
+		C25800000000000000000003 /* Item258RoundUTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item258RoundUTests.swift; sourceTree = "<group>"; };
+		C25800000000000000000005 /* Item258RoundVTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item258RoundVTests.swift; sourceTree = "<group>"; };
 		C23900000000000000000001 /* Item239ReferenceStillTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item239ReferenceStillTests.swift; sourceTree = "<group>"; };
 		C23900000000000000000002 /* Item239StillStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item239StillStorageTests.swift; sourceTree = "<group>"; };
 		C23900000000000000000003 /* Item239VerifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item239VerifierTests.swift; sourceTree = "<group>"; };
@@ -819,6 +903,8 @@
 				A1B2C3D4E5F6000000000311 /* CaptureFailureReason.swift */,
 				A1B2C3D4E5F6000000000312 /* AlertRewrite.swift */,
 				A1B2C3D4E5F6000000000004 /* AppSettings.swift */,
+				C24800000000000000000004 /* ArmCheck.swift */,
+				C24800000000000000000006 /* TestAlert.swift */,
 				C16000000000000000000053 /* BiometricBinding.swift */,
 				A1B2C3D4E5F6000000000313 /* ProtectionSettings.swift */,
 				C16000000000000000000006 /* PINStrength.swift */,
@@ -837,6 +923,7 @@
 			children = (
 				A1B2C3D4E5F6000000000005 /* KeychainService.swift */,
 				A1B2C3D4E5F6000000000006 /* EventStore.swift */,
+				C24700000000000000000021 /* ProtectedFile.swift */,
 				C19000000000000000000009 /* EvidenceKeyService.swift */,
 				C1900000000000000000000A /* EvidenceSignatureFile.swift */,
 				C1900000000000000000000B /* EvidenceSigner.swift */,
@@ -883,6 +970,8 @@
 				C14100000000000000000004 /* MonitoringEngine+SirenRoute.swift */,
 				C13100000000000000000002 /* MonitoringEngine+FirstArmBriefing.swift */,
 				C16000000000000000000039 /* MonitoringEngine+Retention.swift */,
+				C24800000000000000000002 /* MonitoringEngine+ArmedCheck.swift */,
+				C24800000000000000000007 /* MonitoringEngine+TestAlert.swift */,
 				C16000000000000000000037 /* MonitoringEngine+ClockWatch.swift */,
 				C16000000000000000000036 /* ClockWatch.swift */,
 				C16000000000000000000035 /* MonitoringEngine+Thermal.swift */,
@@ -916,6 +1005,7 @@
 				A1B2C3D4E5F6000000000201 /* OnboardingViews.swift */,
 				A1B2C3D4E5F6000000000010 /* PINViews.swift */,
 				A1B2C3D4E5F6000000000011 /* HomeView.swift */,
+				C24800000000000000000030 /* OtherDevicesSection.swift */,
 				C18200000000000000000001 /* ScrollingIfNeeded.swift */,
 				C24600000000000000000001 /* MainActorBuilders.swift */,
 				C12000000000000000000001 /* OnScreenText.swift */,
@@ -1009,6 +1099,42 @@
 				C24300000000000000000001 /* Item243RoundSTests.swift */,
 				C24300000000000000000002 /* Item243RoundTTests.swift */,
 				C24600000000000000000002 /* Item246RoundUTests.swift */,
+				C24700000000000000000002 /* Item247RoundATests.swift */,
+				C24700000000000000000003 /* Item247RoundBTests.swift */,
+				C24700000000000000000004 /* Item247RoundB2Tests.swift */,
+				C24700000000000000000005 /* Item247RoundCTests.swift */,
+				C24700000000000000000006 /* Item247RoundC2Tests.swift */,
+				C24700000000000000000007 /* Item247RoundC3Tests.swift */,
+				C25000000000000000000001 /* Item250RoundDTests.swift */,
+				C25000000000000000000002 /* Item250RoundD2Tests.swift */,
+				C25000000000000000000003 /* Item250RoundD3Tests.swift */,
+				C25000000000000000000004 /* Item250RoundD4Tests.swift */,
+				C25200000000000000000001 /* Item252RoundETests.swift */,
+				C25200000000000000000002 /* Item252RoundFTests.swift */,
+				C25200000000000000000003 /* Item252RoundGTests.swift */,
+				C25200000000000000000004 /* Item252RoundHTests.swift */,
+				C25200000000000000000005 /* Item252RoundITests.swift */,
+				C25200000000000000000006 /* Item252RoundJTests.swift */,
+				C25200000000000000000007 /* Item252RoundJ2Tests.swift */,
+				C25200000000000000000008 /* Item252RoundJ4Tests.swift */,
+				C24800000000000000000001 /* Item248RoundKTests.swift */,
+				C24800000000000000000003 /* Item248RoundLTests.swift */,
+				C24800000000000000000005 /* Item248RoundMTests.swift */,
+				C24800000000000000000008 /* Item248RoundM2Tests.swift */,
+				C24800000000000000000009 /* Item248RoundM3Tests.swift */,
+				C2480000000000000000000A /* Item248RoundM4Tests.swift */,
+				C2480000000000000000000B /* Item248RoundM5Tests.swift */,
+				C2480000000000000000000C /* Item248RoundM6Tests.swift */,
+				C2480000000000000000000D /* Item248RoundM7Tests.swift */,
+				C2480000000000000000000E /* Item248RoundM8Tests.swift */,
+				C2480000000000000000000F /* Item248RoundNTests.swift */,
+				C24800000000000000000010 /* Item248RoundOTests.swift */,
+				C24800000000000000000050 /* Item248RoundPTests.swift */,
+				C24800000000000000000052 /* Item248RoundQTests.swift */,
+				C24800000000000000000054 /* Item248RoundSTests.swift */,
+				C25800000000000000000001 /* Item258RoundTTests.swift */,
+				C25800000000000000000003 /* Item258RoundUTests.swift */,
+				C25800000000000000000005 /* Item258RoundVTests.swift */,
 				C23900000000000000000001 /* Item239ReferenceStillTests.swift */,
 				C23900000000000000000002 /* Item239StillStorageTests.swift */,
 				C23900000000000000000003 /* Item239VerifierTests.swift */,
@@ -1423,9 +1549,12 @@
 				B1B2C3D4E5F6000000000311 /* CaptureFailureReason.swift in Sources */,
 				B1B2C3D4E5F6000000000312 /* AlertRewrite.swift in Sources */,
 				B1B2C3D4E5F6000000000004 /* AppSettings.swift in Sources */,
+				C24800000000000000000014 /* ArmCheck.swift in Sources */,
+				C24800000000000000000016 /* TestAlert.swift in Sources */,
 				C16000000000000000000063 /* BiometricBinding.swift in Sources */,
 				B1B2C3D4E5F6000000000005 /* KeychainService.swift in Sources */,
 				B1B2C3D4E5F6000000000006 /* EventStore.swift in Sources */,
+				C24700000000000000000031 /* ProtectedFile.swift in Sources */,
 				C19000000000000000000109 /* EvidenceKeyService.swift in Sources */,
 				C1900000000000000000010A /* EvidenceSignatureFile.swift in Sources */,
 				C1900000000000000000010B /* EvidenceSigner.swift in Sources */,
@@ -1472,6 +1601,8 @@
 				C14100000000000000000014 /* MonitoringEngine+SirenRoute.swift in Sources */,
 				C13100000000000000000012 /* MonitoringEngine+FirstArmBriefing.swift in Sources */,
 				C16000000000000000000049 /* MonitoringEngine+Retention.swift in Sources */,
+				C24800000000000000000012 /* MonitoringEngine+ArmedCheck.swift in Sources */,
+				C24800000000000000000017 /* MonitoringEngine+TestAlert.swift in Sources */,
 				C16000000000000000000047 /* MonitoringEngine+ClockWatch.swift in Sources */,
 				C16000000000000000000046 /* ClockWatch.swift in Sources */,
 				C16000000000000000000045 /* MonitoringEngine+Thermal.swift in Sources */,
@@ -1504,6 +1635,7 @@
 				B1B2C3D4E5F6000000000201 /* OnboardingViews.swift in Sources */,
 				B1B2C3D4E5F6000000000010 /* PINViews.swift in Sources */,
 				B1B2C3D4E5F6000000000011 /* HomeView.swift in Sources */,
+				C24800000000000000000040 /* OtherDevicesSection.swift in Sources */,
 				C18200000000000000000011 /* ScrollingIfNeeded.swift in Sources */,
 				C24600000000000000000011 /* MainActorBuilders.swift in Sources */,
 				C12000000000000000000011 /* OnScreenText.swift in Sources */,
@@ -1580,6 +1712,42 @@
 				C24300000000000000000011 /* Item243RoundSTests.swift in Sources */,
 				C24300000000000000000012 /* Item243RoundTTests.swift in Sources */,
 				C24600000000000000000012 /* Item246RoundUTests.swift in Sources */,
+				C24700000000000000000012 /* Item247RoundATests.swift in Sources */,
+				C24700000000000000000013 /* Item247RoundBTests.swift in Sources */,
+				C24700000000000000000014 /* Item247RoundB2Tests.swift in Sources */,
+				C24700000000000000000015 /* Item247RoundCTests.swift in Sources */,
+				C24700000000000000000016 /* Item247RoundC2Tests.swift in Sources */,
+				C24700000000000000000017 /* Item247RoundC3Tests.swift in Sources */,
+				C25000000000000000000011 /* Item250RoundDTests.swift in Sources */,
+				C25000000000000000000012 /* Item250RoundD2Tests.swift in Sources */,
+				C25000000000000000000013 /* Item250RoundD3Tests.swift in Sources */,
+				C25000000000000000000014 /* Item250RoundD4Tests.swift in Sources */,
+				C25200000000000000000011 /* Item252RoundETests.swift in Sources */,
+				C25200000000000000000012 /* Item252RoundFTests.swift in Sources */,
+				C25200000000000000000013 /* Item252RoundGTests.swift in Sources */,
+				C25200000000000000000014 /* Item252RoundHTests.swift in Sources */,
+				C25200000000000000000015 /* Item252RoundITests.swift in Sources */,
+				C25200000000000000000016 /* Item252RoundJTests.swift in Sources */,
+				C25200000000000000000017 /* Item252RoundJ2Tests.swift in Sources */,
+				C25200000000000000000018 /* Item252RoundJ4Tests.swift in Sources */,
+				C24800000000000000000011 /* Item248RoundKTests.swift in Sources */,
+				C24800000000000000000013 /* Item248RoundLTests.swift in Sources */,
+				C24800000000000000000015 /* Item248RoundMTests.swift in Sources */,
+				C24800000000000000000018 /* Item248RoundM2Tests.swift in Sources */,
+				C24800000000000000000019 /* Item248RoundM3Tests.swift in Sources */,
+				C2480000000000000000001A /* Item248RoundM4Tests.swift in Sources */,
+				C2480000000000000000001B /* Item248RoundM5Tests.swift in Sources */,
+				C2480000000000000000001C /* Item248RoundM6Tests.swift in Sources */,
+				C2480000000000000000001D /* Item248RoundM7Tests.swift in Sources */,
+				C2480000000000000000001E /* Item248RoundM8Tests.swift in Sources */,
+				C2480000000000000000001F /* Item248RoundNTests.swift in Sources */,
+				C24800000000000000000020 /* Item248RoundOTests.swift in Sources */,
+				C24800000000000000000051 /* Item248RoundPTests.swift in Sources */,
+				C24800000000000000000053 /* Item248RoundQTests.swift in Sources */,
+				C24800000000000000000055 /* Item248RoundSTests.swift in Sources */,
+				C25800000000000000000002 /* Item258RoundTTests.swift in Sources */,
+				C25800000000000000000004 /* Item258RoundUTests.swift in Sources */,
+				C25800000000000000000006 /* Item258RoundVTests.swift in Sources */,
 				C23900000000000000001001 /* Item239ReferenceStillTests.swift in Sources */,
 				C23900000000000000001002 /* Item239StillStorageTests.swift in Sources */,
 				C23900000000000000001003 /* Item239VerifierTests.swift in Sources */,
@@ -1903,7 +2071,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Malinois/Support/Malinois.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 91;
+				CURRENT_PROJECT_VERSION = 92;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1913,7 +2081,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.13;
+				MARKETING_VERSION = 1.14;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -1931,7 +2099,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = "Malinois/Support/Malinois-Release.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 91;
+				CURRENT_PROJECT_VERSION = 92;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -1941,7 +2109,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.13;
+				MARKETING_VERSION = 1.14;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -1960,7 +2128,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.13;
+				MARKETING_VERSION = 1.14;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.MalinoisTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 6.0;
@@ -1977,7 +2145,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.13;
+				MARKETING_VERSION = 1.14;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.MalinoisTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 6.0;
@@ -1992,7 +2160,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MalinoisNotificationService/MalinoisNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 91;
+				CURRENT_PROJECT_VERSION = 92;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MalinoisNotificationService/Info.plist;
@@ -2001,7 +2169,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.13;
+				MARKETING_VERSION = 1.14;
 				MALINOIS_APP_BUNDLE_ID = com.johncompton.Malinois;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(MALINOIS_APP_BUNDLE_ID).NotificationService";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -2017,7 +2185,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MalinoisNotificationService/MalinoisNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 91;
+				CURRENT_PROJECT_VERSION = 92;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MalinoisNotificationService/Info.plist;
@@ -2026,7 +2194,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.13;
+				MARKETING_VERSION = 1.14;
 				MALINOIS_APP_BUNDLE_ID = com.johncompton.Malinois;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(MALINOIS_APP_BUNDLE_ID).NotificationService";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -2043,7 +2211,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = MalinoisWatch/MalinoisWatch.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 91;
+				CURRENT_PROJECT_VERSION = 92;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -2055,7 +2223,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.13;
+				MARKETING_VERSION = 1.14;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -2074,7 +2242,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = "MalinoisWatch/MalinoisWatch-Release.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 91;
+				CURRENT_PROJECT_VERSION = 92;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -2086,7 +2254,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.13;
+				MARKETING_VERSION = 1.14;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -2104,7 +2272,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MalinoisWatchNotificationService/MalinoisWatchNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 91;
+				CURRENT_PROJECT_VERSION = 92;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MalinoisWatchNotificationService/Info.plist;
@@ -2113,7 +2281,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.13;
+				MARKETING_VERSION = 1.14;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp.NotificationService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -2130,7 +2298,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MalinoisWatchNotificationService/MalinoisWatchNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 91;
+				CURRENT_PROJECT_VERSION = 92;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MalinoisWatchNotificationService/Info.plist;
@@ -2139,7 +2307,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.13;
+				MARKETING_VERSION = 1.14;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp.NotificationService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;

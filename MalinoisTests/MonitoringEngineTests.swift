@@ -720,21 +720,21 @@ final class MonitoringEngineTests: XCTestCase {
         // Happy path: armed, on, offline now, had a path at arm, stationary, fresh.
         XCTAssertTrue(MonitoringEngine.shouldEscalateBlackout(
             armed: true, enabled: true, online: false,
-            hadConnectivityAtArm: true, stationary: true, alreadyEscalated: false))
+            connectionSeenWhileArmed: true, stationary: true, alreadyEscalated: false))
 
         // Each missing gate suppresses it.
         XCTAssertFalse(MonitoringEngine.shouldEscalateBlackout(
-            armed: false, enabled: true, online: false, hadConnectivityAtArm: true, stationary: true, alreadyEscalated: false), "not armed")
+            armed: false, enabled: true, online: false, connectionSeenWhileArmed: true, stationary: true, alreadyEscalated: false), "not armed")
         XCTAssertFalse(MonitoringEngine.shouldEscalateBlackout(
-            armed: true, enabled: false, online: false, hadConnectivityAtArm: true, stationary: true, alreadyEscalated: false), "feature off")
+            armed: true, enabled: false, online: false, connectionSeenWhileArmed: true, stationary: true, alreadyEscalated: false), "feature off")
         XCTAssertFalse(MonitoringEngine.shouldEscalateBlackout(
-            armed: true, enabled: true, online: true, hadConnectivityAtArm: true, stationary: true, alreadyEscalated: false), "still online")
+            armed: true, enabled: true, online: true, connectionSeenWhileArmed: true, stationary: true, alreadyEscalated: false), "still online")
         XCTAssertFalse(MonitoringEngine.shouldEscalateBlackout(
-            armed: true, enabled: true, online: false, hadConnectivityAtArm: false, stationary: true, alreadyEscalated: false), "never had a path — probably a dead zone")
+            armed: true, enabled: true, online: false, connectionSeenWhileArmed: false, stationary: true, alreadyEscalated: false), "never had a path — probably a dead zone")
         XCTAssertFalse(MonitoringEngine.shouldEscalateBlackout(
-            armed: true, enabled: true, online: false, hadConnectivityAtArm: true, stationary: false, alreadyEscalated: false), "moved — that's the tamper-carried-away path, not pre-emptive jamming")
+            armed: true, enabled: true, online: false, connectionSeenWhileArmed: true, stationary: false, alreadyEscalated: false), "moved — that's the tamper-carried-away path, not pre-emptive jamming")
         XCTAssertFalse(MonitoringEngine.shouldEscalateBlackout(
-            armed: true, enabled: true, online: false, hadConnectivityAtArm: true, stationary: true, alreadyEscalated: true), "already escalated once this session")
+            armed: true, enabled: true, online: false, connectionSeenWhileArmed: true, stationary: true, alreadyEscalated: true), "already escalated once this session")
     }
 
     /// F3: an attacker can stay under the per-sensor flood bar by alternating sources, so
@@ -755,23 +755,23 @@ final class MonitoringEngineTests: XCTestCase {
     }
 
     /// V-03: the trigger-time "can't exfiltrate → go loud" decision must apply the same
-    /// `hadConnectivityAtArm` gate as the canary path — so a Stealth device armed in a
+    /// `connectionSeenWhileArmed` gate as the canary path — so a Stealth device armed in a
     /// dead zone doesn't force-siren on an ordinary tamper, while a device that HAD a path
     /// and lost it still escalates.
     func testGoLoudOnFailedExfilNeedsConnectivityAtArm() {
         // Had a path at arm, now offline well past the blip filter → suspected jamming → go loud.
         XCTAssertTrue(MonitoringEngine.shouldGoLoudOnFailedExfil(
-            jammingResponse: true, online: false, hadConnectivityAtArm: true, offlineFor: 60))
+            jammingResponse: true, online: false, connectionSeenWhileArmed: true, offlineFor: 60))
         // Armed offline to begin with → benign dead zone → stay covert (Stealth honored).
         XCTAssertFalse(MonitoringEngine.shouldGoLoudOnFailedExfil(
-            jammingResponse: true, online: false, hadConnectivityAtArm: false, offlineFor: 60),
+            jammingResponse: true, online: false, connectionSeenWhileArmed: false, offlineFor: 60),
             "a dead-zone arm is not jamming — don't break Stealth")
         // Still online → the evidence escapes → no need to go loud.
         XCTAssertFalse(MonitoringEngine.shouldGoLoudOnFailedExfil(
-            jammingResponse: true, online: true, hadConnectivityAtArm: true, offlineFor: 60))
+            jammingResponse: true, online: true, connectionSeenWhileArmed: true, offlineFor: 60))
         // Feature off → never force it.
         XCTAssertFalse(MonitoringEngine.shouldGoLoudOnFailedExfil(
-            jammingResponse: false, online: false, hadConnectivityAtArm: true, offlineFor: 60))
+            jammingResponse: false, online: false, connectionSeenWhileArmed: true, offlineFor: 60))
     }
 
     /// 39.R2.2: `connectivity.isOnline` is an instantaneous sample, and a WiFi↔cellular
@@ -783,14 +783,14 @@ final class MonitoringEngineTests: XCTestCase {
     /// stand behind it for the corner the floor gives up.
     func testGoLoudIgnoresSubSecondHandoffBlips() {
         XCTAssertFalse(MonitoringEngine.shouldGoLoudOnFailedExfil(
-            jammingResponse: true, online: false, hadConnectivityAtArm: true, offlineFor: 0.5),
+            jammingResponse: true, online: false, connectionSeenWhileArmed: true, offlineFor: 0.5),
             "a handoff blip plus a coincidental trigger is not jamming")
         XCTAssertTrue(MonitoringEngine.shouldGoLoudOnFailedExfil(
-            jammingResponse: true, online: false, hadConnectivityAtArm: true,
+            jammingResponse: true, online: false, connectionSeenWhileArmed: true,
             offlineFor: MonitoringEngine.offlineBlipFilter),
             "exactly at the floor counts — the filter is for blips, not a second debounce")
         XCTAssertTrue(MonitoringEngine.shouldGoLoudOnFailedExfil(
-            jammingResponse: true, online: false, hadConnectivityAtArm: true, offlineFor: 5))
+            jammingResponse: true, online: false, connectionSeenWhileArmed: true, offlineFor: 5))
     }
 
     /// F4: in Siren mode the FIRST capture must already be a still — the old gate collapsed
@@ -1034,31 +1034,31 @@ final class MonitoringEngineTests: XCTestCase {
     func testPushFailureGoesLoudOnlyForNetworkClassFailures() {
         XCTAssertEqual(MonitoringEngine.pushFailureResponse(
             syncState: .localOnly, isStateChange: false, interference: true,
-            jammingResponse: true, hadConnectivityAtArm: true, online: true, watching: true),
+            jammingResponse: true, connectionSeenWhileArmed: true, online: true, watching: true),
             .goLoud)
         XCTAssertEqual(MonitoringEngine.pushFailureResponse(
             syncState: .localOnly, isStateChange: false, interference: false,
-            jammingResponse: true, hadConnectivityAtArm: true, online: true, watching: true),
+            jammingResponse: true, connectionSeenWhileArmed: true, online: true, watching: true),
             .surfaceRefusal, "a refusal reached the server — nothing is jammed")
         XCTAssertEqual(MonitoringEngine.pushFailureResponse(
             syncState: .localOnly, isStateChange: false, interference: false,
-            jammingResponse: false, hadConnectivityAtArm: false, online: true, watching: false),
+            jammingResponse: false, connectionSeenWhileArmed: false, online: true, watching: false),
             .surfaceRefusal, "a disarmed retry that finds a full iCloud still tells the owner")
         XCTAssertEqual(MonitoringEngine.pushFailureResponse(
             syncState: .localOnly, isStateChange: false, interference: true,
-            jammingResponse: true, hadConnectivityAtArm: false, online: true, watching: true),
+            jammingResponse: true, connectionSeenWhileArmed: false, online: true, watching: true),
             .stayQuiet, "the canary conditions still gate the network class")
         XCTAssertEqual(MonitoringEngine.pushFailureResponse(
             syncState: .pending, isStateChange: false, interference: nil,
-            jammingResponse: true, hadConnectivityAtArm: true, online: true, watching: true),
+            jammingResponse: true, connectionSeenWhileArmed: true, online: true, watching: true),
             .stayQuiet, "anything short of a terminal local-only failure is not observed failure")
         XCTAssertEqual(MonitoringEngine.pushFailureResponse(
             syncState: .localOnly, isStateChange: true, interference: true,
-            jammingResponse: true, hadConnectivityAtArm: true, online: true, watching: true),
+            jammingResponse: true, connectionSeenWhileArmed: true, online: true, watching: true),
             .stayQuiet, "state-change records never drive the tamper response")
         XCTAssertEqual(MonitoringEngine.pushFailureResponse(
             syncState: .localOnly, isStateChange: false, interference: nil,
-            jammingResponse: true, hadConnectivityAtArm: true, online: true, watching: true),
+            jammingResponse: true, connectionSeenWhileArmed: true, online: true, watching: true),
             .stayQuiet, "no classification, no escalation — only evidence may go loud")
     }
 

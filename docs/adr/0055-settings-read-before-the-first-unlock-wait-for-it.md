@@ -3,6 +3,28 @@
 - **Status:** accepted (the owner's ruling on BACKLOG 152, 2026-10-22: 1.8.1 takes the audit's recommended fixes;
   lead 3 with lead 17 and hardening note (a)). In 1.8.1 (78), BACKLOG 145 step 12. Decision 4 extended in 1.13 to a
   retention value that alone cannot be read (BACKLOG item 224's point 3; the owner, 2026-11-12: "as you recommend").
+  Since 1.14 the canary is read through the event log's look, which follows no link (a folder or a link in its place
+  is a canary that cannot be read), and the wait is the event log's (ADR 0090); the decisions are unchanged.
+- **Corrected 2026-11-17** (1.14's round e, BACKLOG item 252's gpt6.2-astra-3; Claude, told to the owner): the path
+  inventory's "Not covered" paragraph expected no record while the settings wait, since the launch recovery waits for
+  the unlock; it waits on its own signal, and could write its record a turn before the settings' own wait ended. The
+  recovery now reads the settings first, and the paragraph says so.
+- **Superseded in part by ADR 0092** (1.14's round d4): decision 3's sweep at the settings' resolution, asked with
+  backup on only; it is asked now whenever something waits that the switch's answer allows, the "backup turned off"
+  entry with backup off among it, by the condition the end of the event log's wait asks with.
+- **Amended by ADR 0094, since superseded with it by ADR 0097 (the next note)** (1.14's round f, gpt6.2-astra's look at round e, e.1 and e.2; the owner, 2026-11-17: "ADRs
+  0094 and 0095 approved"): decision 2's "uploads wait without marking anything" and the "Not covered" paragraph.
+  Records are written while the settings wait, by more writers and in more orders than round e's correction above
+  allowed for; each is now marked as waiting for the switch, sends nothing, and is decided when the settings are read.
+  Nothing is marked to stay on the phone, held or sent on the strength of a default, as before; the consequences' "nothing is marked" now has this one exception, the store's mark that a record waits for the switch.
+- **Amended by ADR 0097** (1.14's round h; the owner, 2026-11-18: "ADR 0097 approved, wording approved"), in ADR
+  0094's place: a record the store takes while the settings wait is marked to stay on the phone and registered to no
+  account, as one taken with backup off is, because nothing says backup is on; what was recorded before that launch
+  is as it was, and still waits. Decision 2's last sentence and the "Not covered" paragraph's end say so.
+- **Corrected** (round i, 2026-11-18; BACKLOG item 252, the documents sweep): two sentences name ADR 0097's decision
+  7.
+- **Corrected** (round j2, 2026-11-19; BACKLOG item 252, round j's documents sweep): those sentences name ADR 0098,
+  which superseded ADR 0097's decision 7.
 - **Date:** 2026-10-22
 
 ## Context
@@ -33,14 +55,18 @@ start deleting the owner's iCloud media.
 2. **Sealed, the settings start unresolved.** `AppSettings.load` returns the defaults flagged `awaitingUnlock`, the
    one object the app shares. While the flag is set: no save (`save` returns at once, the autosave included); the
    retention pass does not run; the launch seeds and the protection baseline wait (`whenResolved`); Home's Settings
-   switch for backup cannot be moved; and uploads wait without marking anything: `backupAllows` refuses every
-   record, the store marks nothing kept-local, the enrollment holds nothing to no account on the switch's account,
-   and no heartbeat goes out (`cloudBackupKnownOff`, `cloudBackupKnownOn`).
+   switch for backup cannot be moved; and uploads wait: `backupAllows` refuses every record and no heartbeat goes out
+   (`cloudBackupKnownOn`). A record the store takes then (a record written again under its first ID goes only where
+   its first writing went: ADR 0098) is marked to stay on the phone and registered to no account, as one
+   taken with backup off is: the store and the enrollment ask whether backup is known to be on (since 1.14, ADR 0097,
+   in ADR 0094's place; until then the store marked nothing and the enrollment registered such a record as the account
+   stood, while the switch could not be read).
 3. **The unlock loads the stored settings into the same object.** At the unlock notice or the app becoming active,
    whichever comes first (the log's two signals, ADR 0016), the canary is read again. Readable: the stored settings
    load (or a damaged store resets, as at launch) into the shared object, the flag clears, the canary is written
    again, the deferred work runs in order (the seeds, the baseline, the device name), and, with backup on, a
-   pending sweep carries up what waited. Still unreadable: the wait goes on, unless UIKit says the phone is
+   pending sweep carries up what waited (since 1.14's round d4, ADR 0092: whenever something waits that the switch's
+   answer allows). Still unreadable: the wait goes on, unless UIKit says the phone is
    unlocked, in which case the canary is broken, not sealed, and is replaced (the log's rule, mirrored).
 4. **A damaged store falls back to Keep forever.** The reset keeps the iCloud switches where they can be read (ADR
    0049) and sets retention to Keep forever, not 12 months: nothing in iCloud is deleted on the strength of a
@@ -61,9 +87,12 @@ Every reader of the settings at launch, and what it does while they are unresolv
 - The retention pass (`enforceCloudRetentionIfDue`, the foreground pass): not run while unresolved; the next
   foreground runs it on the owner's policy.
 - What leaves the phone: `backupAllows` (every upload and retry, the uploader's `backupPermits`), the store's
-  `keepsNewEventsLocal`, the enrollment's `holdsNewEventsLocal`, the uploader's `backupOn` (heartbeats). All read
-  the switch as known: unresolved, nothing uploads, nothing is marked, nothing is sent. An upload refused this way
-  leaves the record pending for the sweep, which reads `backupAllows` afresh; the sweep at resolution carries it.
+  `keepsNewEventsLocal`, the enrollment's `holdsNewEventsLocal`, the uploader's `backupOn` (heartbeats). All read the
+  switch as known: unresolved, nothing uploads and nothing is sent, and a record made then is marked to stay and
+  registered to no account (since 1.14, ADR 0097; before, nothing was marked). An upload refused this way leaves a
+  record from before that launch pending for the sweep, which reads `backupAllows` afresh; the sweep at resolution
+  carries it. A record made during the wait stays on the phone (a record written again under its first ID goes only
+  where its first writing went: ADR 0098).
 - Writers: `save` (the Settings screen's Done, its dismissal, the autosave, `setCloudBackup`) returns at once while
   unresolved; `setCloudBackup` refuses, so no "backup turned off" entry is written against the defaults.
 - Screens: Home, the arming screens and Settings read the shared object and re-render when it resolves; while
@@ -72,11 +101,14 @@ Every reader of the settings at launch, and what it does while they are unresolv
   before the unlock, so no edit can be made against the defaults in practice; the guards above hold regardless.
 - Older versions: no new stored field in the settings. The canary is a file older builds never read; a 1.8 build
   installed over 1.8.1 ignores it and behaves as before. A reset's Keep forever is an ordinary stored value.
-- Not covered: an event recorded during the window has no owner in the enrollment, whose own state file is sealed
-  by the same protection class, so it never uploads (`register` is called at capture only); that is the behaviour
-  before this decision, and no such event is expected (the launch recovery itself waits for the unlock). A canary
-  that cannot be written (storage full) is logged, and a launch before the unlock reads as a fresh install until
-  the next launch writes it, as before 1.8.1.
+- Not covered until 1.14, covered since by ADR 0097 (first by ADR 0094): an event recorded during the window was neither marked kept-local
+  nor held to no account by the switch, and none was expected. Records are written then: by the launch's recovery when
+  the app comes on screen before the phone's keys arrive (its own read of the settings first, round e's, helps only when
+  they can be read), by the writers at the end of the event log's reading, and by any writer at a launch whose canary is
+  damaged on disk. With backup saved off such a record went up once backup was turned on. Each now stays on
+  the phone from its writing (ADR 0097; rounds f and g marked it and decided it when the settings were read, ADR
+  0094). A canary that cannot be written (storage full) is logged, and a launch before the
+  unlock reads as a fresh install until the next launch writes it, as before 1.8.1.
 
 ## Consequences
 

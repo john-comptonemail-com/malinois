@@ -21,6 +21,9 @@ extension MonitoringCloudCoordinator {
     /// fact, including a thumbnail still owed, reopens its matching synced row through the uploader's queued hook.
     func pushFactIfCloud(_ event: Event) {
         guard cloudAllowed, backupAllows(event) else { return }   // item 115
+        #if DEBUG
+        factPushedForTesting?(event)
+        #endif
         let hold = BackgroundAssertion.begin("malinois-fact-task")
         beginBindingUse(event.id)
         let lifetime = retainHostForFiniteWork()

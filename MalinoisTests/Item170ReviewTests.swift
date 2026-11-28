@@ -118,12 +118,16 @@ final class Item170ReviewTests: XCTestCase {
         XCTAssertTrue(cancels(phone).allSatisfy { $0.cancelCount == nil }, "neither counts the other")
     }
 
-    /// Control for codex-6: a cancel nine minutes after the run's last still joins it.
+    /// Control for codex-6: a cancel within the gap still joins the run. Since 1.14 the gap is the minute after the
+    /// run's first cancel (item 258's round t), so 30 seconds here, the run's two times moved back together as the app
+    /// writes them: nine minutes, with only the last moved, was a history no run leaves (item 258's round u, GPT-6-t.7).
     func testACancelWithinTheGapStillJoinsTheRun() async throws {
         let phone = try await offlinePhone()
         cancelACountdown(phone)
         var run = try XCTUnwrap(UserDefaults.standard.dictionary(forKey: MonitoringEngine.cancelRunKey))
-        run["last"] = Date().addingTimeInterval(-9 * 60).timeIntervalSince1970
+        let then = Date().addingTimeInterval(-30).timeIntervalSince1970
+        run["last"] = then
+        run["told"] = then
         UserDefaults.standard.set(run, forKey: MonitoringEngine.cancelRunKey)
         cancelACountdown(phone)
         XCTAssertEqual(cancels(phone).count, 1)

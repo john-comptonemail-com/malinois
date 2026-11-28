@@ -342,6 +342,25 @@ final class Item188UnkeptSignerTests: XCTestCase {
         XCTAssertTrue(owed.all.contains(EvidenceSigner.lineID(for: EvidenceForm.bytes(.absence(statement)))), "the store told its line is owed")
     }
 
+    /// Round j2 (the second documents sweep's K1): an absence statement whose line the file refused at first was signed in
+    /// this run, so its event log line is handed over as its first writing once the file takes the statement, which goes
+    /// as every record written once goes (ADR 0098's decision 7). At the red commit it was handed over as written again,
+    /// and the engine held it on the phone for good.
+    func testAHeldAbsenceStatementsLineIsHandedOverAsItsFirstWriting() async throws {
+        let (signer, keys, chain) = try makeSigner()
+        let lines = LineWriter()
+        await signer.writeLines(with: lines.write)
+        await signer.certifyIfNeeded(records: [])
+        let first = trip(1), second = trip(2)
+        await signer.logWritten(generation: 1, events: [second, first])
+        try await refuseTheNextLine(keys) { await signer.logWritten(generation: 2, events: [second]) }   // first gone: held
+        await signer.logWritten(generation: 3, events: [second])   // the file takes the statement; its line is handed over
+        let statement = try XCTUnwrap(try verify(try XCTUnwrap(file.read()), chain).compactMap(absence).first)
+        let id = EvidenceSigner.lineID(for: EvidenceForm.bytes(.absence(statement)))
+        XCTAssertEqual(lines.ids, [id], "its line, handed over once")
+        XCTAssertEqual(lines.first(of: id), true, "signed in this run: its first writing")
+    }
+
     // MARK: - An export that reveals a gap
 
     /// ADR 0073, decision 4: the export statement's own counter shows a gap; the unkept statement follows it, then a second

@@ -34,13 +34,14 @@
 				  35F9.1: measure elapsed time between events that occur inside the app.
 				  KeychainService uses ProcessInfo.systemUptime as the brute-force lockout
 				  clock precisely because it is monotonic and cannot be rewound by changing
-				  the device clock — the whole point of the lockout. BootStamp reads the
-				  kernel's boot time (kern.boottime) when a session arms and again at the
-				  next launch, to tell "the device restarted" from "the app was closed" on
-				  the interruption record — the same reason: elapsed time between two
-				  in-app events. Never fingerprinting; the value is compared on-device and
-				  discarded. (sysctl is not on Apple's named list for this category; the
-				  category is declared anyway, because the information is the same.)
+				  the device clock — the whole point of the lockout; the uptime never leaves
+				  the phone. BootStamp reads the kernel's boot time (kern.boottime, by
+				  sysctl, which is not on Apple's named list for this category) when a
+				  session arms and again at the next launch, to tell "the device restarted"
+				  from "the app was closed" on the interruption record. Since 1.14 a
+				  restart's record ends at that start-up time (ADR 0100), so with iCloud
+				  backup on the time goes with the record to the owner's own private CloudKit
+				  database, as the record's other times do. Never fingerprinting.
 				-->
 				<string>35F9.1</string>
 			</array>
@@ -57,6 +58,20 @@
 				  touched.
 				-->
 				<string>C617.1</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryDiskSpace</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<!--
+				  85F4.1: disk space shown to the person using the device. The arm check
+				  (ADR 0101) reads volumeAvailableCapacityForImportantUsage at the ARM tap and,
+				  under 1 GB, says so on the arming screen. Nothing derived from it leaves the
+				  phone.
+				-->
+				<string>85F4.1</string>
 			</array>
 		</dict>
 	</array>

@@ -80,21 +80,33 @@ extension MonitoringCloudCoordinator {
         pruneCloudBindingsIfReadable()
     }
 
-    /// Prunes the account bindings no record needs any longer (item 153's MAL-08), once the complete log is read: a
-    /// log not read from disk reads as empty, and pruning from it would drop every binding. Kept: the log's records,
+    /// Prunes the account bindings no record needs any longer (item 153's MAL-08), once the complete log is read: a log
+    /// not read from disk reads as empty, and pruning from it would drop every binding. Kept: the log's records,
     /// uploads under way, the bindings work still uses (`bindingsInUse`: fact pushes waiting their turn, and a response
     /// or capture from its record's registration until its upload ends, since a record can leave a full log during its
     /// capture; Codex's codex-6, twice), the live flood's record (the engine still pushes it after its row has left a
-    /// full log), the event limit's removals whose unsynced-removal marker has not read them yet (item 114; the
-    /// marker's rule reads their bindings), the Pro watches whose heartbeat trails iCloud may still hold, and the live
-    /// watch.
+    /// full log), the event limit's removals whose unsynced-removal marker has not read them yet, or whose report is
+    /// still owed (item 114, round j2; the marker's rule reads their bindings), the Pro armed sessions whose heartbeat
+    /// trails iCloud may still have, the live armed session, and the records still owed a writing, whose next writing
+    /// goes only where their binding says the first went (ADR 0098: a Delete's note, a signer's line owed, a settings
+    /// reset's record owed). None is pruned before the evidence signer has named the lines it owes. Asked at the launch
+    /// and at each foreground (`seedCloudOwnershipIfReadable`), when the signer first names its lines
+    /// (`EventStore.onSignerNamedItsLines`), and at the end of the unlock's wait (`theReadingsWaitEnded`), so it runs once
+    /// the log is read and the lines named, whichever comes second, with no foreground needed (item 252's round j4:
+    /// gemini-4-neon-j.1, gpt6.2-astra-j.2).
     func pruneCloudBindingsIfReadable() {
-        guard eventStore.hasReadTheLog else { return }
+        // Not before the evidence signer has named the lines it owes, whose bindings their next writing reads (ADR 0098's
+        // decision 5): it names them once it has read its own file and the Keychain's list of its keys, and dealt with the
+        // keys its file lost, at the launch, or later where any of that had to wait.
+        guard eventStore.hasReadTheLog, eventStore.signerHasNamedItsLines else { return }
         seedBeatSessionsIfNeeded()   // a legacy watch's arm record joins the list before anything is pruned
         var keeping = Set(eventStore.events.map(\.id)).union(eventStore.uploadsUnderWay)
+        keeping.formUnion(eventStore.idsOwedAWriting)
+        if let reset = settings.pendingResetID { keeping.insert(reset) }   // a settings reset's record still owed
         keeping.formUnion(bindingsInUse.keys)
         if let liveFloodAnchorID { keeping.insert(liveFloodAnchorID) }
         keeping.formUnion(eventStore.removalsAwaitingReport)
+        keeping.formUnion(eventStore.recordsNamedByReportsOwed)   // their report owed's next run reads them (round j2)
         keeping.formUnion(Self.beatSessions().map(\.id))
         if let heartbeatSession { keeping.insert(heartbeatSession) }
         let pruned = cloud.enrollment.pruneBindings(keeping: keeping)

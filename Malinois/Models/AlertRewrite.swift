@@ -46,7 +46,8 @@ struct AlertRewrite: Equatable {
         // An interruption or a wrong PIN already reads as a sentence in the log; a trip reads as
         // the tripwires that fired.
         let summary = event.sensorSummary
-        let body = event.interrupted == true || wrongPIN ? summary + "." : "Tamper detected: \(summary)."
+        let sentence = summary.hasSuffix(".") ? summary : summary + "."   // a stop's record ends its own (ADR 0100)
+        let body = event.interrupted == true || wrongPIN ? sentence : "Tamper detected: \(summary)."
         return AlertRewrite(title: title, body: body, playsSound: true, timeSensitive: true)
     }
 

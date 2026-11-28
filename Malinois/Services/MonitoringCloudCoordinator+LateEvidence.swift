@@ -20,8 +20,13 @@ extension MonitoringCloudCoordinator {
     /// running, which chose its records before the caller's became pending and may end without
     /// another pass, another is owed, and `endPendingSweep` starts it when that sweep ends, however
     /// long it runs and whatever the clock does (item 116, N1: a ten-minute wait used to give up and
-    /// ask anyway, and the single-flight guard turned it away). Used for late evidence (item 108,
-    /// CE-01) and for iCloud backup turned back on (item 116, R4).
+    /// ask anyway, and the single-flight guard turned it away); since round d4 a plain request is owed the same, and an
+    /// owed sweep runs only when something is still waiting to go up. Used for late evidence (item 108,
+    /// CE-01) and a waiting clip attached late (`mediaAttachedLate`, item 176's codex-5), for iCloud backup turned back
+    /// on (item 116, R4), for the re-uploads an iCloud encrypted-data reset asks (GPT-6-d.2) and the iCloud-copies check
+    /// asks (round d3), and through `sweepIfSomethingWaits` for what is waiting once the event log's wait for the unlock
+    /// has ended (GPT-6-d2.1), once the settings are read after a wait (GPT-6-d3.1) and once a launch's recovery has
+    /// written its record at the unlock (round d4).
     func sweepAfterTheRunningOne() {
         if pendingSweepActive {
             sweepRerunOwed = true

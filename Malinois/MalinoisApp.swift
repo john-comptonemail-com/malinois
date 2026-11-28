@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import CloudKit
 import OSLog
 import UIKit
 import UserNotifications
@@ -112,11 +113,7 @@ struct MalinoisApp: App {
                                       camera: camera,
                                       entitlements: entitlements)
         // The signer's lines in the event log (item 182): a signed record that left the log other than by its limit.
-        evidenceSigning.writeLines { [weak engine] kind, id, at in
-            guard let engine else { return false }
-            engine.logSignerLine(kind, id: id, at: at)
-            return true
-        }
+        evidenceSigning.writeLines(signerLineWriter(for: engine))
         // A capture a download brings joins its record only as this signer signed it (item 190's A4, its download half;
         // item 192's step 2, the owner's "a").
         engine.downloadSigner = evidenceSigning.signer
@@ -124,6 +121,18 @@ struct MalinoisApp: App {
         return Services(settings: settings, eventStore: eventStore, cloud: cloud, camera: camera,
                         entitlements: entitlements, watchRelay: watchRelay, evidenceSigning: evidenceSigning,
                         evidenceExporter: evidenceExporter, engine: engine)
+    }
+
+    /// The writer of the evidence signer's lines in the event log that the launch hands the signer (item 182): the
+    /// engine's `logSignerLine`, with the signer's word on whether the line is its first writing passed on (ADR 0098).
+    /// Answers false once the engine is gone. A function of its own so a test writes a line through the app's own writer
+    /// (item 252's round j4: gpt6.2-astra-j.4).
+    static func signerLineWriter(for engine: MonitoringEngine) -> @MainActor @Sendable (String, UUID, Date, Bool) -> Bool {
+        { [weak engine] kind, id, at, first in
+            guard let engine else { return false }
+            // A line written again waits while the enrollment file is sealed (ADR 0098).
+            return engine.logSignerLine(kind, id: id, at: at, firstWriting: first)
+        }
     }
 
     var body: some Scene {
@@ -184,12 +193,25 @@ enum TestHost {
 /// cross-device alerts — from Home's "Allow notifications" line, or when Cross-device alerts is
 /// switched on — never at launch. The sending device needs no permission at all.
 enum NotificationPermission {
+    #if DEBUG
+    /// Test-only: iOS's answer and its prompt, stood in, so a test that lays out Settings never asks the simulator
+    /// itself (GPT-6-m4.9). Unsafe by the promise that tests set and clear them on the main thread between runs.
+    nonisolated(unsafe) static var statusForTesting: (() async -> UNAuthorizationStatus)?
+    nonisolated(unsafe) static var requestForTesting: (() async -> Void)?
+    #endif
+
     /// The current authorization, for the Settings → iCloud row.
     static func status() async -> UNAuthorizationStatus {
-        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
+        #if DEBUG
+        if let statusForTesting { return await statusForTesting() }
+        #endif
+        return await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 
     static func requestIfUndetermined() async {
+        #if DEBUG
+        if let requestForTesting { return await requestForTesting() }
+        #endif
         let center = UNUserNotificationCenter.current()
         guard await center.notificationSettings().authorizationStatus == .notDetermined else { return }
         _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
@@ -211,7 +233,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// carries the "ck" payload; the app's only other notification — the trial-end local
     /// notice — does not, and must open the app normally rather than deep-link to the log.
     nonisolated static func isTamperAlert(userInfo: [AnyHashable: Any]) -> Bool {
+        // A tapped test alert opens Malinois as it was, not the Event Log: nothing of a test is in it (ADR 0102).
         userInfo["ck"] != nil
+            && CKNotification(fromRemoteNotificationDictionary: userInfo)?.subscriptionID != CloudExfiltrator.testSubscriptionID
     }
 
     /// A tamper alert was TAPPED: route to the Event Log — behind its existing PIN gate —

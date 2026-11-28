@@ -31,8 +31,9 @@ struct HeartbeatBeat: Equatable, Sendable {
 
 /// When another phone was last heard from, as the reader found it.
 enum LastHeard: Equatable, Sendable {
-    /// The server's time of the session's latest beat.
-    case at(Date)
+    /// The server's time of the session's latest beat, and the battery that beat carried, when it carried a level
+    /// (ADR 0106).
+    case at(Date, battery: BeatBattery? = nil)
     /// No beat on record for the session (a phone on 1.3.x, the free tier, or offline throughout).
     case never
     /// iCloud could not be asked.
@@ -84,8 +85,97 @@ enum BeatTailRecord: Equatable, Sendable {
     case unreadable
 }
 
+/// The battery a beat carried (item 255's M11; ADR 0106): its level, 0 to 1, and whether the phone was charging.
+struct BeatBattery: Equatable, Sendable {
+    let level: Double
+    let charging: Bool
+}
+
 /// The heartbeat's pure rules (unit-tested).
 enum Heartbeat {
+    /// Another device armed, as this device knows it (ADR 0106): its name as its records carry it, and the session whose
+    /// latest beat the reader fetches, the id of its newest arm record.
+    struct ArmedDevice: Equatable, Sendable {
+        let name: String
+        let session: UUID
+        let armedAt: Date
+    }
+
+    /// The other devices armed now, as this device knows them, by name (ADR 0106, as amended): for each device a record
+    /// mirrored here names, the newest of its records that start or end monitoring, armed when that is an arm. A record
+    /// names its device and nothing more, so two devices with one name (no label set in Settings) are one, the newer
+    /// arm; and a record with `thisDevice`'s own name is this device's, come back after a reinstall, as
+    /// `otherDeviceSeen` has it. `include` leaves out records that must not count: on Home, the copies another iCloud
+    /// account supplied (round o, GPT-6-n.3).
+    static func armedOtherDevices(_ events: [Event], thisDevice: String? = nil,
+                                  include: (Event) -> Bool = { _ in true }) -> [ArmedDevice] {
+        var newest: [String: Event] = [:]
+        for event in events {
+            guard let device = event.sourceDevice, device != thisDevice,
+                  let kind = event.stateChange, kind == "armed" || monitoringEnds.contains(kind),
+                  include(event) else { continue }
+            if let known = newest[device], known.startDate >= event.startDate { continue }
+            newest[device] = event
+        }
+        return newest.compactMap { device, event in
+            event.stateChange == "armed" ? ArmedDevice(name: device, session: event.id, armedAt: event.startDate) : nil
+        }
+        .sorted { $0.name < $1.name }
+    }
+
+    /// The records that end a device's monitoring (ADR 0106, as amended): a disarm, and the two an armed session can end
+    /// with no disarm after them, an automatic re-arm stopped with the PIN before it went live and one the crash-loop
+    /// guard skipped (round o, GPT-6-n.4). The interruption before either has already alerted the other devices.
+    static let monitoringEnds: Set<String> = ["disarmed", "armingCancelled", "reArmSkipped"]
+
+    /// The other devices Home lists as armed (ADR 0107): `armedOtherDevices` without this device's own name and without
+    /// the copies another iCloud account supplied, as the enrollment knows them now. Home shows this list, and the event
+    /// store keeps each listed device's arm record from its budget by the same list (round p, GPT-6-o.4).
+    @MainActor static func listedOnHome(_ events: [Event]) -> [ArmedDevice] {
+        let enrollment = CloudEnrollment.shared
+        return armedOtherDevices(events, thisDevice: DeviceInfo.name, include: { enrollment.copyIsOfThisAccount($0.id) })
+    }
+
+    /// Home's section (ADR 0106; the owner's words, 2026-11-21: "b, wording approved").
+    static let otherDevicesTitle = "Armed on your other devices"
+    static let otherDevicesFooter = "A device that loses power or its connection, or is turned off, stops being heard from. "
+        + "Malinois sends no alert when it does."
+
+    /// A row's line on when the device was last heard from (ADR 0106): iOS's words for the time gone by, then the time,
+    /// with the day before it when it is not today; or, in ADR 0020's words, why not. A beat iCloud dates after `now`
+    /// (another clock) reads as heard now.
+    static func lastHeardLine(_ heard: LastHeard?, now: Date) -> String {
+        guard case .at(let date, _)? = heard else { return lastHeardText(heard) }
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .short
+        let ago = formatter.localizedString(for: min(date, now), relativeTo: now)
+        let time = Calendar.current.isDate(date, inSameDayAs: now)
+            ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
+        return "Last heard \(ago), at \(time)"
+    }
+
+    /// A row's battery line, in the owner's words, or nil when the beat carried no level (ADR 0106, as amended): iOS's
+    /// flag means on a charger, charging or full, so it reads "plugged in" (the owner, 2026-11-22: "a, wording approved").
+    static func batteryLine(_ heard: LastHeard?) -> String? {
+        guard case .at(_, let battery?)? = heard else { return nil }
+        let percent = Int((min(max(battery.level, 0), 1) * 100).rounded())
+        return "Battery \(percent)%" + (battery.charging ? ", plugged in" : "")
+    }
+
+    /// How often the section reads again while it is on screen: a beat's interval (ADR 0106).
+    static var otherDevicesReadInterval: TimeInterval {
+        #if DEBUG
+        if let otherDevicesReadIntervalForTesting { return otherDevicesReadIntervalForTesting }
+        #endif
+        return 300
+    }
+
+    #if DEBUG
+    /// A test's shorter interval; nil outside tests.
+    nonisolated(unsafe) static var otherDevicesReadIntervalForTesting: TimeInterval?
+    #endif
+
     /// Whether a beat goes out now: a Pro session, online.
     static func beatAllowed(sessionPro: Bool, online: Bool) -> Bool {
         sessionPro && online
@@ -107,7 +197,7 @@ enum Heartbeat {
     /// The detail row's words (nil: the reader has not answered yet).
     static func lastHeardText(_ heard: LastHeard?) -> String {
         switch heard {
-        case .at(let date)?: return date.formatted(date: .abbreviated, time: .standard)
+        case .at(let date, _)?: return date.formatted(date: .abbreviated, time: .standard)
         case .never?:        return "No heartbeat on record"
         case .unknown?:      return "Could not check iCloud"
         case nil:            return "Checking iCloud"
@@ -134,6 +224,13 @@ enum BeatSessionRegistry {
         guard let data = try? JSONEncoder().encode(sessions) else { return false }
         UserDefaults.standard.set(data, forKey: sessionsKey)
         return true
+    }
+
+    /// Takes these armed sessions off the list: an arm read with the old mark is named to no trim (ADR 0097's decision 6).
+    static func forget(_ ids: Set<UUID>) {
+        let sessions = read()
+        let left = sessions.filter { !ids.contains($0.id) }
+        if left.count != sessions.count { save(left) }
     }
 
     /// Pure: add only first-hand armed records not already registered.

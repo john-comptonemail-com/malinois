@@ -21,6 +21,8 @@ enum WatchAlertPairing {
     /// The iCloud subscriptions' IDs (`CloudExfiltrator`'s; a test keeps them equal).
     static let tamperSubscriptionID = "malinois-tamper-meta-v2-sub"
     static let disarmSubscriptionID = "malinois-disarm-v2-sub"
+    /// The test alert's (ADR 0102; `CloudExfiltrator.testSubscriptionID`).
+    static let testSubscriptionID = "malinois-test-v2-sub"
 
     /// One event's alert, as both copies name it.
     struct Pair: Equatable, Hashable, Sendable {
@@ -56,6 +58,7 @@ enum WatchAlertPairing {
         switch CKNotification(fromRemoteNotificationDictionary: userInfo)?.subscriptionID {
         case tamperSubscriptionID: .tamper
         case disarmSubscriptionID: .disarm
+        case testSubscriptionID: .test
         default: nil
         }
     }
@@ -73,7 +76,11 @@ enum WatchAlertPairing {
         guard let kind = iCloudKind(userInfo: userInfo),
               let push = CKNotification(fromRemoteNotificationDictionary: userInfo) as? CKQueryNotification,
               let name = push.recordID?.recordName else { return nil }
-        let prefix = kind == .tamper ? "meta-v2-" : "disarm-v2-"
+        let prefix = switch kind {
+        case .tamper: "meta-v2-"
+        case .disarm: "disarm-v2-"
+        case .test: "test-v2-"   // `CloudExfiltrator.makeTestRecord` (ADR 0102)
+        }
         guard name.hasPrefix(prefix), let id = UUID(uuidString: String(name.dropFirst(prefix.count))) else { return nil }
         return Pair(kind: kind, eventID: id)
     }
@@ -92,6 +99,10 @@ enum WatchAlertPairing {
         if let pair = iCloudAlert(userInfo: content.userInfo), deliveredIdentifiers.contains(pair.relayIdentifier) {
             mutable.interruptionLevel = .passive
             mutable.sound = nil
+            return mutable
+        }
+        if kind == .test {   // as a tamper alert, Time Sensitive, and never in the burst (ADR 0102)
+            mutable.interruptionLevel = .timeSensitive
             return mutable
         }
         guard kind == .tamper else { return content }

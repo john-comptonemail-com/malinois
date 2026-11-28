@@ -3,6 +3,15 @@
 - **Status:** accepted. BACKLOG item 235's A11, in 1.13 (item 240's list); the design `docs/design/1.13-fixes.md`, part
   3a, APPROVED 2026-11-12 (the owner: "as you recommend, wording approved", W3). Supersedes in part ADR 0078 (decision
   7's first limit, and the consequence naming item 235), which has had three amendments; its decision 7 otherwise stands.
+- **Corrected** (round i, 2026-11-18; BACKLOG item 252, the documents sweep): decision 1 says what the note records
+  since round i.
+- **In part superseded by ADR 0099, and its note amended by ADR 0098** (round j; the owner, 2026-11-19: "b, Mythos
+  now", then "a", then "ADR 0098 and 0099 approved, wording approved"; gpt6.2-astra-i.2 and i.4, the second path
+  inventory's D1d and P2d, BACKLOG item 252): decision 3's note "whose entry is in the log" goes only where a saved
+  log, or the journal, has this phone's own row of the entry, never one in memory only; a Delete is refused while the
+  event log can be neither read nor set aside, or while Malinois waits for the iPhone's unlock to read it, when its
+  note could not be saved either (as corrected in round j2; on a full disk it still goes ahead); and the Delete
+  registers its entry's binding when it writes the note, before the Delete. The rest stands.
 - **Date:** 2026-11-12
 
 ## Context
@@ -15,9 +24,11 @@ log gone and no entry: the one way a Delete could leave no record.
 ## Decision
 
 1. **Before the store's delete, the engine has the store write a note** beside the log
-   (`EventStore.oweSetAsideDeleteEntry`, file `set-aside-deletes-owed.json`): the log's name, when it was set aside, the
-   moment of the Delete, and the ID the Delete's entry is written under. It is written on the store's queue, so on disk
-   before the delete's own turn there.
+   (`EventStore.oweSetAsideDeleteEntry`, file `set-aside-deletes-owed.json`): the log's name, when it was set aside,
+   the moment of the Delete, the ID the Delete's entry is written under, and, since round i, whether the entry stays
+   on this phone, the backup rule's answer as the note is written: the entry takes that decision at every writing, and
+   an entry an older note owes goes only where its first writing went (ADR 0098). It is written on the store's queue,
+   so on disk before the delete's own turn there.
 2. **The entry is written under the note's ID, and the note retired after it** (`MonitoringEngine.deleteSetAsideLog`).
    The note is retired also when nothing was deleted, or the log was gone already.
 3. **At each launch, and after the unlock's reload, once the set-aside logs are listed and the journal recovered,** the

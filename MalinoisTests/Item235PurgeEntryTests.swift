@@ -81,6 +81,18 @@ final class Item235PurgeEntryTests: XCTestCase {
                        "no entry of a purge, readable or not")
     }
 
+    /// The purge's entry is of work begun while disarmed and finished later: it names no armed session, even when one
+    /// is live as iCloud's deletions end (item 252's round f; ADR 0095's decision 3). Before, an arm made meanwhile put
+    /// the entry inside its session, where it cut a shared record's ZIP short. Written before the fix, red at that
+    /// commit: the entry named nothing.
+    func testThePurgesEntryNamesNoArmedSession() async throws {
+        let rig = makeRig(oldEvents: 1)
+        rig.store.armedSessionForNewEvents = { "SESSION" }   // a session is live as the purge's deletions end
+        _ = await rig.engine.freeUpICloudSpace(monthsOld: 1)
+        let entry = try XCTUnwrap(purgeEntries(rig).first, "an entry")
+        XCTAssertEqual(entry.armedSession, Event.noArmedSession, "work begun while disarmed names no session")
+    }
+
     /// A guard, green before the fix and after (D4 (a)): the daily automatic retention writes no entry; it follows a
     /// setting whose changes are recorded.
     func testTheAutomaticRetentionWritesNoEntry() async {

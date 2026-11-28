@@ -301,9 +301,9 @@ final class AppSettings: ObservableObject, Codable {
     /// residue). Off by default — it trades muscle-memory speed for observation resistance.
     @Published var scramblePINPad: Bool
 
-    /// Face ID / Touch ID may open the PIN-gated READ surfaces — the Event Log, Settings,
-    /// and Test Sensors (item 30, option A; owner's call 2026-08-30). Viewing is a
-    /// convenience; stopping the watch is the security boundary — disarm, stop-re-arming,
+    /// Face ID / Touch ID may open two PIN-gated READ surfaces, the Event Log and Test Sensors (item 30, option A;
+    /// owner's call 2026-08-30); Settings never takes a face or finger (`HomeView`'s `allowsBiometrics`; glm-5.3-40).
+    /// Viewing is a convenience; stopping an armed session is the security boundary — disarm, stop-re-arming,
     /// and the change-PIN gate never accept a face, so "can't be disarmed without your PIN"
     /// stays true word for word. Off by default: offering two doors makes a surface only as
     /// strong as the weaker one, so the owner opts into the trade.
@@ -485,14 +485,15 @@ final class AppSettings: ObservableObject, Codable {
     /// True while the stored settings could not be read yet: a launch before the first unlock after a restart (a
     /// silent push, iOS's prewarming), when the preferences store reads as empty (ADR 0055). The values in memory are
     /// the defaults, not the owner's choices, so until the unlock nothing saves them (`save`), the launch seeds and
-    /// the protection baseline wait (`whenResolved`), the retention pass does not run, and uploads wait without
-    /// marking anything kept-local (`cloudBackupKnownOff`, `cloudBackupKnownOn`). Cleared by `resolveIfReadable`.
+    /// the protection baseline wait (`whenResolved`), the retention pass does not run, uploads wait, and a record made
+    /// meanwhile is marked to stay on this phone (`cloudBackupKnownOn`; ADR 0097). Cleared by `resolveIfReadable`.
     @Published private(set) var awaitingUnlock = false
 
     /// Work owed once the settings are resolved (`whenResolved`), run in order at the unlock.
     private var deferredWork: [@MainActor (Bool) -> Void] = []
-    /// The unlock notice and the app becoming active, watched while the store is sealed.
-    private var unlockWatch: AnyCancellable?
+    /// The wait for the unlock notice or the app becoming active while the store is sealed: the event log's wait (ADR
+    /// 0016's two signals; ADR 0090), made at the first wait.
+    private var unlockWait: UnlockWait?
     /// Whether the device's protected data can be read; UIKit's answer unless a test injects one. Asked only when the
     /// canary still cannot be read at a notice: true then means the canary is broken, not sealed.
     private var protectedDataAvailable: @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
@@ -502,15 +503,18 @@ final class AppSettings: ObservableObject, Codable {
         if awaitingUnlock { deferredWork.append(work) } else { work(false) }
     }
 
-    /// Marks a launch's settings as waiting for the unlock, and watches for the unlock notice and the app becoming
-    /// active (the two signals the event log waits for, ADR 0016).
+    /// Marks a launch's settings as waiting for the unlock, and waits for the unlock notice or the app becoming active
+    /// (the two signals the event log waits for, ADR 0016), through the event log's own wait (ADR 0090).
     @MainActor private func waitForUnlock() {
         awaitingUnlock = true
-        unlockWatch = Publishers.Merge(
-            NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification),
-            NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification))
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.resolveIfReadable() }
+        waitForTheNextSignal()
+    }
+
+    /// Waits for the first of the two signals, then tries the load again; a store still sealed then waits again.
+    @MainActor private func waitForTheNextSignal() {
+        let wait = unlockWait ?? UnlockWait()
+        unlockWait = wait
+        wait.begin { [weak self] in self?.resolveIfReadable() }
     }
 
     /// Tries the deferred load again: at the unlock notice, or when the app becomes active. A canary that reads now
@@ -528,13 +532,15 @@ final class AppSettings: ObservableObject, Codable {
         }
         let loaded: AppSettings
         switch Self.storeReading(canary: canary, stored: UserDefaults.standard.data(forKey: Self.storeKey)) {
-        case .sealed: return   // still before the unlock: the next notice tries again
+        case .sealed:   // still before the unlock: the next signal tries again
+            waitForTheNextSignal()
+            return
         case .fresh: loaded = AppSettings()
         case .stored(let data): loaded = Self.decodeOrReset(data)
         }
         adopt(loaded)
         awaitingUnlock = false
-        unlockWatch = nil
+        unlockWait?.cancel()
         Self.finishLoad()
         let work = deferredWork
         deferredWork = []
@@ -545,6 +551,7 @@ final class AppSettings: ObservableObject, Codable {
     /// Takes every stored value from `loaded` into this object, the one the app shares: the deferred load's end.
     private func adopt(_ loaded: AppSettings) {
         wasResetAtLoad = loaded.wasResetAtLoad   // a store reset at the unlock is a reset too (codex-10)
+        resetInThisRun = loaded.resetInThisRun
         enabledSensors = loaded.enabledSensors
         sensitivities = loaded.sensitivities
         triggerMode = loaded.triggerMode
@@ -568,12 +575,9 @@ final class AppSettings: ObservableObject, Codable {
         sirenRampUp = loaded.sirenRampUp
     }
 
-    /// Whether iCloud backup is known to be off: the switch read off from the stored settings (ADR 0047). False while
-    /// the settings wait for the unlock: an event recorded then is neither marked kept-local nor held to no account
-    /// by the switch, since the owner may have backup on (ADR 0055).
-    var cloudBackupKnownOff: Bool { !awaitingUnlock && !cloudBackup }
-    /// Whether iCloud backup is known to be on. False while the settings wait for the unlock: no heartbeat goes out
-    /// on the strength of the default (ADR 0055).
+    /// Whether iCloud backup is known to be on: the switch read on from the stored settings (ADR 0047). False while the
+    /// settings wait for the unlock: no heartbeat goes out on the strength of the default (ADR 0055), and a record made
+    /// then is marked to stay on this phone and registered to no account (ADR 0097).
     var cloudBackupKnownOn: Bool { !awaitingUnlock && cloudBackup }
 
     /// Where the canary lives: Application Support, this installation only.
@@ -592,12 +596,15 @@ final class AppSettings: ObservableObject, Codable {
     func useProtectedDataAnswerForTesting(_ answer: @escaping @MainActor () -> Bool) { protectedDataAvailable = answer }
     #endif
 
-    /// The canary as it stands: missing, readable, or there but unreadable (a metadata check, then a read: a file
-    /// with first-unlock protection exists before the unlock but its bytes cannot be read).
+    /// The canary as it stands: missing, readable, or there but unreadable (the event log's look and read, ADR 0090: a
+    /// look that follows no link, then a read; a file with first-unlock protection exists before the unlock but its
+    /// bytes cannot be read, and a folder or a link in its place is a canary that cannot be read).
     nonisolated static func canaryState() -> CanaryState {
-        let url = canaryURL
-        guard FileManager.default.fileExists(atPath: url.path) else { return .missing }
-        return (try? Data(contentsOf: url)) == nil ? .unreadable : .readable
+        switch ProtectedFile.find(canaryURL) {
+        case .nothing: return .missing
+        case .bytes: return .readable
+        case .readFailed, .notAPlainFile: return .unreadable
+        }
     }
 
     /// Writes the canary after a launch that read the settings: a file with first-unlock protection, so a launch
@@ -638,6 +645,11 @@ final class AppSettings: ObservableObject, Codable {
     /// ruling (a)): the engine records the reset as such, once, and re-adopts the protection baseline from them, so the
     /// defaults are not taken for edits in Settings. Per object, unlike `loadWasReset`, which the process keeps.
     private(set) var wasResetAtLoad = false
+
+    /// Whether this load made the reset (round j2, the owner's "a" on the documents sweep's J4): the reset's record is
+    /// then its first writing, by the backup rule. A reset an earlier launch made, its record still owed by the note, has
+    /// it written again, going only where its first writing went (ADR 0098). Per object, as `wasResetAtLoad` is.
+    private(set) var resetInThisRun = false
 
     /// The reset whose record is still owed (codex-10's residual on 1.8.2): noted as a reset saves the defaults, before
     /// they are saved, and cleared once the engine has written the record and the new baseline
@@ -736,6 +748,7 @@ final class AppSettings: ObservableObject, Codable {
             // owner's option B, ADR 0049). Home's backup-off notice says so.
             let reset = AppSettings()
             reset.wasResetAtLoad = true   // the log says so, not "in Settings" (codex-10)
+            reset.resetInThisRun = true   // its record's first writing is this run's
             let kept = Self.readableICloudChoices(in: data)
             reset.cloudBackup = kept.backup ?? false
             if let alerts = kept.alerts { reset.notifyOtherDevices = alerts }

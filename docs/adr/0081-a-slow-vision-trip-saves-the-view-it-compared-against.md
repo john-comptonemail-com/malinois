@@ -90,7 +90,8 @@ grid of each frame's brightness, and nothing was ever saved while armed.
   storage" (both copies), SECURITY.md's "nothing is stored while watching", the README's Vision row ("Nothing is stored
   while watching"), the comments of `VisionMonitor` and of the camera's tap; a line in the App Review notes; What's
   New. Still true as written: the description's "nothing is stored while it's just watching", the review notes' field
-  "nothing is stored unless it trips" and their "Nothing is written to storage until a tripwire actually fires".
+  "nothing is stored unless it trips" and their "Nothing is written to storage until a tripwire actually fires"
+  (since 1.14, "No photo or clip is saved until a tripwire actually fires": BACKLOG item 248, GPT-6-s.4).
 - **Every input someone controls:** the scene (the still shows whatever was in view when the reference was set,
   minutes or hours before the trip, a person included: the privacy policy says so); the phone's clock (the still's
   time is the phone's clock, as every record's time is).

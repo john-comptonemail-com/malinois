@@ -139,16 +139,18 @@ extension MonitoringEngine {
 
     /// Whether iCloud backup lets this record upload. While backup is off nothing does, except the
     /// entry recording that it was turned off, so the cloud log shows it even when its first upload
-    /// fails. An event recorded while backup was off never uploads, even once it is back on (the
-    /// owner's ruling); the store marks it when it is added. While the settings wait for the unlock
+    /// fails. An event marked to stay (recorded while backup was off, or while the switch could not be read: ADR 0097)
+    /// never uploads, even once backup is on (the owner's rulings); the store marks it when it is added. While the
+    /// settings wait for the unlock
     /// (ADR 0055) nothing uploads either: the switch is not known yet, and the pending sweep reads
     /// the answer again once it is.
     func backupAllows(_ event: Event) -> Bool {
         cloudCoordinator.backupAllows(event)
     }
 
-    /// Turns iCloud backup on or off, only while disarmed and only once the settings are the owner's
-    /// (ADR 0055); returns whether it did. The Settings switch asks for device authentication before
+    /// Turns iCloud backup on or off, only while disarmed and only once the settings are the owner's (ADR 0055): false
+    /// when it refused for one of those two, true otherwise, also when the switch already stood as asked. The Settings
+    /// switch asks for device authentication before
     /// turning it off; this records the change. Off is recorded before uploads stop, in the one
     /// entry that still uploads; on is recorded after, and a pending sweep then carries up what
     /// waited while backup was off (events recorded before it was turned off), once any sweep
@@ -159,13 +161,14 @@ extension MonitoringEngine {
     }
 
     /// Wires the switch into the three places that apply it (first at init, before the settings' resolution can write a
-    /// record; codex-12 on 1.8.2): the store marks an event
-    /// recorded while backup is off; the enrollment registers it to no account, which older
-    /// versions honour too (item 116, R3); and the uploader reads the rule before every step
-    /// (R2). Each reads the switch as known (`cloudBackupKnownOff`, `cloudBackupKnownOn`): while the
-    /// settings wait for the unlock nothing is marked, held or sent on the strength of a default (ADR 0055).
+    /// record; codex-12 on 1.8.2): the store marks an event that is to stay on this phone; the enrollment registers it
+    /// to no account, which older versions honour too (item 116, R3); and the uploader reads the rule before every step
+    /// (R2). A record is to stay unless backup is known to be on: recorded while backup is off, or while the settings
+    /// wait for the unlock and the switch cannot be read (ADR 0097); while they wait nothing is sent either (ADR 0055).
     func watchBackupSetting() {
         cloudCoordinator.watchBackupSetting()
+        // And what a record added now says of its armed session (ADR 0095), wired with them, before any record.
+        eventStore.armedSessionForNewEvents = { [weak self] in self?.armedSessionName }
     }
 
     /// Pure (unit-tested): which records the check looks for: this phone's own records that
@@ -224,9 +227,10 @@ extension MonitoringEngine {
     }
 
     /// Whether a capture the byte limit discards with no record of a landed file needs iCloud asked before it is marked
-    /// lost (item 166's codex-24): not one that can never have gone up, recorded while iCloud backup was off or tied to no
-    /// account (the binding every upload needs); those are marked at once, as before. A record the restore's rebuild tied
-    /// to no account is not one of those: its upload history is unknown (codex-29), and its check is owed.
+    /// lost (item 166's codex-24): not one that can never have gone up, marked to stay on this phone (recorded while
+    /// iCloud backup was off, or while its switch could not be read; ADR 0097) or tied to no account (the binding every
+    /// upload needs); those are marked at once, as before. A record the restore's rebuild tied to no account is not one
+    /// of those: its upload history is unknown (codex-29), and its check is owed.
     func discardNeedsACheck(_ event: Event) -> Bool {
         cloudCoordinator.discardNeedsACheck(event)
     }
@@ -271,14 +275,16 @@ extension MonitoringEngine {
         cloudCoordinator.seedCloudOwnershipIfReadable()
     }
 
-    /// Prunes the account bindings no record needs any longer (item 153's MAL-08), once the complete log is read: a
-    /// log not read from disk reads as empty, and pruning from it would drop every binding. Kept: the log's records,
+    /// Prunes the account bindings no record needs any longer (item 153's MAL-08), once the complete log is read: a log
+    /// not read from disk reads as empty, and pruning from it would drop every binding. Kept: the log's records,
     /// uploads under way, the bindings work still uses (`bindingsInUse`: fact pushes waiting their turn, and a response
     /// or capture from its record's registration until its upload ends, since a record can leave a full log during its
     /// capture; Codex's codex-6, twice), the live flood's record (the engine still pushes it after its row has left a
     /// full log), the event limit's removals whose unsynced-removal marker has not read them yet (item 114; the
-    /// marker's rule reads their bindings), the Pro watches whose heartbeat trails iCloud may still hold, and the live
-    /// watch.
+    /// marker's rule reads their bindings, and whose report is still owed), the Pro armed sessions whose heartbeat
+    /// trails iCloud may still have, the live armed session, and the records still owed a writing (ADR 0098). None is
+    /// pruned before the evidence signer has named the lines it owes; the cloud coordinator also prunes when the signer
+    /// first names them and at the end of the unlock's wait (item 252's round j4).
     func pruneCloudBindingsIfReadable() {
         cloudCoordinator.pruneCloudBindingsIfReadable()
     }
@@ -320,10 +326,20 @@ extension MonitoringEngine {
     /// running, which chose its records before the caller's became pending and may end without
     /// another pass, another is owed, and `endPendingSweep` starts it when that sweep ends, however
     /// long it runs and whatever the clock does (item 116, N1: a ten-minute wait used to give up and
-    /// ask anyway, and the single-flight guard turned it away). Used for late evidence (item 108,
-    /// CE-01) and for iCloud backup turned back on (item 116, R4).
+    /// ask anyway, and the single-flight guard turned it away); since round d4 a plain request is owed the same, and an
+    /// owed sweep runs only when something is still waiting to go up. Used for late evidence (item 108,
+    /// CE-01) and a waiting clip attached late (`mediaAttachedLate`, item 176's codex-5), for iCloud backup turned back
+    /// on (item 116, R4), for the re-uploads an iCloud encrypted-data reset asks (GPT-6-d.2) and the iCloud-copies check
+    /// asks (round d3), and through `sweepIfSomethingWaits` for what is waiting once the event log's wait for the unlock
+    /// has ended (GPT-6-d2.1), once the settings are read after a wait (GPT-6-d3.1) and once a launch's recovery has
+    /// written its record at the unlock (round d4).
     func sweepAfterTheRunningOne() {
         cloudCoordinator.sweepAfterTheRunningOne()
+    }
+
+    /// Asks for a sweep that must not be lost when something waits for one, and for none otherwise (round d4).
+    func sweepIfSomethingWaits() {
+        cloudCoordinator.sweepIfSomethingWaits()
     }
 
     /// Verify iCloud access just succeeded (item 143): run what a relaunch would have. The upload retry, then the launch
@@ -331,8 +347,8 @@ extension MonitoringEngine {
     /// (item 87) and refreshes Home's "Allow notifications" line once another device's records are in. The button ran
     /// only the retry and a plain pull before, so the line and the restore waited for a relaunch. The pull still asks
     /// for everything the log can hold, as the button's did, where the launch rule alone would ask a log that already
-    /// has records (a newly selected account) for one page. An owed reinstall record is written first (item 148's 5),
-    /// so it binds to the verified account and the retry can upload it.
+    /// has records (a newly selected account) for a hundred readable records of each type. An owed reinstall record is
+    /// written first (item 148's 5), so it binds to the verified account and the retry can upload it.
     func cloudAccessVerified() async {
         await withCloudLifetime { coordinator in
             await coordinator.cloudAccessVerified()
@@ -342,7 +358,7 @@ extension MonitoringEngine {
     /// Pure (unit-tested). How much the launch pull asks iCloud for: everything the local cap
     /// allows when the log is empty or a restore is owed — a fresh install, whose records are in
     /// iCloud, not missing, including one whose first pull could not reach it (item 89, C1) —
-    /// and one page otherwise, which is what the other devices did since.
+    /// and a hundred otherwise, which is what the other devices did since (records it can read, of each type).
     nonisolated static func launchSyncLimit(localEventCount: Int, restoreOwed: Bool = false,
                                             cap: Int, page: Int) -> Int {
         MonitoringCloudCoordinator.launchSyncLimit(localEventCount: localEventCount, restoreOwed: restoreOwed, cap: cap, page: page)
@@ -420,8 +436,11 @@ extension MonitoringEngine {
     }
 
     /// Uploads whatever has not reached iCloud yet: the pending sweep. Started by the launch,
-    /// every foreground, a reconnect, an encrypted-data reset's requeue, and the Event Log
-    /// (opening it, pull-to-refresh, Retry). Single-flight — see `retryingSync`.
+    /// every foreground, a reconnect, an encrypted-data reset's requeue, the iCloud-copies check's re-upload, the end
+    /// of the event log's wait for the unlock with anything waiting to go up (GPT-6-d2.1), and the Event Log
+    /// (opening it, pull-to-refresh, Retry). One at a time (`retryingSync`): a request while one runs is owed one more
+    /// sweep after it, which runs only when something is still waiting to go up (`sweepRerunOwed`, `endPendingSweep`;
+    /// round d4: no request lost, none run for nothing).
     ///
     /// Returns when the FIRST pass is done, as it always has: the Event Log and the launch
     /// both follow it with a pull, which must not sit behind a throttle's waits. When a pass
@@ -532,7 +551,10 @@ extension MonitoringEngine {
     /// upload's record reached iCloud, whether or not its copy could mark the row (item 170's codex-3).
     @discardableResult
     func exfiltrate(_ event: Event, cloudAllowedOverride: Bool? = nil, disarmSignal: Bool = true) async -> Bool {
-        await withCloudLifetime { coordinator in
+        #if DEBUG
+        statusUploadForTesting?(event)   // the copy the upload is handed, whoever hands it (round i's h.2)
+        #endif
+        return await withCloudLifetime { coordinator in
             await coordinator.exfiltrate(event, cloudAllowedOverride: cloudAllowedOverride, disarmSignal: disarmSignal)
         }
     }
@@ -543,16 +565,17 @@ extension MonitoringEngine {
     /// An unclassified failure stays quiet: only evidence may escalate.
     nonisolated static func pushFailureResponse(syncState: CloudSyncState, isStateChange: Bool,
                                                 interference: Bool?, jammingResponse: Bool,
-                                                hadConnectivityAtArm: Bool, online: Bool,
-                                                watching: Bool) -> PushFailureResponse {
+                                                connectionSeenWhileArmed: Bool, online: Bool,
+                                                watching: Bool, ofTheLiveSession: Bool = true) -> PushFailureResponse {
         MonitoringCloudCoordinator.pushFailureResponse(
             syncState: syncState,
             isStateChange: isStateChange,
             interference: interference,
             jammingResponse: jammingResponse,
-            hadConnectivityAtArm: hadConnectivityAtArm,
+            connectionSeenWhileArmed: connectionSeenWhileArmed,
             online: online,
-            watching: watching
+            watching: watching,
+            ofTheLiveSession: ofTheLiveSession
         )
     }
 
@@ -592,14 +615,30 @@ extension MonitoringEngine {
     /// Pro-gated like every other cloud path — a free user's evidence never left the device,
     /// so there is nothing to pull back.
     @discardableResult
-    /// `limit` is per record type. The default is one page, which is right for a push wake-up:
-    /// it exists to pull down the event that just fired, not to reconcile the whole log. A
+    /// `limit` is per record type, in records the pull can read. The default is a hundred, which is right for a push
+    /// wake-up: it exists to pull down the event that just fired, not to reconcile the whole log. A
     /// **restore** — pull-to-refresh after a reinstall — asks for the local cap instead, because
     /// stopping early there means silently returning less evidence than iCloud actually holds.
     /// Which of the records count on Home as new is the store's call (`mergeFromCloud`).
     func syncFromCloud(limit: Int = CloudExfiltrator.fetchPageSize) async -> Int {
         await withCloudLifetime { coordinator in
             await coordinator.syncFromCloud(limit: limit)
+        }
+    }
+
+    /// Home's pull (ADR 0107): the newest records of each type, until a hundred it can read are in, as a push's, when
+    /// Home asks; one at a time, and one asked for while another runs or while the device is offline is owed
+    /// (`MonitoringCloudCoordinator.pullForHome`).
+    func pullForHome() async {
+        await withCloudLifetime { coordinator in
+            await coordinator.pullForHome()
+        }
+    }
+
+    /// The pull Home is owed, if one is, once the connection returns (round p, GPT-6-o.2).
+    func pullForHomeIfOwed() async {
+        await withCloudLifetime { coordinator in
+            await coordinator.pullForHomeIfOwed()
         }
     }
 

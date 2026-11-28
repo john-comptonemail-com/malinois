@@ -15,6 +15,8 @@
   not that it tapped; on the owner's watch, with the app closed, tamper alerts came silently.
 - **Superseded in part by ADR 0079** (1.12): decision 4's deadline, for the reads before posts. The alerts of one run
   share the 2 seconds; a clean-up read keeps its own.
+- **Amended 2026-11-20 by ADR 0102** (1.14): the watch pairs a test alert's two copies too, by its record's name
+  (`test-v2-` and the test's ID); iCloud's copy is Time Sensitive on its own and quiet beside the relay's.
 - **Date:** 2026-10-19
 
 ## Context

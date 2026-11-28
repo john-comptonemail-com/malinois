@@ -88,6 +88,7 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
     var stillFailuresRemaining = 0
     var onVisionFrame: (@MainActor (VisionFrame, VisionStill?) -> Void)?
     var onSessionEvent: (@MainActor (CameraSessionEvent) -> Void)?
+    var sessionAtReport: (@Sendable () -> String)?
     /// The numbers Vision asked the tap for stills by, in order (item 239).
     var visionStillRequests: [Int] { lock.withLock { _visionStillRequests } }
     private var _visionStillRequests: [Int] = []
@@ -117,6 +118,9 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
     private var _visionTapRequests: [Bool] = []
     private var _attemptBegins = 0
     private var _roomChecks: [Int] = []
+    private var _roomChecksOnTheMainThread: [Bool] = []
+    private var _holdRoomChecks = false
+    private var roomCheckWaiters: [CheckedContinuation<Void, Never>] = []
     private var _videoAccessRequests = 0
     private var _holdVideoAccess = false
     private var videoAccessWaiters: [CheckedContinuation<Void, Never>] = []
@@ -131,6 +135,8 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
     var bothClips: Int { lock.withLock { _bothClips } }
     /// How many clips' room each storage check asked for (item 116).
     var roomChecks: [Int] { lock.withLock { _roomChecks } }
+    /// For each room check, whether it ran on the main thread (item 243's 35).
+    var roomChecksOnTheMainThread: [Bool] { lock.withLock { _roomChecksOnTheMainThread } }
     var clipEnds: Int { lock.withLock { _clipEnds } }
     /// Both cameras' clips ended: `clipEnds` counts the single camera's only (Codex's note on codex-1's test, 1.8.2).
     var bothClipEnds: Int { lock.withLock { _bothClipEnds } }
@@ -169,6 +175,23 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
     var holdStills: Bool {
         get { lock.withLock { _holdStills } }
         set { lock.withLock { _holdStills = newValue } }
+    }
+
+    /// While true, every room check for clips suspends until `releaseRoomChecks()`: the window in which a test disarms
+    /// inside a clip's attempt (GPT-6-d.4).
+    var holdRoomChecks: Bool {
+        get { lock.withLock { _holdRoomChecks } }
+        set { lock.withLock { _holdRoomChecks = newValue } }
+    }
+
+    func releaseRoomChecks() {
+        let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            _holdRoomChecks = false
+            let w = roomCheckWaiters
+            roomCheckWaiters = []
+            return w
+        }
+        waiting.forEach { $0.resume() }
     }
 
     func releaseStills() {
@@ -246,8 +269,20 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
         return true
     }
 
-    func hasRoomForClips(outputs: Int) -> Bool {
-        lock.withLock { _roomChecks.append(outputs) }
+    func hasRoomForClips(outputs: Int) async -> Bool {
+        let onTheMainThread = pthread_main_np() != 0
+        lock.withLock {
+            _roomChecks.append(outputs)
+            _roomChecksOnTheMainThread.append(onTheMainThread)
+        }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            let held = lock.withLock { () -> Bool in
+                guard _holdRoomChecks else { return false }
+                roomCheckWaiters.append(cont)
+                return true
+            }
+            if !held { cont.resume() }
+        }
         return !clipStorageFull
     }
     func shutDown() { lock.withLock { _shutDowns += 1 } }
@@ -381,8 +416,8 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
 /// What one test leaves behind must not reach the next (item 84). Every test class that builds
 /// an engine or a store calls `setUp(folderPrefix:)` and `tearDown()` (or, off the main actor,
 /// `tearDownFolderAndFlags()`) from its own, and wraps each engine it builds in `track`: the
-/// test gets a store folder of its own, its engines are disarmed afterwards (once what they
-/// queued for the main run loop has landed), and the flags engines keep in UserDefaults are
+/// test gets a store folder of its own, its engines are disarmed and cut off from the network afterwards (once what
+/// they queued for the main run loop has landed), and the flags engines keep in UserDefaults are
 /// cleared on both sides — every engine in the process shares them, the test host's own
 /// included, and a flag left behind changes the next test's recovery.
 enum TestIsolation {
@@ -396,6 +431,7 @@ enum TestIsolation {
                                                    "com.malinois.beats.",
                                                    "com.malinois.retention.",   // item 116's marker limit
                                                    "com.malinois.rating.",   // item 137: the calm disarms
+                                                   "com.malinois.testAlert.",   // ADR 0102's keys (GPT-6-m2.14)
                                                    "com.malinois.settings.resetPending"]   // codex-10's residual: owed
 
     @MainActor private static var engines: [MonitoringEngine] = []
@@ -447,7 +483,9 @@ enum TestIsolation {
         MonitoringEngine.recoveryPendingForTesting = nil
         if let dir = EventStore.rootOverrideForTesting { try? FileManager.default.removeItem(at: dir) }
         EventStore.rootOverrideForTesting = nil
-        EventStore.limitRemovalsKeyForTesting = nil   // item 182's codex-1: the keychain's key again
+        // item 182's codex-1: the keychain's key again, written only to undo a test's own: a store's queued write may
+        // still read it, and a plain reset raced that read (1.14's ThreadSanitizer pass, Item90SignerTests).
+        if EventStore.limitRemovalsKeyForTesting != nil { EventStore.limitRemovalsKeyForTesting = nil }
         EvidenceSigning.keyListForTesting = nil   // item 190: the Keychain's list again
         MainActor.assumeIsolated {
             EventStore.checkpointObserverForTesting = nil   // item 155's S1: no test's observer outlives it
@@ -464,9 +502,13 @@ enum TestIsolation {
     }
 
     /// Disarms every tracked engine: one a failing test left armed stops here instead of
-    /// running into the next test.
+    /// running into the next test. Then cuts its connection, so a Home pull that a failing test left asking again and
+    /// again ends at its next check instead of running into the next test (1.14's round r).
     @MainActor static func disarmTrackedEngines() {
-        for engine in engines { engine.disarm() }
+        for engine in engines {
+            engine.disarm()
+            engine.connectivity.simulateForTesting(online: false)
+        }
         engines.removeAll()
     }
 
@@ -589,4 +631,22 @@ func settingsShownOnScreen(status: ProEntitlements.Status = .trial,
         .environmentObject(entitlements).environmentObject(engine)
         .environmentObject(store).environmentObject(CameraController())   // the Debug rows read the log
     return try shownOnScreen(screen, in: CGSize(width: 402, height: 12_000)).shown
+}
+
+// MARK: - Fake fetches for Home's pulls (1.14's round r)
+
+/// Whether a test's fake fetch answers one of Home's pulls, which ask for a hundred records of each type (1.14's round
+/// r, gpt6.2-astra's GPT-6-q.3): a launch pull on a test's empty log asks for six hundred, so a test that counts Home's
+/// attempts answers that one whole and leaves it out. It pauses first (`fakeFetchPause`).
+@MainActor
+func isHomePull(_ limit: Int) async -> Bool {
+    await fakeFetchPause()
+    return limit == CloudExfiltrator.fetchPageSize
+}
+
+/// A fake fetch's moment (round r): a fake that answers without suspending keeps the main actor inside a pull's loop,
+/// so a pull asked again and again would hang the test; with this pause the test goes on, sees the count and fails.
+@MainActor
+func fakeFetchPause() async {
+    try? await Task.sleep(nanoseconds: 10_000_000)
 }

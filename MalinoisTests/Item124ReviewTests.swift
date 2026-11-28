@@ -177,7 +177,7 @@ final class Item124ReviewTests: XCTestCase {
         XCTAssertTrue(pump(until: { engine.showingCalibrationReview }, timeout: 5), "the Calibrated card")
         let card = ArmingView().environmentObject(engine).environmentObject(entitlements).environmentObject(settings)
         XCTAssertTrue(try shownTexts(on: card).contains(Self.touchLayer), "the Calibrated card has no Touch layer")
-        engine.cancelArming()
+        engine.disarm()   // the PIN's way: under the card the sensors run, and the cancel refuses them (fable-b3)
     }
 
     /// Guard: the armed screen has had its Touch layer all along, and the countdown has none.

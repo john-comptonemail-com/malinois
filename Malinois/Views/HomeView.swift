@@ -17,6 +17,9 @@ struct HomeView: View {
     /// started on the arming screen, so off is the normal state at Home, and the arming screen says what it is for.
     static func guidedAccessDot(enabled: Bool) -> StatusDot { enabled ? .ready : .neutral }
 
+    /// The Event Log's Back, as a test presses it (`reportedAction`; round p): never shown.
+    static let eventLogBack = "Event Log: Back"
+
     /// Home's orange line while what this installation records stays on this iPhone until it verifies iCloud access:
     /// before its first verification, or after another account was seen (item 140 pins its words).
     /// Said when the crash-loop guard declined an automatic re-arm (fable-3 on Fable's review of 75; item 132).
@@ -92,10 +95,26 @@ struct HomeView: View {
     /// Pure (unit-tested; item 137, ADR 0058): whether Home makes Apple's rating request now. Only when a calm disarm has
     /// Home's offer of notifications for cross-device alerts (item 69).
     static let notificationAskLine = "Cross-device alerts need notifications on this device. You can also allow it later in Settings → iCloud."
+    /// Home's line while iCloud has refused an upload that has not gone through since (32.R1): the arm check shows it
+    /// too (ADR 0101).
+    static let uploadRefusedNotice = "iCloud refused an evidence upload - evidence is kept on this device and will "
+        + "retry. Check your iCloud storage."
+    /// The refusal's line on Home and in the arm check: a full iCloud named plainly (item 255's M4; the owner's N7).
+    static func uploadRefusedLine(quota: Bool) -> String { quota ? ArmCheck.iCloudFullLine : uploadRefusedNotice }
+    /// Whether Home shows the refusal: since 1.14 it outlasts the arm (ADR 0101), so only while an upload can still go
+    /// through, on Pro with backup on.
+    static func showsUploadRefused(refused: Bool, pro: Bool, backupOn: Bool) -> Bool { refused && pro && backupOn }
+    /// Home's line when the settings could not be read and were reset to the defaults; the arm check shows it too.
+    static let settingsResetNotice = "Your settings couldn't be read and have been reset to defaults. Check Settings "
+        + "before arming - tripwires and Guided Access enforcement may not be as you left them."
     /// Home's notice while the log's writes fail (item 73): new events are not being saved.
     static let logNotice = "New events aren't being saved to this device - storage may be full. Anything already uploaded to iCloud is unaffected."
     /// Home's notice while the journal's appends fail and the log is still saving (item 73).
     static let journalNotice = "Recent events may not survive a crash - the event journal can't be written. The log itself is saving normally."
+    /// Home's line from a launch that could not read the journal in full (`EventStore.journalNotReadInFull`), in the
+    /// owner's words (item 224's point 12; ADR 0090; "wording approved", 2026-11-16).
+    static let journalNotReadInFullNotice = "The event journal couldn't be read in full - an event recorded just before "
+        + "Malinois last closed may be missing from the log."
     /// Home's line at the launch that set aside an event log the list does not show (`EventStore.setAsideNotListed`), in
     /// 1.11's words (item 224's point 1; the owner, 2026-11-12: "as you recommend").
     static let setAsideNotListedNotice = "The event log couldn't be read and was set aside as a backup - new events go to a fresh log."
@@ -119,6 +138,14 @@ struct HomeView: View {
     @State private var showTest = false
     @State private var showPaywall = false
     @State private var showFirstSessionCard = false   // item 240's D1
+    /// Each listed device's latest answer, the last one shown while the next read runs: read by Home's own task, outside
+    /// the part of Home that `.scrollingIfNeeded()` keeps twice (round p, GPT-6-o.8).
+    @State private var otherDevicesHeard: [UUID: LastHeard] = [:]
+
+    /// The other devices armed now, as Home lists them, on Pro (ADR 0107).
+    private var otherArmedDevices: [Heartbeat.ArmedDevice] {
+        entitlements.proActive ? Heartbeat.listedOnHome(eventStore.events) : []
+    }
 
     var body: some View {
         NavigationStack {
@@ -134,6 +161,14 @@ struct HomeView: View {
                     statusBadge
 
                     if showFirstSessionCard { firstSessionCard }
+
+                    // The owner's other devices armed now, when each was last heard from and its battery, in plain
+                    // view (ADR 0107); on Pro, where beats are. Their reads run outside this part of Home, which
+                    // `.scrollingIfNeeded()` keeps twice (round p, GPT-6-o.8).
+                    let others = otherArmedDevices
+                    if !others.isEmpty {
+                        OtherDevicesSection(devices: others, heard: otherDevicesHeard, online: engine.isOnline)
+                    }
 
                     Button(action: armTapped) {
                         VStack(spacing: 6) {
@@ -189,11 +224,19 @@ struct HomeView: View {
                     pinGate = nil
                 }
             }
-            .sheet(isPresented: $showSettings, onDismiss: { engine.recordProtectionChanges() },   // item 91
+            .sheet(isPresented: $showSettings, onDismiss: {
+                engine.recordProtectionChanges()   // item 91
+                Task { await engine.refreshNotificationHealth() }   // an answer given in Settings (gemini-4-neon-m2.4)
+                engine.refreshDeviceName()   // a label given there, at once (GPT-6-n.5)
+            },
                    content: { SettingsView() })
             .sheet(isPresented: $showTest) { DryRunView() }
             .sheet(isPresented: $showPaywall) { PaywallView() }
-            .navigationDestination(isPresented: eventLogPresentation) { EventLogView() }
+            .navigationDestination(isPresented: eventLogPresentation) {
+                // Back is drawn by iOS, so a unit test cannot press it: this lets a test close the log as Back does
+                // (round p). Nothing in Release.
+                EventLogView().reportedAction(Self.eventLogBack) { eventLogPresentation.wrappedValue = false }
+            }
             .task { await cloud.refreshAccountState() }
             // A PIN-opened area must not outlive the foreground session. Without this the gate
             // is first-open only: unlock the log, background the app for an hour, come back,
@@ -204,7 +247,10 @@ struct HomeView: View {
             // notification shade and incoming-call banners, and slamming the log shut for a
             // glance at a notification would train the owner to stop using it. The app-switcher
             // cover handles those transient cases — it is a different job with a different hook.
-            .onChange(of: scenePhase) { _, phase in
+            .onChange(of: scenePhase) { old, phase in
+                // Come forward from the background: pull, for another device armed meanwhile, whose arm record no push
+                // announces (ADR 0106, as amended; round o, GPT-6-n.1).
+                if old == .background { Task { await engine.pullForHome() } }
                 guard phase == .background else { return }
                 eventLogPresentation.wrappedValue = false
                 showSettings = false
@@ -224,7 +270,28 @@ struct HomeView: View {
                                                               dismissed: OnboardingState.firstSessionCardDismissed)
                 if engine.eventLogOpenRequested { openLogFromNotification() }
                 Task { await engine.refreshNotificationHealth() }   // a pull-to-refresh or Settings may have changed the picture (item 69)
+                // Another device armed meanwhile (round o, GPT-6-n.1); not in the background: coming forward pulls then
+                // (round p, GPT-6-o.10).
+                if scenePhase != .background { Task { await engine.pullForHome() } }
                 askForRatingIfDue()
+            }
+            // The Event Log closed: pull, for a device armed while it was open; its own pull ran when it opened. Not
+            // when Home's background hook closes it (round p, GPT-6-o.1).
+            .onChange(of: showLog) { _, shown in
+                if !shown, scenePhase != .background { Task { await engine.pullForHome() } }
+            }
+            // The connection back: the pull owed since one was asked for offline (round p, GPT-6-o.2).
+            .onChange(of: engine.isOnline) { _, online in
+                if online, scenePhase != .background { Task { await engine.pullForHomeIfOwed() } }
+            }
+            // The listed devices' beats, read here, outside the part of Home that `.scrollingIfNeeded()` keeps twice:
+            // when the list, the foreground or the connection changes, then every five minutes; no read starts offline,
+            // where a read could only fail, or in the background, but one as the app goes there (ADR 0107; P.3).
+            .task(id: OtherDevicesSection.Reading(sessions: otherArmedDevices.map(\.session),
+                                                  foreground: scenePhase != .background, online: engine.isOnline)) {
+                let devices = otherArmedDevices
+                guard scenePhase != .background, engine.isOnline, !devices.isEmpty else { return }
+                await OtherDevicesSection.read(devices, engine: engine) { otherDevicesHeard[$0] = $1 }
             }
             // Apple's rating request after a calm disarm (item 137): when Home is back, or once Guided Access ends or
             // the PIN pad closes, whichever comes last.
@@ -444,8 +511,9 @@ struct HomeView: View {
                     .padding(.horizontal)
             }
             // Never under Guided Access, where iOS shows no permission question (ADR 0011: the camera's blocked
-            // question was taken as a refusal; Codex's note on 1.8.2): the line waits until it ends.
-            if engine.notificationAskDue && !engine.guidedAccessEnabled {
+            // question was taken as a refusal; Codex's note on 1.8.2): the line waits until it ends. The engine's rule
+            // asks it first, before any file (GPT-6-m4.15).
+            if engine.notificationAskDue {
                 // Asked here, in context, on the device that would show the alert — and only
                 // once another device's evidence has arrived in this log (item 69) or this
                 // installation is verified for iCloud (item 155's A11). Hide keeps it out of
@@ -538,8 +606,7 @@ struct HomeView: View {
             // so a settings reset the owner didn't ask for can reduce protection.
             // It has to be said, not just logged.
             if AppSettings.loadWasReset {
-                Label("Your settings couldn't be read and have been reset to defaults. Check Settings before arming - tripwires and Guided Access enforcement may not be as you left them.",
-                      systemImage: "gear.badge.xmark")
+                Label(Self.settingsResetNotice, systemImage: "gear.badge.xmark")
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .multilineTextAlignment(.center)
@@ -592,6 +659,15 @@ struct HomeView: View {
                     .padding(.horizontal)
                     .reportedOnScreen(Self.journalNotice)
             }
+            // From a launch that could not read the journal in full, until Malinois closes (item 224's point 12; ADR 0090).
+            if eventStore.journalNotReadInFull {
+                Label(Self.journalNotReadInFullNotice, systemImage: "externaldrive.badge.exclamationmark")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+                    .reportedOnScreen(Self.journalNotReadInFullNotice)
+            }
             if let notice = engine.cloudResetNotice {
                 Label(notice, systemImage: "icloud.slash")
                     .font(.caption2)
@@ -599,13 +675,14 @@ struct HomeView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
             }
-            if engine.cloudPushRefused {
-                Label("iCloud refused an evidence upload - evidence is kept on this device and will retry. Check your iCloud storage.",
-                      systemImage: "icloud.slash")
+            if Self.showsUploadRefused(refused: engine.cloudRefusalShown, pro: entitlements.proActive,
+                                       backupOn: settings.cloudBackup) {   // not a full iCloud while signed out (GPT-6-m4.5)
+                Label(Self.uploadRefusedLine(quota: engine.cloudPushRefusedForQuota), systemImage: "icloud.slash")
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
+                    .reportedOnScreen(Self.uploadRefusedLine(quota: engine.cloudPushRefusedForQuota))
             }
             if let line = Self.iCloudPauseLine(proActive: entitlements.proActive, backupOn: settings.cloudBackup,
                                                verified: enrollment.verified,

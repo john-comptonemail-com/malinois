@@ -45,7 +45,7 @@ enum SensorType: String, Codable, CaseIterable, Identifiable {
         case .power:     return "The charging cable is pulled or plugged in."
         case .proximity: return "Something comes close to the front of the phone."
         case .audio:     return "A sudden sound nearby, louder than the room's usual level."
-        case .vision:    return "Movement seen by the camera - only while the camera is warm (plugged in on Auto, or Instant)."
+        case .vision:    return "Movement seen by the camera - with Camera on, and only while the camera is warm (plugged in on Auto, or Instant)."
         case .camera:    return "Capture photo or video evidence when a tripwire fires."
         case .touch:     return "The screen is tapped or swiped."
         }
@@ -82,10 +82,16 @@ enum SensorType: String, Codable, CaseIterable, Identifiable {
         [.motion, .power, .proximity, .audio, .vision, .touch]
     }
 
-    /// The tripwires Settings offers a sensitivity for, in its order: Power and Proximity are binary. Settings' pickers
-    /// and the settings records (1.8.2's step 22) read it.
+    /// The tripwires with a sensitivity setting, in Settings' order: Power and Proximity are binary. The settings records
+    /// (1.8.2's step 22) read it, Touch's among them, though Settings offers Touch none since 1.14 (`sensitivityPickers`).
     static var sensitivityTripwires: [SensorType] {
         tripwires.filter { $0 != .power && $0 != .proximity }
+    }
+
+    /// The tripwires Settings offers a sensitivity picker for: not Touch, which trips at any contact whatever the setting
+    /// (item 258's Codex-7). Touch stays among `sensitivityTripwires`, so its older settings records are still read.
+    static var sensitivityPickers: [SensorType] {
+        sensitivityTripwires.filter { $0 != .touch }
     }
 
     /// The tripwires gated behind Pro. Defined once here because the set is consulted from
@@ -164,6 +170,41 @@ enum MonitoringState: Equatable {
         default: return true
         }
     }
+}
+
+/// Which part of an armed session the app is in (ADR 0089): `MonitoringState`'s cases, with `.calibrating` split where
+/// the sensors start (go-live, as calibration ends), from when the "Calibrated" card shows until the screen goes covert.
+/// Derived from the state and whether the sensors have started (the engine's `armedSince`), never stored. The three
+/// questions the code asks of it are named below; a place that means the plain armed state asks for `.watching`.
+enum SessionPhase: Equatable, Sendable {
+    case disarmed
+    case guidedAccessCheck
+    case countdown     // the grace countdown (`.arming`)
+    case calibrating   // learning the resting state; the sensors not yet running
+    case card          // the sensors started, the "Calibrated" card up: running, the screen not yet covert
+    case watching      // running, covert, no trip being answered (`.armed`)
+    case responding    // running, covert, a trip being answered (`.triggered`)
+
+    init(state: MonitoringState, sensorsStarted: Bool) {
+        switch state {
+        case .disarmed:          self = .disarmed
+        case .guidedAccessCheck: self = .guidedAccessCheck
+        case .arming:            self = .countdown
+        case .calibrating:       self = sensorsStarted ? .card : .calibrating
+        case .armed:             self = .watching
+        case .triggered:         self = .responding
+        }
+    }
+
+    /// The sensors run: from the end of calibration, the card included, to the disarm.
+    var sensorsRunning: Bool { self == .card || self == .watching || self == .responding }
+
+    /// The screen is covert: the sensors run and the card has gone. Whether the sensors have started never makes a
+    /// phase covert, so a place that has only the state may ask `SessionPhase(state: state, sensorsStarted: false).covert`.
+    var covert: Bool { self == .watching || self == .responding }
+
+    /// The sensors run and no trip is being answered.
+    var runningAndIdle: Bool { self == .card || self == .watching }
 }
 
 extension TimeInterval {

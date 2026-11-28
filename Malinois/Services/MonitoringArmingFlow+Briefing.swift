@@ -14,6 +14,13 @@ extension MonitoringArmingFlow {
     /// countdown directly and never comes here, so it never waits for a tap.
     func startCountdownTapped() {
         guard state == .guidedAccessCheck else { return }
+        // ADR 0101 (the owner, 2026-11-17): while the event log can't be saved, Start countdown asks once more, "Arm
+        // anyway"; the answer comes back through `armAnyway`. The automatic re-arm never comes here.
+        if ArmCheck.asksArmAnyway(logUnreadable: eventStore.loadFailed, logNotSaving: eventStore.persistDegraded),
+           !logRiskAcceptedThisArm {
+            armAnywayAsked = true
+            return
+        }
         refreshGuidedAccess()
         let parts = FirstArmBriefing.partsDue(ownerStarted: !armWasAutoRecovered, guidedAccessOn: guidedAccessEnabled,
                                               disarmAcknowledged: OnboardingState.acknowledgedDisarmBriefing,
@@ -23,6 +30,16 @@ extension MonitoringArmingFlow {
                                               noDeleteAcknowledged: OnboardingState.acknowledgedNoDeleteBriefing)
         guard !parts.isEmpty else { confirmGuidedAccessAndStartGrace(); return }
         firstArmBriefing = parts
+    }
+
+    /// The second tap, "Arm anyway" (ADR 0101; the owner, 2026-11-17): the owner arms knowing the event log can't be
+    /// saved. Start countdown's path goes on from where it asked, the one-time screen first when it is due, and the
+    /// question is not asked again in this arm.
+    func armAnyway() {
+        armAnywayAsked = false
+        guard state == .guidedAccessCheck else { return }
+        logRiskAcceptedThisArm = true
+        startCountdownTapped()
     }
 
     /// The screen's "I understand": what it showed is acknowledged for good, and the countdown starts through the
@@ -36,7 +53,23 @@ extension MonitoringArmingFlow {
         if parts.noDelete { OnboardingState.acknowledgedNoDeleteBriefing = true }
         firstArmBriefing = nil
         guard state == .guidedAccessCheck else { return }
+        // A log failure that began while the screen was up asks "Arm anyway" first, as Start countdown does
+        // (gpt-6.2-astra-m.8), once the screen has gone (`firstArmBriefingDismissed`: gemini-4-neon-m2.7); its answer
+        // comes back through `armAnyway`, which finds the screen acknowledged.
+        if ArmCheck.asksArmAnyway(logUnreadable: eventStore.loadFailed, logNotSaving: eventStore.persistDegraded),
+           !logRiskAcceptedThisArm {
+            armAnywayOwedAfterBriefing = true
+            return
+        }
         confirmGuidedAccessAndStartGrace()
+    }
+
+    /// The first-arm screen has gone: "Arm anyway", owed by its "I understand", is asked now (gemini-4-neon-m2.7).
+    func firstArmBriefingDismissed() {
+        guard armAnywayOwedAfterBriefing else { return }
+        armAnywayOwedAfterBriefing = false
+        guard state == .guidedAccessCheck else { return }
+        armAnywayAsked = true
     }
 
     /// The screen appeared or went away: the arming flow's hold on auto-lock follows it (`keepsDeviceAwake`), and its

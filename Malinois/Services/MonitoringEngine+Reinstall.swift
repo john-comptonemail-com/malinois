@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import Synchronization
 import UIKit
 
 extension MonitoringEngine {
@@ -68,10 +69,57 @@ extension MonitoringEngine {
         defaults.removeObject(forKey: Self.reinstallRecordOwedKey)
     }
 
-    /// The watch's first records: an owed reinstall record, then the explicit "armed" audit entry, once per continuous
-    /// watch.
+    /// The watch's first records: an owed reinstall record, then the explicit "armed" audit entry, once per
+    /// continuous watch. The session is live from that entry (ADR 0095), its name published the moment before so that
+    /// the entry names itself: it is written under the session's name, its own ID, which is saved beside the armed
+    /// marker, planted a step before, for the next launch's record of an interruption; the reinstall record, written
+    /// first, names none.
     func logWatchStart() -> Event {
         writeOwedReinstallRecord()
-        return logStateChange("armed")
+        let session = UUID()
+        liveArmedSession = session
+        UserDefaults.standard.set(session.uuidString, forKey: Self.armedSessionKey)
+        return logStateChange("armed", id: session)
     }
+
+    /// What a record written now says of its armed session: the live one's name, or none (ADR 0095).
+    var armedSessionName: String { liveSession.name }
+
+    /// The live armed session's name: the ID of its "armed" entry, from that entry to the "disarmed" one (ADR 0095).
+    var liveArmedSession: UUID? {
+        get { liveSession.id }
+        set { liveSession.id = newValue }
+    }
+
+    /// The name of the session a kill or a restart ended, as its arm saved it beside the armed marker; none when
+    /// nothing readable was saved, as for a session armed under a version before 1.14.
+    func savedArmedSession() -> String {
+        UserDefaults.standard.string(forKey: Self.armedSessionKey).flatMap(UUID.init(uuidString:))?.uuidString
+            ?? Event.noArmedSession
+    }
+}
+
+/// The live armed session, readable off the main actor: the camera reads its name where a session event arrives, on
+/// its own queue, for the engine, which hears the event a step later (ADR 0095's decision 3).
+final class LiveSession: Sendable {
+    private let live = Mutex<UUID?>(nil)
+
+    /// The session's ID, nil when none is live.
+    var id: UUID? {
+        get { live.withLock { $0 } }
+        set { live.withLock { $0 = newValue } }
+    }
+
+    /// The session's name, or `Event.noArmedSession`.
+    var name: String { id?.uuidString ?? Event.noArmedSession }
+}
+
+/// What a report handed to the engine a step later says of its own moment (ADR 0095's decision 3: a writer that writes
+/// later than what it records states the session). Two writers are told it by the task that carries their report.
+enum LateReport {
+    /// The armed session live when the camera reported the session event being delivered, by its name, or
+    /// `Event.noArmedSession`; nil where the camera was told of none.
+    @TaskLocal static var cameraReportedIn: String?
+    /// The armed session live when the event limit made the removal being reported, or `Event.noArmedSession`.
+    @TaskLocal static var removalSession: String?
 }

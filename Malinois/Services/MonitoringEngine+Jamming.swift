@@ -19,6 +19,7 @@ extension MonitoringEngine {
     func handleConnectivityChange(_ online: Bool) {
         isOnline = online
         if online {
+            if sessionPhase.sensorsRunning { connectionSeenWhileArmed = true }   // a path seen while armed counts (ADR 0100)
             offlineSince = nil
             blackoutTimer?.invalidate(); blackoutTimer = nil
             standDownBlackout()                 // benign outage resolved / jam lifted
@@ -34,10 +35,7 @@ extension MonitoringEngine {
                 #if DEBUG
                 alertRefreshesAskedForTesting += 1
                 #endif
-                // The callback holds the engine weakly, and the task holds only the cloud object: built inside the
-                // task, the callback's weak hold would sit under the task's strong one (Xcode 27.2's warning).
-                let stillWanted: @MainActor () -> Bool = { [weak self] in self?.alertSubscriptionWanted ?? false }
-                Task { [cloud] in await cloud.refreshSubscription(stillWanted: stillWanted) }
+                refreshAlertSetup()
             }
         } else {
             if offlineSince == nil { offlineSince = Date() }   // the transition, not a re-report
@@ -46,7 +44,7 @@ extension MonitoringEngine {
             // calibration review is looked at again the moment the engine is armed
             // (`recheckBlackoutOnReturnToArmed`; item 65, finding 8). `evaluateBlackout`
             // keeps the armed gate, so nothing escalates from a state that can't.
-            guard state.isActive, hadConnectivityAtArm, settings.jammingResponse else { return }
+            guard state.isActive, connectionSeenWhileArmed, settings.jammingResponse else { return }
             scheduleBlackoutCheck(after: blackoutDebounce)
         }
     }
@@ -72,8 +70,8 @@ extension MonitoringEngine {
     /// with the path still down and nothing escalated, the check runs once the loss has
     /// lasted the debounce — now, if it already has.
     func recheckBlackoutOnReturnToArmed() {
-        guard state == .armed, !connectivity.isOnline, let since = offlineSince,
-              !blackoutEscalated, hadConnectivityAtArm, settings.jammingResponse else { return }
+        guard sessionPhase == .watching, !connectivity.isOnline, let since = offlineSince,
+              !blackoutEscalated, connectionSeenWhileArmed, settings.jammingResponse else { return }
         scheduleBlackoutCheck(after: Self.blackoutRecheckDelay(offlineFor: Date().timeIntervalSince(since),
                                                                debounce: blackoutDebounce))
     }
@@ -84,10 +82,10 @@ extension MonitoringEngine {
     }
 
     private func evaluateBlackout() {
-        guard Self.shouldEscalateBlackout(armed: state == .armed,
+        guard Self.shouldEscalateBlackout(armed: sessionPhase == .watching,
                                           enabled: settings.jammingResponse,
                                           online: connectivity.isOnline,
-                                          hadConnectivityAtArm: hadConnectivityAtArm,
+                                          connectionSeenWhileArmed: connectionSeenWhileArmed,
                                           stationary: isStationary,
                                           alreadyEscalated: blackoutEscalated) else { return }
         // This path has no triggering capture, so request a best-effort frame. All paths
@@ -98,9 +96,9 @@ extension MonitoringEngine {
     /// Pure decision (unit-tested): a stationary armed device that had a path at arm
     /// and has now totally lost it — feature on, not already escalated.
     static func shouldEscalateBlackout(armed: Bool, enabled: Bool, online: Bool,
-                                       hadConnectivityAtArm: Bool, stationary: Bool,
+                                       connectionSeenWhileArmed: Bool, stationary: Bool,
                                        alreadyEscalated: Bool) -> Bool {
-        armed && enabled && !online && hadConnectivityAtArm && stationary && !alreadyEscalated
+        armed && enabled && !online && connectionSeenWhileArmed && stationary && !alreadyEscalated
     }
 
     /// The path must have been down at least this long before the trigger-time go-loud
@@ -117,11 +115,11 @@ extension MonitoringEngine {
     /// siren (39.R2.2 — `jammingResponse` defaults ON, so the opt-in is soft). A device
     /// armed offline in a benign dead zone must not force-siren; its evidence is simply
     /// stored locally and uploads later. Mirrors `shouldEscalateBlackout`'s
-    /// `hadConnectivityAtArm` gate (V-03).
+    /// `connectionSeenWhileArmed` gate (V-03).
     static func shouldGoLoudOnFailedExfil(jammingResponse: Bool, online: Bool,
-                                          hadConnectivityAtArm: Bool,
+                                          connectionSeenWhileArmed: Bool,
                                           offlineFor: TimeInterval) -> Bool {
-        jammingResponse && !online && hadConnectivityAtArm && offlineFor >= offlineBlipFilter
+        jammingResponse && !online && connectionSeenWhileArmed && offlineFor >= offlineBlipFilter
     }
 
     private var isStationary: Bool {

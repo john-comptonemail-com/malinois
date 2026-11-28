@@ -647,6 +647,14 @@ struct PINEntryView: View {
         result == .wrong
     }
 
+    /// Pure (unit-tested; BACKLOG item 247's D8): whether a refused entry is shown as a wrong PIN: the red caption, the
+    /// shake and its buzz, and ✓ for the rest of the entry. A real wrong guess only, as `recordsAttempt` has it: a
+    /// refusal that compared no PIN (a lockout the ticker had not shown yet, a sealed Keychain) clears the digits and
+    /// shows the lockout line if there is one, and nothing else.
+    nonisolated static func showsIncorrect(_ result: KeychainService.PINEntryResult) -> Bool {
+        result == .wrong
+    }
+
     private func check() {
         guard !isLocked else { digits = ""; return }
         // Fires on the explicit ✓ or, with a confirmed length, once that many digits are typed
@@ -658,13 +666,15 @@ struct PINEntryView: View {
             // the rate-limit contract — seventh review #1); nothing to reset here.
             onSuccess()
         } else {
-            error = true
             digits = ""
-            // The rest of this entry submits with ✓ (item 108, F10): were the confirmed length
-            // ever wrong, auto-submit would fire at it on every try and the owner could never
-            // enter the real PIN. The next presentation reads the length again.
-            autoSubmitLength = nil
-            withAnimation(.linear(duration: 0.4)) { shakes += 1 }   // shake + error haptic
+            if Self.showsIncorrect(result) {
+                error = true
+                // The rest of this entry submits with ✓ (item 108, F10): were the confirmed length
+                // ever wrong, auto-submit would fire at it on every try and the owner could never
+                // enter the real PIN. The next presentation reads the length again.
+                autoSubmitLength = nil
+                withAnimation(.linear(duration: 0.4)) { shakes += 1 }   // shake + error haptic
+            }
             // `verifyEntry` already counted a wrong guess (F2 — the service owns rate limiting;
             // counting here too would escalate the lockout at double rate). Just read the
             // authoritative remaining time back from the Keychain (the ticker's source too)

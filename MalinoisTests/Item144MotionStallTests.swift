@@ -142,7 +142,7 @@ final class Item144MotionStallTests: XCTestCase {
     /// The record reads as a plain sentence in the log.
     func testTheRecordReadsAsAPlainSentence() {
         XCTAssertEqual(stateEvent("motionStalled").sensorSummary,
-                       "Motion tripwire stalled and was restarted: a few seconds were not watched")
+                       "Motion tripwire stalled and was restarted")   // since 1.14 (item 258's Codex-4)
     }
 
     /// The record has the Motion tripwire's own icon in the log, one iOS has.

@@ -23,6 +23,7 @@ import Combine
 @preconcurrency import AVFoundation
 import CoreImage
 import ImageIO
+import Synchronization
 import UIKit
 
 /// The engine's view of the camera — everything `MonitoringEngine` asks of the capture
@@ -71,8 +72,9 @@ protocol EvidenceCamera: AnyObject, Sendable {
     func warmUp(forClips: Bool, camera: CameraChoice) async throws -> Bool
     func warmUpMultiCam(forClips: Bool) async throws -> Bool
     /// Whether the store that holds clips until the log takes them has room for `outputs` new
-    /// clips (item 112): the same budget a clip reserves from when it starts.
-    func hasRoomForClips(outputs: Int) -> Bool
+    /// clips (item 112): the same budget a clip reserves from when it starts. Counted off the main thread, where the
+    /// trigger's response runs: up to 1,200 files are read (glm-5.3-35).
+    func hasRoomForClips(outputs: Int) async -> Bool
     func shutDown()
     /// Restart and warm on the camera queue after Sound yields its microphone. The deadline
     /// prevents delayed queued work from starting a capture after the caller has given up.
@@ -99,6 +101,9 @@ protocol EvidenceCamera: AnyObject, Sendable {
     /// The session's life as the engine sees it — interruptions with the system's reason,
     /// their end, and runtime errors (item 54). Delivered on the main actor.
     var onSessionEvent: (@MainActor (CameraSessionEvent) -> Void)? { get set }
+    /// The name of the armed session live right now, or `Event.noArmedSession`; the engine supplies it. Read where a
+    /// session event arrives, for the engine, which hears the event a step later (ADR 0095's decision 3).
+    var sessionAtReport: (@Sendable () -> String)? { get set }
     /// Why the session is interrupted right now — or, while a clip is in progress, why it
     /// was interrupted since it began; nil when neither.
     func interruptionReason() async -> CaptureInterruptionReason?
@@ -284,7 +289,23 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     /// Receives downsampled frames on the main actor, each with its still when one was asked for (item 239).
     nonisolated(unsafe) var onVisionFrame: (@MainActor (VisionFrame, VisionStill?) -> Void)?
     /// Item 54: the session's interruptions, their end, and runtime errors, for the engine.
-    nonisolated(unsafe) var onSessionEvent: (@MainActor (CameraSessionEvent) -> Void)?
+    nonisolated var onSessionEvent: (@MainActor (CameraSessionEvent) -> Void)? {
+        get { sessionHandlers.withLock { $0.onEvent } }
+        set { sessionHandlers.withLock { $0.onEvent = newValue } }
+    }
+    /// The armed session live right now, by its name; the engine supplies it (`EvidenceCamera.sessionAtReport`).
+    nonisolated var sessionAtReport: (@Sendable () -> String)? {
+        get { sessionHandlers.withLock { $0.sessionAtReport } }
+        set { sessionHandlers.withLock { $0.sessionAtReport = newValue } }
+    }
+    /// Both, behind one lock: the engine sets them once the camera's observers already run on the notifications' threads,
+    /// and a session event reads them together where it arrives (gpt6.2-astra-h.8: two plain properties were written on
+    /// the main actor while a notification could read them).
+    private let sessionHandlers = Mutex<SessionHandlers>(SessionHandlers())
+    private struct SessionHandlers {
+        var onEvent: (@MainActor (CameraSessionEvent) -> Void)?
+        var sessionAtReport: (@Sendable () -> String)?
+    }
     /// Photo continuations keyed by the capture's settings uniqueID, so a delegate
     /// callback always resumes exactly its own capture — even if an earlier still
     /// timed out and a new one started (no cross-wiring, no leaked continuation).
@@ -451,10 +472,20 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     }
     #endif
 
+    #if DEBUG
+    /// Test-only: a runtime error as the session's notification reports it, through the same hand-over to the engine.
+    nonisolated func reportRuntimeErrorForTesting(_ description: String) { deliverSessionEvent(.runtimeError(description)) }
+    #endif
+
     /// Hands a session event to the engine on the main actor.
     nonisolated private func deliverSessionEvent(_ event: CameraSessionEvent) {
-        guard let handler = onSessionEvent else { return }
-        Task { @MainActor in handler(event) }
+        let handlers = sessionHandlers.withLock { $0 }
+        guard let handler = handlers.onEvent else { return }
+        // The engine hears the event a step later: an entry it writes for it is named by the session that was live when
+        // the camera reported it, read here, and by no time (ADR 0095's decision 3; item 252's gpt6.2-astra-g.8: two
+        // times of the phone's clock were compared, and the clock can be set back).
+        let reportedIn = handlers.sessionAtReport?()
+        Task { @MainActor in LateReport.$cameraReportedIn.withValue(reportedIn) { handler(event) } }
     }
 
     /// Pure (unit-tested). The system's interruption reason, as this app names it. Two
@@ -1142,7 +1173,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
 
     /// The pending store's admission budget, read without reserving anything (item 112), so the
     /// pipeline can refuse a clip before the camera starts or any light comes on.
-    nonisolated func hasRoomForClips(outputs: Int) -> Bool {
+    nonisolated func hasRoomForClips(outputs: Int) async -> Bool {
         Self.pendingMovieDestinations(outputs: outputs) != nil
     }
 

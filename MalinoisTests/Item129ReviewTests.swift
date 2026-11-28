@@ -38,8 +38,9 @@ final class Item129ReviewTests: XCTestCase {
     /// partial write on a full disk), and a log that never saw the event that line was for. The next event's line
     /// used to be written straight after the fragment, so neither decoded: if the log write that followed was lost
     /// too, to a second interruption a fraction of a second later, the event was gone, and the journal's own
-    /// success left no warning. Every append now starts on a line of its own. Read as a relaunch would: the log as it
-    /// was before the add, with the journal as the add left it.
+    /// success left no warning. Every append now starts on a line of its own. Since item 252's round f the torn line
+    /// is cut away for it (it was ended with a newline, and a later read then took it for a line that ended). Read as a
+    /// relaunch would: the log as it was before the add, with the journal as the add left it.
     func testAnEventAddedAfterATornJournalLineSurvivesALostLogWrite() throws {
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -48,7 +49,11 @@ final class Item129ReviewTests: XCTestCase {
         try torn.write(to: root.appendingPathComponent("events.journal"))
         let event = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion])
         let journal = try journalAfterAdding(event)
-        XCTAssertEqual(journal.prefix(torn.count), torn, "the fragment is left as it was")
+        // Read back as lines, never compared with a second encoding of the event: two encodings of one value can
+        // order their keys differently, the same length and other bytes (chain f, 2026-11-17).
+        XCTAssertEqual(journal.filter { $0 == 0x0A }.count, 1, "the torn line is cut away: one line")
+        XCTAssertEqual(journal.last, 0x0A, "which ended")
+        XCTAssertEqual(EventStore.journaledEvents(in: journal).map(\.id), [event.id], "the event's line alone")
         let recovered = try relaunch(log: Data("[]".utf8), journal: journal)
         XCTAssertEqual(recovered.map(\.id), [event.id], "the event the journal saved comes back")
     }

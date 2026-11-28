@@ -1,6 +1,9 @@
 # ADR 0049: A settings reset keeps the owner's iCloud choices, or turns backup off
 
 - **Status:** accepted
+- **Corrected** (round i, 2026-11-18; BACKLOG item 252, the documents sweep): a sentence names ADR 0097's decision 7.
+- **Corrected** (round j2, 2026-11-19; BACKLOG item 252, round j's documents sweep): that sentence names ADR 0098, which
+  superseded ADR 0097's decision 7.
 - **Date:** 2026-10-17
 
 ## Context
@@ -37,10 +40,11 @@ What decides whether anything leaves the phone after a reset:
   once, over the damaged settings it has set aside. (Codex's review of 1.8, V1: the damaged settings
   used to be removed first and the new ones left to the 0.4-second autosave, so a relaunch inside that
   window found none and started from the defaults, backup on.)
-- Readers of `cloudBackup`, all unchanged and all reading the loaded value: the engine's `backupAllows`
-  (every upload), the store's `keepsNewEventsLocal` (an event recorded while backup is off is kept
-  local for good), the enrollment's `holdsNewEventsLocal`, the uploader's `backupPermits` and `backupOn`,
-  the heartbeat, and the Home, arming, countdown and Settings screens.
+- Readers of `cloudBackup`, all unchanged and all reading the loaded value: the engine's `backupAllows` (every
+  upload), the store's `keepsNewEventsLocal` (an event recorded while backup is off is kept local for good (a record
+  written again under its first ID goes only where its first writing went: ADR 0098)), the enrollment's
+  `holdsNewEventsLocal`, the uploader's `backupPermits` and `backupOn`, the heartbeat, and the Home, arming, countdown
+  and Settings screens.
 - Writers: `load()`, and the engine's `setCloudBackup` (the Settings switch), unchanged.
 - Not a reader: the watch relay (`WatchAlertRelay`, ADR 0043) sends this iPhone's own alerts to its
   paired watch whatever the backup switch says, following the alerts switch and Pro (ADR 0047).

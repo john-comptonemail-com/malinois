@@ -421,7 +421,11 @@ final class EvidenceCapturePipeline {
         // Asked before the camera starts: refused later, the clip lit the screen flash, took the
         // microphone from Sound and waited out its whole length recording nothing.
         if mode.isClip {
-            guard camera.hasRoomForClips(outputs: 1) else {
+            let room = await camera.hasRoomForClips(outputs: 1)
+            // The count is awaited, so a disarm can come meanwhile (GPT-6-d.4): an attempt that has ended touches no
+            // notice, no Sound and no camera; an armed session started since owns them.
+            if endedByDisarm { return .failed(.disarmed) }
+            guard room else {
                 host?.report(cameraNotice: Self.clipStorageFullNotice)
                 return .failed(.storageFull)
             }
@@ -539,7 +543,9 @@ final class EvidenceCapturePipeline {
         camera.beginCaptureAttempt()   // item 65, finding 5
         defer { if endedByDisarm && mayAffectSession { camera.shutDown() } }   // review 3, R3.1 — see capture(from:)
         if mode.isClip {   // two clips' room, before the multi-cam session starts (item 112)
-            guard camera.hasRoomForClips(outputs: 2) else {
+            let room = await camera.hasRoomForClips(outputs: 2)
+            if endedByDisarm { return BothOutcome(front: nil, rear: nil, failure: .disarmed) }   // GPT-6-d.4, as in `captureSingle`
+            guard room else {
                 host?.report(cameraNotice: Self.clipStorageFullNotice)
                 return BothOutcome(front: nil, rear: nil, failure: .storageFull)
             }

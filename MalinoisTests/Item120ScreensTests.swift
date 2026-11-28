@@ -163,7 +163,7 @@ final class Item120ScreensTests: XCTestCase {
             for notice in [Self.backupOff, try XCTUnwrap(rig.engine.cameraNotice), try XCTUnwrap(rig.engine.audioNotice)] {
                 XCTAssertTrue(shown.contains(notice), "\(phase) does not show \"\(notice)\": \(shown)")
             }
-            rig.engine.cancelArming()
+            rig.engine.disarm()   // the PIN's way: under the card the sensors run, and the cancel refuses them (fable-b3)
         }
     }
 

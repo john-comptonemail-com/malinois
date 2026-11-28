@@ -71,11 +71,11 @@ To see the sensors react before you arm anything, tap **Test sensors** on the ho
 4. Tap **Start countdown**, set the device down, screen up, and go about your business. The countdown ends, sensors calibrate, and the screen goes dark.
 5. **To disarm:** press and hold the screen for 5 seconds, enter your PIN, then triple-click again to end Guided Access. Evidence is in the **Event Log**.
 
-**Enable Guided Access before you trust an armed phone unattended.** You can skip it while getting a feel for the app, but it's what stops someone from simply closing Malinois. One-time setup: Settings → Accessibility → Guided Access. Triple-click the side button on the arming screen to start Guided Access, and triple-click again after disarming to end it. In Guided Access's Passcode Settings, give it a passcode of its own and leave Face ID (or Touch ID) off: anyone who knows your iPhone passcode can add their own face or fingerprint and end Guided Access with it, and Face ID there also seems to make the open "Guided Access is not available" iOS bug more likely. In Guided Access's **Options**, turn **Side Button** off (Sleep/Wake Button on older phones), so one press can't lock the screen and pause monitoring; a press then only shows the iOS reminder, and ending Guided Access still needs its passcode, or Face ID or Touch ID if you allowed them in Guided Access's settings. Voice Control is off unless you've turned it on; if you use it, turn it off before arming, because its "Close application" command can close Malinois even under Guided Access. Optional hardening: Screen Time → Content & Privacy Restrictions → Deleting Apps → Don't Allow, behind a Screen Time passcode, since deleting the app is the one thing that destroys the on-device log.
+**Enable Guided Access before you trust an armed phone unattended.** You can skip it while getting a feel for the app, but it's what stops someone from simply closing Malinois. One-time setup: Settings → Accessibility → Guided Access. Triple-click the side button on the arming screen to start Guided Access, and triple-click again after disarming to end it. In Guided Access's Passcode Settings, give it a passcode of its own and leave Face ID (or Touch ID) off: anyone who knows your iPhone passcode can add their own face or fingerprint and end Guided Access with it, and Face ID there also seems to make the open "Guided Access is not available" iOS bug more likely. In Guided Access's **Options**, turn **Side Button** off (Sleep/Wake Button on older phones), so one press can't lock the screen and pause monitoring; a press then only shows the iOS reminder, and ending Guided Access still needs its passcode, or Face ID or Touch ID if you allowed them in Guided Access's settings. Malinois has its own PIN, so leave iOS's Require Face ID off for it. With it on, a phone locked and woken while armed shows iOS's Face ID prompt over Malinois, with the siren playing behind it, before you can reach the PIN pad. Voice Control is off unless you've turned it on; if you use it, turn it off before arming, because its "Close application" command can close Malinois even under Guided Access. Optional hardening: Screen Time → Content & Privacy Restrictions → Deleting Apps → Don't Allow, behind a Screen Time passcode, since deleting the app is the one thing that destroys the on-device log.
 
 ## AI Disclosure
 
-**I am a data engineer who wanted an app that didn't exist, but I am in no way an iOS developer.** Malinois was developed in its entirety using AI tools; primarily Fable 5, with Opus 5.5 currently used. Rounds of adversarial reviews are performed with multiple passes from different models (currently GPT-6 Astra, Fable 5.2, GLM-5.3 and DeepSeek V4 Pro) until a release-ready consensus is reached, and I test on an iPhone 17 Pro, an iPhone Air and an Apple Watch Ultra 3. The majority of the documentation is also AI-generated. As with most docs these days, I find it frustrating to read at times, but I also feel it would be deceptive on my part to try and conceal it by rewriting, so I've reviewed it for obvious errors and largely left it as-is.
+**I am a data engineer who wanted an app that didn't exist, but I am in no way an iOS developer.** Malinois was developed in its entirety using AI tools; primarily Fable 5, with Opus 5.5 currently used. Rounds of adversarial reviews are performed with multiple passes from different models (currently GPT-6.2 Astra, Mythos 5.2, Gemini 4 Neon and Carbon, GLM-5.3, Fable 5.2 and DeepSeek V4 Pro) until a release-ready consensus is reached, and I test on an iPhone 17 Pro, an iPhone Air and an Apple Watch Ultra 3. The majority of the documentation is also AI-generated. As with most docs these days, I find it frustrating to read at times, but I also feel it would be deceptive on my part to try and conceal it by rewriting, so I've reviewed it for obvious errors and largely left it as-is.
 
 This is ultimately a personal project, but it's a project I think others might find a use for, and it would not have happened without AI. As such, please poke holes in the code, the assumptions and decisions I made, threat model thinking, anything and everything: I'm relying on it too.
 
@@ -83,10 +83,10 @@ This is ultimately a personal project, but it's a project I think others might f
 
 ## How this is engineered
 
-- About 40,000 lines of Swift across the app, its watch app and two extensions, and no third-party code: what you see is everything that runs.
-- 2,543 unit tests in 172 files, 64,163 lines of tests. Most rules in SECURITY.md are pinned by one.
-- The decisions that matter are pure functions, 290 of them, each tested on its own.
-- 79 design decisions are written up as records in `docs/adr`, which the code cites ("ADR 0039").
+- About 44,000 lines of Swift across the app, its watch app and two extensions, and no third-party code: what you see is everything that runs.
+- 3,092 unit tests in 208 files, 81,507 lines of tests. Most rules in SECURITY.md are pinned by one.
+- The decisions that matter are pure functions, 308 of them, each tested on its own.
+- 98 design decisions are written up as records in `docs/adr`, which the code cites ("ADR 0039").
 - Fixes cite a numbered findings ledger by item number, which stays private.
 
 ## Pro
@@ -97,14 +97,13 @@ A Pro in-app purchase is available, but **Pro is not required to meet Malinois' 
 
 With Pro, turn on iCloud's Advanced Data Protection if you want your iCloud copies readable only on your own devices.
 
-## What's new in 1.13
+## What's new in 1.14
 
-- Fixes a crash on some iPhones that could close Malinois while you set up your PIN, so a new install couldn't get past setup.
-- On a new install, Malinois now opens on a welcome screen that says what it does. Tap "See it work" to try the sensors before you set a PIN: nothing is recorded. After the first armed session, Home points to the Event Log, which has what it recorded.
-- The arming screen is shorter: once you have armed under Guided Access, it folds its setup steps into one line, the Volume Buttons step shows only in Siren mode, and it says what to do if iOS reports Guided Access unavailable.
-- When Vision trips on a slow change, the event now shows the view it compared against, so you can see what changed.
-- Downloading a photo or clip from iCloud no longer deletes older ones to make room: one that doesn't fit in the 2 GB of photos and clips Malinois stores on your iPhone isn't saved, and the event's screen says so.
-- Also: if Malinois can't read all of your event log from iCloud, Home and the Event Log now say so, and how many records this version can't read; on Apple Watch, an alert from your iPhone is now saved until it appears, so one cut short by the app's background time limit appears the next time the app runs; "Free up iCloud space…" now leaves an entry in the Event Log when it deletes something; the siren now starts again by itself when iOS pauses it for an interruption and never says the interruption ended; and Malinois now says "armed session" where it said "watch".
+- Before an armed session starts, the arming screen now lists anything that won't work in it, such as alerts or iCloud backup turned off, no network, a full iCloud, little storage or a low volume. If the Event Log can't be saved, it asks you to confirm before arming.
+- With Pro, send a test alert from Settings or the arming screen to check that alerts reach your other devices and your Apple Watch.
+- With Pro, Home lists your other devices that are armed, with when each was last heard from and its battery.
+- While armed, Malinois now tries again every five minutes to upload evidence that is waiting and to set up alerts that failed.
+- Also: after a restart, Malinois now waits for your iPhone's unlock before reading any of the Event Log's files; Home now says when part of the Event Log's journal can't be read; for events recorded from now on, a shared evidence ZIP includes only the status entries of the event's own armed session; the record of a restart or a forced quit now says when monitoring last ran; and the low-volume warning now shows in every mode where the siren can sound.
 
 Earlier releases are listed in [CHANGELOG.md](CHANGELOG.md).
 
@@ -136,10 +135,10 @@ against this source.
 
 ## Where to look
 
-- **[SECURITY.md](SECURITY.md)** — a full threat model and technical reference, about 2,100
+- **[SECURITY.md](SECURITY.md)** — a full threat model and technical reference, about 2,200
   lines: every defense mechanism, the attacks the app explicitly does *not* defend against, and how to
   report a vulnerability. If you read one file, read this one: its first part, from
-  [Start here](SECURITY.md#start-here), is a practical guide of about 480 lines, and the technical reference after it is for reviewers.
+  [Start here](SECURITY.md#start-here), is a practical guide of about 550 lines, and the technical reference after it is for reviewers.
 - **`Malinois/`** — the app. No third-party dependencies, by design: what you
   see is everything that runs.
 - **`MalinoisTests/`** — the unit tests. Most security rules in SECURITY.md

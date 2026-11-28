@@ -151,8 +151,11 @@ extension MonitoringCloudCoordinator {
     }
 
     /// Uploads whatever has not reached iCloud yet: the pending sweep. Started by the launch,
-    /// every foreground, a reconnect, an encrypted-data reset's requeue, and the Event Log
-    /// (opening it, pull-to-refresh, Retry). Single-flight — see `retryingSync`.
+    /// every foreground, a reconnect, an encrypted-data reset's requeue, the iCloud-copies check's re-upload, the end
+    /// of the event log's wait for the unlock with anything waiting to go up (GPT-6-d2.1), and the Event Log
+    /// (opening it, pull-to-refresh, Retry). One at a time (`retryingSync`): a request while one runs is owed one more
+    /// sweep after it, which runs only when something is still waiting to go up (`sweepRerunOwed`, `endPendingSweep`;
+    /// round d4: no request lost, none run for nothing).
     ///
     /// Returns when the FIRST pass is done, as it always has: the Event Log and the launch
     /// both follow it with a pull, which must not sit behind a throttle's waits. When a pass
@@ -162,7 +165,10 @@ extension MonitoringCloudCoordinator {
     /// `pendingSweepActive` covers the whole of it, `pendingSweepWaiting` the waits.
     func retryPendingSync() async {
         guard entitlements.proActive else { return }   // cloud backup is Pro
-        guard !retryingSync else { return }
+        guard !retryingSync else {
+            sweepRerunOwed = true   // the running sweep chose its records before this request: one more after it (round d4)
+            return
+        }
         retryingSync = true
         pendingSweepActive = true
         // The first pass makes the sweep's first identity lookup itself (item 155's S3, Codex's second look): a
@@ -173,11 +179,44 @@ extension MonitoringCloudCoordinator {
         await runSweepPass(1, idlePasses: 0)
     }
 
+    /// Whether a sweep would have anything to do: a record of this phone's not yet sent that the backup rules allow and
+    /// that is not held on this phone for good (GPT-6-d3.3), or a capture owing iCloud's answer before it is marked
+    /// lost. What the end of a wait, the settings read after one and a launch's recovery ask by, and what an owed sweep
+    /// runs only with (round d4): no identity lookup for nothing.
+    var somethingWaitsForASweep: Bool {
+        eventStore.events.contains { $0.cloudSyncState != .synced && backupAllows($0) && !cloud.enrollment.holdsForGood($0) }
+            || discardChecksOwed > 0
+    }
+
+    /// Asks for a sweep that must not be lost when something waits for one (`somethingWaitsForASweep`), and for none
+    /// otherwise: once the event log's wait for the unlock has ended, once the settings are read after a wait, whichever
+    /// comes last (GPT-6-d3.1), and once a launch's recovery has written its record at the unlock (round d4).
+    func sweepIfSomethingWaits() {
+        guard somethingWaitsForASweep else { return }
+        sweepAfterTheRunningOne()
+    }
+
+    /// The event log's reading waited for the unlock and a reload has ended the wait (`EventStore.onTheWaitEnded`), after
+    /// any re-queue a reset found meanwhile owed. The launch's sweep ran while the log could not be read and saw none of
+    /// its records, and the unlock brings no trigger of its own, so what is waiting to go up is sent now, reset or not
+    /// (GPT-6-d2.1), with a sweep that must not be lost. And the launch's check of iCloud's copies, which had none of the
+    /// log's records to look for, is made now (round d4). The bindings are pruned now too, where the evidence signer named
+    /// its lines while the log could not be read (item 252's round j4: gpt6.2-astra-j.2).
+    func theReadingsWaitEnded() {
+        sweepIfSomethingWaits()
+        pruneCloudBindingsIfReadable()
+        guard cloudCopiesCheckOwedAfterTheReading else { return }
+        cloudCopiesCheckOwedAfterTheReading = false
+        let lifetime = retainHostForFiniteWork()
+        Task { defer { lifetime.keepAlive() }; await checkCloudCopies() }
+    }
+
     private func endPendingSweep() {
         retryingSync = false
         pendingSweepActive = false
         guard sweepRerunOwed else { return }   // asked for while this one ran (item 116, N1)
         sweepRerunOwed = false
+        guard somethingWaitsForASweep else { return }   // this one sent it all: no lookup for nothing (round d4)
         let lifetime = retainHostForFiniteWork()
         Task { defer { lifetime.keepAlive() }; await retryPendingSync() }
     }

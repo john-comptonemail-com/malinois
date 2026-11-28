@@ -143,6 +143,11 @@ final class WatchRelayInbox {
     /// so a later copy of one that failed is tried again and a failed update leaves the count as it was.
     private func handle(_ message: WatchAlertMessage) async -> Bool {
         let id = message.notificationIdentifier
+        // A stale test is dropped unshown (ADR 0102): late, it tells the owner nothing, and it never joins the summary.
+        if message.isDropped(handledAt: now()) {
+            WatchRelayOwed.handled(id, defaults: defaults)
+            return false
+        }
         // Each event once: not when summed up before (Codex's X1), shown on its own, or being posted.
         guard !summed.contains(where: { $0.id == id }), ledger.begin(id) else {
             // Passed over as one already shown or counted: handled, so it leaves the owed list (BACKLOG 219).
@@ -480,6 +485,9 @@ enum WatchRelayOwed {
     /// Writes `message` down as owed, at once: called before the hand-over returns. One already owed stays as it is,
     /// with its count of refused posts.
     static func note(_ message: WatchAlertMessage, defaults: UserDefaults = .standard) {
+        // A test is never held as owed (ADR 0102): the list keeps each alert's kind, which an earlier build of the watch
+        // app could not read, and it would drop the real alerts beside it (the second path inventory's D18).
+        guard message.kind != .test else { return }
         change(defaults) { owed in
             let id = message.notificationIdentifier
             guard !owed.contains(where: { $0.message.notificationIdentifier == id }) else { return }

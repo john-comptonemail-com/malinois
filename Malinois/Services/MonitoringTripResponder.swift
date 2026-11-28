@@ -38,10 +38,17 @@ protocol MonitoringTripHost: AnyObject {
     func tripWarmActiveCamera()
     func tripResolveAutoCamera() -> CameraChoice
 
+    /// The engine's phase (ADR 0089): one derivation, read here as the engine has it.
+    var tripSessionPhase: SessionPhase { get }
+
     // Direct session notice publication differs from policy-checked capture failure reporting.
     func tripSetCameraNotice(_ notice: String?)
+    /// Clears Home's camera notice only while it is still `notice` (BACKLOG item 247's D4).
+    func tripClearCameraNotice(matching notice: String)
     func tripReportCaptureNotice(_ notice: String?)
     func tripLogCameraError()
+    /// The name of the armed session live now, or `Event.noArmedSession` (ADR 0095).
+    var tripArmedSessionName: String { get }
 }
 
 /// Owns trip, flood and interrupted-capture coordination. Hardware and published UI stay on its weak root host.
@@ -176,9 +183,11 @@ final class MonitoringTripResponder {
     /// (item 54). One slot: the latest such failure; consumed by the one bounded retry.
     var captureRetry: CaptureRetry?
 
-    /// True while the Home camera notice is this handler's interruption text, so the end of
-    /// the interruption clears it without wiping a capture-failure notice.
-    var interruptionNoticeShowing = false
+    /// The interruption text this handler put in Home's camera notice, while it may still be there: the end of the
+    /// interruption clears the notice only if it still says this, so a runtime error's, a warm-up failure's or a
+    /// capture failure's notice that replaced it stays (BACKLOG item 247's D4; a yes/no flag before, which only a
+    /// capture failure's report cleared).
+    var interruptionNoticeShown: String?
 
     /// When the last camera runtime error was acted on. Runtime errors arrive in storms (a
     /// session that cannot start emits one per attempt), so within `cameraErrorDebounce` a
@@ -207,6 +216,7 @@ final class MonitoringTripResponder {
     var state: MonitoringState { host?.tripState ?? .disarmed }
     var armSession: Int { host?.tripSession ?? -1 }
     var showingCalibrationReview: Bool { host?.tripCalibrationReview ?? false }
+    var sessionPhase: SessionPhase { host?.tripSessionPhase ?? .disarmed }   // ADR 0089
     var dryRunActive: Bool { host?.tripDryRunActive ?? false }
     var captureModeNow: CaptureMode { host?.tripCaptureModeNow ?? .photo }
     var effectiveCameraPosition: CameraChoice { host?.tripCameraPosition ?? .front }
@@ -264,5 +274,5 @@ final class MonitoringTripResponder {
         // its capture ends (item 49; item 152's lead 14), and each is its own session's.
         isHandlingTrigger = false
     }
-    func noteCaptureNoticeReplacedInterruption() { interruptionNoticeShowing = false }
+    func noteCaptureNoticeReplacedInterruption() { interruptionNoticeShown = nil }
 }

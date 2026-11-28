@@ -109,6 +109,10 @@ extension MonitoringEngine {
     }
 
     func stopDryRun() {
+        // Only a dry run that is running (items 242 (c) and 243's fable-6, BACKLOG item 247): arming ends it itself,
+        // and the sheet's close that follows, as the screen changes, must not stop the session's monitors, stand its
+        // camera down or take its Pro snapshot.
+        guard dryRunActive else { return }
         dryRunActive = false
         dryRunGeneration += 1   // no calibration completion outlives the dry run
         dryRunTimer?.invalidate(); dryRunTimer = nil

@@ -99,11 +99,14 @@ final class Item90EvidenceBundleTests: XCTestCase {
     }
 
     /// The README's words as the owner approved them (2026-10-31; its sentence on what the verifier prints, 2026-11-04:
-    /// "a"): a change to them is a change for the owner to approve.
+    /// "a"; the armed session's status entries, 2026-11-17, item 252): a change to them is a change for the owner to
+    /// approve.
     private static let approvedReadme = [
         "This folder contains one event that Malinois, an iPhone app, recorded and signed on the phone: the event's record as "
-            + "it was signed, the photos, clips and sensor traces it names, the phone's signatures, and Apple's certification "
-            + "of the key that made them.",
+            + "it was signed, the status entries of the armed session it belongs to, if any (when the phone was armed and "
+            + "disarmed, and what else it recorded then; for an event recorded before version 1.14, an entry made after "
+            + "that session can be among them), the photos, clips and sensor traces it names, the phone's signatures, "
+            + "and Apple's certification of the key that made them.",
         "",
         "To check it, use Malinois's verifier on a Mac. Its source, and how to build it, are in Malinois's public "
             + "repository, github.com/john-comptonemail-com/malinois, which Malinois's support page links (\"Checking an "

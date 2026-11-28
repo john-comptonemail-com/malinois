@@ -189,14 +189,16 @@ final class Item168ReviewTests: XCTestCase {
     // MARK: - deepseek-flash-3: the other "stay" lines (step 47)
 
     /// What an event held back from iCloud shows (the Event Log's banner, the event's detail): with no verified
-    /// account, and when recorded while backup was off, Malinois won't upload it.
+    /// account, and when recorded while backup was off or before the settings could be read (the owner's words of
+    /// 2026-11-18, ADR 0097), Malinois won't upload it.
     func testTheHeldEventsLinesSayMalinoisWontUploadThem() {
         XCTAssertEqual(CloudEnrollment.UploadHoldReason.unknownAccount.explanation,
                        "These events have no verified iCloud account. Malinois won't upload them, and Retry can't. "
                        + "Use Share on an event to save a copy elsewhere.")
         XCTAssertEqual(CloudEnrollment.UploadHoldReason.backupOff.explanation,
-                       "These events were recorded while iCloud backup was off. Malinois will never upload them, even "
-                       + "after backup is turned back on. Use Share on an event to save a copy elsewhere.")
+                       "These events were recorded while iCloud backup was off, or before Malinois could read its "
+                       + "settings, as can happen right after a restart. Malinois will never upload them, even after "
+                       + "backup is turned back on. Use Share on an event to save a copy elsewhere.")
     }
 
     /// Home's line while new events are tied to no account: Malinois won't upload what was recorded before then.

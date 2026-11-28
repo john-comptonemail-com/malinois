@@ -4,8 +4,9 @@
 //
 //  The export bundle of a signed record (BACKLOG item 90, phase 4; the owner's rulings of 2026-10-31; ADR 0067), built
 //  when the owner shares it: the signer signs an export statement, then the bundle takes every signature in the file's
-//  order, in full the record's revisions, the status records of its watch (from the arm before it to the disarm after
-//  it, in the log's order), the retention, absence and unkept statements (item 188) and the export statement, every
+//  order, in full the record's revisions, the status records of its armed session (those that name the same session;
+//  for records from before 1.14, by the log's order: ADR 0095), the retention, absence and unkept statements (item
+//  188) and the export statement, every
 //  other as its hash; the phone's notes; and the attachments the record's latest revision signed, from the files on the
 //  phone. iOS zips the folder. A record with no signature of this phone's has no bundle and is shared as before, as is
 //  one whose export statement no key can sign (item 187), and one whose attachments or facts are not what its latest
@@ -41,8 +42,7 @@ struct EvidenceExporter: Sendable {
     /// ZIP's folder once the share is done.
     func bundle(of record: Event, log: [Event]) async throws -> URL? {
         let manager = FileManager.default
-        let place = temporaryDirectory.appendingPathComponent(Self.folderPrefix + UUID().uuidString, isDirectory: true)
-        try manager.createDirectory(at: place, withIntermediateDirectories: true)
+        let place = try Self.shareFolder(in: temporaryDirectory)
         do {
             guard let folder = try await folder(of: record, log: log, in: place) else {
                 try? manager.removeItem(at: place)
@@ -163,31 +163,86 @@ struct EvidenceExporter: Sendable {
         }
     }
 
-    /// The status records of the watch around `record` in `log`: this phone's own, from the arm before it (or the record
-    /// itself, when no arm comes before) to the disarm after it (or the end of the log, or the next arm), the record left
-    /// out. Status records are the state changes and the interruptions; other incidents are not among them. In the order
-    /// things happened on this phone, the log's own (newest first, as the store keeps it; ADR 0069, section 6), never by
-    /// the records' times, which the phone's clock sets (item 187, codex-2 on 09d997f).
+    /// The status records of the armed session `record` belongs to, in `log`: this phone's own, the record left out; none
+    /// when it belongs to no session, or is a status record written after its session's "disarmed" entry. Status records
+    /// are the state changes and the interruptions; other incidents are not among them.
+    ///
+    /// A record made since 1.14 names its armed session, or none (`Event.armedSession`; ADR 0095): the window is the
+    /// status records that name the same session, up to the session's "disarmed" entry in the log; a record that names
+    /// none, and a status record placed after its session's "disarmed" entry, is shown alone (decision 4). So an entry
+    /// written late, one placed by its time and a kind written on either side of a session move no session's bounds
+    /// (gpt6.2-astra-e.3, e.4, e.9), and what names a session after its disarm is not shown with it (f.6).
+    ///
+    /// A record made before names nothing, and the log's order decides, among the records that name nothing (ADR 0093):
+    /// the session runs from its arm (or from the record itself, when the limit retired the arm) to its disarm, or else
+    /// to the row before the next arm, or before the first entry this phone writes only while no session is live (a
+    /// forced restart's session has no disarm; item 243's fable-2), or to the end of the log. A record made after its
+    /// session ended (a disarm, or such an entry, between it and the arm before it), or one that is itself such an
+    /// entry, is shown alone (gpt6.2-astra-1). A shared disarm ends its own session. In the order things happened on this
+    /// phone, the log's own (newest first, as the store orders it; ADR 0069, section 6), never by the records' times,
+    /// which the phone's clock sets (item 187, codex-2 on 09d997f).
     static func watch(around record: Event, in log: [Event]) -> Set<UUID> {
-        // This phone's own records, oldest first: another device's arm or disarm is not this phone's watch.
-        let ordered = Array(log.filter { !$0.isMirrored }.reversed())
+        // This phone's own records: another device's arm or disarm is not this phone's session.
+        let own = log.filter { !$0.isMirrored }
+        // The record as the log has it: a caller's copy from before the add has no name.
+        guard let record = own.first(where: { $0.id == record.id }) else { return [] }
+        if let session = record.armedSession {
+            guard session != Event.noArmedSession else { return [] }
+            // The session's status entries, oldest first, to its "disarmed" entry: what names the session and was
+            // written after that entry is not among them, and such a status entry, shared, comes alone (ADR 0095's
+            // decision 4: the next launch's record of an interruption can name a session already disarmed).
+            var entries = Array(own.filter { $0.armedSession == session && isStatus($0) }.reversed())
+            if let end = entries.firstIndex(where: { $0.stateChange == "disarmed" }) { entries = Array(entries[...end]) }
+            if isStatus(record), !entries.contains(where: { $0.id == record.id }) { return [] }
+            return Set(entries.filter { $0.id != record.id }.map(\.id))
+        }
+        // Made before 1.14: the order's rule, among the records that name nothing, oldest first.
+        let ordered = Array(own.filter { $0.armedSession == nil }.reversed())
         guard let index = ordered.firstIndex(where: { $0.id == record.id }) else { return [] }
-        let start = ordered[...index].lastIndex { $0.stateChange == "armed" } ?? index
+        if writtenOnlyWhileDisarmed(record) { return [] }
+        // Back to the session's arm, the record's own when it is one. A disarm, or an entry written only while disarmed,
+        // met first: the record was made after its session ended, and is shown alone.
+        var start = index
+        if record.stateChange != "armed" {
+            for earlier in stride(from: index - 1, through: 0, by: -1) {
+                let row = ordered[earlier]
+                if row.stateChange == "armed" {
+                    start = earlier
+                    break
+                }
+                if row.stateChange == "disarmed" || writtenOnlyWhileDisarmed(row) { return [] }
+            }
+        }
+        // On to the session's end: its disarm (the record's own when it is one), or else the row before the next arm, or
+        // before an entry written only while disarmed, or the log's end.
         var end = ordered.count - 1
         for later in index..<ordered.count {
-            if ordered[later].stateChange == "disarmed" {
+            let row = ordered[later]
+            if row.stateChange == "disarmed" {
                 end = later
                 break
             }
-            if later > index, ordered[later].stateChange == "armed" {
+            if later > index, row.stateChange == "armed" || writtenOnlyWhileDisarmed(row) {
                 end = later - 1
                 break
             }
         }
-        // The end is never before the record, so never before the start; were it, the window would be the record alone
-        // rather than a stop of the app as the owner shares.
+        // The end is never before the record, so never before the start.
         let window = ordered[start...max(start, end)]
-        return Set(window.filter { $0.id != record.id && ($0.isStateChange || $0.interrupted == true) }.map(\.id))
+        return Set(window.filter { $0.id != record.id && isStatus($0) }.map(\.id))
+    }
+
+    /// Whether `event` is a status record: a state change or an interruption.
+    private static func isStatus(_ event: Event) -> Bool { event.isStateChange || event.interrupted == true }
+
+    /// Whether `event` is one this phone writes only while no armed session is live, for the order's rule: a status entry
+    /// of `Event`'s list, or a countdown's own lapse, an interruption whose cause says so and which has no status kind
+    /// (gpt6.2-astra-e.3).
+    private static func writtenOnlyWhileDisarmed(_ event: Event) -> Bool {
+        if event.interrupted == true {
+            return event.interruptionCause == InterruptionCause.backgroundedDuringCountdown.rawValue
+        }
+        return event.stateChange.map(Event.isWrittenOnlyWhileDisarmed) ?? false
     }
 
     /// The folders bundles were made in that a share left behind (the app ended with its sheet open), listed at launch
@@ -216,6 +271,38 @@ struct EvidenceExporter: Sendable {
 
     /// The start of the name of the folder each bundle is made in.
     static let folderPrefix = "MalinoisExport-"
+
+    #if DEBUG
+    /// Stands in for the write of a share's file protection in tests (item 252, mythos5.2's D): the Simulator keeps no
+    /// Data Protection, so a test records each folder and ZIP the protection is applied to, or refuses one.
+    nonisolated(unsafe) static var shareProtectionForTesting: ((URL) throws -> Void)?
+    #endif
+
+    /// A share's folder of its own in `temporaryDirectory`, named so that a launch clears one a share left behind
+    /// (`leftoverFolders`), with the evidence's own protection before anything is written in it (item 252, mythos5.2's
+    /// D): the temporary folder's default class left a ZIP the app ended with its sheet open readable while the phone
+    /// was locked, where the evidence it copies is not. Share of a set-aside log makes its folder here too.
+    static func shareFolder(in temporaryDirectory: URL) throws -> URL {
+        let place = temporaryDirectory.appendingPathComponent(folderPrefix + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        do {
+            try protectForSharing(place)
+        } catch {
+            try? FileManager.default.removeItem(at: place)
+            throw error
+        }
+        return place
+    }
+
+    /// Gives `url` the evidence's own protection, "complete unless open" (item 252): a share's folder while it is empty,
+    /// so that new files in it take its class, and the ZIP's place while it is empty, before its bytes are copied in. A
+    /// protection that cannot be applied throws, and the share goes on without its ZIP, as when one cannot be made.
+    static func protectForSharing(_ url: URL) throws {
+        #if DEBUG
+        if let stand = shareProtectionForTesting { return try stand(url) }
+        #endif
+        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen], ofItemAtPath: url.path)
+    }
 
     /// The bundle's name: "Malinois evidence", then the record's date and time on the phone's clock.
     static func bundleName(for record: Event) -> String {
@@ -275,20 +362,36 @@ struct EvidenceExporter: Sendable {
         EvidenceBundle.Attachment(name: name, file: "\(name).bin", source: .bytes(EvidenceForm.traceBytes(samples)))
     }
 
-    /// Zips `folder` into `destination` as iOS does for uploading: the folder itself, in a standard ZIP. Share of a set-aside
-    /// log zips its folder the same way (item 122).
+    /// Zips `folder` into `destination` as iOS does for uploading: the folder itself, in a standard ZIP. The ZIP's place
+    /// is made first, empty, and given the evidence's protection (`protectForSharing`); the bytes of the ZIP iOS makes
+    /// are then copied into it (item 252's round f, gpt6.2-astra-e.7). It was copied whole and protected after: a copy
+    /// has its source's class until it is changed, and a stop between the two left it so until the next launch. Share
+    /// of a set-aside log zips its folder the same way (item 122).
     static func zip(_ folder: URL, to destination: URL) throws {
+        guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try protectForSharing(destination)
         var coordination: NSError?
         var copying: (any Error)?
         NSFileCoordinator().coordinate(readingItemAt: folder, options: .forUploading, error: &coordination) { zipped in
             // The ZIP iOS makes lasts only while this runs.
             do {
-                try FileManager.default.copyItem(at: zipped, to: destination)
+                try copyBytes(of: zipped, into: destination)
             } catch {
                 copying = error
             }
         }
         if let coordination { throw coordination }
         if let copying { throw copying }
+    }
+
+    /// Copies a file's bytes into a file that is already there, which stays under its own protection.
+    static func copyBytes(of source: URL, into destination: URL) throws {
+        let input = try FileHandle(forReadingFrom: source)
+        defer { try? input.close() }
+        let output = try FileHandle(forWritingTo: destination)
+        defer { try? output.close() }
+        while let chunk = try input.read(upToCount: 1 << 20), !chunk.isEmpty { try output.write(contentsOf: chunk) }
     }
 }

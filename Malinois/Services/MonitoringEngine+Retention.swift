@@ -30,12 +30,24 @@ extension MonitoringEngine {
         guard entitlements.proActive || armedPro else { return }
         let missed = Self.missedUploads(in: removed) { [cloud] in cloud.enrollment.uploadHoldReason(for: $0) }
         let now = Date()
-        guard !missed.isEmpty,
-              Self.unsyncedRemovalMarkerIsDue(last: lastUnsyncedRemovalMarker, armedSince: watch, now: now)
-        else { return }
-        lastUnsyncedRemovalMarker = (now, watch)
+        // The allowance as this run has spent it: an entry written and not saved yet stands for it.
+        let last = eventStore.unsavedRemovalMarker ?? lastUnsyncedRemovalMarker
+        guard !missed.isEmpty, Self.unsyncedRemovalMarkerIsDue(last: last, armedSince: watch, now: now) else { return }
+        let marker = (at: now, watch: watch)
+        eventStore.unsavedRemovalMarker = marker
         Log.store.warning("The event limit removed \(missed.count, privacy: .public) event(s) not fully backed up to iCloud")
-        logStateChange("unsyncedRemoved")
+        // Written a step after the removal: named for the armed session live at the removal, as its report says, at a
+        // later launch too, where its report owed saved it (ADR 0099's decision 2), and none where a report saved before
+        // 1.14's round j has none; a removal made now is named as written.
+        let entry = logStateChange("unsyncedRemoved", armedSession: LateReport.removalSession)
+        // Spent for good once a saved log has the entry: a stop before that leaves it unspent, so the report owed, handed
+        // over again at the next launch, writes its entry then (ADR 0099's decision 1; round j2, the owner's "a" on the
+        // second documents sweep's K2).
+        eventStore.whenOnDisk(entry.id) { [weak self] in
+            guard let self else { return }
+            lastUnsyncedRemovalMarker = marker
+            if eventStore.unsavedRemovalMarker?.at == marker.at { eventStore.unsavedRemovalMarker = nil }
+        }
     }
 
     /// Pure (unit-tested): the removed events this phone was meant to upload. First-hand records not

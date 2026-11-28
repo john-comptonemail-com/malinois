@@ -18,11 +18,13 @@ extension MonitoringEngine {
     }
 
     /// The launch work itself: the first-use protection baseline and the device name. After a wait, what the launch's
-    /// uploads held back for the switch's answer goes now, if backup is on (the sweep reads what is pending afresh).
+    /// uploads held back for the switch's answer goes now: whatever the switch says, when anything waits that its
+    /// answer allows, the "backup turned off" entry with backup off among it (GPT-6-d3.1), by the condition the end of
+    /// the event log's wait asks with, so that whichever of the two comes last asks.
     func settingsDidResolve(afterWaiting waited: Bool) {
         if settings.wasResetAtLoad { recordSettingsReset() } else { adoptProtectionSettingsIfNeeded() }
         refreshDeviceName()
-        if waited, settings.cloudBackup { sweepAfterTheRunningOne() }
+        if waited { sweepIfSomethingWaits() }
     }
 
     // MARK: - The protection-settings baseline (item 91)
@@ -54,14 +56,36 @@ extension MonitoringEngine {
     /// baseline, so the next comparison writes no edit "in Settings" for them and those after it are real edits.
     /// Once, across the app ending first (codex-10's residual): the reset is noted until its record and baseline are
     /// written, and its record takes the note's identity, so only that record stands for it, never another device's
-    /// copy or an earlier reset (codex-17); a note that holds none is given one before the record is written.
+    /// copy or an earlier reset (codex-17); a note that holds none is given one before the record is written. The record
+    /// is written once the event log's reading has settled, against the log as read, so one already there is not written
+    /// again over its saved row (ADR 0098's decision 6), and the note goes once the record is on disk (ADR 0099). A reset
+    /// made by this load has its record's binding registered at once, before that wait (round j2), so a stop in the wait
+    /// leaves the account as it was at the reset.
     private func recordSettingsReset() {
         let id = settings.notedResetID()
-        if !eventStore.events.contains(where: { $0.id == id }) { logStateChange("settingsReset", id: id) }
+        // Made in this run: its record's binding now, before the record waits for the reading, as a Delete's goes with its
+        // note (round j2; the owner's "a" on the second documents sweep's K5).
+        if settings.resetInThisRun { cloud.enrollment.registerSettingsResetRecord(id) }
+        eventStore.whenTheReadingHasSettled { [weak self] in self?.writeSettingsResetRecord(id) }
         if let data = try? JSONEncoder().encode(ProtectionSettings(settings)) {
             UserDefaults.standard.set(data, forKey: Self.recordedProtectionKey)
         }
-        settings.noteResetRecorded()
+    }
+
+    /// The reset's record, the reading settled: none where this phone's own row of it is in the log. In the run of the
+    /// reset it is its first writing, by the backup rule; from the note of a reset an earlier launch made, it is written
+    /// again, going only where its first writing went, and held where nothing names an account (ADR 0098; round j2, the
+    /// owner's "a" on the documents sweep's J4 and J5). Written again, it waits while the enrollment file is sealed, the
+    /// note owing it at the next launch.
+    private func writeSettingsResetRecord(_ id: UUID) {
+        if !eventStore.events.contains(where: { $0.id == id && !$0.isMirrored }) {
+            if settings.resetInThisRun {
+                logStateChange("settingsReset", id: id)
+            } else if !logWrittenAgain("settingsReset", id: id, at: nil, noteSays: nil) {
+                return
+            }
+        }
+        eventStore.whenOnDisk(id) { [weak self] in self?.settings.noteResetRecorded() }
     }
 
     /// Item 91 (review 1's F3 (a); the 1.4 review's A1): compares the protection settings with the

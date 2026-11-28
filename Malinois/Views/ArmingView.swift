@@ -3,9 +3,11 @@
 //  MALINOIS
 //
 //  The pre-arm flow: Guided Access coaching with a live enabled/disabled
-//  indicator, then the grace countdown, then the calibration progress.
+//  indicator, then the grace countdown, then the calibration progress. The first
+//  screen and the countdown carry the arm check's list (ADR 0101).
 //
 
+import AVFoundation
 import SwiftUI
 
 struct ArmingView: View {
@@ -131,7 +133,9 @@ struct ArmingView: View {
         } else {
             parts.append("The screen stays on (black) while armed - a light draw.")
         }
-        if settings.isEnabled(.vision) && settings.isEnabled(.camera) {
+        // With the camera not allowed the list says Vision won't monitor (item 258's round u, W1): nothing here says how
+        // it watches (round v, GPT-6-u.8).
+        if settings.isEnabled(.vision) && settings.isEnabled(.camera) && engine.camera.videoPermission == .authorized {
             parts += Self.visionGuidance(tapUnavailable: engine.visionTapUnavailable,
                                          both: settings.effectiveCameraPosition(pro: entitlements.proActive) == .both
                                              && CameraController.supportsMultiCam,
@@ -177,14 +181,11 @@ struct ArmingView: View {
     static let unconfinedWarning = "Guided Access is off for this arm: anyone who picks it up can leave Malinois and use your unlocked phone. Stay nearby."
 
     /// Pure (unit-tested). Whether to show `unconfinedWarning`: the requirement was lifted for this
-    /// arm and Guided Access is off. A blocked arm shows the "required" notice instead.
+    /// arm and Guided Access is off. A blocked arm shows the "required" notice instead. The engine
+    /// passes the automatic re-arm after an interruption as lifted, since it skips the requirement
+    /// on purpose (F-12; GPT-6-c.2).
     static func showsUnconfinedWarning(liftedThisArm: Bool, guidedAccessOn: Bool) -> Bool {
         liftedThisArm && !guidedAccessOn
-    }
-
-    private var unconfined: Bool {
-        Self.showsUnconfinedWarning(liftedThisArm: engine.guidedAccessLiftedThisArm,
-                                    guidedAccessOn: engine.guidedAccessEnabled)
     }
 
     // MARK: - Guided Access coaching
@@ -193,6 +194,9 @@ struct ArmingView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
                 disarmInstructions
+
+                // The arm check (ADR 0101): what won't work in this armed session, problems first, before Start countdown.
+                ArmCheckList(.full, engine: engine)
 
                 HStack {
                     Button("Cancel", role: .cancel) { cancelArming() }
@@ -208,52 +212,31 @@ struct ArmingView: View {
                 }
 
                 if engine.armingBlockedByGuidedAccess { guidedAccessRequiredNotice }
-                if unconfined { warning(Self.unconfinedWarning) }
-                // A phone without a passcode opens at a forced restart, Guided Access gone (1.8.2's step 34).
-                if engine.devicePasscodeMissing { warning(BiometricKind.current.noPasscodeWarning) }
-                if engine.cameraAskBlockedByGuidedAccess { cameraAskBlockedNotice }
-                armTimeNotices(centered: false)
 
                 guidedAccessRecommendation
             }
             .padding()
         }
+        // ADR 0101 (the owner, 2026-11-17): while the event log can't be saved, Start countdown asks again.
+        .alert(ArmCheck.armAnywayTitle, isPresented: $engine.armAnywayAsked) {
+            Button(ArmCheck.armAnywayButton) { engine.armAnyway() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(ArmCheck.armAnywayMessage)
+        }
+        .reportedDialog(ArmCheck.armAnywayTitle, isPresented: $engine.armAnywayAsked, button: ArmCheck.armAnywayButton) {
+            engine.armAnyway()
+        }
         // Item 131: the one-time screen before the first arm, over this step once Start countdown asks for it; its
         // button acknowledges it and starts the countdown. Here, not on the screen's root, which presents the
         // recovery PIN.
-        .fullScreenCover(item: $engine.firstArmBriefing) { parts in
+        // Its dismissal asks "Arm anyway" when its "I understand" owed it (gemini-4-neon-m2.7).
+        .fullScreenCover(item: $engine.firstArmBriefing, onDismiss: { engine.firstArmBriefingDismissed() },
+                         content: { parts in
             FirstArmBriefingView(parts: parts, recording: engine.camera.isRecordingActivePublisher,
                                  onAcknowledge: { engine.acknowledgeFirstArmBriefing() },
                                  onActivity: engine.noteFirstArmBriefingActivity)   // its minute without a touch
-        }
-    }
-
-    /// A warning on the Guided Access step: one line in orange, on its own tinted card.
-    private func warning(_ text: String) -> some View {
-        Label(text, systemImage: "exclamationmark.triangle.fill")
-            .font(.subheadline.weight(.semibold))
-            .foregroundStyle(.orange)
-            .reportedOnScreen(text)
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.12)))
-    }
-
-    /// iOS shows no permission alert while Guided Access is on, so the ARM tap could not ask for
-    /// the camera (item 69, leg 11 on 40). Said here, where the owner is, with the way out; the
-    /// countdown stays available — the other tripwires work without the camera.
-    private var cameraAskBlockedNotice: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Label("Allow the camera first", systemImage: "camera.badge.ellipsis")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.orange)
-            Text("iOS can't show the camera permission while Guided Access is on, so no photo or clip can be captured yet. Tap Cancel, end Guided Access (triple-click the side button), tap ARM again and allow the camera, then start Guided Access. The other tripwires work either way.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.orange.opacity(0.12)))
+        })
     }
 
     /// Shown when "Require Guided Access" — on by default since 1.3 — is on and Guided Access
@@ -407,15 +390,6 @@ struct ArmingView: View {
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
                 .reportedOnScreen(DisarmTip.countdownReminder)
-            if unconfined {
-                Label(Self.unconfinedWarning, systemImage: "exclamationmark.triangle.fill")
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.orange)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)   // never cut short on a small screen
-                    .padding(.horizontal)
-                    .reportedOnScreen(Self.unconfinedWarning)
-            }
             if engine.armWasAutoRecovered {
                 Label("Re-arming after an interrupted session - PIN required to stop.",
                       systemImage: "arrow.clockwise.circle")
@@ -424,28 +398,15 @@ struct ArmingView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
             }
-            if engine.sirenVolumeLow {
-                Label("Media volume is low - turn it up now so the siren is audible (it can't override the volume buttons).",
-                      systemImage: "speaker.slash.fill")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal)
-            }
-            if !entitlements.proActive {
-                Label(Self.freeTierNotice, systemImage: "icloud.slash")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal)
-                    .reportedOnScreen(Self.freeTierNotice)
-            }
-            armTimeNotices(centered: true)
+            // The arm check's lines again (ADR 0101): the last screen the owner reads, and the only one an automatic
+            // re-arm after a crash shows.
+            ArmCheckList(.countdown, engine: engine)
             Label(batteryGuidance, systemImage: "battery.100")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal)
+                .reportedOnScreen(batteryGuidance)   // read as shown by item 258's round v tests
             Button("Cancel", role: .cancel) { cancelArming() }
                 .buttonStyle(.bordered)
                 .padding(.top)
@@ -456,8 +417,9 @@ struct ArmingView: View {
 
     /// What the ARM tap found, said before the owner walks away: iCloud backup is off (F1), and the
     /// camera and microphone notices the arm raises, such as a denied or failed camera or clips that
-    /// will have no sound (F3). Only Home showed them, after the disarm. The Guided Access step
-    /// leaves out the camera notice while its own box says the camera could not be asked.
+    /// will have no sound (F3). Only Home showed them, after the disarm. Since 1.14 the first arming
+    /// screen and the countdown show them in the arm check's list (ADR 0101); calibration and the
+    /// Calibrated card keep them here, since a camera can fail after the countdown (Codex's V2).
     @ViewBuilder
     private func armTimeNotices(centered: Bool) -> some View {
         if entitlements.proActive && !settings.cloudBackup {
@@ -535,6 +497,161 @@ struct ArmingView: View {
             Text(text).font(.subheadline)
         }
         .reportedOnScreen(text)
+    }
+}
+
+/// The arm check's list (ADR 0101): on the first arming screen with its heading and, when no line is a problem and
+/// Start countdown is not waiting for Guided Access, "Nothing to fix."; on the countdown, its lines alone. It observes
+/// what its lines read, so a line comes and goes with its state (the network, the alert setup's answer, a write that
+/// fails) while the screen is up.
+private struct ArmCheckList: View {
+    enum Style { case full, countdown }
+
+    let style: Style
+    @ObservedObject var engine: MonitoringEngine
+    @ObservedObject var store: EventStore
+    @ObservedObject var cloud: CloudExfiltrator
+    @ObservedObject var enrollment: CloudEnrollment
+    @ObservedObject var connectivity: ConnectivityMonitor
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var entitlements: ProEntitlements
+
+    /// The volume buttons, followed once a second while the list is on screen: read at the ARM tap and at Start
+    /// countdown alone, the low-volume line stayed as it was when the owner turned the volume up (gpt-6.2-astra-m.10).
+    private func followTheVolume() async {
+        while !Task.isCancelled {
+            engine.armingRefreshSirenVolumeWarning()
+            try? await Task.sleep(for: .seconds(1))
+        }
+    }
+
+    init(_ style: Style, engine: MonitoringEngine) {
+        self.style = style
+        self.engine = engine
+        store = engine.eventStore
+        cloud = engine.cloud
+        enrollment = engine.cloud.enrollment
+        connectivity = engine.connectivity
+        settings = engine.settings
+        entitlements = engine.entitlements
+    }
+
+    var body: some View {
+        let lines = ArmCheck.lines(engine.armCheckInput)
+        switch style {
+        case .full:
+            VStack(alignment: .leading, spacing: 10) {
+                Text(ArmCheck.heading)
+                    .font(.subheadline.weight(.semibold))
+                    .reportedOnScreen(ArmCheck.heading)
+                // Not above a Start countdown greyed out for Guided Access, whose notice is below it (GPT-6-c.1).
+                if ArmCheck.showsNothingToFix(lines) && !engine.armingBlockedByGuidedAccess {
+                    Label(ArmCheck.nothingToFix, systemImage: "checkmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.green)
+                        .reportedOnScreen(ArmCheck.nothingToFix)
+                }
+                MainActorForEach(lines, id: \.id) { line in row(line, centered: false) }
+                TestAlertRow(engine: engine, showsCaption: false)   // ADR 0102: a test before leaving
+            }
+            .padding()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
+            .task { await followTheVolume() }
+        case .countdown:
+            VStack(spacing: 8) {
+                MainActorForEach(lines, id: \.id) { line in row(line, centered: true).padding(.horizontal) }
+            }
+            .task { await followTheVolume() }
+        }
+    }
+
+    /// One line: red in semibold, orange and grey as the arming screens' notices were; the camera permission's line
+    /// under its title, as its box was.
+    private func row(_ line: ArmCheck.Line, centered: Bool) -> some View {
+        VStack(alignment: centered ? .center : .leading, spacing: 4) {
+            if let title = line.title {
+                Label(title, systemImage: line.systemImage)
+                    .font(.subheadline.weight(.semibold))
+                    .reportedOnScreen(title)
+                Text(line.text)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                Label(line.text, systemImage: line.systemImage)
+                    .font(line.level == .red ? Font.subheadline.weight(.semibold) : Font.caption)
+            }
+        }
+        .foregroundStyle(Self.color(line.level))
+        .multilineTextAlignment(centered ? .center : .leading)
+        .fixedSize(horizontal: false, vertical: true)   // never cut short on a small screen
+        .reportedOnScreen(line.text)
+    }
+
+    private static func color(_ level: ArmCheck.Level) -> Color {
+        switch level {
+        case .red: return .red
+        case .orange: return .orange
+        case .grey: return .secondary
+        }
+    }
+}
+
+/// The test alert's button and its line (ADR 0102): in Settings under Cross-device alerts, with its caption (T2), and at
+/// the foot of the first arming screen's list. It observes what its button reads, and looks again each second, so the
+/// minute between tests ends on screen. Hidden on the free tier.
+struct TestAlertRow: View {
+    let showsCaption: Bool
+    @ObservedObject var engine: MonitoringEngine
+    @ObservedObject var cloud: CloudExfiltrator
+    @ObservedObject var enrollment: CloudEnrollment
+    @ObservedObject var connectivity: ConnectivityMonitor
+    @ObservedObject var settings: AppSettings
+    @ObservedObject var entitlements: ProEntitlements
+
+    init(engine: MonitoringEngine, showsCaption: Bool) {
+        self.showsCaption = showsCaption
+        self.engine = engine
+        cloud = engine.cloud
+        enrollment = engine.cloud.enrollment
+        connectivity = engine.connectivity
+        settings = engine.settings
+        entitlements = engine.entitlements
+    }
+
+    var body: some View {
+        MainActorTimelineView(.periodic(from: .now, by: 1)) { _ in   // its content reads the engine (item 246)
+            let availability = engine.testAlertAvailability
+            if availability != .hidden {
+                VStack(alignment: .leading, spacing: 4) {
+                    Button(TestAlert.buttonTitle) { send() }
+                        .disabled(!availability.isReady)
+                        .reportedAction(TestAlert.buttonTitle) { send() }
+                    if showsCaption {
+                        Text(TestAlert.captionText)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .reportedOnScreen(TestAlert.captionText)
+                    }
+                    if let line = engine.testAlertLineShown {   // not a full iCloud while signed out (GPT-6-m5.4)
+                        Text(line)
+                            .font(.caption)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .reportedOnScreen(line)
+                    }
+                    if case .greyed(let reason) = availability {
+                        Text(reason)
+                            .font(.caption).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .reportedOnScreen(reason)
+                    }
+                }
+            }
+        }
+    }
+
+    private func send() {
+        Task { await engine.sendTestAlert() }
     }
 }
 

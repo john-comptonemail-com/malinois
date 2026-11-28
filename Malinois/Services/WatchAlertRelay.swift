@@ -2,10 +2,11 @@
 //  WatchAlertRelay.swift
 //  Malinois
 //
-//  Sends this iPhone's own alerts straight to its paired Apple Watch (item 57, ADR 0043). iCloud
-//  never sends a device's own change to its paired watch (TestFlight 1.6 (59)), so without this the
-//  watch of the armed iPhone hears nothing. The message goes over Bluetooth or shared Wi-Fi through
-//  WatchConnectivity, never through iCloud, and carries only the iCloud alerts' fixed texts.
+//  Sends this iPhone's own alerts straight to its paired Apple Watch (item 57, ADR 0043). In 1.6 (59)
+//  iCloud did not send a device's own change to its paired watch; since TestFlight 1.8 (74) it does, a
+//  few seconds before this copy, and the watch pairs the two by the event's ID (ADR 0052). The message
+//  goes over Bluetooth or shared Wi-Fi through WatchConnectivity, never through iCloud, and carries only
+//  the iCloud alerts' fixed texts.
 //
 
 import Combine
@@ -24,7 +25,11 @@ final class WatchAlertRelay {
     /// or a countdown someone cancelled, by iCloud's own rule (`disarmSignalWanted`, item 124's F10:
     /// a cancelled countdown used to reach no watch). Another device's events arrive through iCloud,
     /// and the other status entries alert nobody.
-    nonisolated static func alerts(for newEvents: [Event], alertsOn: Bool, proActive: Bool) -> [WatchAlertMessage] {
+    /// An interruption is timed as it is sent, `now`: a later launch's record of a stop starts when monitoring last ran,
+    /// which can be hours back, and the watch would take it for an alert that arrived late and sum it up as one heard
+    /// while it was away (ADR 0051), in place of iCloud's copy. Timed as sent, it is shown on its own, as before ADR 0100.
+    nonisolated static func alerts(for newEvents: [Event], alertsOn: Bool, proActive: Bool,
+                                   now: Date = Date()) -> [WatchAlertMessage] {
         guard alertsOn, proActive else { return [] }
         return newEvents.compactMap { event -> WatchAlertMessage? in
             guard !event.isMirrored else { return nil }
@@ -32,7 +37,8 @@ final class WatchAlertRelay {
                 guard CloudExfiltrator.disarmSignalWanted(kind: kind) else { return nil }
                 return WatchAlertMessage(kind: .disarm, eventID: event.id, at: event.startDate)
             }
-            return WatchAlertMessage(kind: .tamper, eventID: event.id, at: event.startDate)
+            let at = event.interrupted == true ? max(event.startDate, now) : event.startDate
+            return WatchAlertMessage(kind: .tamper, eventID: event.id, at: at)
         }
     }
 
@@ -243,6 +249,13 @@ final class WatchLink: NSObject, WCSessionDelegate, @unchecked Sendable {
             return
         }
         deliver(message, on: session)
+    }
+
+    /// Whether an alert sent now reaches a paired watch running Malinois, as `deliver` asks: the link activated, a watch
+    /// paired and the watch app installed. The test alert asks it before it says the watch was sent its part (ADR 0102).
+    var canDeliver: Bool {
+        guard let session = session() else { return false }
+        return session.activationState == .activated && session.isPaired && session.isWatchAppInstalled
     }
 
     /// Delivers to a paired watch running Malinois: at once while the watch app is open, and queued

@@ -17,6 +17,9 @@ extension MonitoringArmingFlow {
         // ("never armed while dry-running") hold without relying on UI modality.
         if dryRunActive { stopDryRun() }
         firstArmBriefing = nil   // a screen left from an earlier arm never shows on this one (item 131)
+        logRiskAcceptedThisArm = false   // "Arm anyway" answers for one arm (ADR 0101)
+        armAnywayOwedAfterBriefing = false
+        armAnywayAsked = false
         host?.armingPrepareWatch()
         // First arm only (BACKLOG 68): waive the Guided Access requirement for a brand-new
         // user's very first arm, automatically and logged, so nothing stands between install and
@@ -124,7 +127,11 @@ extension MonitoringArmingFlow {
                 let lifetime = FiniteWorkLifetime(owner: host)
                 defer { lifetime.keepAlive() }
                 let remaining = endsAt.timeIntervalSinceNow
-                self.graceRemaining = max(0, Int(remaining.rounded(.up)))
+                let shown = max(0, Int(remaining.rounded(.up)))
+                // Each second the countdown shows, the siren's low-volume warning follows the volume, turned up or
+                // down meanwhile (BACKLOG item 247's D5); it was sampled once, at the countdown's start.
+                if shown != self.graceRemaining { self.refreshSirenVolumeWarning() }
+                self.graceRemaining = shown
                 if remaining <= 0 {
                     self.graceTimer?.invalidate(); self.graceTimer = nil
                     self.graceEndsAt = nil
@@ -184,9 +191,12 @@ extension MonitoringArmingFlow {
         }
     }
 
-    /// Abort the arming flow (before Armed) without needing the PIN.
+    /// Abort the arming flow before the sensors run, without needing the PIN: the Guided Access check, the countdown or
+    /// calibrating. Once they run (the "Calibrated" card, then the armed screen) the armed session is live and only the
+    /// PIN ends it (ADR 0089, amended; BACKLOG item 247's fable-b3 and item 140's A4: the card was let through, though
+    /// no screen offers Cancel there).
     func cancelArming() {
-        guard state == .guidedAccessCheck || state == .arming || state == .calibrating else { return }
+        guard sessionPhase == .guidedAccessCheck || sessionPhase == .countdown || sessionPhase == .calibrating else { return }
         // A crash-recovery re-arm is NOT user-initiated: cancelling it must require the
         // PIN, or a thief who caused the crash just taps "Cancel" to undo the auto
         // re-protection (R-04). The UI routes the cancel through PINEntryView → disarm().
@@ -207,7 +217,9 @@ extension MonitoringArmingFlow {
     /// has no journal line of its own, so it waits up to `cancelWriteWait` for the log's write (item 170's codex-2): on
     /// disk when the cancel returns if the queue is through by then; if not (a clip being stored ahead of it), the write
     /// lands after, and a kill before it loses this cancel's count (item 172's codex-1). The count stays on this phone,
-    /// iCloud and the other devices keeping the run's first cancel (item 170's codex-1, the owner's (c)).
+    /// iCloud and the other devices keeping the run's first cancel (item 170's codex-1, the owner's (c)), and since 1.14
+    /// any cancel a minute or more after the last they were told of, which is a record of its own (item 258's mythos-6:
+    /// a bystander's cancel after the owner's own new countdown).
     private func recordCancelledCountdown(now: Date = Date()) {
         guard let host else { return }
         let defaults = UserDefaults.standard
@@ -216,15 +228,22 @@ extension MonitoringArmingFlow {
            let last = run["last"] as? TimeInterval,
            now.timeIntervalSince1970 >= last,   // one dated before the run's last (the clock moved back): a run of its own (codex-6)
            now.timeIntervalSince1970 - last < Self.cancelRunGap,
-           var record = eventStore.events.first(where: { $0.id == id }) {
+           var record = eventStore.events.first(where: { $0.id == id }),
+           // The last cancel the other devices were told of: the run's own, or its record's time before 1.14 kept it;
+           // a minute or more after it, this cancel is told of too, as a record of its own (item 258's mythos-6).
+           now.timeIntervalSince1970 - ((run["told"] as? TimeInterval) ?? record.startDate.timeIntervalSince1970)
+               < Self.cancelToldGap {
+            let told = (run["told"] as? TimeInterval) ?? record.startDate.timeIntervalSince1970
             record.cancelCount = (record.cancelCount ?? 1) + 1
             record.endDate = now
             eventStore.update(record)
             eventStore.waitForQueuedWrites(atMost: Self.cancelWriteWait)   // no journal line of its own (codex-2)
-            defaults.set(["record": id.uuidString, "last": now.timeIntervalSince1970], forKey: Self.cancelRunKey)
+            defaults.set(["record": id.uuidString, "last": now.timeIntervalSince1970, "told": told],
+                         forKey: Self.cancelRunKey)
             return
         }
         let record = host.armingLogStateChange("armingCancelled")
-        defaults.set(["record": record.id.uuidString, "last": now.timeIntervalSince1970], forKey: Self.cancelRunKey)
+        defaults.set(["record": record.id.uuidString, "last": now.timeIntervalSince1970, "told": now.timeIntervalSince1970],
+                     forKey: Self.cancelRunKey)
     }
 }

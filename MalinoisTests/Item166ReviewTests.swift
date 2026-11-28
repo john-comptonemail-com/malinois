@@ -204,6 +204,7 @@ final class Item166ReviewTests: XCTestCase {
         XCTAssertTrue(reported, "the log keeps the record that an unsent incident was removed")
         XCTAssertEqual(next.events.filter { $0.stateChange == "unsyncedRemoved" }.count, 1, "once")
         XCTAssertTrue(next.removalsAwaitingReport.isEmpty, "and owes nothing more")
+        next.drainIOForTesting()   // its save lands before the test ends, and with it the marker's allowance
     }
 
     /// A removal made before the engine listens (as the launch trims are, until the Pro check answers) is owed on disk
@@ -225,7 +226,12 @@ final class Item166ReviewTests: XCTestCase {
             next.events.contains { $0.stateChange == "unsyncedRemoved" } && next.removalsAwaitingReport.isEmpty
         }
         XCTAssertTrue(reported, "the log keeps the record, and the report is retired")
-        next.drainIOForTesting()
+        let reports = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent(EventStore.reportsOwedFileName)
+        let retired = await eventually {   // once a saved log has its entry (ADR 0099's decision 1; round j2)
+            next.drainIOForTesting()
+            return !FileManager.default.fileExists(atPath: reports.path)
+        }
+        XCTAssertTrue(retired, "retired once a saved log has its entry")
         XCTAssertTrue(EventStore().removalsAwaitingReport.isEmpty, "a report that has run is not owed again")
     }
 

@@ -47,7 +47,8 @@ final class Item175SubscriptionDeleteTests: XCTestCase {
         }
         let removed = await cloud.setCrossDeviceAlerts(false)
         XCTAssertTrue(removed)
-        XCTAssertEqual(Set(calls.asked), Set(CloudExfiltrator.subscriptionIDsToRemove))
+        XCTAssertEqual(Set(calls.asked), Set(CloudExfiltrator.subscriptionIDsToRemove
+                                             + CloudExfiltrator.uncountedSubscriptionIDsToRemove))   // ADR 0102
     }
 
     /// Neither an unanswered ID nor a real per-ID failure is hidden by operation success.

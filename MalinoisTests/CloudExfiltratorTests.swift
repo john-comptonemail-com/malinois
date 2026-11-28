@@ -749,8 +749,8 @@ final class CloudExfiltratorTests: XCTestCase {
     // MARK: - Encrypted metadata (BACKLOG 19)
     //
     // The migration's whole claim is that the metadata around the evidence — which sensors
-    // tripped, when, on which device — is encrypted toward the owner's keys rather than
-    // Apple's. That claim is only worth as much as the check that no field slipped through in
+    // tripped, when, on which device — is in CloudKit's encrypted values, end to end with Advanced Data Protection
+    // (item 249's B4). That claim is only worth as much as the check that no field slipped through in
     // the clear, so these tests build the exact records that ship and read both namespaces.
 
     private func sampleEvent(id: UUID = UUID(),
@@ -799,7 +799,7 @@ final class CloudExfiltratorTests: XCTestCase {
 
     /// The one field that deliberately stays in the clear namespace, and the reason it is
     /// safe: a CKAsset cannot be an encrypted value, and in a private database its *content*
-    /// is already encrypted toward the owner's keys. Pinning it here so a later "encrypt
+    /// is already encrypted as the encrypted values are (item 249's B4). Pinning it here so a later "encrypt
     /// everything" pass doesn't silently break asset upload trying to fix a non-problem.
     func testTheThumbnailAssetStaysInThePlainNamespace() throws {
         let record = CloudExfiltrator.makeMetaRecord(sampleEvent(),
@@ -1418,7 +1418,7 @@ final class CloudExfiltratorTests: XCTestCase {
         XCTAssertEqual(CloudExfiltrator.clampedEndDate(start.addingTimeInterval(-5), start: start),
                        start, "endDate before start collapses to start")
         XCTAssertEqual(CloudExfiltrator.clampedEndDate(start.addingTimeInterval(400 * 86_400), start: start),
-                       start.addingTimeInterval(86_400), "no single event spans more than a day")
+                       start.addingTimeInterval(86_400), "no event but an interruption spans more than a day")
 
         XCTAssertEqual(CloudExfiltrator.sanitizedDeviceName(nil), "another device")
         XCTAssertEqual(CloudExfiltrator.sanitizedDeviceName("iPhone Air"), "iPhone Air")

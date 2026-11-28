@@ -1,6 +1,6 @@
 # ADR 0015: The Touch tripwire is always on
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-11-23 (below)
 - **Date:** 2026-09-26
 
 ## Context
@@ -48,3 +48,9 @@ on; keep the switch and call "off" unsupported; keep it behind a warning — and
   cause is known on a black screen; a report would reopen this.
 - Not done: a warning in front of the switch, or an "unsupported" note — both leave the gap
   open for anyone who turns Touch off.
+
+## Amendment (2026-11-23): no sensitivity either
+
+BACKLOG item 258's Codex-7: Settings offered Touch a sensitivity that nothing read, a touch tripping at press-down
+whatever the setting. Since 1.14 Settings offers it none, and says that Touch trips at any touch; its older settings
+records are still read.

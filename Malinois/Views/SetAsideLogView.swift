@@ -84,9 +84,16 @@ struct SetAsideLogView: View {
                 ProgressView()
             }
             Section {
-                Button(SetAsideLogWords.deleteButton, role: .destructive) { deleteSteps.deletePressed() }
-                    .disabled(deleting)
-                    .reportedAction(SetAsideLogWords.deleteButton) { deleteSteps.deletePressed() }
+                if engine.setAsideLogsCanBeDeleted {
+                    Button(SetAsideLogWords.deleteButton, role: .destructive) { deleteSteps.deletePressed() }
+                        .disabled(deleting)
+                        .reportedAction(SetAsideLogWords.deleteButton) { deleteSteps.deletePressed() }
+                } else {
+                    // No Delete while its note could not be saved (ADR 0099's decision 4; the owner's words, W-j1).
+                    Text(SetAsideLogWords.deleteUnavailable)
+                        .foregroundStyle(.secondary)
+                        .reportedOnScreen(SetAsideLogWords.deleteUnavailable)
+                }
             }
         }
         .listStyle(.plain)

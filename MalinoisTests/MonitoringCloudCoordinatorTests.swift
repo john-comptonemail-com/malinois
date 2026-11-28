@@ -40,10 +40,13 @@ final class MonitoringCloudCoordinatorTests: XCTestCase {
 
     @MainActor private final class Host: MonitoringCloudHost {
         var cloudHostState: MonitoringState = .disarmed
+        var cloudHostSessionPhase: SessionPhase {
+            SessionPhase(state: cloudHostState, sensorsStarted: cloudHostArmedSince != nil)
+        }
         var cloudHostAllowsUpload = true
         var cloudHostArmedPro = true
         var cloudHostArmedSince: Date?
-        var cloudHostHadConnectivityAtArm = true
+        var cloudHostConnectionSeenWhileArmed = true
         var cloudHostIsCharging = true
         var cloudHostLiveFloodAnchorID: UUID?
         var mergedCount: Int?
@@ -53,8 +56,11 @@ final class MonitoringCloudCoordinatorTests: XCTestCase {
         var reinstallWrites = 0
         func cloudEventCountDidChange(to count: Int) { mergedCount = count }
         func cloudUploadInterferenceDetected() { escalations += 1 }
+        var cloudHostLiveArmedSessionName: String?   // item 258's mythos-7: these tests' records name no session
         func cloudRefreshNotificationHealth() async { notificationRefreshes += 1 }
         func cloudRecordBackupChange(_ kind: String) { backupRecords.append(kind) }
+        var armedChecks = 0
+        func cloudHostArmedCheck() { armedChecks += 1 }
         func cloudWriteOwedReinstallRecord() { reinstallWrites += 1 }
     }
 
@@ -177,7 +183,7 @@ final class MonitoringCloudCoordinatorTests: XCTestCase {
         value.simulateConnectivityForTesting(online: true)
         let rig = EngineRig(value)
         engines.append(rig)
-        let health = value.$notificationAskDue.dropFirst().sink { _ in observations.healthUpdates += 1 }
+        let health = value.$notificationFacts.dropFirst().sink { _ in observations.healthUpdates += 1 }
         let settled = await until {
             observations.lookups >= 2 && observations.healthUpdates >= 1
                 && rig.engine?.pendingSweepActive == false && rig.engine?.cloudRestoreInProgress == false
@@ -239,6 +245,7 @@ final class MonitoringCloudCoordinatorTests: XCTestCase {
         await second.coordinator.retryPendingSync()
         XCTAssertEqual(second.store.events.first?.cloudSyncState, .synced)
         XCTAssertEqual(first.store.events.first?.cloudSyncState, .pending)
+        _ = evidence(in: first.store)   // the late evidence's record: an owed sweep runs only for what still waits (round d4)
         first.coordinator.captureEvidenceStoredLate()
         XCTAssertTrue(first.coordinator.sweepRerunOwed)
         XCTAssertFalse(second.coordinator.sweepRerunOwed)
@@ -472,11 +479,11 @@ final class MonitoringCloudCoordinatorTests: XCTestCase {
         let secondUpload = Task { await rig.coordinator.exfiltrate(event) }
         let secondEntered = await until { secondHold.entered }
         XCTAssertTrue(secondEntered)
-        rig.host.cloudHostHadConnectivityAtArm = false
+        rig.host.cloudHostConnectionSeenWhileArmed = false
         secondHold.open()
         _ = await secondUpload.value
         XCTAssertEqual(rig.host.escalations, 0, "the post-await watch has no previously observed connection")
-        rig.host.cloudHostHadConnectivityAtArm = true
+        rig.host.cloudHostConnectionSeenWhileArmed = true
         _ = await rig.coordinator.exfiltrate(event)
         XCTAssertEqual(rig.host.escalations, 1, "the current armed watch still receives its normal interference response")
         rig.store.drainIOForTesting()

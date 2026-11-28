@@ -25,6 +25,11 @@
 - **Amended 2026-10-23** (1.8.2, BACKLOG 152's lead 19): decision 1's "Pro is active" is decided once the first Pro
   check has resolved. An entry logged before then (a cold launch's interruption record) waits for the answer, at most
   20, the newest kept, instead of being dropped while Pro still read as off.
+- **Amended 2026-11-20 by ADR 0100** (1.14): a relayed record of a restart or a forced quit carries the time it is
+  sent, since the record itself is dated when monitoring last ran (found by the documents sweep at 1.14's candidate).
+- **Amended 2026-11-20 by ADR 0102** (1.14): the relay carries a third kind, the test alert, which the owner's Send a
+  test alert sends after iCloud's answer, whenever a real alert would reach the watch; decision 1's first-hand incidents
+  and disarms are unchanged.
 
 ## Context
 

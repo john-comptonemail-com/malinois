@@ -12,6 +12,40 @@
 import Foundation
 
 extension MonitoringEngine {
+    #if DEBUG
+    /// Test-only (round j): Malinois stopped between a set-aside log's Delete note and the Delete itself.
+    nonisolated(unsafe) static var stopAfterTheDeletesNoteForTesting = false
+    #endif
+
+    /// Whether a set-aside log can be deleted now, which the screen asks before it offers Delete: only while the event log
+    /// takes writes, since the Delete's note is saved with it (ADR 0099's decision 4).
+    var setAsideLogsCanBeDeleted: Bool { eventStore.acceptsWrites }
+
+    /// A status entry written again under its first ID (ADR 0098): the account its first writing was tied to, or none,
+    /// and whether it is marked to stay.
+    struct WrittenAgain: Equatable {
+        let account: String?
+        let marked: Bool
+    }
+
+    /// Writes again, under its first ID, a status entry whose first writing may have gone (ADR 0098): it takes its first
+    /// writing's answer, a note's where one recorded it (`noteSays`, true: it stays, marked), and goes only to the account
+    /// that writing was tied to, its binding's or, with none, its copy's; it is held, not marked, where nothing names an
+    /// account. Answers whether it was written: not while the enrollment file is sealed (decision 4), the writing then
+    /// owed still, by its note or by the signer's statement.
+    @discardableResult
+    func logWrittenAgain(_ kind: String, id: UUID, at: Date?, noteSays staysOnThisPhone: Bool?) -> Bool {
+        let first = cloud.enrollment.firstWriting(of: id)
+        let account: String?
+        switch first {
+        case .notReadableYet: return false
+        case .account(let named), .copyFrom(let named): account = staysOnThisPhone == true ? nil : named
+        case .unreadable, .stays, .unknown: account = nil
+        }
+        logStateChange(kind, id: id, at: at, writtenAgain: WrittenAgain(account: account, marked: staysOnThisPhone == true))
+        return true
+    }
+
     /// Settings' Change PIN saved a new PIN (the current one entered first): one "pinChanged" record, written by
     /// `changePIN`. The recovery flows keep their own record ("reinstalled"), or none for a damaged credential
     /// (ADR 0040).
@@ -36,15 +70,25 @@ extension MonitoringEngine {
     /// A11): should Malinois be stopped between the delete and its entry, the next launch writes the entry the note owes
     /// (`watchSetAsideDeletesOwed`). The entry is written under the note's ID, and the note goes only once a saved log
     /// holds it (item 243's gpt6-astra-1: retired as the entry was written, stored or not, a note could go while no save
-    /// had kept its entry); a Delete that removed nothing owes no entry, and its note goes at once.
+    /// had kept its entry); a Delete that removed nothing owes no entry, and its note goes at once. The note records
+    /// whether the entry stays on this phone, decided as it is written, and its binding is registered with it, before the
+    /// Delete, so a stop during the Delete leaves the account's hold as it was then (ADR 0098's decision 3). No Delete
+    /// while the event log takes no writes: its note could not be saved (ADR 0099's decision 4).
     @discardableResult
     func deleteSetAsideLog(_ log: SetAsideLog) async -> SetAsideLogDeletion {
+        guard eventStore.acceptsWrites else { return .notDeleted }
         let owed = eventStore.oweSetAsideDeleteEntry(for: log)
+        cloud.enrollment.registerOwedEntry(owed.id, staysOnThisPhone: owed.staysOnThisPhone ?? true)
+        #if DEBUG
+        if Self.stopAfterTheDeletesNoteForTesting { return .notDeleted }   // Malinois stopped here, in a test
+        #endif
         let report = await eventStore.deleteSetAsideLogReporting(log)
         if report.removedLog {
             logStateChange(Event.setAsideDeletedKind(Event.SetAsideDeleted(
                 setAsideAt: log.setAsideAt, records: report.records, mediaRemoved: report.mediaRemoved,
-                mediaLeft: report.outcome == .deletedMediaLeft)), id: owed.id)   // its note goes with the save that keeps it
+                mediaLeft: report.outcome == .deletedMediaLeft)), id: owed.id,   // its note goes with the save that keeps it
+                           armedSession: Event.noArmedSession,   // begun while disarmed, whenever it ends (ADR 0095)
+                           staysOnThisPhone: owed.staysOnThisPhone)
         } else {
             eventStore.retireSetAsideDeleteOwed(owed.id)   // nothing deleted, no entry owed
         }
@@ -53,11 +97,15 @@ extension MonitoringEngine {
 
     /// Writes the entries owed by Deletes a launch before was stopped in (item 235's A11), which the store hands over at
     /// launch and at the unlock's reload: each at the moment of its Delete, under its note's ID, with no counts ("...
-    /// was deleted; Malinois was stopped before it could count what went with it", the owner's W3).
+    /// was deleted; Malinois was stopped before it could count what went with it", the owner's W3). Each goes only where
+    /// its first writing went (ADR 0098): its note's answer, and the account its binding or its copy names, or none. While
+    /// the enrollment file is sealed it is not written, its note still owed for the next launch or reload.
     func watchSetAsideDeletesOwed() {
         eventStore.onSetAsideDeleteOwed = { [weak self] owed in
-            self?.logStateChange(Event.setAsideDeletedKind(Event.SetAsideDeleted(
-                setAsideAt: owed.setAsideAt, records: nil, mediaRemoved: nil, mediaLeft: nil)), id: owed.id, at: owed.at)
+            guard let self else { return }
+            logWrittenAgain(Event.setAsideDeletedKind(Event.SetAsideDeleted(
+                setAsideAt: owed.setAsideAt, records: nil, mediaRemoved: nil, mediaLeft: nil)), id: owed.id, at: owed.at,
+                            noteSays: owed.staysOnThisPhone)
         }
     }
 
@@ -72,7 +120,8 @@ extension MonitoringEngine {
         let result = await cloud.purgeFullMedia(monthsOld: months)
         if result.recordsDeleted > 0 {
             logStateChange(Event.iCloudMediaPurgedKind(Event.ICloudMediaPurged(
-                months: months, events: result.eventsExamined, failed: result.failed)))
+                months: months, events: result.eventsExamined, failed: result.failed)),
+                           armedSession: Event.noArmedSession)   // begun while disarmed, whenever it ends (ADR 0095)
         }
         return result
     }
@@ -81,7 +130,7 @@ extension MonitoringEngine {
     /// the sensors already watch; not the countdown): one "guidedAccessEnded" record, written at iOS's notice or at
     /// the resume re-sample. The watch keeps running; a re-sample with the same value records nothing.
     func noteGuidedAccessChange(from wasOn: Bool, to isOn: Bool) {
-        guard wasOn, !isOn, state == .armed || state == .triggered || (state == .calibrating && showingCalibrationReview) else { return }   // 155's A6: the review is live
+        guard wasOn, !isOn, sessionPhase.sensorsRunning else { return }   // 155's A6: the review is live
         logStateChange("guidedAccessEnded")
     }
 }

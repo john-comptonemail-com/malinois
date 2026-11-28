@@ -7,6 +7,11 @@
   Amended 2026-10-26 (BACKLOG 166's A1): the report a removal owes is kept on disk until it has run. **Amended in part
   by ADR 0088 (2026-11-14):** other devices' status entries have a budget of their own; mirrored copies go first in the
   incident budget only.
+- **In part superseded by ADR 0099** (1.14's round j2; the owner, 2026-11-19: "a, a, wording approved", BACKLOG item
+  252): a report owed is retired once a saved log has the entry its report wrote, at once where it wrote none, not once
+  its report has run; the entry's allowance is spent only once the entry is saved, and the bindings' pruning keeps the
+  records a report still owed names (ADR 0099's decision 1). The 2026-10-26 amendment's "retired once its report has
+  run" is read so.
 - **Date:** 2026-10-10
 
 ## Context

@@ -627,7 +627,8 @@ final class Item122SetAsideLogTests: XCTestCase {
     /// be searched), as only a restore of an edited backup makes it. That is not "no event log": the linked log still
     /// names the photo, so the set-aside log goes, the photo stays, and the answer says so. The check followed the
     /// link, took its failure for "no file", and the photo went with the log. The link is there before the store
-    /// starts, as after a restore: the launch reads no log through it, and leaves it.
+    /// starts, as after a restore: the launch reads no log through it and, since ADR 0090 (item 224's point 11), sets
+    /// the link itself aside, which the Delete cannot read either.
     func testDeleteKeepsAPhotoWhenTheEventLogIsALinkThatCannotBeFollowed() async throws {
         let fm = FileManager.default
         let name = "\(UUID().uuidString).jpg"
@@ -646,7 +647,7 @@ final class Item122SetAsideLogTests: XCTestCase {
         let store = EventStore()
         store.drainIOForTesting()
         XCTAssertTrue(store.events.isEmpty, "the launch read no log")
-        XCTAssertTrue(isLink(live), "and left the link")
+        XCTAssertTrue(store.setAsideNotListed, "and set the link aside, where the list does not show it (ADR 0090)")
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         let media = store.mediaDirectory
         try fm.createDirectory(at: media, withIntermediateDirectories: true)
@@ -665,8 +666,8 @@ final class Item122SetAsideLogTests: XCTestCase {
         XCTAssertEqual(try? Data(contentsOf: linked), bytes, "and the linked log is as it was")
     }
 
-    /// Item 229: Delete reads no event log through a link, even one that can be followed (the launch still does: BACKLOG
-    /// item 224). Here the linked log is empty, so read through the link it would name no photo, and the photo would
+    /// Item 229: Delete reads no event log through a link, even one that can be followed (nor, since ADR 0090, does the
+    /// launch: item 224's point 11). Here the linked log is empty, so read through the link it would name no photo, and the photo would
     /// go with the set-aside log: Delete cannot tell what is named on disk, leaves the photo and says so.
     func testDeleteReadsNoEventLogThroughALink() async throws {
         let fm = FileManager.default

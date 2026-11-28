@@ -54,12 +54,18 @@ final class MonitoringEngine: ObservableObject {
 
     // MARK: - Published state
 
-    @Published var state: MonitoringState = .disarmed {
+    @Published private(set) var state: MonitoringState = .disarmed {
         didSet {
             // The app-switcher cover shows the emblem when there is something to hide, and
             // plain black while a watch is live — where a logo would advertise the app that
             // covert mode exists to conceal.
             PrivacyCover.shared.isCovert = state.isActive
+            // A countdown ends a test (GPT-6-m2.8), and its sending at once: the minute since the tap still counts
+            // (GPT-6-m3.10).
+            if state == .arming || state == .armed, testAlertAttempt != nil {
+                testAlertAttempt = nil
+                testAlertSending = false
+            }
         }
     }
     @Published private(set) var guidedAccessEnabled: Bool = UIAccessibility.isGuidedAccessEnabled {
@@ -87,6 +93,8 @@ final class MonitoringEngine: ObservableObject {
     /// When the current armed session began (nil while disarmed). Survives
     /// re-arms after a trigger, so it measures the whole continuous watch.
     @Published private(set) var armedSince: Date?
+    /// The live armed session (`liveArmedSession`, ADR 0095), where the camera's queue can read it too.
+    let liveSession = LiveSession()
     /// Duration of the most recent armed session, shown on Home after disarming.
     @Published private(set) var lastArmedDuration: TimeInterval?
     /// The wall-clock window of the most recent armed session (start, end), so Home can
@@ -119,11 +127,34 @@ final class MonitoringEngine: ObservableObject {
     /// Cross-device alerts can be silently impossible on THIS device — Notifications denied
     /// for the app, or APNs registration failed — while Home still says "iCloud ready"
     /// (34.H7). Surfaced beside the camera/mic notices; nil when healthy or when the
-    /// feature isn't in play.
-    @Published private(set) var notificationNotice: String?
+    /// feature isn't in play. Made from what iOS said at the last refresh with the alerts switch and the plan as they
+    /// are now, so a change in Settings shows at once (gpt-6.2-astra-m.14).
+    var notificationNotice: String? {
+        Self.notificationNotice(authDenied: notificationFacts.authDenied,
+                                registrationFailed: notificationFacts.registrationFailed,
+                                notifyOtherDevices: settings.notifyOtherDevices, pro: entitlements.proActive,
+                                timeSensitiveOff: notificationFacts.timeSensitiveOff,
+                                scheduledSummary: notificationFacts.scheduledSummary,
+                                soundsOff: notificationFacts.soundsOff)
+    }
+    /// What iOS said of this device's notifications at the last refresh (`refreshNotificationHealth`).
+    @Published private(set) var notificationFacts = NotificationFacts()
     /// Home offers the notifications prompt while this is true (item 69): a device that will
-    /// receive cross-device alerts, and iOS has never been asked.
-    @Published private(set) var notificationAskDue = false
+    /// receive cross-device alerts, and iOS has never been asked. Made from what iOS said at the last refresh with the
+    /// switch, the plan and the account as they are now (GPT-6-m2.13). The cheap conditions first: the enrollment's file
+    /// and the event log are read only when they decide, not each time Home is drawn (GPT-6-m3.17). Never under Guided
+    /// Access, where iOS shows no permission question (ADR 0011): asked before anything else (GPT-6-m4.15).
+    var notificationAskDue: Bool {
+        guard !guidedAccessEnabled else { return false }
+        let cheapOnesHold = Self.notificationAskIsDue(
+            authUndetermined: notificationFacts.authUndetermined, notifyOtherDevices: settings.notifyOtherDevices,
+            pro: entitlements.proActive, cloudReady: cloud.accountState.isReady,
+            otherDeviceSeen: true,   // the rule with the costly conditions granted
+            hidden: OnboardingState.notificationAskHidden)
+        guard cheapOnesHold else { return false }
+        return cloud.enrollment.enrolledAccount != nil   // its durable grant (item 155's A11)
+            || Self.otherDeviceSeen(events: eventStore.events, thisDevice: DeviceInfo.name)
+    }
     /// Home makes Apple's rating request while this is true (BACKLOG 137; `MonitoringEngine+RatingRequest.swift`).
     @Published var ratingRequestPending = false
     /// The arming screen says the camera could not be asked for because Guided Access was on
@@ -136,8 +167,24 @@ final class MonitoringEngine: ObservableObject {
 
     /// iCloud REFUSED an evidence upload (quota, auth, schema, key reset) — the server
     /// answered, so it is not interference and must not siren (32.R1); it IS an owner
-    /// problem, so Home says so. Cleared when a push succeeds or on the next arm.
+    /// problem, so Home says so. Cleared when an upload goes through; since 1.14 not at the arm, whose check shows it
+    /// (ADR 0101; item 252's mythos-A4).
     @Published private(set) var cloudPushRefused = false
+    /// The refusal was iCloud's answer that its storage is full (item 255's M4): Home and the arm check say so plainly
+    /// (ADR 0101). Set and cleared with `cloudPushRefused`. The test's line that names a full iCloud goes with it
+    /// (GPT-6-m4.4).
+    @Published private(set) var cloudPushRefusedForQuota = false {
+        didSet {
+            if oldValue, !cloudPushRefusedForQuota, let line = testAlertLine, TestAlert.namesFullICloud(line) {
+                testAlertLine = nil
+            }
+        }
+    }
+    /// Whether Home and the arm check name iCloud's refusal: a full iCloud's is the verified account's, so it is not
+    /// named while iCloud says there is no account, and is named again when the account is back (GPT-6-m4.5).
+    var cloudRefusalShown: Bool {
+        cloudPushRefused && !(cloudPushRefusedForQuota && ArmCheck.accountConfirmedAbsent(cloud.accountState))
+    }
 
     /// Set at launch when a prior armed session didn't end cleanly (force-quit /
     /// crash): we recovered the screen brightness and kicked off a re-sync. Shown
@@ -162,10 +209,16 @@ final class MonitoringEngine: ObservableObject {
     /// without a touch runs out (ADR 0050's decision 8); auto-lock and the minute follow it (`firstArmBriefingDidChange`).
     @Published var firstArmBriefing: FirstArmBriefing.Parts? { didSet { firstArmBriefingDidChange() } }
 
-    /// Set at arm when Siren response is selected but the device's media volume is low —
-    /// the siren plays at system volume and can't override the hardware buttons, so warn
-    /// the owner while they can still turn it up (F-13). Surfaced on the arming screen.
+    /// Set at arm when a siren can sound in the armed session (Siren mode, or Alarm on suspected attack in any mode:
+    /// ADR 0101) but the device's media volume is low — the siren plays at system volume and can't override the
+    /// hardware buttons, so warn the owner while they can still turn it up (F-13). Surfaced in the arming screens'
+    /// list.
     @Published private(set) var sirenVolumeLow = false
+    /// The free storage the arm check reads (ADR 0101), at the ARM tap; nil when not read or the look failed.
+    @Published private(set) var freeStorageBytes: Int64?
+    /// Start countdown's second question, "Arm anyway", is up (ADR 0101): asked by the arming flow while the event log
+    /// can't be saved, and cleared by either answer.
+    @Published var armAnywayAsked = false
 
     /// True while the on-screen tamper warning is showing (alert / siren modes).
     /// ArmedView renders the warning message when this is set.
@@ -186,6 +239,10 @@ final class MonitoringEngine: ObservableObject {
     @Published var lastCalibration: CalibrationSummary?
     /// True during the brief post-calibration review on the arming screen.
     @Published private(set) var showingCalibrationReview = false
+    /// Which part of an armed session the app is in, from `state` and whether the sensors have started (ADR 0089).
+    /// Not the card's flag: go-live starts the sensors, and runs their first checks (the thermal sentinel's), a moment
+    /// before the arming flow raises it.
+    var sessionPhase: SessionPhase { SessionPhase(state: state, sensorsStarted: armedSince != nil) }
 
     /// Live "Test Sensors" (dry-run) state — sensors run and report readings, but
     /// nothing is recorded and the screen never goes covert.
@@ -265,9 +322,29 @@ final class MonitoringEngine: ObservableObject {
 
     // MARK: - Jamming / connectivity
     let connectivity: ConnectivityMonitor
-    /// Whether a usable network path existed at arm — the canary baseline. Only a
-    /// *loss* of a path we demonstrably had is treated as suspicious.
-    var hadConnectivityAtArm = false
+    /// Whether a usable network path has been seen in this armed session — the canary baseline: when the sensors
+    /// started, or at any moment since, by a returning connection or a five-minute check (ADR 0100's decision 4). Only
+    /// a *loss* of a path we demonstrably had is treated as suspicious.
+    var connectionSeenWhileArmed = false
+    /// Whether the alert subscriptions' automatic setup is owed: the arm's or a returning connection's setup was
+    /// wanted and did not finish. The five-minute check tries it again while it is; a setup that finished is not
+    /// repeated, so a switch turned off on another device stays off (ADR 0100's decision 3). Published: the arming
+    /// screens' list says so once the arm's setup has answered (ADR 0101).
+    @Published var alertSetupOwed = false
+    /// The newest alert setup begun: the arm's, a returning connection's, the check's or a test's. Only its answer is
+    /// noted, so an older setup that finishes later never writes over a newer one's (gpt-6.2-astra-m.15).
+    var alertSetupGeneration = 0
+    /// The newest alert setup that has answered: an answer is noted unless one begun later has (GPT-6-m2.3).
+    var alertSetupAnsweredGeneration = 0
+    /// A test alert under way (item 248's round m; ADR 0102): its button reads T12 until the test ends.
+    @Published var testAlertSending = false
+    /// The line under the test alert's button after a test: what went, then why the rest did not (ADR 0102).
+    @Published var testAlertLine: String?
+    /// When this run's last test alert began, on the clock no setting moves (`lapseNow`); nil when none began in this run.
+    /// Another waits a minute (`TestAlert.tooSoon`).
+    var testAlertLastStart: ContinuousClock.Instant?
+    /// The test under way, until it ends or a countdown ends it (GPT-6-m2.8).
+    var testAlertAttempt: UUID?
     var blackoutEscalated = false
     /// Last time the motion sensor tripped, for the stationary check.
     var lastMotionTrip: Date?
@@ -328,6 +405,9 @@ final class MonitoringEngine: ObservableObject {
     /// disarm. If it's still present at launch, the last armed session ended
     /// abnormally — see `recoverInterruptedSessionIfNeeded`.
     static let armedMarkerKey = "com.malinois.armedSession.brightness"
+    /// The live armed session's ID, the ID of its "armed" entry, saved beside the marker when the session goes live
+    /// and cleared with it (ADR 0095): the next launch's record of an interruption names the session it ended.
+    static let armedSessionKey = "com.malinois.armedSession.id"
     /// The kernel boot time and the wall clock at the moment a persistent session marker was
     /// planted (BACKLOG 53) — beside `armedMarkerKey` when the watch goes live, and beside
     /// `recoveryInProgressKey` when a recovery countdown starts. Read back with the marker at
@@ -373,6 +453,16 @@ final class MonitoringEngine: ObservableObject {
         cloudCoordinator.host = self
         cloudCoordinator.onCloudResetNoticeChange = { [weak self] in self?.cloudResetNotice = $0 }
         cloudCoordinator.onCloudPushRefusedChange = { [weak self] in self?.cloudPushRefused = $0 }
+        cloudCoordinator.onCloudPushRefusedForQuotaChange = { [weak self] in self?.cloudPushRefusedForQuota = $0 }
+        // A test's refusal for a full iCloud outlasts a launch until a save begun after it goes through: an upload's is
+        // found again by the pending sweep, a test's would not be (gpt-6.2-astra-m.19; ADR 0103).
+        if UserDefaults.standard.bool(forKey: TestAlert.fullICloudRefusalKey) {
+            cloudCoordinator.cloudPushRefusedForQuota = true
+            cloudCoordinator.cloudPushRefused = true
+        }
+        // It is the verified account's: iCloud naming another clears it, the first lookup after a launch included; a
+        // lookup that fails, or iOS's notice alone, clears nothing (GPT-6-m3.4, m3.5).
+        cloud.anotherAccountNamed = { [weak self] in self?.cloudCoordinator.forgetFullICloudRefusal() }
         cloudCoordinator.onCloudRestoreInProgressChange = { [weak self] in self?.cloudRestoreInProgress = $0 }
         cloudCoordinator.onCurrentLaunchPullChange = { [weak self] in self?.currentLaunchPull = $0 }
         cloudCoordinator.onLastCloudPullChange = { [weak self] in self?.lastCloudPull = $0 }
@@ -440,6 +530,7 @@ final class MonitoringEngine: ObservableObject {
         watchBackupSetting()
         seedCloudOwnershipIfReadable()
         capturePipeline.host = self
+        camera.sessionAtReport = { [liveSession] in liveSession.name }
         camera.onSessionEvent = { [weak self] event in self?.handleCameraSessionEvent(event) }
         disarmEntry.host = self
         // Mirror the pad's open state into the @Published property the PIN pad view binds to,
@@ -510,7 +601,10 @@ final class MonitoringEngine: ObservableObject {
         // Read (and clear) the boot stamp planted with the marker, and classify the ending —
         // the device restarted, or only the app ended (BACKLOG 53). A marker with no stamp
         // (a build before 53) stays unclassified; the record is then the bare "interrupted".
-        let cause = BootStamp.classify(armed: consumeBootStamp(), current: BootStamp.current())
+        let current = BootStamp.current()
+        let cause = BootStamp.classify(armed: consumeBootStamp(), current: current)
+        // When monitoring last ran, as the five-minute check saved it beside the marker (ADR 0100's decision 5).
+        let lastRan = consumeMonitoringRan()
         let markerPresent = defaults.object(forKey: Self.armedMarkerKey) != nil
         // A re-arm can be owed even with the marker gone: a prior launch detected the
         // interruption (consuming the marker), deferred the re-arm because it came up in the
@@ -560,7 +654,23 @@ final class MonitoringEngine: ObservableObject {
             let alreadyLogged = defaults.bool(forKey: Self.backgroundLapseLoggedKey)
             defaults.removeObject(forKey: Self.backgroundLapseLoggedKey)
             if Self.shouldLogRelaunchInterruption(cause: cause, lapseAlreadyLogged: alreadyLogged) {
-                logInterruptedSession(cause: cause)
+                // Dated from when monitoring last ran to the start-up after a restart, otherwise to now (ADR 0100). The
+                // armed session's newest record is read once the event log's reading has settled: the app can be active
+                // an instant before the store has read its log, whose records would be missing from memory
+                // (gpt-6.2-astra-m.3). Written then, as a record made while the reading waits would be kept (ADR 0091).
+                let session = savedArmedSession()
+                let startedUp = current.map { Date(timeIntervalSince1970: $0.bootTime) }
+                let now = Date()
+                let deferred = eventStore.isWaitingForUnlock
+                eventStore.whenTheReadingHasSettled { [weak self] in
+                    guard let self else { return }
+                    let times = Self.stopRecordTimes(cause: cause, lastRan: lastRan,
+                                                     sessionsNewest: self.armedSessionsNewestRecord(session),
+                                                     startedUp: startedUp, now: now)
+                    self.logInterruptedSession(cause: cause, ended: session, times: times)
+                    // Written after the launch's and the unlock's sweeps had looked: it asks for one itself (GPT-6-m2.4).
+                    if deferred { self.sweepIfSomethingWaits() }
+                }
             }
             // A re-arm is now owed; persist it so it survives a background launch that iOS
             // terminates before the owner foregrounds it (M4).
@@ -568,13 +678,22 @@ final class MonitoringEngine: ObservableObject {
         } else if recoveryInterrupted {
             // The recovery countdown ITSELF was killed (F1). Log this interruption too and
             // owe a fresh re-arm; the attempt-timed crash-loop guard still breaks kill loops.
-            logInterruptedSession(cause: cause)
+            // A lapse logged when that countdown went to the background is this interruption's
+            // record, a restart excepted, as in the branch above (BACKLOG item 247's D3).
+            let alreadyLogged = defaults.bool(forKey: Self.backgroundLapseLoggedKey)
+            defaults.removeObject(forKey: Self.backgroundLapseLoggedKey)
+            if Self.shouldLogRelaunchInterruption(cause: cause, lapseAlreadyLogged: alreadyLogged) {
+                logInterruptedSession(cause: cause)
+            }
             defaults.set(true, forKey: Self.pendingReArmKey)
         }
 
         // The interruption is recorded (or its existing lapse record stands), and the owed re-arm
         // now covers another launch. Retire every predecessor only after that handoff.
-        if markerPresent { retireRecoveryMarker(Self.armedMarkerKey) }
+        if markerPresent {
+            retireRecoveryMarker(Self.armedMarkerKey)
+            defaults.removeObject(forKey: Self.armedSessionKey)   // the ended session's name goes with its marker
+        }
         if recoveryInterrupted { retireRecoveryMarker(Self.recoveryInProgressKey) }
         if armingInterrupted { retireRecoveryMarker(Self.armingInProgressKey) }
 
@@ -743,10 +862,12 @@ final class MonitoringEngine: ObservableObject {
     func handleEnteredBackground() {
         guard state.isActive else { return }
         Log.engine.warning("Armed session sent to the background; monitoring has stopped")
+        // Before the sensors are live (the countdown, or calibration before its card) the lapse is the countdown's;
+        // under the card they are, and it is one while armed (item 74's line 6, BACKLOG item 247).
         logInterruptedSession(cause: Self.backgroundInterruptionCause(guidedAccessOn: guidedAccessEnabled,
-                                                                      duringCountdown: state == .arming))
+                                                                      duringCountdown: !sessionPhase.sensorsRunning))
         UserDefaults.standard.set(true, forKey: Self.backgroundLapseLoggedKey)   // after the record (item 144's L)
-        if armedSince != nil, backgroundLapseStartedAt == nil { backgroundLapseStartedAt = lapseNow }   // item 153's MAL-06
+        if sessionPhase.sensorsRunning, backgroundLapseStartedAt == nil { backgroundLapseStartedAt = lapseNow }   // item 153's MAL-06
     }
 
     /// Pure (unit-tested; review 3, R3.3 + item 74, line 6): what sent an active session to the
@@ -761,13 +882,19 @@ final class MonitoringEngine: ObservableObject {
     }
 
     /// Logs the interruption record. `cause` is what could be told about the ending — a
-    /// restart, an app kill, a backgrounding (BACKLOG 53); nil keeps the bare record.
-    private func logInterruptedSession(cause: InterruptionCause?) {
-        let event = Event(startDate: Date(), endDate: Date(),
+    /// restart, an app kill, a backgrounding (BACKLOG 53); nil keeps the bare record. `times`: a later launch's
+    /// record of a stop runs from when monitoring last ran (ADR 0100's decision 5) and is placed in the log at that
+    /// time; nil for a record written as it happens, start and end now.
+    private func logInterruptedSession(cause: InterruptionCause?, ended session: String? = nil,
+                                       times: (start: Date, end: Date)? = nil) {
+        let now = Date()
+        let times = times ?? (now, now)
+        var event = Event(startDate: times.start, endDate: times.end,
                           triggeredSensors: [], cloudSyncState: .pending, interrupted: true,
                           interruptionCause: cause?.rawValue)
+        event.armedSession = session   // the next launch's record names the session it ended (ADR 0095)
         cloud.enrollment.registerLocalEvent(event)
-        eventStore.add(event)
+        eventStore.add(event, placedByItsTime: Event.isStopRecordWithItsTimes(event))   // as the merge places it (ADR 0100)
         eventCount = eventStore.events.count
         pushFactIfCloud(event)   // cross-device alert (Pro); free tier keeps it in the local log
     }
@@ -783,7 +910,9 @@ final class MonitoringEngine: ObservableObject {
     /// correctly-worded push on the owner's other devices (BACKLOG 59) — never through the
     /// tamper subscription, whose static body would be wrong and noisy for a routine arm.
     @discardableResult
-    func logStateChange(_ kind: String, id: UUID = UUID(), sessionCloudAllowed: Bool? = nil, at: Date? = nil) -> Event {
+    func logStateChange(_ kind: String, id: UUID = UUID(), sessionCloudAllowed: Bool? = nil, at: Date? = nil,
+                        armedSession: String? = nil, staysOnThisPhone: Bool? = nil,
+                        writtenAgain: WrittenAgain? = nil) -> Event {
         // `.pending` rather than `.localOnly`: these now DO leave the device (BACKLOG 8),
         // via the silent `TamperEventState` type. `exfiltrate` resolves the state — and
         // marks it `.localOnly` for a genuinely free user, so the badge stays honest.
@@ -791,12 +920,20 @@ final class MonitoringEngine: ObservableObject {
         // when the record's time is not the time of writing: the signer's line, at its absence statement's (codex-2 on
         // eaac8b96).
         let time = at ?? Date()
-        let event = Event(id: id, startDate: time, endDate: time,
+        var event = Event(id: id, startDate: time, endDate: time,
                           triggeredSensors: [], cloudSyncState: .pending, stateChange: kind)
-        cloud.enrollment.registerLocalEvent(event)
-        eventStore.add(event, placedByItsTime: at != nil)   // the signer's line by its time (the clock, on 92bf0605)
+        // The store names the session live now; a writer that writes later than what it records states it, and an entry
+        // under a time of its own is not of this moment: none (ADR 0095's decision 3).
+        event.armedSession = armedSession ?? (at != nil ? Event.noArmedSession : nil)
+        // A first writing is registered by the backup rule, or by the decision given; one written again under its first
+        // ID only to the account its first writing was tied to, or to none (ADR 0098).
+        if let writtenAgain { cloud.enrollment.registerWrittenAgain(id, to: writtenAgain.account) }
+        else { cloud.enrollment.registerLocalEvent(event, staysOnThisPhone: staysOnThisPhone) }
+        // The store's copy, its mark included, is what goes up: once the limit has taken the row, the copy itself still
+        // says it stays (gpt6.2-astra-h.2). The signer's line goes by its time (the clock, on 92bf0605).
+        let record = eventStore.add(event, placedByItsTime: at != nil,
+                                    staysOnThisPhone: writtenAgain.map(\.marked) ?? staysOnThisPhone)
         eventCount = eventStore.events.count
-        let record = event
         // Authorization decided NOW, when the record is created — the task runs after the
         // caller returns, and by then the session snapshot may already be cleared (34 review).
         let allowed = sessionCloudAllowed ?? cloudAllowed
@@ -806,16 +943,26 @@ final class MonitoringEngine: ObservableObject {
             defer { hold.end(); endBindingUse(record.id) }
             await exfiltrate(record, cloudAllowedOverride: allowed)
         }
-        return event
+        return record
     }
 
     /// The evidence signer's line (item 182): a status record written as `logStateChange` writes one, under the ID the
     /// signer made from its statement and at the time it gives, its statement's, so a line written again is the line as
-    /// signed (codex-2 on eaac8b96), unless this phone's own log holds that ID already; an iCloud copy under it gives way
-    /// to it (`EventStore.add`; codex-4 on 417158fe).
-    func logSignerLine(_ kind: String, id: UUID, at: Date) {
-        guard !eventStore.events.contains(where: { $0.id == id && !$0.isMirrored }) else { return }
-        logStateChange(kind, id: id, at: at)
+    /// signed (codex-2 on eaac8b96), unless this phone's own log has that ID already; an iCloud copy under it gives way
+    /// to it (`EventStore.add`; codex-4 on 417158fe). `firstWriting`: the signer made the line in this run, so this is
+    /// its first writing, which goes by the backup rule as every record written once does. Otherwise the line is owed
+    /// from an earlier launch and is written again: it goes only where its first writing went (ADR 0098), to the account
+    /// its binding names, or, the binding gone, the account its copy came from, and is held where nothing names one; a
+    /// caller that does not say is taken as writing it again. Answers whether it was written: a line written again waits
+    /// while the enrollment file is sealed, so the signer tries again.
+    @discardableResult
+    func logSignerLine(_ kind: String, id: UUID, at: Date, firstWriting: Bool = false) -> Bool {
+        guard !eventStore.events.contains(where: { $0.id == id && !$0.isMirrored }) else { return true }
+        guard !firstWriting else {
+            logStateChange(kind, id: id, at: at)   // written once: by the backup rule (round j2; the sweep's J1)
+            return true
+        }
+        return logWrittenAgain(kind, id: id, at: at, noteSays: nil)
     }
 
     // MARK: - Thermal sentinel (item 38): the records and the listener are in
@@ -863,6 +1010,9 @@ final class MonitoringEngine: ObservableObject {
 
     /// Test-only (item 153's MAL-06): the clock a lapse is timed on, in place of `ContinuousClock`.
     var lapseClockForTesting: (() -> ContinuousClock.Instant)?
+    /// Test-only (round j; gpt6.2-astra-i.13): each record the engine's upload is handed (`exfiltrate`), seen as the
+    /// upload receives it, a status entry's writer's among them (round j2, the documents sweep's U7).
+    var statusUploadForTesting: ((Event) -> Void)?
     /// Test-only (Codex's note on d084392): the alert-subscription refreshes a reconnect has asked for, counted as it
     /// asks, so a test sees that none was without waiting for a task that would come later.
     var alertRefreshesAskedForTesting = 0
@@ -921,15 +1071,22 @@ final class MonitoringEngine: ObservableObject {
             }
     }
 
-    /// Runs the waiting launch recovery from whichever observer fired first, and removes both.
-    /// After the unlock it re-checks, and waits again if the device re-locked meanwhile.
+    /// Runs the waiting launch recovery from whichever observer fired first, or from the app on screen, and removes both.
+    /// The stored settings are read first, if they can be (item 252's gpt6.2-astra-3). After the unlock it re-checks,
+    /// and waits again if the device re-locked meanwhile.
     func runDeferredRecovery(appIsActive: Bool) {
         guard let unlockToken = protectedDataRecoveryObserver else { return }   // already ran
         NotificationCenter.default.removeObserver(unlockToken)
         if let activeToken = activeRecoveryObserver { NotificationCenter.default.removeObserver(activeToken) }
         protectedDataRecoveryObserver = nil
         activeRecoveryObserver = nil
+        // (Where the settings still cannot be read, the record written below stays on this phone: ADR 0097.)
+        // The settings first: whether the recovery's record stays on this phone is backup's answer, which the settings' own
+        // wait gives a turn later; written before it, the record would stay whatever backup says. Where the keys can be read
+        // now, the settings can be too (ADR 0055), and a re-arm this launch owes starts on them.
+        settings.resolveIfReadable()
         recoverInterruptedSessionIfNeeded(appIsActive: appIsActive)
+        sweepIfSomethingWaits()   // its record of the interruption, after the launch's sweep had run (round d4)
     }
 
     private func observeGuidedAccess() {
@@ -962,12 +1119,39 @@ final class MonitoringEngine: ObservableObject {
     private var guidedAccessForTesting: Bool?
     /// Test-only (1.8.2's step 34): whether the phone has no passcode, as the engine reads it. The Simulator has one.
     var devicePasscodeMissingForTesting: Bool?
+    /// Test-only (BACKLOG item 247's D5): the system volume, as the siren's low-volume warning reads it.
+    var outputVolumeForTesting: (() -> Float)?
+    /// Test-only (round l): the free storage, as the arm check reads it at the ARM tap.
+    var freeStorageForTesting: (() -> Int64?)?
+    /// Test-only (round l): whether the settings were reset at their load, as the arm check reads it; the process-wide
+    /// `AppSettings.loadWasReset` stays set once any test's load has reset them.
+    var settingsWereResetForTesting: Bool?
+    /// Test-only (BACKLOG item 247's D1): whether the phone is on a charger, as the engine reads it at the arm, at go-live
+    /// and for Test Sensors (`chargingNow`).
+    var chargingForTesting: Bool?
+    /// Test-only (round m): whether a paired watch running Malinois would get the test alert's watch part, in place of
+    /// the link's answer (the Simulator has no watch).
+    var testAlertWatchReadyForTesting: Bool?
+    /// Test-only (round m): takes the test alert's watch part in place of the link.
+    var testAlertWatchSendForTesting: ((WatchAlertMessage) -> Void)?
+    /// Test-only (round m4): the test alert's wall clock, in place of `Date()`.
+    var testAlertNowForTesting: (() -> Date)?
     #endif
 
     // MARK: - Camera battery-readiness
 
     nonisolated static func isChargingState(_ state: UIDevice.BatteryState) -> Bool {
         state == .charging || state == .full
+    }
+
+    /// Whether the phone is on a charger now, as the camera-readiness setting reads it: the battery state, or in DEBUG a
+    /// test's value when it sets one (BACKLOG item 247's D1). Internal for MonitoringEngine+Screen.swift, which reads it
+    /// on the return from a suspension (item 247's fable-b2).
+    var chargingNow: Bool {
+        #if DEBUG
+        if let chargingForTesting { return chargingForTesting }
+        #endif
+        return Self.isChargingState(UIDevice.current.batteryState)
     }
 
     private func observeBatteryState() {
@@ -982,16 +1166,20 @@ final class MonitoringEngine: ObservableObject {
     /// are fixed. Plugging in mid-watch restores instant capture; unplugging stands
     /// the camera down (deferred, so a simultaneous unplug trigger still shoots warm).
     private func handleBatteryStateChange() {
-        handleBatteryStateChange(charging: Self.isChargingState(UIDevice.current.batteryState))
+        handleBatteryStateChange(charging: chargingNow)
     }
 
-    /// As the plug or unplug the system reports, `charging` the new state. Internal for a test (item 190's codex-2).
+    /// As the plug or unplug the system reports, `charging` the new state. Internal for a test (item 190's codex-2) and
+    /// for the return from a suspension, which reports what the app slept through (item 247's fable-b2).
     /// Test Sensors follows it as a watch does, for its Vision row (the owner's "A6 a").
     func handleBatteryStateChange(charging: Bool) {
         guard charging != isCharging else { return }
         isCharging = charging
-        // Test Sensors runs only disarmed: arming ends it.
-        guard state == .armed || dryRunActive, settings.cameraReadiness == .auto, settings.isEnabled(.camera) else { return }
+        objectWillChange.send()   // the arm check's Vision line follows the charger (item 258's mythos-5)
+        // Test Sensors runs only disarmed: arming ends it. An armed session's sensors run under the "Calibrated" card
+        // too, so a charger change there applies the setting at once (ADR 0089; item 247's D1).
+        guard sessionPhase.runningAndIdle || dryRunActive, settings.cameraReadiness == .auto,
+              settings.isEnabled(.camera) else { return }
         if cameraShouldBeWarm {
             cameraStandbyTimer?.invalidate(); cameraStandbyTimer = nil
             if dryRunActive {
@@ -1011,7 +1199,7 @@ final class MonitoringEngine: ObservableObject {
     /// MonitoringEngine+TestSensors.swift.
     func warmCameraForTestSensors() {
         UIDevice.current.isBatteryMonitoringEnabled = true
-        isCharging = Self.isChargingState(UIDevice.current.batteryState)
+        isCharging = chargingNow
         if visionTapWanted && cameraShouldBeWarm { warmActiveCamera() }
     }
 
@@ -1027,7 +1215,8 @@ final class MonitoringEngine: ObservableObject {
 
     private func standByCameraIfIdle() {
         cameraStandbyTimer = nil
-        guard state == .armed || dryRunActive, !cameraShouldBeWarm, !isHandlingTrigger, !isCapturingUntilClear else { return }
+        guard sessionPhase.runningAndIdle || dryRunActive, !cameraShouldBeWarm, !isHandlingTrigger,
+              !isCapturingUntilClear else { return }   // the card too (ADR 0089; item 247's D1)
         standDownCamera()
     }
 
@@ -1052,14 +1241,19 @@ final class MonitoringEngine: ObservableObject {
 
     /// Step 1: user tapped Arm → show the Guided Access coaching screen.
     /// Evidence metadata's device name: the owner's label if set, else the (generic on
-    /// modern iOS) system name. Refreshed each arm so a Settings edit takes effect (F-24).
+    /// modern iOS) system name. Refreshed each arm so a Settings edit takes effect (F-24), and when
+    /// Settings closes (round o, GPT-6-n.5); a new name tells the screens that read it, Home's list
+    /// of the other devices armed among them.
     func refreshDeviceName() {   // internal for MonitoringEngine+SettingsGuard.swift
         // Unlabeled fallback is the MODEL name, not `UIDevice.name` — iOS hands apps a
         // generic "iPhone" there, which made every unlabeled device's mirrors anonymous
         // (owner's call, 2026-08-30: two "iPhone Air"s in a log beat two "iPhone"s).
-        DeviceInfo.name = Self.sanitizedDeviceLabel(
+        let name = Self.sanitizedDeviceLabel(
             settings.deviceLabel,
             fallback: DeviceInfo.marketingName(forIdentifier: DeviceInfo.modelIdentifier))
+        guard name != DeviceInfo.name else { return }
+        objectWillChange.send()
+        DeviceInfo.name = name
     }
 
     /// Pure (unit-tested). The label rides in every cloud record and cross-device alert, so
@@ -1296,8 +1490,37 @@ final class MonitoringEngine: ObservableObject {
     /// permission — but a device that cannot show the "tamper detected" push must say so
     /// instead of implying it will arrive (34.H7). Silent on the free tier and when the
     /// owner has the feature off — there is no alert to miss.
+    /// What keeps a received alert back on this device (item 253's N3; the owner's N13, approved 2026-11-20).
+    nonisolated static let timeSensitiveOffLine = "Time Sensitive is off for Malinois, so alerts from your other devices "
+        + "won't break through a Focus that doesn't allow Malinois."   // the owner's words (gpt-6.2-astra-m.13)
+    nonisolated static let scheduledSummaryLine = "Malinois's notifications go to the Scheduled Summary, so alerts from "
+        + "your other devices can arrive late."
+    nonisolated static let soundsOffLine = "Sounds are off for Malinois's notifications, so alerts from your other devices "
+        + "arrive silently."
+
+    /// What iOS said of this device's notifications at the last refresh (item 253's N3; ADR 0101's decision 6).
+    struct NotificationFacts: Equatable, Sendable {
+        var authDenied = false
+        var registrationFailed = false
+        var timeSensitiveOff = false
+        var scheduledSummary = false
+        var soundsOff = false
+        /// iOS has never been asked for notifications on this device.
+        var authUndetermined = false
+    }
+
+    #if DEBUG
+    /// Sets what iOS said of this device's notifications, as a refresh would (round m2's tests).
+    func setNotificationFactsForTesting(_ facts: NotificationFacts) {
+        notificationFacts = facts
+    }
+    #endif
+
+    /// Since 1.14 it also says what keeps a shown alert back (item 253's N3; ADR 0101): Time Sensitive off, the
+    /// Scheduled Summary, sounds off, in that order, after a refusal or a failed registration, which say it alone.
     nonisolated static func notificationNotice(authDenied: Bool, registrationFailed: Bool,
-                                               notifyOtherDevices: Bool, pro: Bool) -> String? {
+                                               notifyOtherDevices: Bool, pro: Bool, timeSensitiveOff: Bool = false,
+                                               scheduledSummary: Bool = false, soundsOff: Bool = false) -> String? {
         guard pro, notifyOtherDevices else { return nil }
         if authDenied {
             return "Notifications are off for Malinois - tamper alerts from your other devices won't be shown on this device. Allow Notifications in iOS Settings."
@@ -1305,7 +1528,9 @@ final class MonitoringEngine: ObservableObject {
         if registrationFailed {
             return "Push registration failed - this device can't receive cross-device tamper alerts right now."
         }
-        return nil
+        let heldBack = [(timeSensitiveOff, timeSensitiveOffLine), (scheduledSummary, scheduledSummaryLine),
+                        (soundsOff, soundsOffLine)].filter { $0.0 }.map { $0.1 }
+        return heldBack.isEmpty ? nil : heldBack.joined(separator: " ")
     }
 
     /// Re-reads notification authorization and the APNs outcome. Called on foreground and
@@ -1313,19 +1538,14 @@ final class MonitoringEngine: ObservableObject {
     /// Settings while the app was suspended (the same blind spot Guided Access has).
     func refreshNotificationHealth() async {
         let center = await UNUserNotificationCenter.current().notificationSettings()
-        notificationNotice = Self.notificationNotice(
+        let asked = center.authorizationStatus != .notDetermined   // never asked: iOS has no settings to read yet
+        notificationFacts = NotificationFacts(
             authDenied: center.authorizationStatus == .denied,
             registrationFailed: RemotePushCoordinator.shared.registrationFailed,
-            notifyOtherDevices: settings.notifyOtherDevices,
-            pro: entitlements.proActive)
-        notificationAskDue = Self.notificationAskIsDue(
-            authUndetermined: center.authorizationStatus == .notDetermined,
-            notifyOtherDevices: settings.notifyOtherDevices,
-            pro: entitlements.proActive,
-            cloudReady: cloud.accountState.isReady,
-            otherDeviceSeen: Self.otherDeviceSeen(events: eventStore.events, thisDevice: DeviceInfo.name),
-            verified: cloud.enrollment.enrolledAccount != nil,   // its durable grant (item 155's A11)
-            hidden: OnboardingState.notificationAskHidden)
+            timeSensitiveOff: asked && center.timeSensitiveSetting == .disabled,
+            scheduledSummary: asked && center.scheduledDeliverySetting == .enabled,
+            soundsOff: asked && center.soundSetting == .disabled,
+            authUndetermined: center.authorizationStatus == .notDetermined)
     }
 
     /// Pure (unit-tested; item 69 leg 10, item 73): whether evidence from ANOTHER device on the
@@ -1341,7 +1561,7 @@ final class MonitoringEngine: ObservableObject {
     /// Home's Hide button (item 69): remembered per install; Settings → iCloud keeps the ask.
     func hideNotificationAsk() {
         OnboardingState.notificationAskHidden = true
-        notificationAskDue = false
+        objectWillChange.send()   // the invitation reads the flag (GPT-6-m2.13)
     }
 
     /// Pure (unit-tested). iOS shows no permission alert while Guided Access is on, so an ARM
@@ -1417,11 +1637,11 @@ final class MonitoringEngine: ObservableObject {
     /// sensors are already live so there's no blind window before covert.
     private func startWatching() {
         tripResponder.resetForWatchStart()
-        // Canary baseline: only a *loss* of a path we had at arm is suspicious.
-        // Snapshot the OBSERVED reading, not the optimistic default (R1-L2): before NWPath's
-        // first report — the crash-recovery re-arm at launch — "had a path at arm" must be
-        // false, or a later offline trigger force-sirens in Stealth on a false jamming call.
-        hadConnectivityAtArm = connectivity.observedOnline
+        // Canary baseline: only a *loss* of a path we had is suspicious. Its first reading is the
+        // OBSERVED one, not the optimistic default (R1-L2): before NWPath's first report — the
+        // crash-recovery re-arm at launch — no path has been seen, or a later offline trigger
+        // force-sirens in Stealth on a false jamming call. A path seen later counts (ADR 0100).
+        connectionSeenWhileArmed = connectivity.observedOnline
         blackoutEscalated = false
         lastMotionTrip = nil
         for (_, m) in monitors where m.isEnabled { m.start() }
@@ -1440,7 +1660,7 @@ final class MonitoringEngine: ObservableObject {
         startClockWatch()                // item 113
         // Reconcile the camera to the readiness policy at go-live: charging may have
         // changed during the grace/calibration since beginArming's pre-warm decision.
-        isCharging = Self.isChargingState(UIDevice.current.batteryState)
+        isCharging = chargingNow
         if cameraShouldBeWarm { warmActiveCamera() } else { standDownCamera() }
     }
 
@@ -1451,8 +1671,22 @@ final class MonitoringEngine: ObservableObject {
     /// Called at `beginArming` and re-sampled at `confirmGuidedAccessAndStartGrace` — the
     /// point just before the grace step that actually renders the warning (V-06).
     private func refreshSirenVolumeWarning() {
-        sirenVolumeLow = settings.responseMode == .siren
-            && AVAudioSession.sharedInstance().outputVolume < 0.5
+        var volume = AVAudioSession.sharedInstance().outputVolume
+        #if DEBUG
+        if let outputVolumeForTesting { volume = outputVolumeForTesting() }
+        #endif
+        let low = ArmCheck.sirenCanSound(mode: settings.responseMode, alarmOn: settings.jammingResponse) && volume < 0.5
+        if low != sirenVolumeLow { sirenVolumeLow = low }   // asked each second while the arming screens show (m.10)
+    }
+
+    /// Reads the free storage for the arm check (ADR 0101), at the ARM tap: what iOS counts as available for important
+    /// data, purgeable space included. A look that fails is nil, which warns of nothing.
+    func refreshFreeStorage() {
+        #if DEBUG
+        if let freeStorageForTesting { freeStorageBytes = freeStorageForTesting(); return }
+        #endif
+        let values = try? URL.documentsDirectory.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+        freeStorageBytes = values?.volumeAvailableCapacityForImportantUsage
     }
 
     /// End the calibration review and switch to the covert armed state. Also called
@@ -1653,7 +1887,7 @@ final class MonitoringEngine: ObservableObject {
         // a capture is still in flight must not leave the Sound tripwire stopped for the session.
         guard Self.audioMayResume(state: state) else { return }
         if sensorEnabled(.audio) { monitors[.audio]?.start() }
-        if state == .armed, cameraShouldBeWarm { warmActiveCamera() }   // undo the release above — never mid-capture
+        if sessionPhase == .watching, cameraShouldBeWarm { warmActiveCamera() }   // undo the release above — never mid-capture
     }
 
     /// Stop the Audio tripwire while a clip records WITH audio (F-14): a capture session that
@@ -1688,7 +1922,7 @@ final class MonitoringEngine: ObservableObject {
     /// while the watch is live — armed, or mid-response (`.triggered`, the state every capture
     /// runs in). Never on the way to disarmed, where the monitors are being stopped.
     nonisolated static func audioMayResume(state: MonitoringState) -> Bool {
-        state == .armed || state == .triggered
+        SessionPhase(state: state, sensorsStarted: false).covert   // ADR 0089
     }
 
     // MARK: - The jamming response (connectivity blackout): in MonitoringEngine+Jamming.swift
@@ -1745,13 +1979,13 @@ final class MonitoringEngine: ObservableObject {
         // warning drops its tip from then on (item 107). A countdown cancelled before going live
         // does not count. Recorded here, not by the screen, so a test can run it (the test-suite
         // audit's P4).
-        if state == .armed || state == .triggered { OnboardingState.hasDisarmedOnce = true }
+        if sessionPhase.covert { OnboardingState.hasDisarmedOnce = true }
         // The automatic re-arm stopped before its watch went live: only the PIN on its countdown
         // reaches here then (`cancelArming` refuses it, R-04), and no "disarmed" record follows. On
         // the record as a cancelled countdown is, written now, while the session's iCloud
         // authorization holds, so on Pro the other devices hear of it the same way (item 168's
         // deepseek-5: the stop left nothing).
-        if armWasAutoRecovered, armedSince == nil, state == .arming || state == .calibrating {
+        if armWasAutoRecovered, sessionPhase == .countdown || sessionPhase == .calibrating {
             logStateChange("armingCancelled")
         }
         armSession &+= 1   // invalidate any in-flight trigger response
@@ -1770,6 +2004,7 @@ final class MonitoringEngine: ObservableObject {
         // whose whole job is surviving the attacker whenever a trial expired mid-session
         // (34 review).
         let sessionCloudAllowed = cloudAllowed
+        tripResponder.sealFloodAtDisarm()   // a flood still open sends its final count first (item 247's D2)
         // Release the session's Pro snapshot. Left true, `cloudAllowed` stayed true after a
         // trial lapsed, so a later connectivity change re-established the cross-device push
         // subscription for a now-free user (handleConnectivityChange gates on `cloudAllowed`,
@@ -1828,6 +2063,10 @@ final class MonitoringEngine: ObservableObject {
 
     /// The longest quiet between two cancels of one run (item 169's codex-1).
     nonisolated static let cancelRunGap: TimeInterval = 600
+
+    /// A cancel this long or more after the last one the other devices were told of is a record of its own, uploaded and
+    /// alerted as any cancel is (item 258's mythos-6): within it, cancels count on that record; a minute bounds the alerts.
+    nonisolated static let cancelToldGap: TimeInterval = 60
 
     /// How long a cancel that counts on its run's record waits for the log's queued write (item 171): a clip being
     /// stored ahead of it can hold the queue for seconds, and the owner's cancel must not wait that out.
@@ -2054,17 +2293,20 @@ struct EngineTiming: Sendable {
 /// Narrow weak-host boundary. Same-file conformance can update private-set UI properties directly.
 extension MonitoringEngine: MonitoringCloudHost {
     var cloudHostState: MonitoringState { state }
+    var cloudHostSessionPhase: SessionPhase { sessionPhase }
     var cloudHostAllowsUpload: Bool { cloudAllowed }
     var cloudHostArmedPro: Bool { armedPro }
     var cloudHostArmedSince: Date? { armedSince }
-    var cloudHostHadConnectivityAtArm: Bool { hadConnectivityAtArm }
+    var cloudHostConnectionSeenWhileArmed: Bool { connectionSeenWhileArmed }
     var cloudHostIsCharging: Bool { isCharging }
     var cloudHostLiveFloodAnchorID: UUID? { liveFloodAnchorID }
     func cloudEventCountDidChange(to count: Int) { eventCount = count }
     func cloudUploadInterferenceDetected() { escalate(.blackout) }
+    var cloudHostLiveArmedSessionName: String? { liveArmedSession == nil ? nil : armedSessionName }
     func cloudRefreshNotificationHealth() async { await refreshNotificationHealth() }
     func cloudRecordBackupChange(_ kind: String) { _ = logStateChange(kind) }
     func cloudWriteOwedReinstallRecord() { writeOwedReinstallRecord() }
+    func cloudHostArmedCheck() { runArmedCheck() }
 }
 
 // MARK: - Current watch facts and physical actions for trip coordination
@@ -2120,11 +2362,11 @@ extension MonitoringEngine: MonitoringTripHost {
         //    to begin with (a basement/cabin dead zone) is benign, not jammed — its
         //    evidence is simply stored locally and uploads on return — so it must NOT
         //    force-siren, which would break Stealth's promise. This mirrors the canary
-        //    path's `hadConnectivityAtArm` gate (V-03). Otherwise show the configured alert
+        //    path's `connectionSeenWhileArmed` gate (V-03). Otherwise show the configured alert
         //    (unless the owner's entering the PIN).
         if Self.shouldGoLoudOnFailedExfil(jammingResponse: settings.jammingResponse,
                                           online: connectivity.isOnline,
-                                          hadConnectivityAtArm: hadConnectivityAtArm,
+                                          connectionSeenWhileArmed: connectionSeenWhileArmed,
                                           offlineFor: offlineSince.map { Date().timeIntervalSince($0) } ?? 0) {
             escalate(.blackout)
         } else {
@@ -2140,15 +2382,21 @@ extension MonitoringEngine: MonitoringTripHost {
     func tripStandDownCameraIfNeeded() { standDownCameraIfNeeded() }
     func tripWarmActiveCamera() { warmActiveCamera() }
     func tripResolveAutoCamera() -> CameraChoice { resolveAutoCamera() }
+    var tripSessionPhase: SessionPhase { sessionPhase }
     func tripSetCameraNotice(_ notice: String?) { cameraNotice = notice }
+    func tripClearCameraNotice(matching notice: String) { clearCaptureNotice(matching: notice) }
     func tripReportCaptureNotice(_ notice: String?) { report(cameraNotice: notice) }
-    func tripLogCameraError() { _ = logStateChange("cameraError") }
+    /// The camera's error, reported a step before this runs: named for the session live when it was reported, which
+    /// the report carries (ADR 0095's decision 3; gpt6.2-astra-f.7, g.8); with none carried, as written now.
+    func tripLogCameraError() { _ = logStateChange("cameraError", armedSession: LateReport.cameraReportedIn) }
+    var tripArmedSessionName: String { armedSessionName }
 }
 
 // MARK: - Current watch facts and physical actions for arming
 
 extension MonitoringEngine: MonitoringArmingHost {
     var armingState: MonitoringState { state }
+    var armingSessionPhase: SessionPhase { sessionPhase }
     var armingEntitlementResolved: Bool { entitlements.hasResolved }
     var armingGuidedAccessEnabled: Bool { guidedAccessEnabled }
     var armingWasAutoRecovered: Bool { armWasAutoRecovered }
@@ -2158,6 +2406,8 @@ extension MonitoringEngine: MonitoringArmingHost {
     func armingRefreshSirenVolumeWarning() { refreshSirenVolumeWarning() }
     func armingRefreshIdleTimer() { refreshIdleTimer() }
     func armingSetDevicePasscodeMissing(_ missing: Bool) { devicePasscodeMissing = missing }
+    var armingArmAnywayAsked: Bool { armAnywayAsked }
+    func armingSetArmAnywayAsked(_ asked: Bool) { armAnywayAsked = asked }
     /// The original physical preparation, before the flow evaluates the first-arm lift.
     func armingPrepareWatch() {
         ratingRequestPending = false   // a rating request still waiting was for the calm watch before (codex-16)
@@ -2171,9 +2421,10 @@ extension MonitoringEngine: MonitoringArmingHost {
         recoveredInterruptedSession = false   // dismiss the recovery note once re-arming
         reArmSkipped = false                  // and the skipped re-arm's (fable-3)
         visionTapUnavailable = false          // last session's verdict on the tap is not this session's (item 65, finding 15)
-        cloudCoordinator.resetWatchNotices()   // a new watch gets fresh cloud notices, in the same order
+        cloudCoordinator.resetWatchNotices()   // a new watch gets fresh cloud notices; an iCloud refusal stays (ADR 0101)
         armWasAutoRecovered = false           // a manual arm is user-initiated (cancellable)
         refreshSirenVolumeWarning()
+        refreshFreeStorage()                  // the arm check's storage line (ADR 0101)
         refreshDeviceName()
         refreshGuidedAccess()
         cameraAskBlockedByGuidedAccess = Self.cameraAskBlocked(
@@ -2186,7 +2437,7 @@ extension MonitoringEngine: MonitoringArmingHost {
         // Know the charging state so the camera-readiness policy is correct from the
         // very first pre-warm decision (and stays live via the battery observer).
         UIDevice.current.isBatteryMonitoringEnabled = true
-        isCharging = Self.isChargingState(UIDevice.current.batteryState)
+        isCharging = chargingNow
         state = .guidedAccessCheck
         // Remember the display brightness NOW, while the owner is holding the phone and
         // looking at it — this is the level they actually chose.
@@ -2214,9 +2465,15 @@ extension MonitoringEngine: MonitoringArmingHost {
         // owner's choice, asked again after each wait, wants them (codex-21), and never removes them.
         // Cloud is a Pro feature — the free tier keeps evidence on-device, so skip it entirely.
         if armedPro {
-            // As for the refresh on a returning connection: the callback holds the engine weakly, the task only the cloud.
+            alertSetupOwed = false   // this arm's setup answers for itself (ADR 0100's decision 3)
+            let generation = beginAlertSetup()
+            // As for the refresh on a returning connection: the callback holds the engine weakly, the task the cloud
+            // and, weakly, the engine, which notes whether the setup is still owed.
             let alertsWanted: @MainActor () -> Bool = { [weak self] in self?.alertSubscriptionWanted ?? false }
-            Task { [cloud] in await cloud.warmUp(alertsWanted: alertsWanted) }
+            Task { [cloud, weak self] in
+                let nothingOwed = await cloud.warmUp(alertsWanted: alertsWanted)
+                self?.noteAlertSetup(generation, nothingOwed: nothingOwed)
+            }
         }
         // Note up front if "Both" can't use multi-cam on this device.
         cameraNotice = (effectiveCameraPosition == .both && !camera.supportsMultiCam)

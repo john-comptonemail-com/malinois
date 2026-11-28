@@ -40,7 +40,8 @@ final class NotificationService: UNNotificationServiceExtension {
         let subscriptionID = CKNotification(fromRemoteNotificationDictionary: content.userInfo)?.subscriptionID
         guard isTimeSensitive(subscriptionID: subscriptionID),
               let mutable = content.mutableCopy() as? UNMutableNotificationContent else { return content }
-        if AlertBurst.arrive(now, after: AlertBurst.Record(arrivals: earlierTamperArrivals, burstLast: burstLast)).quiet {
+        // The burst is a tamper alert's alone: a test is Time Sensitive and never counted nor worded as one (ADR 0102).
+        if subscriptionID == tamperSubscriptionID, AlertBurst.arrive(now, after: AlertBurst.Record(arrivals: earlierTamperArrivals, burstLast: burstLast)).quiet {
             mutable.interruptionLevel = .passive
             mutable.sound = nil
             mutable.body = AlertBurst.quietBody
@@ -50,20 +51,23 @@ final class NotificationService: UNNotificationServiceExtension {
         return mutable
     }
 
-    /// Whether a push is a tamper alert: the tamper subscription sent it.
+    /// Whether a push is a tamper alert: the tamper subscription sent it. What the burst counts, and only that.
     static func isTamperAlert(_ userInfo: [AnyHashable: Any]) -> Bool {
-        isTimeSensitive(subscriptionID: CKNotification(fromRemoteNotificationDictionary: userInfo)?.subscriptionID)
+        CKNotification(fromRemoteNotificationDictionary: userInfo)?.subscriptionID == tamperSubscriptionID
     }
 
     /// The tamper subscription's ID (`CloudExfiltrator`'s; a test keeps the two equal). Held here,
     /// since the extension compiles none of the app's cloud code.
     static let tamperSubscriptionID = "malinois-tamper-meta-v2-sub"
+    /// The test alert's subscription's ID (ADR 0102; `CloudExfiltrator.testSubscriptionID`).
+    static let testSubscriptionID = "malinois-test-v2-sub"
 
     /// Pure (unit-tested; the owner's ruling, 2026-10-12, "B"; ADR 0045): whether a pushed alert is
     /// shown Time Sensitive. The tamper subscription's alerts are, so they break through Focus and
     /// Sleep as 1.4's and 1.5's did; the disarm alert and anything else keep their level. Decided
-    /// from the push alone, reading no record (ADR 0039), so a Vision-only trip is not told apart.
+    /// from the push alone, reading no record (ADR 0039), so a Vision-only trip is not told apart. The test alert is too,
+    /// so it shows whether a Focus or the Scheduled Summary would hold a tamper alert back (ADR 0102).
     static func isTimeSensitive(subscriptionID: String?) -> Bool {
-        subscriptionID == tamperSubscriptionID
+        subscriptionID == tamperSubscriptionID || subscriptionID == testSubscriptionID
     }
 }

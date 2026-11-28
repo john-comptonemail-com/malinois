@@ -23,9 +23,9 @@ extension MonitoringCloudCoordinator {
 
     /// Pure (unit-tested): which records the check looks for: this phone's own records that
     /// reached iCloud, the newest `limit`, newest first. Never a mirror (the capturing device owns
-    /// it) or a record still waiting to go up.
+    /// it), a record still waiting to go up, or one marked to stay, whatever its synced flag says (ADR 0097's decision 6).
     nonisolated static func cloudCheckSample(_ events: [Event], limit: Int) -> [Event] {
-        Array(events.filter { $0.cloudSyncState == .synced && !$0.isMirrored }
+        Array(events.filter { $0.cloudSyncState == .synced && !$0.isMirrored && $0.keptLocal != true }
             .sorted { $0.startDate > $1.startDate }
             .prefix(limit))
     }
@@ -59,6 +59,9 @@ extension MonitoringCloudCoordinator {
     /// absent from the new one by design, read there as a deletion.
     func checkCloudCopies() async {
         guard entitlements.proActive else { return }
+        // While the event log's reading waits none of its records is in memory to look for: made again once it is read
+        // (`theReadingsWaitEnded`; round d4).
+        guard !eventStore.isWaitingForUnlock else { cloudCopiesCheckOwedAfterTheReading = true; return }
         let enrollment = cloud.enrollment
         guard let enrolled = enrollment.enrolledAccount else { return }   // nothing went up from an unverified one
         let bound = eventStore.events.filter { enrollment.isBound($0, to: enrolled) }
@@ -79,8 +82,7 @@ extension MonitoringCloudCoordinator {
             cloudReuploadCount = requeued
             refreshCloudReuploadNotice()
             Log.engine.warning("Cloud copies missing (\(missing, privacy: .public) of \(sample.count, privacy: .public)); requeued \(requeued, privacy: .public)")
-            let lifetime = retainHostForFiniteWork()
-            Task { defer { lifetime.keepAlive() }; await retryPendingSync() }
+            sweepAfterTheRunningOne()   // a sweep running now chose its records before these (round d3, as GPT-6-d.2)
         case .differentAccount:
             cloudResetNotice = "This phone's records are not in the iCloud account it is signed into, which is not "
                 + "the one it used before. Malinois uploaded none of them to this account; they are still on this phone."
@@ -127,8 +129,9 @@ extension MonitoringCloudCoordinator {
     }
 
     /// Whether a capture the byte limit discards with no record of a landed file needs iCloud asked before it is marked
-    /// lost (item 166's codex-24): not one that can never have gone up, recorded while iCloud backup was off or tied to no
-    /// account (the binding every upload needs); those are marked at once, as before. A record the restore's rebuild tied
+    /// lost (item 166's codex-24): not one that can never have gone up, marked to stay on this phone (recorded while
+    /// iCloud backup was off, or while the switch could not be read: ADR 0097) or tied to no account (the binding every
+    /// upload needs); those are marked at once. A record the restore's rebuild tied
     /// to no account is not one of those: its upload history is unknown (codex-29), and its check is owed.
     func discardNeedsACheck(_ event: Event) -> Bool {
         switch cloud.enrollment.uploadHoldReason(for: event) {

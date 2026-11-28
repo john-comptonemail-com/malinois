@@ -639,8 +639,14 @@ final class Item90SignerTests: XCTestCase {
         defer { TestIsolation.tearDown() }
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         XCTAssertTrue(EventStore().acceptsWrites, "a first launch: no log yet, and the records in memory are the log's")
-        // A log that cannot be read while UIKit says the phone is locked: its load waits for the unlock.
-        try FileManager.default.createDirectory(at: root.appendingPathComponent("events.json"), withIntermediateDirectories: true)
+        // A log that cannot be read while UIKit says the phone is locked: its load waits for the unlock. A plain file with
+        // its read permission removed stands in for a sealed one (since ADR 0090 a folder in the log's place is set aside
+        // at once, whatever the lock state).
+        let log = root.appendingPathComponent("events.json")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try Data("[]".utf8).write(to: log)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
         XCTAssertFalse(EventStore(protectedDataAvailable: { false }).acceptsWrites, "waiting for the unlock")
         // Unreadable with the phone unlocked, in a folder that will not take the backup: the load failed (R-05).
         let permissions = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: root.path)[.posixPermissions])
@@ -656,14 +662,16 @@ final class Item90SignerTests: XCTestCase {
         TestIsolation.setUp(folderPrefix: "Item90SigningLocked")
         defer { TestIsolation.tearDown() }
         let log = try logURL()
-        try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)
+        let earlier = event(1)
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try JSONEncoder().encode([earlier]).write(to: log)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
         let store = EventStore(protectedDataAvailable: { false })
         let center = NotificationCenter()
         let signing = EvidenceSigning(store: store, keys: FakeKeyService(chain: try TestAttestationChain()), center: center)
         // The phone unlocks, and the log, holding a record from before, is read.
-        let earlier = event(1)
-        try FileManager.default.removeItem(at: log)
-        try JSONEncoder().encode([earlier]).write(to: log)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)   // the keys arrive
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         XCTAssertTrue(pump(until: { store.acceptsWrites && store.events.map(\.id) == [earlier.id] }, timeout: 5), "read at the unlock")
         center.post(name: UIApplication.didBecomeActiveNotification, object: nil)
@@ -998,7 +1006,7 @@ final class Item90SignerTests: XCTestCase {
         let store = EventStore()
         let signing = EvidenceSigning(store: store, keys: FakeKeyService(chain: chain), center: NotificationCenter())
         let lines = LoggedLines()
-        signing.writeLines { kind, _, _ in
+        signing.writeLines { kind, _, _, _ in
             lines.kinds.append(kind)
             return true
         }
@@ -1011,32 +1019,6 @@ final class Item90SignerTests: XCTestCase {
         }, timeout: 20), "the limit's removal retired, and the store told")
         XCTAssertEqual(try verify(try XCTUnwrap(appFile.read()), chain).compactMap(absence).count, 0, "nothing declared gone")
         XCTAssertEqual(lines.kinds, [])
-        withExtendedLifetime(signing) {}
-    }
-
-    /// Through the app's own log and signing: a log brought back without a signed record (an edited backup, restored) is
-    /// read at launch; the record is declared gone, not retired, and the engine writes the line once.
-    func testTheAppsSigningDeclaresASignedRecordALogComesBackWithout() throws {
-        TestIsolation.setUp(folderPrefix: "Item182SigningBackup")
-        defer { TestIsolation.tearDown() }
-        let chain = try TestAttestationChain()
-        let keys = FakeKeyService(chain: chain)
-        let signed = try launchSigningOneRecord(keys)
-        try JSONEncoder().encode([Event]()).write(to: try logURL())
-        let relaunched = EventStore()
-        XCTAssertTrue(relaunched.hasReadTheLog)
-        let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
-        let lines = LoggedLines()
-        signing.writeLines { kind, _, _ in
-            lines.kinds.append(kind)
-            return true
-        }
-        relaunched.add(event(2))
-        XCTAssertTrue(pump(until: { lines.kinds.count == 1 }, timeout: 5), "the engine told")
-        XCTAssertEqual(lines.kinds, [Event.signedRecordsGoneKind(count: 1, first: signed.startDate, last: signed.startDate)])
-        let checked = try verify(try XCTUnwrap(EvidenceSignatureFile(url: relaunched.evidenceSignaturesURL).read()), chain)
-        XCTAssertEqual(checked.compactMap(absence).map { $0.records.map(\.id) }, [[signed.id]])
-        XCTAssertFalse(checked.contains(where: isRetention), "not retired")
         withExtendedLifetime(signing) {}
     }
 
@@ -1140,8 +1122,8 @@ final class Item90SignerTests: XCTestCase {
         await signer.logWritten(generation: 1, events: [b, a])
         let lines = LineWriter()
         let url = file.url
-        await signer.writeLines(with: { kind, id, at in
-            let written = await lines.write(kind, id, at)
+        await signer.writeLines(with: { kind, id, at, first in
+            let written = await lines.write(kind, id, at, first)
             try? FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: url.path)   // the file refuses the note
             return written
         })
@@ -1208,13 +1190,14 @@ final class Item90SignerTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: removals.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: removals.path) }
         let log = try logURL()
-        try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)
+        try JSONEncoder().encode([Event]()).write(to: log)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
         let store = EventStore(protectedDataAvailable: { false })
         XCTAssertFalse(store.acceptsWrites, "waiting for the unlock")
         XCTAssertTrue(FileManager.default.fileExists(atPath: removals.path), "not set aside while the phone is sealed")
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: removals.path)
-        try FileManager.default.removeItem(at: log)
-        try JSONEncoder().encode([Event]()).write(to: log)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)   // the keys arrive
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         XCTAssertTrue(pump(until: { store.acceptsWrites }, timeout: 5), "read at the unlock")
         XCTAssertEqual(store.limitRemovals, [removed])
@@ -1255,6 +1238,8 @@ final class Item90SignerTests: XCTestCase {
         await restored.logWritten(generation: 1, events: [a])
         XCTAssertEqual(try keyStatements().last?.follows, first, "the new key follows the key the file lost")
         XCTAssertEqual(lines.written, [Event.signaturesMissingKind])
+        // Made in this run, when the keys were found missing: its first writing (round j2).
+        XCTAssertEqual(lines.ids.first.flatMap { lines.first(of: $0) }, true, "its first writing")
         XCTAssertEqual(list.current.certified.count, 2, "and the list names the new key too")
         // The log holds the line: noted, and never said again, at this launch or the next.
         await restored.logWritten(generation: 2, events: lines.events + [a])
@@ -1441,13 +1426,11 @@ final class Item90SignerTests: XCTestCase {
         let later = event(1)
         try journal(later)
         let log = try logURL()
-        let saved = try Data(contentsOf: log)
-        try FileManager.default.removeItem(at: log)
-        try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)   // unreadable, as when sealed
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
         let store = EventStore(protectedDataAvailable: { false })
         XCTAssertFalse(store.acceptsWrites, "waiting for the unlock")
-        try FileManager.default.removeItem(at: log)
-        try saved.write(to: log)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)   // the keys arrive
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         XCTAssertTrue(pump(until: { store.acceptsWrites }, timeout: 5), "read at the unlock")
         store.drainIOForTesting()
@@ -1508,7 +1491,7 @@ final class Item90SignerTests: XCTestCase {
         let relaunched = EventStore()
         let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
         let asked = LoggedLines()
-        signing.writeLines { kind, id, at in
+        signing.writeLines { kind, id, at, _ in
             asked.kinds.append(kind)
             guard asked.kinds.count > 1 else { return false }   // the engine could not take the first
             relaunched.add(lineEvent(kind, id, at: at))   // as the engine's `logStateChange` writes it
@@ -1524,7 +1507,7 @@ final class Item90SignerTests: XCTestCase {
         let third = EventStore()
         let again = EvidenceSigning(store: third, keys: keys, center: NotificationCenter())
         let more = LoggedLines()
-        again.writeLines { kind, _, _ in
+        again.writeLines { kind, _, _, _ in
             more.kinds.append(kind)
             return true
         }
@@ -1696,11 +1679,12 @@ final class Item90SignerTests: XCTestCase {
         let removed = UUID()
         try writeRemovals([held.id, removed])
         let log = try logURL()
-        try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)   // unreadable, as when sealed
+        try JSONEncoder().encode([held]).write(to: log)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
         let store = EventStore(protectedDataAvailable: { false })
         XCTAssertFalse(store.acceptsWrites, "waiting for the unlock")
-        try FileManager.default.removeItem(at: log)
-        try JSONEncoder().encode([held]).write(to: log)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)   // the keys arrive
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         XCTAssertTrue(pump(until: { store.acceptsWrites }, timeout: 5), "read at the unlock")
         XCTAssertEqual(store.limitRemovals, [removed])
@@ -2018,7 +2002,7 @@ final class Item90SignerTests: XCTestCase {
         try JSONEncoder().encode([Event]()).write(to: try logURL())
         let relaunched = EventStore()
         let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
-        signing.writeLines { _, _, _ in false }   // an engine that cannot take the line: it stays owed
+        signing.writeLines { _, _, _, _ in false }   // an engine that cannot take the line: it stays owed
         relaunched.add(event(2))
         XCTAssertTrue(pump(until: { relaunched.linesHeldForTheSigner.count == 1 }, timeout: 5), "the owed line held")
         withExtendedLifetime(signing) {}
@@ -2248,13 +2232,13 @@ final class Item90SignerTests: XCTestCase {
         let keys = FakeKeyService(chain: chain)
         let x = try launchSigningOneRecord(keys)
         let log = try logURL()
-        try FileManager.default.removeItem(at: log)
-        try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)   // unreadable while locked
+        try JSONEncoder().encode([Event]()).write(to: log)   // at the unlock, the log without x
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
         let store = EventStore(protectedDataAvailable: { false })
         XCTAssertFalse(store.acceptsWrites, "waiting for the unlock")
         let signing = EvidenceSigning(store: store, keys: keys, center: NotificationCenter())
-        try FileManager.default.removeItem(at: log)
-        try JSONEncoder().encode([Event]()).write(to: log)   // at the unlock, the log without x
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)   // the keys arrive
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         let appFile = EvidenceSignatureFile(url: store.evidenceSignaturesURL)
         XCTAssertTrue(pump(until: { namesGone([x.id], in: appFile, chain) }, timeout: 5), "named gone at the unlock")
@@ -2291,15 +2275,13 @@ final class Item90SignerTests: XCTestCase {
         let chain = try TestAttestationChain()
         let keys = FakeKeyService(chain: chain)
         let x = try launchSigningOneRecord(keys)
-        let log = try logURL()
-        let saved = try Data(contentsOf: log)
-        try FileManager.default.removeItem(at: log)
-        try FileManager.default.createDirectory(at: log, withIntermediateDirectories: true)   // unreadable while locked
+        let log = try logURL()   // the log as it was, x in it
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
         let store = EventStore(protectedDataAvailable: { false })
         XCTAssertFalse(store.acceptsWrites, "waiting for the unlock")
         let signing = EvidenceSigning(store: store, keys: keys, center: NotificationCenter())
-        try FileManager.default.removeItem(at: log)
-        try saved.write(to: log)   // at the unlock, the log as it was, x in it
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)   // the keys arrive
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         XCTAssertTrue(pump(until: { store.acceptsWrites }, timeout: 5), "read at the unlock")
         let next = event(2)
@@ -2775,6 +2757,168 @@ final class Item90SignerTests: XCTestCase {
 // length; an extension in this file reaches the class's private helpers.
 @MainActor
 extension Item90SignerTests {
+    // MARK: - Round j2: which lines are their first writing (ADR 0098), beside the class
+
+    /// Round j2 (the documents sweep's J1; the owner's "a"): a line whose statement this run signed is handed to the
+    /// engine as its first writing, which goes as every record written once goes; still owed at the next launch, the same
+    /// line is handed over as written again, which goes only where its first writing went (ADR 0098). At the red commit
+    /// every line was handed over as written again, its first writing too, and the engine held each new line.
+    func testALineSignedInThisRunIsHandedOverAsItsFirstWritingAndAfterARelaunchAsWrittenAgain() async throws {
+        let (signer, keys, _) = try makeSigner()
+        let lines = LineWriter()
+        await signer.writeLines(with: lines.write)
+        await signer.certifyIfNeeded(records: [])
+        let a = event(1), b = event(2)
+        await signer.logWritten(generation: 1, events: [b, a])
+        await signer.logWritten(generation: 2, events: [b])   // a has left the log: its statement signed, its line owed
+        let id = try XCTUnwrap(lines.ids.first, "the line, handed over")
+        XCTAssertEqual(lines.first(of: id), true, "its statement signed in this run: its first writing")
+        let again = relaunch(keys)   // the line not yet noted as written: still owed at the next launch
+        let more = LineWriter()
+        await again.writeLines(with: more.write)
+        await again.logWritten(generation: 1, events: [b])   // a write that does not have the line
+        XCTAssertEqual(more.ids, [id], "handed over again, under its own ID")
+        XCTAssertEqual(more.first(of: id), false, "owed from an earlier launch: written again")
+    }
+
+    /// Through the app's own log and signing: a log brought back without a signed record (an edited backup, restored) is
+    /// read at launch; the record is declared gone, not retired, and the engine writes the line once.
+    func testTheAppsSigningDeclaresASignedRecordALogComesBackWithout() throws {
+        TestIsolation.setUp(folderPrefix: "Item182SigningBackup")
+        defer { TestIsolation.tearDown() }
+        let chain = try TestAttestationChain()
+        let keys = FakeKeyService(chain: chain)
+        let signed = try launchSigningOneRecord(keys)
+        try JSONEncoder().encode([Event]()).write(to: try logURL())
+        let relaunched = EventStore()
+        XCTAssertTrue(relaunched.hasReadTheLog)
+        let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
+        let lines = LoggedLines()
+        signing.writeLines { kind, _, _, first in
+            lines.kinds.append(kind)
+            lines.firsts.append(first)
+            return true
+        }
+        relaunched.add(event(2))
+        XCTAssertTrue(pump(until: { lines.kinds.count == 1 }, timeout: 5), "the engine told")
+        XCTAssertEqual(lines.kinds, [Event.signedRecordsGoneKind(count: 1, first: signed.startDate, last: signed.startDate)])
+        // Its statement signed in this run: handed over as its first writing, through the app's signing (round j2).
+        XCTAssertEqual(lines.firsts, [true], "its first writing")
+        let checked = try verify(try XCTUnwrap(EvidenceSignatureFile(url: relaunched.evidenceSignaturesURL).read()), chain)
+        XCTAssertEqual(checked.compactMap(absence).map { $0.records.map(\.id) }, [[signed.id]])
+        XCTAssertFalse(checked.contains(where: isRetention), "not retired")
+        withExtendedLifetime(signing) {}
+    }
+
+    /// Round j2 (the second documents sweep's K4): the keys-missing line was made, written and noted at a launch, but the
+    /// Keychain refused the list's update, so the next launch finds the same keys missing and makes the line again, under
+    /// the same ID. The file had that line already: it is handed over as written again, which goes only where its first
+    /// writing went (ADR 0098), not as a first writing, which would go by the account verified then. At the red commit
+    /// every line was handed over as written again, so this test failed at its first check, the line made at the first
+    /// launch; the second check, the line the file had, is shown by the undo check, whose mutations that take the file's
+    /// line for that launch's own fail it there (round j4: gpt6.2-astra-j.15).
+    func testAKeysMissingLineTheFileHadIsHandedOverAsWrittenAgain() async throws {
+        let list = TestKeyList()
+        let (signer, keys, _) = try makeSigner(keyList: list)
+        await signer.certifyIfNeeded(records: [])
+        let a = event(1)
+        await signer.logWritten(generation: 1, events: [a])
+        let first = try XCTUnwrap(file.read()?.first { $0.kind == .keyCertified }?.key)
+        await keys.lose(first.base64EncodedString())   // the edited backup, restored
+        try rewrite(try XCTUnwrap(file.read()).filter { $0.kind == .signature })
+        list.failNextWrites(100)   // the Keychain refuses the list's updates: the keys stay missing in it
+        let lines = LineWriter()
+        let restored = relaunch(keys, keyList: list)
+        await restored.writeLines(with: lines.write)
+        await restored.heardTheLogRead([a.id])
+        await restored.certifyIfNeeded(records: [a.id])
+        await restored.logWritten(generation: 1, events: [a])
+        let id = try XCTUnwrap(lines.ids.first, "the keys-missing line")
+        XCTAssertEqual(lines.first(of: id), true, "made at that launch: its first writing")
+        await restored.logWritten(generation: 2, events: lines.events + [a])   // the log has it: noted
+        let again = relaunch(keys, keyList: list)   // the same keys missing again
+        let more = LineWriter()
+        await again.writeLines(with: more.write)
+        await again.heardTheLogRead([a.id])
+        await again.logWritten(generation: 1, events: [a])   // its row gone from the log since
+        XCTAssertEqual(more.ids, [id], "made again under the same ID")
+        XCTAssertEqual(more.first(of: id), false, "the file had it: written again")
+    }
+
+    // MARK: - Round j4: the signer names its lines only once the keys its file lost are dealt with (gemini-4-neon-j.4)
+
+    /// Round j4 (gemini-4-neon-j.4): keys the file lost (an edited backup, restored), and the file read before the log the
+    /// launch read is known. The signer names no lines then: the line those keys may owe is not known yet, and the
+    /// bindings' pruning, which runs once the lines are named, would take that line's binding. Once the log is known the
+    /// line is made, and the first naming has it. At the red commit the file's first read named the lines without it.
+    func testTheSignerNamesNoLinesWhileTheKeysItsFileLostWaitForTheLogTheLaunchRead() async throws {
+        let (list, keys, a, lost) = try await aSignedRecordWhoseKeyTheFileLost()
+        let held = HeldLines()
+        let restored = relaunch(keys, keyList: list, held: held)
+        await restored.certifyIfNeeded(records: [a.id])   // the file's first read, the log the launch read not known yet
+        XCTAssertNil(held.first, "no lines named while the keys the file lost wait for the log the launch read")
+        await restored.heardTheLogRead([a.id])
+        XCTAssertEqual(held.first, [EvidenceSigner.lineID(forMissing: [lost])], "first named with the keys-missing line")
+    }
+
+    /// Round j4 (gemini-4-neon-j.4): the same keys lost, the log the launch read known before the file's first read. The
+    /// keys are dealt with before the lines are named, so the first naming has the line. At the red commit the file's
+    /// first read named the lines, then made the line.
+    func testWithTheLogTheLaunchReadKnownTheSignersFirstNamingHasTheKeysMissingLine() async throws {
+        let (list, keys, a, lost) = try await aSignedRecordWhoseKeyTheFileLost()
+        let held = HeldLines()
+        let restored = relaunch(keys, keyList: list, held: held)
+        await restored.heardTheLogRead([a.id])   // known first; the file's first read follows
+        XCTAssertEqual(held.first, [EvidenceSigner.lineID(forMissing: [lost])], "first named with the keys-missing line")
+    }
+
+    /// Guard (round j4): with no key missing, the signer names its lines at its file's first read, before the log the
+    /// launch read is known, so the pruning does not wait for that log.
+    func testWithNoKeyMissingTheSignerNamesItsLinesAtItsFilesFirstRead() async throws {
+        let list = TestKeyList()
+        let (signer, keys, _) = try makeSigner(keyList: list)
+        await signer.certifyIfNeeded(records: [])
+        let a = event(1)
+        await signer.logWritten(generation: 1, events: [a])
+        let held = HeldLines()
+        let relaunched = relaunch(keys, keyList: list, held: held)
+        await relaunched.certifyIfNeeded(records: [a.id])
+        XCTAssertEqual(held.first, [], "named, none, at the file's first read")
+    }
+
+    /// Guard (round j4): keys the file lost, and the log the launch read has none of this phone's records (a reinstall,
+    /// which empties the log): nothing is said of them, and the signer names its lines, none, once that log is known.
+    func testAfterAReinstallTheSignerNamesItsLinesOnceTheLogTheLaunchReadIsKnown() async throws {
+        let (list, keys, _, _) = try await aSignedRecordWhoseKeyTheFileLost()
+        let held = HeldLines()
+        let restored = relaunch(keys, keyList: list, held: held)
+        await restored.certifyIfNeeded(records: [])
+        await restored.heardTheLogRead([])   // a reinstall's empty log
+        XCTAssertEqual(held.first, [], "named, none: nothing is said after a reinstall")
+        XCTAssertEqual(held.last, [], "and none since")
+    }
+
+    /// A record signed at a first launch, with the Keychain's list of the keys; then the file loses the key that signed it,
+    /// as an edited backup restored does: its certification gone, the signatures left. Returns the list, the keys, the
+    /// record and the key lost.
+    private func aSignedRecordWhoseKeyTheFileLost() async throws -> (TestKeyList, FakeKeyService, Event, Data) {
+        let list = TestKeyList()
+        let (signer, keys, _) = try makeSigner(keyList: list)
+        await signer.certifyIfNeeded(records: [])
+        let a = event(1)
+        await signer.logWritten(generation: 1, events: [a])
+        let lost = try XCTUnwrap(file.read()?.first { $0.kind == .keyCertified }?.key)
+        await keys.lose(lost.base64EncodedString())   // the edited backup, restored
+        try rewrite(try XCTUnwrap(file.read()).filter { $0.kind == .signature })
+        return (list, keys, a, lost)
+    }
+
+    /// The signer of the app's next launch, on the same file and keys, telling `held` the lines it names (round j4).
+    private func relaunch(_ keys: FakeKeyService, keyList: any EvidenceKeyListStore, held: HeldLines) -> EvidenceSigner {
+        EvidenceSigner(file: file, keys: keys, mediaDirectory: media, app: "1.10 (81)", now: { [signedAt] in signedAt },
+                       retryAfter: 0, linesOwedChanged: held.handler, keyList: keyList)
+    }
+
     // MARK: - The keys this install certified (item 190's A3), continued beside the class
 
     /// The line says what is missing, stands out as the absence line does, is placed by its time, and another device
@@ -4006,10 +4150,11 @@ final class HandedLog {
     var ids: Set<UUID>?
 }
 
-/// The event log's lines as the signer hands them to the engine (`logStateChange` in the app), in order, each with the
-/// ID the signer gives it; a writer that refuses plays an engine that could not take one.
+/// The event log's lines as the signer hands them to the engine (`logSignerLine` in the app), in order, each with the
+/// ID the signer gives it and whether it called that the line's first writing; a writer that refuses plays an engine
+/// that could not take one.
 final class LineWriter: Sendable {
-    private let lines = Mutex<[(kind: String, id: UUID, at: Date)]>([])
+    private let lines = Mutex<[(kind: String, id: UUID, at: Date, first: Bool)]>([])
     private let refusing: Mutex<Bool>
     init(refusing: Bool = false) { self.refusing = Mutex(refusing) }
     var written: [String] { lines.withLock { $0.map(\.kind) } }
@@ -4018,13 +4163,15 @@ final class LineWriter: Sendable {
     func at(of id: UUID) -> Date? { lines.withLock { $0.first { $0.id == id }?.at } }
     /// The kind of the line with `id`, as written.
     func kind(of id: UUID) -> String? { lines.withLock { $0.first { $0.id == id }?.kind } }
+    /// Whether the signer handed the line with `id` over as its first writing (round j2; ADR 0098).
+    func first(of id: UUID) -> Bool? { lines.withLock { $0.first { $0.id == id }?.first } }
     /// The lines as the event log holds them once written, each at the time the signer gave.
     var events: [Event] { lines.withLock { $0.map { lineEvent($0.kind, $0.id, at: $0.at) } } }
     func refuse(_ refuse: Bool) { refusing.withLock { $0 = refuse } }
-    var write: @Sendable (String, UUID, Date) async -> Bool {
-        { [self] kind, id, at in
+    var write: @Sendable (String, UUID, Date, Bool) async -> Bool {
+        { [self] kind, id, at, first in
             guard !refusing.withLock({ $0 }) else { return false }
-            lines.withLock { $0.append((kind, id, at)) }
+            lines.withLock { $0.append((kind, id, at, first)) }
             return true
         }
     }
@@ -4043,8 +4190,8 @@ final class HeldLineWriter: Sendable {
         first.withLock { $0 = false }
         held.withLock { $0?.resume(); $0 = nil }
     }
-    var write: @Sendable (String, UUID, Date) async -> Bool {
-        { [self] kind, _, _ in
+    var write: @Sendable (String, UUID, Date, Bool) async -> Bool {
+        { [self] kind, _, _, _ in
             if first.withLock({ isFirst in defer { isFirst = false }; return isFirst }) {
                 await withCheckedContinuation { continuation in held.withLock { $0 = continuation } }
             }
@@ -4058,6 +4205,8 @@ final class HeldLineWriter: Sendable {
 final class HeldLines: Sendable {
     private let sets = Mutex<[Set<UUID>]>([])
     var last: Set<UUID>? { sets.withLock { $0.last } }
+    /// The first set told, nil before any: the signer's first naming of its lines (round j4).
+    var first: Set<UUID>? { sets.withLock { $0.first } }
     var handler: @Sendable (Set<UUID>) -> Void { { [self] ids in sets.withLock { $0.append(ids) } } }
 }
 
@@ -4075,10 +4224,12 @@ final class RemovalsSeenAtLogWrites: Sendable {
     func note(_ listed: Bool) { seen.withLock { $0.append(listed) } }
 }
 
-/// The lines the app's signing hands the engine, on the main actor.
+/// The lines the app's signing hands the engine, on the main actor, and whether each was handed over as its first
+/// writing (round j2).
 @MainActor
 final class LoggedLines {
     var kinds: [String] = []
+    var firsts: [Bool] = []
 }
 
 /// A clock a test moves by hand, read from the signer's executor.

@@ -4,7 +4,17 @@
   1.10, 2026-09-20 to 2026-10-30), as they stand in 1.11 (83), with the pending sweep's rules from other items. It
   states the upload design those amendments built one review at a time (BACKLOG item 186; the owner, 2026-11-01: "a,
   rule approved"); ADR 0003 keeps its decision, and its capture decision is stated there only. Each defect, the review
-  that found it and the ruling: the BACKLOG items named below.
+  that found it and the ruling: the BACKLOG items named below. Amended 2026-11-17 (BACKLOG item 248's round d2,
+  GPT-6-d.2; the owner: "a"): an encrypted-data reset's re-queue is owed a sweep too (section 5). Amended again the
+  same day (round d3, GPT-6-d2.1; the owner: "a"): the end of the event log's wait for the unlock asks for a sweep
+  when anything is waiting to go up, and the iCloud-copies check's re-queue is owed a sweep too (section 5).
+  Since 1.14's round f (ADR 0095) the check that the log's copy still matches the copy an upload sent also passes over
+  the armed session's name, which is the store's own: the two places below that list what the check leaves out are
+  short by it. (Rounds f and g also had it pass over a backup mark, ADR 0094; the mark went in round h, ADR 0097.)
+- **Superseded in part by ADR 0092** (1.14's round d4; the owner: "a"; the owner's rule makes a third amendment a new
+  ADR): section 5's first two bullets, as amended in rounds d2 and d3, when the pending sweep is asked for and what a
+  request that comes while one runs is owed. Any request is owed one more sweep now, run only when something still
+  waits.
 - **Date:** 2026-11-04
 - **Summary:** Each event's iCloud writes go one at a time, in the order they were asked for; every iCloud wait has a
   deadline; and the pending sweep retries what is left, waiting as long as iCloud asks, up to two minutes.
@@ -96,15 +106,22 @@ states.
 
 ### 5. The pending sweep
 
+- *The first two bullets, as they stood after 1.14's round d3, are superseded by ADR 0092, which states the current
+  rule: every request for a sweep is owed one, and an owed sweep runs only when something still waits.*
 - It uploads whatever this phone has not yet got into iCloud, on Pro only. It starts at launch, at each return to the
   foreground, when a network path comes back, from the Event Log (opening it, pull-to-refresh, Retry), after Verify
   iCloud access, after an encrypted-data reset or the iCloud-copies check has requeued records, for late evidence and
-  iCloud backup turned back on, and, after a launch before the first unlock, once the settings are read with backup on
-  (ADR 0055).
-- One runs at a time: a request while one runs is turned away, except the last three, which are owed a sweep that
-  starts when the running one ends (`sweepAfterTheRunningOne`; item 116's N1). `pendingSweepActive` is published for
-  the sweep's whole life and `pendingSweepWaiting` while it waits between passes; the Event Log's banner follows both
-  (`bannerShowsSpinner`, `bannerCaption`).
+  iCloud backup turned back on, after a launch before the first unlock once the settings are read with backup on
+  (ADR 0055), and once a reload ends the event log's wait for the unlock with anything waiting to go up or a capture
+  owing iCloud's answer (1.14's round d3: the launch's sweep ran while the log could not be read and saw none of its
+  records, and the unlock brings no other trigger; a reset found meanwhile is re-queued first, and its count is only
+  the notice's).
+- One runs at a time: a request while one runs is turned away, except these, which are owed a sweep that starts when
+  the running one ends (`sweepAfterTheRunningOne`; item 116's N1): late evidence, iCloud backup turned back on, the
+  settings read after a wait, an encrypted-data reset's re-queue (amended in 1.14's round d2: a reset is found during
+  a sweep, after a record's upload), and, amended in round d3, the iCloud-copies check's re-queue and the end of the
+  event log's wait. `pendingSweepActive` is published for the sweep's whole life and `pendingSweepWaiting` while it
+  waits between passes; the Event Log's banner follows both (`bannerShowsSpinner`, `bannerCaption`).
 - Each pass first makes its own identity lookup (item 155's S3). No account, or one this installation is not verified
   for, ends the sweep; a transient failure hands nothing out, and its wait goes to the follow-up.
 - Under the pass's lease it then asks iCloud about up to 20 captures the byte limit discarded unchecked, bound to that

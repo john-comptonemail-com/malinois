@@ -120,7 +120,8 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
     /// codex-24, the owner's option (b)); also owed when a later cloud loss voids an already-pruned capture's receipts.
     /// An older version keeps no receipts, and a file can land unnoticed (a kill or lost reply). The sweep asks before the
     /// capture is marked lost (`mediaDiscarded`); until then its download is offered, and, as with the
-    /// mark, the capture takes no late camera file. Kept on this phone only (no record carries it).
+    /// mark, the capture takes no late camera file. Not for a record marked to stay (`keptLocal`): nothing of it was
+    /// sent, so nothing is asked and no download is offered (ADR 0097). On this phone only (no record carries it).
     var mediaDiscardUnchecked: Bool?
 
     /// The camera files of this phone's own capture that reached iCloud (item 166's codex-23, the
@@ -139,9 +140,39 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
     /// record carries it).
     var receiptEpoch: Int?
 
-    /// Recorded while iCloud backup was off (item 115): it never uploads, even once backup is back
-    /// on (the owner's ruling). Set by the store when the event is added; nil otherwise.
+    /// Marked to stay on this phone: recorded while iCloud backup was off (item 115), or while the backup switch
+    /// could not be read, the settings waiting for the unlock (ADR 0097), or written again under its first ID where
+    /// its Delete's note says it stays (ADR 0098). It never uploads, even once backup is on (the owner's rulings). Set
+    /// by the store when the event is added, and when a row saved with the old mark is read
+    /// (`readingTheOldBackupMark`); nil otherwise.
     var keptLocal: Bool?
+
+    /// An old mark, read and never written (ADR 0097's decision 5): a 1.14 development build saved it on a record
+    /// written while the backup switch could not be read, to be decided later (ADR 0094, superseded). A saved row that
+    /// has it is read as a record marked to stay (`readingTheOldBackupMark`), and saved again without it.
+    var backupUndecided: Bool?
+
+    /// This record as the store reads it from disk: one saved with the old mark is marked to stay, and has the mark no
+    /// more (ADR 0097's decision 5).
+    var readingTheOldBackupMark: Event {
+        guard backupUndecided != nil else { return self }
+        var read = self
+        if backupUndecided == true { read.keptLocal = true }
+        read.backupUndecided = nil
+        return read
+    }
+
+    /// The armed session that was live when what this record records happened (ADR 0095): the ID of that session's
+    /// "armed" entry, or `noArmedSession`; the exceptions are the next launch's record of an interruption, which names
+    /// the session it ended (decision 3), and a removal reported at a later launch, which names the session its report
+    /// owed saved (ADR 0099's decision 2), or none where a report saved before 1.14's round j has none. A shared record's
+    /// ZIP shows the status entries that name the same session, up to that session's "disarmed" entry (decision 4).
+    /// Set by the store when the record is added, unless its writer states it; no caller's copy changes it. No iCloud
+    /// record carries it (a set-aside log's file, shared byte for byte, does); nil on records made before 1.14.
+    var armedSession: String?
+
+    /// What `armedSession` says on a record written while no armed session was live.
+    static let noArmedSession = "none"
 
     /// After a slow Vision trip (item 239, ADR 0081): the name, in the media folder, of the still of the view the slow
     /// check compared against, given with the record's birth; the storage limit takes it with the record's photos. Never
@@ -162,7 +193,7 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
     }
 
     /// Whether this record could be a missed upload if the event limit removed it: a first-hand
-    /// record not fully backed up and not kept on this device by choice, since 1.8.2 status entries
+    /// record not fully backed up and not marked to stay on this phone, since 1.8.2 status entries
     /// and interruptions as well as incidents (item 169's codex-1). Flood records, other devices'
     /// copies and synced events never count. Whether its account lets it upload is the engine's
     /// question (item 114's marker; the store keeps only these for it, item 116's Q1).
@@ -254,8 +285,10 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
         let captured = mediaFilename != nil || secondaryMediaFilename != nil || thumbnailData != nil
             || primaryCamera != nil || secondaryCamera != nil   // a Both capture's rear photo alone (Codex's V2)
             || !(cloudMediaManifest ?? []).isEmpty
-        return captured && (isMirrored || cloudSyncState == .synced || !(uploadedMedia ?? []).isEmpty
-                            || mediaDiscardUnchecked == true)   // iCloud not yet asked (codex-24)
+        // A check still owed means iCloud was not yet asked (codex-24). Never for a record marked to stay, whatever its
+        // synced flag or receipts say: the download's fetch would name it (ADR 0097's decision 6; gpt6.2-astra-h.7).
+        return captured && keptLocal != true
+            && (isMirrored || cloudSyncState == .synced || !(uploadedMedia ?? []).isEmpty || mediaDiscardUnchecked == true)
     }
 
     /// The sentence Share sends with this event (item 124's F15): a status entry or an interruption
@@ -263,7 +296,8 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
     /// and how long its clip ran.
     func shareSentence(timestamp: String) -> String {
         if isStateChange || interrupted == true {
-            return "Malinois log entry on \(timestamp): \(sensorSummary)."
+            let sentence = sensorSummary.hasSuffix(".") ? sensorSummary : sensorSummary + "."   // a stop's ends its own
+            return "Malinois log entry on \(timestamp): \(sentence)"
         }
         var text = "Malinois detected tampering on \(timestamp) - \(shareClause)."
         if !durationSummary.isEmpty { text += " Recording: \(durationSummary)." }
@@ -406,6 +440,13 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
 
     var duration: TimeInterval { endDate.timeIntervalSince(startDate) }
 
+    /// A time in a record's words as the log gives it (ADR 0100's W6): the time alone on the day it is read, the date
+    /// too on another day.
+    static func clockText(_ date: Date, now: Date = Date()) -> String {
+        Calendar.current.isDate(date, inSameDayAs: now) ? date.formatted(date: .omitted, time: .shortened)
+            : date.formatted(date: .abbreviated, time: .shortened)
+    }
+
     /// Recording duration(s) labeled by camera — "F 5.0s", "B 5.0s", or both for
     /// the "Both" option. Empty for stills (no meaningful clip length).
     var durationSummary: String {
@@ -453,7 +494,7 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
         case "thermalCritical":   return "Phone overheating while armed: iOS may shut it down"
         case "soundUnavailable":  return "Sound tripwire unavailable while armed: the microphone could not be restarted"   // item 105, F-09
         case "soundRestored":     return "Sound tripwire working again"
-        case "motionStalled":     return "Motion tripwire stalled and was restarted: a few seconds were not watched"   // item 144 (g)
+        case "motionStalled":     return "Motion tripwire stalled and was restarted"   // item 144 (g); no length since 1.14 (item 258's Codex-4)
         case "reinstalled":       return "Malinois was reinstalled: its earlier event log was deleted with the app"   // item 148's 5; the owner's words, item 242's round q
         case "pinChanged":        return "Malinois PIN changed in Settings; the current PIN was entered first"   // item 153's MAL-03
         case "guidedAccessEnded": return "Guided Access ended while armed; monitoring went on"   // item 153's MAL-05; item 155's A7; item 240's words
@@ -481,6 +522,14 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
             // BACKLOG 53: say what the launch could tell; a cause this build does not know,
             // or none at all (older records, a marker with no stamp), keeps the bare sentence.
             switch interruptionCause.flatMap(InterruptionCause.init(rawValue:)) {
+            // ADR 0100's decision 5: a later launch's record runs from when monitoring last ran, and says so (W6);
+            // one from an earlier build, its start and end within a second, says what it said.
+            case .rebooted where Self.isStopRecordWithItsTimes(self):
+                return "Monitoring interrupted: the device restarted while armed. Monitoring last ran at "
+                    + "\(Self.clockText(startDate)), and the device started again at \(Self.clockText(endDate))."
+            case .terminated where Self.isStopRecordWithItsTimes(self):
+                return "Monitoring interrupted: the app was closed or crashed while armed. Monitoring last ran at "
+                    + "\(Self.clockText(startDate)); recorded when Malinois next started, at \(Self.clockText(endDate))."
             case .rebooted:     return "Monitoring interrupted: the device restarted while armed"
             case .terminated:   return "Monitoring interrupted: the app was closed or crashed while armed"
             case .backgrounded: return "Monitoring interrupted: the app was sent to the background while armed"
@@ -507,6 +556,19 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
     /// The status kind for signatures this iPhone made that the signature file had lost, the Keychain's list of its keys
     /// showing it (an edited backup restored): its earlier records can no longer be shared signed.
     static let signaturesMissingKind = "signaturesMissing"
+
+    /// A later launch's record of a restart or a kill dated by its own times: from when monitoring last ran to the
+    /// start-up or its writing (ADR 0100's decision 5). It is placed in the log at its start, as the signer's lines
+    /// are at theirs, and its sentence ends with its times. An earlier build wrote its start and end with two reads of
+    /// the clock, so they can be a microsecond apart: a span under `stopRecordSpanMinimum` is an earlier build's
+    /// (gpt-6.2-astra-m.2).
+    static func isStopRecordWithItsTimes(_ event: Event) -> Bool {
+        event.interrupted == true && event.endDate.timeIntervalSince(event.startDate) >= stopRecordSpanMinimum
+    }
+
+    /// The shortest span of a record dated by its own times: monitoring last ran at least a moment before the start-up
+    /// or the next launch found the stop.
+    static let stopRecordSpanMinimum: TimeInterval = 1
 
     /// Whether `event` is one of the evidence signer's lines in the log, placed by its time rather than first: a
     /// statement that signed records left the log (item 182), or that signatures are missing (item 190).
@@ -817,6 +879,29 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
     static let backupOffKind = "backupOff"
     /// The status entry written when backup turns back on.
     static let backupOnKind = "backupOn"
+
+    // MARK: - Entries written only while disarmed (item 252)
+
+    /// Whether `kind` is a status entry this phone writes, or for two kinds begins, only while no armed session is live
+    /// (item 252, from item 243's
+    /// fable-2 and gpt6.2-astra-1; ADR 0093): a PIN change, a settings change or reset, backup turned off or on, a
+    /// set-aside log's Delete, iCloud space freed, a reinstall's entry, a re-arm skipped, a countdown cancelled or
+    /// interrupted before its session went live, the Guided Access requirement waived for an arm (gpt6.2-astra-e.3).
+    /// Each is written from Settings or another screen behind the disarmed app's PIN, at a launch before any re-arm, or
+    /// at an arm before its "armed" entry. For records made before 1.14, which name no armed session, a ZIP's window
+    /// ends before one, and one that is shared is shown alone; records made since name their session, and the list is
+    /// not asked (ADR 0095). Two of its kinds can be written late, inside a session (iCloud space freed, a set-aside
+    /// log's Delete): for the older records that stays as it was.
+    static func isWrittenOnlyWhileDisarmed(_ kind: String) -> Bool {
+        writtenOnlyWhileDisarmed.contains(kind) || isProtectionChangeKind(kind)
+            || kind.hasPrefix(setAsideDeletedPrefix) || kind.hasPrefix(iCloudMediaPurgedPrefix)
+    }
+
+    /// The fixed kinds of `isWrittenOnlyWhileDisarmed`.
+    private static let writtenOnlyWhileDisarmed: Set<String> = [
+        "pinChanged", "settingsReset", "reinstalled", backupOffKind, backupOnKind, "reArmSkipped", "armingCancelled",
+        "armingInterrupted", "gaLifted",
+    ]
 
     // MARK: - Protection settings changes (item 91)
 

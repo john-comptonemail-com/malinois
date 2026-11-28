@@ -1,6 +1,11 @@
 # ADR 0005: A write-ahead journal makes detection durable before response
 
 - **Status:** accepted
+- **Amended in 1.14** (BACKLOG item 252's rounds f and g; ADR 0096 has the rule, restating ADR 0090's decision 5): an
+  append that finds the journal
+  not ending on a newline cuts a torn last line away, where this record says it writes a newline first; the newline goes
+  first only before a whole record lacking one, when the cut cannot be made, or (round g) when the append cannot look
+  at the journal's last byte. And the journal is opened only as a plain file: the append follows no link in its place.
 - **Date:** 2026-08-30
 
 ## Context

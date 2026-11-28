@@ -21,7 +21,7 @@ extension MonitoringEngine {
     /// the silent audit type: never a siren or a cross-device alert, since a microphone taken by a
     /// call or another app looks the same as one taken on purpose.
     func handleSoundHealthReport(_ report: SoundHealthTracker.Report) {
-        guard armedSince != nil else { return }
+        guard sessionPhase.sensorsRunning else { return }
         logStateChange(Self.soundHealthRecordKind(report))
     }
 

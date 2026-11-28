@@ -199,7 +199,7 @@ final class MonitoringArmingFlowTests: XCTestCase {
         let rig = Rig(engine, camera: camera, observations: observations)
         rigs.append(rig)
         rig.subscriptions = [
-            engine.$notificationAskDue.dropFirst().sink { _ in observations.health += 1 },
+            engine.$notificationFacts.dropFirst().sink { _ in observations.health += 1 },
             engine.$state.dropFirst().sink { state in
                 if state == .guidedAccessCheck {
                     observations.sawGuidedAccessCheck = true

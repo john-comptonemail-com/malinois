@@ -23,7 +23,7 @@ extension MonitoringEngine {
     /// under pressure, an interruption nothing reports), not from someone handling the phone.
     func handleMotionStall(count: Int) {
         Log.engine.warning("Motion stream stalled while watching (#\(count)); restarted")
-        guard armedSince != nil, Self.motionStallRecordDue(count: count) else { return }
+        guard sessionPhase.sensorsRunning, Self.motionStallRecordDue(count: count) else { return }
         logStateChange("motionStalled")
     }
 

@@ -51,12 +51,16 @@ enum EvidenceBundle {
     static let attachmentsFolder = "attachments"
     /// The README beside the index in every bundle: what the archive is and how to check it, in the words the owner
     /// approved (2026-10-31; its sentence on what the verifier prints, 2026-11-04: "a"; "contains" for "holds", 2026-11-07,
-    /// item 208). Not signed, and no check reads it.
+    /// item 208; the armed session's status entries named among what the folder contains, 2026-11-17, and what an event
+    /// recorded before 1.14 can bring with them, 2026-11-18, item 252). Not
+    /// signed, and no check reads it.
     static let readmeName = "README.txt"
     static let readme = [
         "This folder contains one event that Malinois, an iPhone app, recorded and signed on the phone: the event's record as "
-            + "it was signed, the photos, clips and sensor traces it names, the phone's signatures, and Apple's certification "
-            + "of the key that made them.",
+            + "it was signed, the status entries of the armed session it belongs to, if any (when the phone was armed and "
+            + "disarmed, and what else it recorded then; for an event recorded before version 1.14, an entry made after "
+            + "that session can be among them), the photos, clips and sensor traces it names, the phone's signatures, "
+            + "and Apple's certification of the key that made them.",
         "",
         "To check it, use Malinois's verifier on a Mac. Its source, and how to build it, are in Malinois's public "
             + "repository, github.com/john-comptonemail-com/malinois, which Malinois's support page links (\"Checking an "

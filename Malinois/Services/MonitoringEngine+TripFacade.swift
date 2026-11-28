@@ -122,8 +122,9 @@ extension MonitoringEngine {
     }
 
     func captureFloodEvidence(_ sensors: [SensorType]) async {
+        let named = eventStore.armedSessionForNewEvents()   // the session live at this call (ADR 0095)
         await withTripLifetime { responder in
-            await responder.captureFloodEvidence(sensors)
+            await responder.captureFloodEvidence(sensors, armedSession: named)
         }
     }
 
@@ -131,8 +132,10 @@ extension MonitoringEngine {
     /// and the capture is one front still whatever the settings say.
     func respond(triggeredSensors: [SensorType], startDate: Date, session: Int,
                  sustained: Bool = false, wrongPIN: Bool = false) async {
+        let named = eventStore.armedSessionForNewEvents()   // the session live at this call (ADR 0095)
         await withTripLifetime { responder in
-            await responder.respond(triggeredSensors: triggeredSensors, startDate: startDate, session: session, sustained: sustained, wrongPIN: wrongPIN)
+            await responder.respond(triggeredSensors: triggeredSensors, startDate: startDate, session: session,
+                                    sustained: sustained, wrongPIN: wrongPIN, armedSession: named)
         }
     }
 

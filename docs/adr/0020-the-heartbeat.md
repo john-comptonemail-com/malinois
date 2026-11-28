@@ -1,6 +1,8 @@
 # ADR 0020: The heartbeat: a beat every five minutes, a trail and a latest record
 
-- **Status:** accepted; how long the trail is kept amended by ADR 0022
+- **Status:** accepted; how long the trail is kept amended by ADR 0022; where the reader is and what it shows
+  (decision 4) amended by ADR 0106 (1.14), superseded by ADR 0107: Home also shows each other device armed, with its
+  battery
 - **Date:** 2026-09-28
 
 ## Context

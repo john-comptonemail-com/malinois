@@ -76,7 +76,7 @@ extension MonitoringEngine {
         armingFlow.beginGraceCountdown()
     }
 
-    /// Abort the arming flow (before Armed) without needing the PIN.
+    /// Abort the arming flow before the sensors run, without needing the PIN (the flow's rule: item 247's fable-b3).
     func cancelArming() {
         armingFlow.cancelArming()
     }
@@ -128,8 +128,18 @@ extension MonitoringEngine {
 
     /// The screen's "I understand": what it showed is acknowledged for good, and the countdown starts through the
     /// same gate as Start countdown, so "Require Guided Access" still holds if Guided Access ended meanwhile.
+    /// The first-arm screen has gone (its cover's dismissal): "Arm anyway", when owed, is asked now (gemini-4-neon-m2.7).
+    func firstArmBriefingDismissed() {
+        armingFlow.firstArmBriefingDismissed()
+    }
+
     func acknowledgeFirstArmBriefing() {
         armingFlow.acknowledgeFirstArmBriefing()
+    }
+
+    /// The second tap, "Arm anyway" (ADR 0101): the owner arms knowing the event log can't be saved.
+    func armAnyway() {
+        armingFlow.armAnyway()
     }
 
     /// The screen appeared or went away: the arming flow's hold on auto-lock follows it (`keepsDeviceAwake`), and its

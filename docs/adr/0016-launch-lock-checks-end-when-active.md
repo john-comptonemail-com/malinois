@@ -77,3 +77,6 @@ Malinois. Ruling: option 1 ("Check when on screen").
 - 1.8.1 gives the settings the same wait (ADR 0055): a canary file with first-unlock protection tells
   a sealed preferences store from a fresh install, and the stored settings load at the unlock notice
   or the app becoming active, whichever comes first.
+- 1.14 takes this rule to every file the event log's launch reads, not only the log (ADR 0090): a sealed
+  journal, record of reports owed, record of the limit's removals, Delete's note or seen mark makes the
+  reading wait, with no log too, and the store and the settings share one wait for the two signals.

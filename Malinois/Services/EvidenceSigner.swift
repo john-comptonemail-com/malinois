@@ -184,11 +184,20 @@ actor EvidenceSigner {
     private var linesOwed: [OwedLine] = []
     /// The lines owed handed to the event log in this launch: none is handed over twice before a write on disk holds it.
     private var linesHandedOver: Set<UUID> = []
+    /// The lines this run made: an absence statement it signed, or keys it found missing. Each is handed to the engine as
+    /// its first writing, which goes as every record written once goes; a line read back from the file is owed from an
+    /// earlier launch and is written again, going only where its first writing went (ADR 0098; round j2, the owner's "a"
+    /// on the documents sweep's J1).
+    private var linesMadeThisRun: Set<UUID> = []
+    /// The keys-missing lines the file already had when read: an earlier launch made them, so one made again for the same
+    /// keys (the Keychain's list not updated before a stop) is written again, not a first writing (the second documents
+    /// sweep's K4).
+    private var keysMissingLinesInTheFile: Set<UUID> = []
     /// This phone's own records in the last write of the log a pass heard; nil before the launch's first.
     private var lastHeld: Set<UUID>?
     /// Writes a line in the event log under the ID and at the time given (the engine's `logSignerLine`): true once the
-    /// log has it.
-    private var writeLine: (@Sendable (String, UUID, Date) async -> Bool)?
+    /// log has it. The last argument says whether this is the line's first writing (ADR 0098).
+    private var writeLine: (@Sendable (String, UUID, Date, Bool) async -> Bool)?
     private var writingLines = false
     /// The counters the file's retention statements name, by key (codex-4 on 73441cbe).
     private var retiredCounters: [Data: [ClosedRange<UInt32>]] = [:]
@@ -268,12 +277,14 @@ actor EvidenceSigner {
     /// The log as the store read it at this launch, or at the unlock when the launch could not read it: this phone's own
     /// records in it (item 190's codex-2 and deepseek-3 on b7702f5, the owner's "a"). With the file read, the keys it lost
     /// are dealt with at once, and a line they owe is written as soon as the signer has heard a write of the log, a write
-    /// a pass could not compare compared now (codex-2 on 424d8ce).
+    /// a pass could not compare compared now (codex-2 on 424d8ce). The lines are named then, where the file's read waited
+    /// for this to name them (item 252's round j4: gemini-4-neon-j.4).
     func heardTheLogRead(_ firstHand: Set<UUID>) async {
         guard heldAtLaunch == nil else { return }
         heldAtLaunch = firstHand
         guard loadIfNeeded() else { return }   // the file's first read deals with them (codex-2 on 424d8ce)
         noteKeysMissingIfKnown()
+        reportLinesOwed()
         await passWhatWasKept()
         if let lastHeld { await writeOwedLines(holding: lastHeld) }
     }
@@ -282,7 +293,7 @@ actor EvidenceSigner {
     /// 182). The lines owed are written once a write of the log has been heard (one the log already holds, after a
     /// relaunch, is only noted then), each later one when it falls due, each at its absence statement's time; a write a
     /// pass could not compare is compared first (codex-2 on 424d8ce).
-    func writeLines(with writer: @escaping @Sendable (String, UUID, Date) async -> Bool) async {
+    func writeLines(with writer: @escaping @Sendable (String, UUID, Date, Bool) async -> Bool) async {
         writeLine = writer
         guard loadIfNeeded() else { return }
         await passWhatWasKept()
@@ -761,7 +772,11 @@ actor EvidenceSigner {
             apply(line)
             switch line.statement.flatMap({ try? EvidenceForm.read($0) }) {
             case .retention?: retireWhatTheFileRetired()   // its signatures dropped at the next cleanup, as at a read
-            case .absence?: reportLinesOwed()
+            case .absence?:
+                // Signed in this run, as every held line was (they are in memory only): its line's first writing (ADR
+                // 0098's decision 7; the second documents sweep's K1).
+                if let bytes = line.statement { linesMadeThisRun.insert(Self.lineID(for: bytes)) }
+                reportLinesOwed()
             default: break
             }
         }
@@ -817,7 +832,7 @@ actor EvidenceSigner {
         let absence = EvidenceForm.Absence(signedAt: milliseconds(), app: app, records: listed)
         let statement = EvidenceForm.Statement.absence(absence)
         guard await sign(statement, record: nil, key: key, content: nil) else { return }
-        noteAbsence(absence, statement: EvidenceForm.bytes(statement))
+        linesMadeThisRun.insert(noteAbsence(absence, statement: EvidenceForm.bytes(statement)))
         reportLinesOwed()
     }
 
@@ -839,12 +854,16 @@ actor EvidenceSigner {
     }
 
     /// An absence statement's records: never named gone again, and their line owed, under the ID made from the
-    /// statement's bytes, until the file notes it written; the line's text and time from the statement too.
-    private func noteAbsence(_ absence: EvidenceForm.Absence, statement: Data) {
+    /// statement's bytes, until the file notes it written; the line's text and time from the statement too. Answers the
+    /// line's ID.
+    @discardableResult
+    private func noteAbsence(_ absence: EvidenceForm.Absence, statement: Data) -> UUID {
         let ids = absence.records.map(\.id)
         absent.formUnion(ids)
-        linesOwed.append(OwedLine(id: Self.lineID(for: statement), records: ids, kind: Self.line(for: absence),
+        let line = Self.lineID(for: statement)
+        linesOwed.append(OwedLine(id: line, records: ids, kind: Self.line(for: absence),
                                   at: Date(timeIntervalSince1970: TimeInterval(absence.signedAt) / 1_000)))
+        return line
     }
 
     /// A line the file notes as written, for an absence statement's records.
@@ -858,9 +877,10 @@ actor EvidenceSigner {
     }
 
     /// Gives the event log each line owed, in the order signed, under its own ID, and notes it written once a write of
-    /// the log on disk holds it (`held`: this phone's own records in the write a pass heard last). So a kill between the
+    /// the log on disk has it (`held`: this phone's own records in the write a pass heard last). So a kill between the
     /// line and its note neither writes it twice (the next launch finds it in the log) nor loses it (the next launch
     /// writes it again, under the same ID): codex-5 on 73441cbe. A line handed over in this launch waits for that write.
+    /// Each is handed over saying whether this run made it: its first writing, or one written again (ADR 0098).
     private func writeOwedLines(holding held: Set<UUID>) async {
         guard !writingLines else { return }
         writingLines = true
@@ -879,7 +899,8 @@ actor EvidenceSigner {
                 continue
             }
             if !linesHandedOver.contains(owed.id) {
-                guard let writeLine, await writeLine(owed.kind, owed.id, owed.at) else { return }
+                guard let writeLine, await writeLine(owed.kind, owed.id, owed.at, linesMadeThisRun.contains(owed.id))
+                else { return }
                 linesHandedOver.insert(owed.id)
             }
             index += 1
@@ -887,8 +908,12 @@ actor EvidenceSigner {
     }
 
     /// Tells the store the lines owed their note, to hold from its limit until noted (codex-3 on ba2e282e, the owner's
-    /// "a"): none leaves the log before it is noted, so the limit's removal of one shows the log held it.
+    /// "a"): none leaves the log before it is noted, so the limit's removal of one shows the log held it. Not while keys
+    /// the file lost wait for the log the launch read (`noteKeysMissingIfKnown`): the line they may owe is not known yet,
+    /// and the store's first word from here lets the bindings' pruning run, which would take that line's binding (item
+    /// 252's round j4: gemini-4-neon-j.4).
     private func reportLinesOwed() {
+        guard keysMissing.isEmpty || heldAtLaunch != nil else { return }
         linesOwedChanged?(Set(linesOwed.map(\.id)))
     }
 
@@ -976,8 +1001,8 @@ actor EvidenceSigner {
         retireWhatTheFileRetired()
         if let kept { readKeyList(kept, listed: listed) }
         loaded = true
+        noteKeysMissingIfKnown()   // before the lines are named, so the first naming has the line those keys owe (round j4)
         reportLinesOwed()
-        noteKeysMissingIfKnown()
         return true
     }
 
@@ -1054,6 +1079,7 @@ actor EvidenceSigner {
             guard file.append(Entry(kind: .historyMissing, records: [id], keys: missing, at: at)) else { return }
             if !linesOwed.contains(where: { $0.id == id }) {
                 linesOwed.append(OwedLine(id: id, records: [id], kind: Event.signaturesMissingKind, at: at))
+                if !keysMissingLinesInTheFile.contains(id) { linesMadeThisRun.insert(id) }
                 reportLinesOwed()
             }
         }
@@ -1136,6 +1162,7 @@ actor EvidenceSigner {
             noteLineWritten(entry.records ?? [])
         case .historyMissing:
             // The line owed for keys the file had lost (item 190's A3), until a later entry notes it written.
+            if let id = entry.records?.first { keysMissingLinesInTheFile.insert(id) }
             if let id = entry.records?.first, let at = entry.at, !linesOwed.contains(where: { $0.id == id }) {
                 linesOwed.append(OwedLine(id: id, records: [id], kind: Event.signaturesMissingKind, at: at))
             }
@@ -1295,13 +1322,13 @@ final class EvidenceSigning {
     private(set) var writesLines = false
 
     /// Hands the signer the writer of its lines in the event log: the engine's `logSignerLine`, once the engine is made
-    /// (item 182).
-    func writeLines(_ log: @escaping @MainActor @Sendable (String, UUID, Date) -> Bool) {
+    /// (item 182). Its last argument says whether the line is written for the first time (ADR 0098).
+    func writeLines(_ log: @escaping @MainActor @Sendable (String, UUID, Date, Bool) -> Bool) {
         writesLines = true
         let signer = signer
         Task {
-            await signer.writeLines { kind, id, at in
-                await MainActor.run { log(kind, id, at) }
+            await signer.writeLines { kind, id, at, first in
+                await MainActor.run { log(kind, id, at, first) }
             }
         }
     }

@@ -164,8 +164,14 @@ final class Item148DecoderFuzzTests: XCTestCase {
             findings.check((decoded != nil) == identified, input, "decoded \(decoded != nil), identified \(identified)")
             guard let event = decoded else { continue }
             findings.check(event.startDate <= Date().addingTimeInterval(86_400), input, "start not clamped")
-            findings.check(event.endDate >= event.startDate && event.endDate <= event.startDate.addingTimeInterval(86_400),
-                           input, "end outside (start, start + 1 day]")
+            // An interruption's end, written at a later launch, can be days after its start (ADR 0100's decision 5):
+            // another device believes it up to a day past the record's upload or its start, whichever is later. A
+            // record made here has no upload date, so the decoder takes its own now, which comes before this check's.
+            // Any other record's end is believed up to a day past its start.
+            let endLimit = event.interrupted == true
+                ? max(event.startDate, Date()).addingTimeInterval(86_400) : event.startDate.addingTimeInterval(86_400)
+            findings.check(event.endDate >= event.startDate && event.endDate <= endLimit,
+                           input, "end outside [start, the decoder's limit]")
             findings.check(event.cloudRevision.map { (1...CloudExfiltrator.maxCloudRevision).contains($0) } ?? true,
                            input, "revision \(String(describing: event.cloudRevision)) out of bounds")
             findings.check(event.sustainedCount.map { (1...CloudExfiltrator.maxCloudSustainedCount).contains($0) } ?? true,

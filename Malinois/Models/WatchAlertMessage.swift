@@ -12,7 +12,7 @@ import Foundation
 /// the watch shows each event once however often it arrives) and when it happened. No device, sensor
 /// or evidence detail leaves the iPhone this way.
 struct WatchAlertMessage: Equatable, Sendable {
-    enum Kind: String, Codable, Sendable { case tamper, disarm }
+    enum Kind: String, Codable, Sendable { case tamper, disarm, test }
 
     let kind: Kind
     let eventID: UUID
@@ -45,6 +45,7 @@ struct WatchAlertMessage: Equatable, Sendable {
         switch kind {
         case .tamper: "Tamper detected on your device."
         case .disarm: "Malinois was disarmed, or arming was cancelled, on one of your devices."
+        case .test: "Test alert: Malinois alerts reach this device."   // T3 (`TestAlert.alertBody`; a test keeps them equal)
         }
     }
 
@@ -53,7 +54,8 @@ struct WatchAlertMessage: Equatable, Sendable {
     /// (BACKLOG 134, ADR 0051; until 1.8 (73) only when more than a minute late). Alert text: no
     /// em-dash (B16).
     func body(deliveredAt now: Date) -> String {
-        "\(body.dropLast()) at \(Self.when(at, now: now))."
+        guard kind != .test else { return body }   // a test is shown as sent, with no time (ADR 0102)
+        return "\(body.dropLast()) at \(Self.when(at, now: now))."
     }
 
     /// A relayed alert whose event is more than this old when the watch handles it is not shown on
@@ -64,7 +66,17 @@ struct WatchAlertMessage: Equatable, Sendable {
     /// event is more than an hour old at `now`, by the watch's clock. An event time ahead of that clock
     /// counts as new.
     func isSummarized(handledAt now: Date) -> Bool {
-        now.timeIntervalSince(at) > Self.summarizedAfter
+        kind != .test && now.timeIntervalSince(at) > Self.summarizedAfter
+    }
+
+    /// A test handled more than this after it was sent is dropped (ADR 0102): late, it tells the owner nothing.
+    static let testDroppedAfter: TimeInterval = 600
+
+    /// Pure (unit-tested). Whether the watch drops this alert unshown: a test that is stale at `now` (ADR 0102). A test is
+    /// never summed up nor held as owed, since the watch's saved lists keep each alert's kind, which an earlier build of
+    /// the watch app could not read (the second path inventory's D18). A real alert is never dropped for being late.
+    func isDropped(handledAt now: Date) -> Bool {
+        kind == .test && now.timeIntervalSince(at) > Self.testDroppedAfter
     }
 
     /// Pure (unit-tested). An event's time as the watch's texts give it: the time alone on the day
@@ -78,7 +90,7 @@ struct WatchAlertMessage: Equatable, Sendable {
 
     /// Whether the watch shows this alert Time Sensitive (the owner's ruling, 2026-10-12; ADR 0045):
     /// the tamper alert breaks through Focus and Sleep, as on the iPhone; the disarm alert does not.
-    var isTimeSensitive: Bool { kind == .tamper }
+    var isTimeSensitive: Bool { kind == .tamper || kind == .test }   // a test arrives as a tamper alert does (ADR 0102)
 
     /// One alert per event: a repeated delivery is recognized rather than shown again.
     var notificationIdentifier: String { "malinois-relay-\(kind.rawValue)-\(eventID.uuidString)" }

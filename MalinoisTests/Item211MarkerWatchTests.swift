@@ -25,13 +25,19 @@ final class Item211MarkerWatchTests: XCTestCase {
         super.tearDown()
     }
 
-    /// Two removals in one watch, whose start comes back changed from storage: one line, not two.
+    /// Two removals in one watch, whose start comes back changed from storage: one line, not two. The second comes once
+    /// the first line is saved, so it reads the stored line (round j2: before the save, the run's own marker stands for
+    /// it, with the start as given).
     func testTwoRemovalsInOneWatchWriteOneLine() async {
         let watch = Self.startThatDoesNotSurvive()
         XCTAssertNotEqual(Self.roundTrip(watch), watch, "the test needs a start that does not survive the round trip")
         let rig = await makeProRig()
         let one = rig.incident(), two = rig.incident()
         rig.engine.noteCountEviction([one], inWatch: watch)
+        rig.store.drainIOForTesting()
+        let deadline = Date().addingTimeInterval(2)
+        while rig.engine.lastUnsyncedRemovalMarker == nil && Date() < deadline { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertNotNil(rig.engine.lastUnsyncedRemovalMarker, "the first line, saved: the stored line")
         rig.engine.noteCountEviction([two], inWatch: watch)
         XCTAssertEqual(markers(rig.store), 1, "one line per watch, however its start comes back from storage")
     }

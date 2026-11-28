@@ -305,10 +305,11 @@ final class Item152SettingsGuardTests: XCTestCase {
         XCTAssertNotNil(UserDefaults.standard.object(forKey: Self.retentionAttemptKey), "resolved: the pass runs")
     }
 
-    /// Uploads wait: while unresolved nothing is let through, no heartbeat goes out, the switch cannot be moved, and
-    /// nothing recorded meanwhile is marked kept-local or held to no account by the switch (the owner may have
-    /// backup on). Resolved with backup on, the record may upload as any other.
-    func testUploadsWaitWithoutMarkingAnythingKeptLocal() throws {
+    /// Uploads wait: while unresolved nothing is let through, no heartbeat goes out and the switch cannot be moved. A
+    /// record made meanwhile is marked to stay on this phone and registered to no account, the switch not being known
+    /// (since 1.14, ADR 0097: before, it was neither, and went up once backup was on). Resolved with backup on, that
+    /// record still stays, and one made from then on may upload as any other.
+    func testUploadsWaitAndARecordMadeMeanwhileIsMarkedToStay() throws {
         try storeOwnersSettings(backup: true)
         try seal()
         let sealed = AppSettings.load()
@@ -316,25 +317,28 @@ final class Item152SettingsGuardTests: XCTestCase {
         let event = engine.logStateChange("test")
         XCTAssertFalse(engine.backupAllows(event), "unresolved: the upload waits")
         XCTAssertFalse(engine.cloud.backupOn(), "and no heartbeat goes out")
-        XCTAssertFalse(engine.cloud.enrollment.holdsNewEventsLocal(), "not held to no account by the switch")
-        XCTAssertNil(store.events.first { $0.id == event.id }?.keptLocal, "not marked kept-local")
+        XCTAssertTrue(engine.cloud.enrollment.holdsNewEventsLocal(), "held to no account: the switch is not known")
+        XCTAssertEqual(store.events.first { $0.id == event.id }?.keptLocal, true, "marked to stay")
         XCTAssertFalse(engine.setCloudBackup(false), "the switch cannot be moved while unresolved")
         XCTAssertTrue(store.events.allSatisfy { $0.stateChange != Event.backupOffKind }, "so no entry says it was")
         unseal()
         sealed.resolveIfReadable()
-        XCTAssertTrue(engine.backupAllows(event), "resolved with backup on: it may upload")
+        XCTAssertFalse(engine.backupAllows(event), "resolved with backup on: the record made meanwhile still stays")
         XCTAssertTrue(engine.cloud.backupOn())
+        XCTAssertFalse(engine.cloud.enrollment.holdsNewEventsLocal(), "a record made now is tied to the account")
+        let after = engine.logStateChange("test")
+        XCTAssertTrue(engine.backupAllows(after), "and may upload as any other")
     }
 
-    /// Resolved with backup off, the rule is the old one: a record made from then on is marked, and the switch's
-    /// refusal applies to what waited too.
-    func testResolvedWithBackupOffNewRecordsAreMarkedAsBefore() throws {
+    /// Resolved with backup off, a record made from then on is marked, as before; one made while unresolved was marked
+    /// already (ADR 0097), and the switch's refusal applies to it too.
+    func testResolvedWithBackupOffARecordIsMarkedWhetherMadeBeforeOrAfter() throws {
         try storeOwnersSettings(backup: false)
         try seal()
         let sealed = AppSettings.load()
         let (engine, store) = makeEngineAndStore(sealed)
         let during = engine.logStateChange("test")
-        XCTAssertNil(store.events.first { $0.id == during.id }?.keptLocal, "recorded while unresolved: unmarked")
+        XCTAssertEqual(store.events.first { $0.id == during.id }?.keptLocal, true, "recorded while unresolved: marked to stay")
         unseal()
         sealed.resolveIfReadable()
         let after = engine.logStateChange("test")
@@ -378,15 +382,18 @@ final class Item152SettingsGuardTests: XCTestCase {
     }
 
     /// item 165's A3 (codex-4 on 224a07a): the armed app was killed, and the app launched again before the first unlock,
-    /// its settings waiting with the defaults in memory; then it becomes active before the stored settings load. The
-    /// recovery re-arm must not start on the defaults (their 15-second grace period, not the owner's 42), and the watch
-    /// relay must not send the interruption's alert on the default switch (alerts on, the owner's off). Once the
-    /// settings load, the re-arm runs on the owner's grace period, and the relay reads the owner's switch.
+    /// its settings waiting with the defaults in memory; then it becomes active while the stored settings still cannot
+    /// be read. The recovery re-arm must not start on the defaults (their 15-second grace period, not the owner's 42),
+    /// and the watch relay must not send the interruption's alert on the default switch (alerts on, the owner's off).
+    /// Once the settings load, the re-arm runs on the owner's grace period, and the relay reads the owner's switch. Since
+    /// item 252's round e the recovery reads the settings first when they can be read (`Item252RoundETests`), so the
+    /// canary stays sealed, with UIKit saying locked, until the app is on screen: the one way they still wait then.
     func testRecoveryAndTheWatchRelayWaitForTheStoredSettings() throws {
         try storeOwnersSettings()   // alerts off, a 42-second grace period, Guided Access not required
         try seal()
         let settings = AppSettings.load()
         XCTAssertTrue(settings.awaitingUnlock, "before the first unlock")
+        settings.useProtectedDataAnswerForTesting { false }   // UIKit: locked
         UserDefaults.standard.set(0.5, forKey: MonitoringEngine.armedMarkerKey)   // the armed app was killed
         let store = EventStore()
         let cloud = CloudExfiltrator()
@@ -402,11 +409,13 @@ final class Item152SettingsGuardTests: XCTestCase {
                                                           protectedDataAvailable: { false }))
         defer { engine.disarm(); withExtendedLifetime(relay) {} }
         XCTAssertTrue(engine.launchRecoveryWaiting, "the recovery waits for the unlock")
-        unseal()   // unlocked: the stored settings can load, and have not yet
-        engine.handleScenePhase(true)   // the app becomes active first
+        engine.handleScenePhase(true)   // the app becomes active while the stored settings still cannot be read
+        XCTAssertTrue(settings.awaitingUnlock, "the settings still wait")
         XCTAssertTrue(store.events.contains { $0.interrupted == true }, "the interruption is on the record")
         XCTAssertTrue(sent.messages.isEmpty, "no alert sent on the default switch")
         XCTAssertEqual(engine.state, .disarmed, "no re-arm on the defaults")
+        unseal()   // the keys arrive: the stored settings can load
+        settings.useProtectedDataAnswerForTesting { true }
         settings.resolveIfReadable()   // the stored settings load
         XCTAssertFalse(settings.awaitingUnlock)
         XCTAssertEqual(engine.state, .arming, "the owed re-arm runs once they have")
@@ -767,7 +776,7 @@ final class Item152SettingsGuardTests: XCTestCase {
         authentication.release()
         let landed = await off.value
         XCTAssertTrue(landed, "the owner's off landed")
-        XCTAssertEqual(calls.removed.count, 3, "the tamper, disarm and 1.0 subscriptions removed")
+        XCTAssertEqual(calls.removed.count, 4, "the tamper, disarm and 1.0 subscriptions removed, and the test alert's (ADR 0102)")
         XCTAssertEqual(calls.saved, [], "and nothing saved after it")
     }
 
@@ -827,7 +836,9 @@ final class Item152SettingsGuardTests: XCTestCase {
     }
 
     /// codex-4: the arm's warm-up query, the same: an operation of its own, cancelled at the deadline. The listing answers
-    /// at once here (the rig's), so the query is the only read held. Red at its red commit: no operation was made.
+    /// at once here (the rig's), so the query is the only read held. Red at its red commit: no operation was made. Since
+    /// GPT-6-m2.7 (1.14, round m3) the arm's answer comes before its warm-up, whose query runs on a task of its own, so
+    /// the test waits for the query's deadline instead of reading right after the answer.
     func testAWarmUpQueryThatNeverAnswersIsCancelledAtTheDeadline() async throws {
         let settings = try alertsOnSettings()
         let (engine, cloud, _) = try await makeAlertsRig(settings)
@@ -836,6 +847,7 @@ final class Item152SettingsGuardTests: XCTestCase {
         cloud.readSubmitForTesting = { held.operations.append($0) }
         cloud.readDeadlineForTesting = 0.5
         await cloud.warmUp(alertsWanted: { true })
+        _ = await eventually { held.first(CKQueryOperation.self) { $0.resultsLimit == 1 }?.isCancelled == true }
         let query = try XCTUnwrap(held.first(CKQueryOperation.self) { $0.resultsLimit == 1 },
                                   "the warm-up's query (one result at most) ran on its own operation")
         XCTAssertTrue(query.isCancelled, "and was cancelled at the deadline")

@@ -425,7 +425,7 @@ final class Item73RegressionTests: XCTestCase {
     /// A log that fails to decode is preserved as a timestamped backup and a fresh log starts —
     /// silently, until now: the owner saw an empty log (the backup was then deleted after 30 days,
     /// until item 120, F5). The store says so, and the next clean load clears it.
-    func testAQuarantinedLogIsSurfacedUntilTheNextCleanLoad() throws {
+    func testAQuarantinedLogIsSurfacedUntilTheNextCleanLoad() async throws {
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try Data("not json".utf8).write(to: root.appendingPathComponent("events.json"))
@@ -436,6 +436,13 @@ final class Item73RegressionTests: XCTestCase {
         XCTAssertEqual(backups.count, 1, "the unreadable file is preserved, not clobbered")
         quarantined.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion], cloudSyncState: .localOnly))
         quarantined.flush()
+        // `flush` only queues the write: it lands before the next store opens the folder, so that store loads the saved
+        // log rather than racing the first store's write (gpt6.2-astra-h.11). The journal's checkpoint may still be under
+        // way; it changes nothing this test asserts (gpt6.2-astra-i.14).
+        quarantined.drainIOForTesting()
+        try await Task.sleep(for: .milliseconds(300))
+        quarantined.drainIOForTesting()
+        try await Task.sleep(for: .milliseconds(100))
         let reloaded = EventStore()
         XCTAssertFalse(reloaded.logWasQuarantined, "a clean load clears the launch's own flag (since item 122 Home's notice "
                        + "follows the set-aside logs kept)")

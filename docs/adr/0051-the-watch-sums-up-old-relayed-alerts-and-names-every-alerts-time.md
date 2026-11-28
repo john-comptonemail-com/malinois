@@ -14,6 +14,10 @@
   old alert joining the summary removes iCloud's copy of its event from the list.
 - **Superseded in part by ADR 0079** (1.12): the wake of path 2 is no longer held until the alert is handled; it is
   given back after 10 seconds at the latest.
+- **Amended 2026-11-20 by ADR 0100** (1.14): a relayed record of a restart or a forced quit carries the time it is
+  sent, since the record itself is dated when monitoring last ran (found by the documents sweep at 1.14's candidate).
+- **Amended 2026-11-20 by ADR 0102** (1.14): a relayed test alert is shown with no time, never summed up and never held
+  as owed; one ten minutes stale is dropped.
 - **Date:** 2026-10-18
 
 ## Context

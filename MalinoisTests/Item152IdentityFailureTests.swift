@@ -184,7 +184,8 @@ final class Item152IdentityFailureTests: XCTestCase {
         rig.policy.registerLocalEvent(event)
         rig.cloud.accountIdentityForTesting = { throw CKError(.networkFailure) }
         let transient = await rig.cloud.exfiltrate(event, fullMediaURL: nil)
-        XCTAssertEqual(transient, .init(syncState: .localOnly, metaFailureWasInterference: true))
+        XCTAssertEqual(transient, .init(syncState: .localOnly, metaFailureWasInterference: true,
+                                        lookupFailed: true))   // no save was tried (GPT-6-m4.2)
         rig.cloud.accountIdentityForTesting = { nil }
         let noAccount = await rig.cloud.exfiltrate(event, fullMediaURL: nil)
         XCTAssertEqual(noAccount, .init(syncState: .localOnly, metaFailureWasInterference: nil))
@@ -337,7 +338,7 @@ final class Item152IdentityFailureTests: XCTestCase {
         XCTAssertEqual(outcome.metaFailureWasInterference, false, "a throttle is an answer")
         XCTAssertEqual(MonitoringEngine.pushFailureResponse(syncState: outcome.syncState, isStateChange: false,
                                                             interference: outcome.metaFailureWasInterference,
-                                                            jammingResponse: true, hadConnectivityAtArm: true,
+                                                            jammingResponse: true, connectionSeenWhileArmed: true,
                                                             online: true, watching: true),
                        .surfaceRefusal, "surfaced, not the siren")
         XCTAssertEqual(rig.cloud.lastTransientFailure?.retryAfter, 120, "the server's wait is kept for the sweep")

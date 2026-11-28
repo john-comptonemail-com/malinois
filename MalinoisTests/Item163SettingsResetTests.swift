@@ -131,7 +131,7 @@ final class Item163SettingsResetTests: XCTestCase {
     /// codex-10 on c75f223 (its residual): the app ended after the reset was saved and before the engine started; the
     /// relaunch reads the saved defaults cleanly and still writes the reset's record, once, and the next arm writes no
     /// edit "in Settings". A later launch owes nothing.
-    func testAResetSurvivesTheAppEndingBeforeTheEngineStarts() throws {
+    func testAResetSurvivesTheAppEndingBeforeTheEngineStarts() async throws {
         _ = try damagedSettingsOverABaseline()   // the reset saved; the app ends before the engine starts
         let relaunched = AppSettings.load()
         XCTAssertTrue(relaunched.wasResetAtLoad, "the reset's record is still owed")
@@ -140,6 +140,12 @@ final class Item163SettingsResetTests: XCTestCase {
         engine.beginArming()
         XCTAssertEqual(edits(store), [], "nobody edited Settings")
         engine.disarm()
+        // The note goes once a saved log has the record (ADR 0099's decision 1): after the store's write lands.
+        store.drainIOForTesting()
+        let deadline = Date().addingTimeInterval(3)
+        while UserDefaults.standard.object(forKey: AppSettings.resetPendingKey) != nil, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
         XCTAssertFalse(AppSettings.load().wasResetAtLoad, "nothing owed once it is on the record")
     }
 

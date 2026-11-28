@@ -2,6 +2,15 @@
 
 What each App Store release of Malinois changed, newest first. The current release is under What's new in the [README](README.md).
 
+**Shipped in 1.13**
+
+- Fixes a crash on some iPhones that could close Malinois while you set up your PIN, so a new install couldn't get past setup.
+- On a new install, Malinois now opens on a welcome screen that says what it does. Tap "See it work" to try the sensors before you set a PIN: nothing is recorded. After the first armed session, Home points to the Event Log, which has what it recorded.
+- The arming screen is shorter: once you have armed under Guided Access, it folds its setup steps into one line, the Volume Buttons step shows only in Siren mode, and it says what to do if iOS reports Guided Access unavailable.
+- When Vision trips on a slow change, the event now shows the view it compared against, so you can see what changed.
+- Downloading a photo or clip from iCloud no longer deletes older ones to make room: one that doesn't fit in the 2 GB of photos and clips Malinois stores on your iPhone isn't saved, and the event's screen says so.
+- Also: if Malinois can't read all of your event log from iCloud, Home and the Event Log now say so, and how many records this version can't read; on Apple Watch, an alert from your iPhone is now saved until it appears, so one cut short by the app's background time limit appears the next time the app runs; "Free up iCloud space…" now leaves an entry in the Event Log when it deletes something; the siren now starts again by itself when iOS pauses it for an interruption and never says the interruption ended; and Malinois now says "armed session" where it said "watch".
+
 **Shipped in 1.12**
 
 - If Malinois ever has to set aside an event log it can't read in full, that log now appears at the top of the Event Log, and Home reminds you about it until it's deleted. You can view the records that can still be read, share an exact copy of the file (not signed evidence) along with its photos and clips still on your iPhone, or delete it with your PIN, together with the photos and clips only it uses; the deletion is noted in the Event Log.

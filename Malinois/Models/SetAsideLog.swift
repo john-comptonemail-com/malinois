@@ -94,8 +94,44 @@ struct SetAsideLog: Identifiable, Equatable, Sendable {
 
     /// Whether one of a set-aside log's search forms has `name`.
     nonisolated static func names(_ name: String, in forms: [Data]) -> Bool {
-        forms.contains { $0.range(of: Data(name.utf8)) != nil }
+        #if DEBUG
+        searchesForTesting += 1
+        #endif
+        return forms.contains { $0.range(of: Data(name.utf8)) != nil }
     }
+
+    /// Pure (unit-tested): every name the store gives (`EventStore.isStoredMediaName`) that one of a set-aside log's search
+    /// forms has, found in one pass over each form (item 232's DS-5): such a name is a UUID in capitals and ".jpg" or
+    /// ".mov", so each ".jpg" or ".mov" with the 36 bytes before it is all there is to look at. The names `names(_:in:)`
+    /// finds one by one, for each file in the media folder; Share and Delete ask once, then look each file up.
+    nonisolated static func storedMediaNames(in forms: [Data]) -> Set<String> {
+        #if DEBUG
+        searchesForTesting += 1
+        #endif
+        let jpg = Array(".jpg".utf8), mov = Array(".mov".utf8)
+        var found: Set<String> = []
+        for form in forms {
+            let bytes = [UInt8](form)
+            var index = 36
+            while index + 4 <= bytes.count {
+                if bytes[index] == UInt8(ascii: ".") {
+                    let ending = Array(bytes[index..<(index + 4)])
+                    if ending == jpg || ending == mov,
+                       let name = String(bytes: bytes[(index - 36)..<(index + 4)], encoding: .utf8),
+                       EventStore.isStoredMediaName(name) {
+                        found.insert(name)
+                    }
+                }
+                index += 1
+            }
+        }
+        return found
+    }
+
+    #if DEBUG
+    /// How many times a set-aside log's bytes were searched, for a test to count (item 232's DS-5).
+    nonisolated(unsafe) static var searchesForTesting = 0
+    #endif
 
     /// What could be read of a set-aside log.
     struct Reading: Equatable, Sendable {
@@ -304,6 +340,10 @@ enum SetAsideLogWords {
         + "copies of them. After the last set-aside log is deleted, Malinois also clears photos and clips that no record names. "
         + "This can't be undone."
     static let deleteButton = "Delete"
+    /// In Delete's place while the event log can be neither read nor set aside, or while Malinois waits for the
+    /// iPhone's unlock to read it (`EventStore.acceptsWrites` false), when its note could not be saved either (ADR 0099's
+    /// decision 4; the owner's words, W-j1, 2026-11-19: "wording approved"). On a full disk Delete stays offered.
+    static let deleteUnavailable = "You can delete this log once Malinois is saving new events again."
     /// The title of the PIN pad Delete opens first (item 232; the owner, 2026-11-11: "wording approved"): a face or
     /// finger may open the Event Log, and never deletes from it.
     static let deletePINTitle = "Enter PIN to delete this log"
@@ -379,10 +419,11 @@ enum SetAsideLogShare {
         try bytes.write(to: folder.appendingPathComponent(log.url.lastPathComponent))
         let onPhone = EventStore.realDirectory(mediaDirectory)
             ? ((try? manager.contentsOfDirectory(atPath: mediaDirectory.path)) ?? []) : []
-        let forms = SetAsideLog.searchForms(of: bytes)
+        // One search of the log for every name the store gives, not one for each file in the media folder (item 232's
+        // DS-5).
+        let inTheLog = SetAsideLog.storedMediaNames(in: SetAsideLog.searchForms(of: bytes))
         let found = onPhone.filter { name in
-            EventStore.isStoredMediaName(name) && SetAsideLog.names(name, in: forms)
-                && EventStore.isPlainFile(mediaDirectory.appendingPathComponent(name))
+            inTheLog.contains(name) && EventStore.isPlainFile(mediaDirectory.appendingPathComponent(name))
         }
         let named = sharedMedia(named: found, liveMedia: liveMedia)
         guard !named.isEmpty else { return folder }
@@ -418,8 +459,7 @@ enum SetAsideLogShare {
                     temporaryDirectory: URL = FileManager.default.temporaryDirectory,
                     liveMedia: Set<String> = []) throws -> URL? {
         let manager = FileManager.default
-        let place = temporaryDirectory.appendingPathComponent(EvidenceExporter.folderPrefix + UUID().uuidString, isDirectory: true)
-        try manager.createDirectory(at: place, withIntermediateDirectories: true)
+        let place = try EvidenceExporter.shareFolder(in: temporaryDirectory)   // with the evidence's protection (item 252)
         do {
             guard let folder = try folder(of: log, mediaDirectory: mediaDirectory, in: place, liveMedia: liveMedia) else {
                 try? manager.removeItem(at: place)

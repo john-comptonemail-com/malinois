@@ -18,7 +18,7 @@ extension MonitoringEngine {
     /// siren or a cross-device alert: an automatic time correction looks the same as a deliberate
     /// change. Recorded only while a watch is live (the owner's ruling: nothing while disarmed).
     func recordClockChange(_ seconds: Int) {
-        guard armedSince != nil else { return }
+        guard sessionPhase.sensorsRunning else { return }
         logStateChange(Event.clockChangeKind(seconds: seconds))
     }
 }

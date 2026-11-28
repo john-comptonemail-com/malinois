@@ -98,7 +98,7 @@ final class MotionMonitor: SensorMonitor {
     /// Back from a suspension it could not watch through (review 3's R3.3; item 153's MAL-06). The stall clock restarts:
     /// a stream that delivered nothing while the app was suspended has not stalled, and the lapse has records of its own
     /// (interrupted, then resumed with its length); before, the watchdog's first tick back took it for a stall and wrote
-    /// "a few seconds were not watched" for a lock of any length. The pose needs no step of its own: the first fresh
+    /// a stall's entry for a lock of any length. The pose needs no step of its own: the first fresh
     /// sample is compared with the pose learned at calibration, which only a trip moves, so a phone moved while nobody
     /// could watch trips at once; one put back in the same pose cannot be told.
     func resumeAfterSuspension() {

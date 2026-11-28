@@ -265,7 +265,7 @@ struct EventLogView: View {
         // user-initiated half of BACKLOG 9b, and it doubles as the restore path after a
         // reinstall: the local log starts empty, so everything mirrored comes back.
         await engine.retryPendingSync()
-        // The restore path: ask for as much as the local log can hold, not one page.
+        // The restore path: ask for as much as the local log can hold, not the hundred a push asks for.
         await engine.syncFromCloud(limit: EventStore.maxEvents)
         isRetrying = false
     }
@@ -348,6 +348,7 @@ struct EventRow: View {
         if isAlarm(event) { return nil }
         if event.stateChange.flatMap(Event.setAsideDeleted(kind:)) != nil { return nil }   // item 234
         if event.stateChange.flatMap(Event.iCloudMediaPurged(kind:)) != nil { return nil }   // item 235's A10
+        if Event.isStopRecordWithItsTimes(event) { return nil }   // its times end its sentence (ADR 0100)
         return 1
     }
 

@@ -23,7 +23,7 @@ extension MonitoringTripResponder {
             extendAlertWindow()
             return
         }
-        guard state == .armed || (state == .calibrating && showingCalibrationReview),
+        guard sessionPhase.runningAndIdle,
               !isHandlingTrigger else { return }
         if showingCalibrationReview { goCovert() }
         isHandlingTrigger = true
@@ -33,7 +33,9 @@ extension MonitoringTripResponder {
         let startDate = Date()
         host?.tripStampTrigger(at: startDate)
         let session = armSession
-        let lifetime = retainHostForFiniteWork()
-        Task { defer { lifetime.keepAlive() }; await respond(triggeredSensors: [.touch], startDate: startDate, session: session, wrongPIN: true) }
+        afterThisStepNamingTheSessionLiveNow { [self] named in
+            await respond(triggeredSensors: [.touch], startDate: startDate, session: session, wrongPIN: true,
+                          armedSession: named)
+        }
     }
 }

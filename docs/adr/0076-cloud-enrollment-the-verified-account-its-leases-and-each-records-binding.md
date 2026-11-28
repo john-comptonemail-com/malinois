@@ -4,7 +4,28 @@
   options) and on the fifteen sections added to it after its decision (1.5.1 to 1.10, 2026-10-11 to 2026-10-30), with
   ADR 0045's change to the alert extension, as they stand in 1.11 (83). It states the design those sections built one
   review at a time (BACKLOG item 186; the owner, 2026-11-01: "a, rule approved"); ADR 0039 keeps its decision as made.
-  Each defect, the review that found it and the ruling: the BACKLOG items named below.
+  Each defect, the review that found it and the ruling: the BACKLOG items named below. Amended 2026-11-16 (BACKLOG item
+  123's remainder; the owner: "a", item 248's round d): a binding that cannot be written when its record is made, or
+  read, is owed and written later, to the account in force when the record was made (section 4); the amendment's
+  example and the restore's rebuild made right in round d2 (2026-11-17; GPT-6-d.5 and d.6).
+- **Amended by ADR 0094, since superseded with it by ADR 0097 (the next note)** (1.14): a record can be made while the enrollment file cannot be read (the launch's recovery
+  with the app on screen before the phone's keys arrive), where this record knew of none; its binding is owed and
+  written at the file's first read, as this record has it. And a binding written to the account can be turned to the
+  hold afterwards, in that one case; nothing binds a record at an upload, as before.
+- **Amended by ADR 0097** (1.14's round h; the owner, 2026-11-18: "ADR 0097 approved, wording approved"), in ADR
+  0094's place: section 4's binding owed while the file cannot be read is written at the file's first read as the
+  backup rule decided it when the record was made (to no account for a record made while backup was off or not known;
+  otherwise, as before, to the account the file names then); and no binding is changed once written, ADR 0094's one
+  change toward the hold having gone with it.
+- **Corrected** (round i, 2026-11-18; BACKLOG item 252, the documents sweep): section 4's binding rule and the
+  pruning's list name ADR 0097's decision 7.
+- **Amended by ADR 0098** (round j; the owner, 2026-11-19: "b, Mythos now", then "a", then "ADR 0098 and 0099
+  approved, wording approved"): a record written again under its first ID is bound only to the account its first
+  writing was tied to (its binding's, or its copy's), or to none, never to the account verified at its second writing;
+  and the bindings' pruning waits until the evidence signer has named the lines it still owes (the paragraph on the
+  pruning below).
+- **Corrected** (round j2, 2026-11-19; BACKLOG item 252, round j's documents sweep): section 4's sentence on a record
+  written again names ADR 0098, which superseded ADR 0097's decision 7.
 - **Date:** 2026-11-04
 - **Summary:** An installation uses iCloud only after the owner verifies it with Face ID, Touch ID or the passcode; each
   record uploads only to the account it was bound to when it was made, and a restored record is held.
@@ -89,7 +110,24 @@ ADR 0075 states.
 - Each record this phone makes, and each watch's heartbeat session, is bound to an account when it is made
   (`registerLocalEvent`, `registerSession`), before its journal line and before any capture or upload: to the verified
   account; or to none, an empty binding that holds it for good, before the first verification, after another account
-  was seen (section 2) or while iCloud backup is off (ADR 0047). Nothing binds a record later, at an upload.
+  was seen (section 2), or while iCloud backup is off or its switch cannot be read (ADRs 0047 and 0097; a record
+  written again under its first ID goes only where its first writing went, ADR 0098). Nothing binds a record
+  later, at an upload.
+
+  **Amended (round d):** a binding that cannot be written when its record is made (a full disk) is owed with the account
+  it was to take, and goes with the next write that succeeds, the restore's one-time rebuild of the bindings too, which
+  leaves such a record to its binding (round d2); one that cannot be read then (the file before the first unlock after
+  a restart) is written at the file's first read, before anything that read starts can change the account, to the
+  account the file names then. Either way it is the account in force when the record was made, never one verified
+  after it. Before, such a record was held for good as of no verified account. No record is known today to be made
+  while the file's protection blocks reading it (the record of an armed session interrupted by a restart waits for
+  the unlock, or for the app to become active: `recoverInterruptedSessionIfNeeded`), so that part stands as a
+  safeguard; a damaged file stays unread and is never written over, and the records made meanwhile stay held. The
+  owed bindings are in memory: a process that ends before the write leaves the record held, as before.
+
+  **Amended (round h, ADR 0097):** for a binding that could not be read when its record was made, whether the record
+  is held by the backup rule is fixed at that moment (backup off, or not known: to no account), and what the file says
+  of the account is read at the file's first read, as above. No binding is changed once written.
 - A record uploads only to the account it is bound to, under a current lease (`authorizeUpload`); a copy from another
   device never uploads.
 - A verified installation that is offline, or relaunched before iCloud answers, binds new records to its verified
@@ -102,9 +140,11 @@ ADR 0075 states.
   needs any longer are pruned (`pruneBindings`; item 153's MAL-08). Kept: the log's records (its own and copies),
   uploads under way, the bindings work still uses (fact pushes waiting their turn, and a capture from its record's
   registration until its upload ends), the live flood's record, the event limit's removals that the unsynced-removal
-  marker has not read yet (item 114), the Pro watches whose heartbeat trails iCloud may still hold, and the live watch.
-  A log not read from disk prunes nothing. A held record the log still holds keeps its empty binding; a record gone
-  from the log that comes back from iCloud comes back as a copy, bound to the account that supplies it.
+  marker has not read yet (item 114), the Pro watches whose heartbeat trails iCloud may still hold, the live watch,
+  and the records still owed a writing (ADR 0098). Nothing is pruned until the evidence signer has named the lines it
+  still owes (ADR 0098's decision 5), and a log not read from disk prunes nothing. A held record
+  the log still holds keeps its empty binding; a record gone from the log that comes back from iCloud comes back as a
+  copy, bound to the account that supplies it.
 
 ### 5. Reads
 
@@ -124,7 +164,8 @@ ADR 0075 states.
   no account, whatever its history, and notes each as restored, its upload history unknown, in the same write as its
   binding (`holdRestoredEvents`, `restoredHolds`; item 163's codex-7, item 166's codex-29 and codex-31; the owner's
   rulings (a), hold rather than guess). Other devices' copies are left unbound, for the next fetch from the verified
-  account to bind. An update from before 1.5.1 runs the same rebuild. A binding already there is never relabelled.
+  account to bind. An update from before 1.5.1 runs the same rebuild. A binding already there is never relabelled, nor
+  one owed since its write failed (section 4; round d2).
 - A restored record never uploads to any account; Share still saves a copy elsewhere. The byte limit never marks such
   a capture lost at once (ADR 0006's codex-24 amendment), nor one with no binding at all, as a restored record has
   until the rebuild runs (`uploadHistoryUnknown`; item 166's codex-32). A record that the seeding of 1.8.1 or earlier
@@ -154,8 +195,8 @@ ADR 0075 states.
   codex-1, item 168).
 - The Event Log counts held records apart from the uploads still to go and offers Retry only for those; each held
   record says why it is held: no verified account, a different account, verification needed, the grant's file
-  unreadable, or recorded while backup was off (`UploadHoldReason`). The screens read the state already known: they
-  never prompt, look up the account or grant anything.
+  unreadable, or recorded while backup was off or its switch could not be read (`UploadHoldReason`). The screens
+  read the state already known: they never prompt, look up the account or grant anything.
 
 ## Consequences
 

@@ -18,6 +18,11 @@ struct SettingsView: View {
     /// The iCloud backup switch's caption (item 115). It also names the iPhone's own backups, which it does not
     /// control (Fable's fable-1 on 1.8 (75)).
     static let backupCaption = "Uploads this iPhone's events, photos and clips to your private iCloud. Off: nothing new uploads (a file already being sent finishes), and events recorded while it is off are never uploaded, even after you turn it back on. Turning it off needs Face ID, Touch ID or your passcode and leaves an entry in your log, also sent to iCloud. While it is off, your other devices get no alerts from this iPhone through iCloud; your paired Apple Watch still gets them directly. This switch does not change your iPhone's own backups (iCloud Backup, or a backup made with a computer), which include Malinois's evidence when they are on."
+    /// The alerts switch's name, which a test that lays out Settings presses it by (GPT-6-m4.9).
+    static let alertsSwitchAction = "Cross-device alerts"
+    /// The notifications row's button and its answer, as a test that lays out Settings reads them (GPT-6-m4.9).
+    static let notificationsAllow = "Allow"
+    static let notificationsAllowed = "Allowed"
     /// The Cross-device alerts switch's caption, reported on screen for the tests that read Settings as shown. It names both
     /// paths (item 166's B2, Codex's codex-4): the account's iCloud alerts, which the switch removes for every device, and
     /// each iPhone's own alerts to its watch, which follow that iPhone's switch (ADR 0043).
@@ -25,6 +30,12 @@ struct SettingsView: View {
     /// The Require Guided Access switch's caption, reported on screen for the tests that read Settings as shown. It names
     /// the power-off slider, which Guided Access hides; a forced restart still ends the watch (item 168's deepseek-3: it
     /// said "powering the device off").
+    /// Under Settings' sensitivity pickers (item 258's W7; the owner, 2026-11-23: "wording approved").
+    static let sensitivityCaption = "Power, Proximity and Touch have no sensitivity: a cable change, something close or "
+        + "any touch trips them."
+    /// Under the Device label: Home's list of the other armed devices goes by name (item 258's W8, Codex-2).
+    static let deviceLabelCaption = "Names this device in evidence and on your other devices' Home. Leave blank to use "
+        + "the model name shown; give two devices of the same model different labels."
     static let requireGuidedAccessCaption = "Refuse to arm unless Guided Access is on. It's what stops a snoop swiping the app away or using the power-off slider. On by default; while you're still testing, the arming screen can lift it for one arm."
     /// The Security section's footer, reported on screen for the tests that read Settings as shown: that a forced restart
     /// still ends the armed session, which the Require Guided Access caption above does not say, and where Malinois
@@ -240,16 +251,19 @@ struct SettingsView: View {
 
     private var sensitivitySection: some View {
         Section("Sensitivity") {
-            MainActorForEach(SensorType.sensitivityTripwires) { sensor in
+            // Not Touch, which trips at any contact whatever the setting (item 258's Codex-7).
+            MainActorForEach(SensorType.sensitivityPickers) { sensor in
                 Picker(selection: sensitivityBinding(for: sensor)) {
                     ForEach(Sensitivity.allCases) { @Sendable in Text($0.displayName).tag($0) }
                 } label: {
                     Label(sensor.displayName, systemImage: sensor.iconName)
                 }
+                .reportedOnScreen("Sensitivity: " + sensor.displayName)
             }
-            Text("Power and Proximity are binary and have no sensitivity.")
+            Text(Self.sensitivityCaption)
                 .font(.caption)
                 .foregroundStyle(.secondary)
+                .reportedOnScreen(Self.sensitivityCaption)
         }
     }
 
@@ -531,8 +545,9 @@ struct SettingsView: View {
                           text: Binding(
                     get: { settings.deviceLabel },
                     set: { settings.deviceLabel = $0 }))
-                Text("Names this device in evidence. Leave blank to use the model name shown.")
+                Text(Self.deviceLabelCaption)
                     .font(.caption).foregroundStyle(.secondary)
+                    .reportedOnScreen(Self.deviceLabelCaption)
             }
             if entitlements.proActive {   // item 115
                 Toggle(isOn: Binding(
@@ -554,15 +569,20 @@ struct SettingsView: View {
                 get: { settings.notifyOtherDevices },
                 set: { applyCrossDeviceAlerts($0) })) {
                 VStack(alignment: .leading) {
-                    HStack { Text("Cross-device alerts"); proMark }
+                    HStack { Text(Self.alertsSwitchAction); proMark }
                     Text(Self.alertsCaption)
                         .font(.caption).foregroundStyle(.secondary)
                         .reportedOnScreen(Self.alertsCaption)
                 }
             }
             .disabled(cloudControlBusy)
+            .reportedAction(Self.alertsSwitchAction) { applyCrossDeviceAlerts(!settings.notifyOtherDevices) }
             if let subscriptionNote {
                 Text(subscriptionNote).font(.caption).foregroundStyle(.orange)
+            }
+            if entitlements.proActive {
+                TestAlertRow(engine: engine, showsCaption: true)   // ADR 0102
+                    .disabled(cloudControlBusy)   // not while the switch's change runs (GPT-6-m3.11)
             }
             // The notifications ask lives here too (owner, 2026-09-05): Home shows it only once
             // another device's evidence has arrived, and its Hide button points here.
@@ -573,17 +593,14 @@ struct SettingsView: View {
                         Spacer()
                         switch notificationStatus {
                         case .authorized, .provisional, .ephemeral:
-                            Text("Allowed").foregroundStyle(.green)
+                            Text(Self.notificationsAllowed).foregroundStyle(.green)
+                                .reportedOnScreen(Self.notificationsAllowed)
                         case .denied:
                             Text("Off").foregroundStyle(.orange)
                         default:
-                            Button("Allow") {
-                                Task {
-                                    await NotificationPermission.requestIfUndetermined()
-                                    self.notificationStatus = await NotificationPermission.status()
-                                }
-                            }
-                            .font(.caption.weight(.semibold)).buttonStyle(.bordered).controlSize(.small)
+                            Button(Self.notificationsAllow) { allowNotifications() }
+                                .font(.caption.weight(.semibold)).buttonStyle(.bordered).controlSize(.small)
+                                .reportedAction(Self.notificationsAllow) { allowNotifications() }
                         }
                     }
                     Text(notificationStatus == .denied
@@ -673,6 +690,15 @@ struct SettingsView: View {
         }
     }
 
+    /// The notifications row's Allow: iOS's prompt, then its answer in the row and Home's line.
+    private func allowNotifications() {
+        Task {
+            await NotificationPermission.requestIfUndetermined()
+            self.notificationStatus = await NotificationPermission.status()
+            await engine.refreshNotificationHealth()   // Home's line (gemini-4-neon-m2.4)
+        }
+    }
+
     /// The switch controls account subscriptions. OFF requires fresh device authentication;
     /// save the local preference only after the server confirms, so cancellation changes nothing.
     private func applyCrossDeviceAlerts(_ enabled: Bool) {
@@ -686,8 +712,13 @@ struct SettingsView: View {
         subscriptionNote = nil
         Task {
             defer { cloudControlBusy = false }
-            if enabled { await NotificationPermission.requestIfUndetermined() }
-            let landed = await cloud.setCrossDeviceAlerts(enabled)
+            let landed = await Self.changeCrossDeviceAlerts(
+                to: enabled, ask: { await NotificationPermission.requestIfUndetermined() },
+                readAgain: {   // the row and Home's line (gemini-4-neon-m2.4, GPT-6-m3.2)
+                    notificationStatus = await NotificationPermission.status()
+                    await engine.refreshNotificationHealth()
+                },
+                change: { await engine.changeCrossDeviceAlerts($0) })   // it answers for the alert setup (GPT-6-m5.6)
             if landed {
                 settings.notifyOtherDevices = enabled
                 settings.save()
@@ -695,6 +726,19 @@ struct SettingsView: View {
                 subscriptionNote = "iCloud could not confirm the change. Your local preference is unchanged; retry after verifying iCloud access and ending Guided Access. Turning alerts off requires device authentication. A failed cloud request may have changed some subscriptions."
             }
         }
+    }
+
+    /// The switch's change, in its order: turned on, iOS's notification permission asked first if it never was, and the
+    /// notifications read again at once (`readAgain`), whatever iCloud then answers, so the row below and Home no longer
+    /// offer "Allow" after the owner's answer (GPT-6-m3.2); then the change in iCloud (`change`). Answers whether it
+    /// landed.
+    static func changeCrossDeviceAlerts(to enabled: Bool, ask: () async -> Void, readAgain: () async -> Void,
+                                        change: (Bool) async -> Bool) async -> Bool {
+        if enabled {
+            await ask()
+            await readAgain()
+        }
+        return await change(enabled)
     }
 
     /// BACKLOG 14's demand-check line, added at the owner's direction (2026-08-30). The

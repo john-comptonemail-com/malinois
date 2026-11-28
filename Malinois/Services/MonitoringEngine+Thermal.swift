@@ -47,7 +47,7 @@ extension MonitoringEngine {
 
     /// iOS reported a new thermal state (item 38). Recorded only while a watch is live.
     func handleThermalStateChange(_ thermalState: ProcessInfo.ThermalState) {
-        guard armedSince != nil,
+        guard sessionPhase.sensorsRunning,
               let kind = Self.thermalRecordKind(for: thermalState, alreadyLogged: thermalKindsLogged) else { return }
         thermalKindsLogged.insert(kind)
         logStateChange(kind)

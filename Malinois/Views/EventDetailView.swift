@@ -351,17 +351,33 @@ struct EventDetailView: View {
         }
     }
 
+    /// Pure (unit-tested): whether the detail screen shows a record's "Duration" (or "Recording") row. Not for an
+    /// interruption: its start and end are when monitoring last ran and when it was found, or both its writing, and its
+    /// sentence gives them (ADR 0100's decision 5).
+    static func showsDuration(for event: Event) -> Bool {
+        event.interrupted != true
+    }
+
     private var metadata: some View {
         VStack(alignment: .leading, spacing: 10) {
             row("Time", current.startDate.formatted(date: .abbreviated, time: .standard))
-            row(current.durationSummary.isEmpty ? "Duration" : "Recording",
-                current.durationSummary.isEmpty ? String(format: "%.2f s", current.duration) : current.durationSummary)
+            if Self.showsDuration(for: current) {
+                row(current.durationSummary.isEmpty ? "Duration" : "Recording",
+                    current.durationSummary.isEmpty ? String(format: "%.2f s", current.duration) : current.durationSummary)
+            }
             row("Triggered by", current.sensorSummary)
             if let thermal = current.thermalStateSummary {
                 row("Phone temperature", thermal)   // item 38, choice 3
             }
             if Heartbeat.showsLastHeard(for: current, pro: entitlements.proActive, setAside: setAside) {
                 row("Last heard from", Heartbeat.lastHeardText(lastHeard))
+                // The battery that beat carried, in Home's words (ADR 0106).
+                if let battery = Heartbeat.batteryLine(lastHeard) {
+                    Text(battery)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .reportedOnScreen(battery)
+                }
             }
             if CloudSyncState.showsBadge(setAside: setAside, alsoInLog: alsoInLog) {
                 HStack {

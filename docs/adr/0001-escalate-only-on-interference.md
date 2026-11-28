@@ -1,6 +1,6 @@
 # ADR 0001: Go loud only on evidence of interference
 
-- **Status:** accepted
+- **Status:** accepted; amended 2026-10-10 and 2026-11-23 (below)
 - **Date:** 2026-08-26
 
 ## Context
@@ -52,6 +52,15 @@ before publishing the warning or starting the siren. The same escalation's dupli
 guard also prevents duplicate records. Reconnection/disarm ends that episode, allowing
 a later one to be recorded. This repairs the existing evidence-before-response rule;
 it does not widen the interference classification or change alarm policy.
+
+## Amendment (2026-11-23, narrowed 2026-11-24): only the live armed session's records raise the alarm
+
+BACKLOG item 258's mythos-7 (Mythos 5.2's review of 1.14): only a record of the armed session live now raises the alarm;
+a sweep's retry of an earlier session's record does not (a record that names no session, as one made before 1.14, as
+before). Its other half, a stand-down when a later upload goes through, was built in rounds t and u and withdrawn before
+release (round v): each round's look found new cases in what ends the alarm. 1.14 keeps 1.13's stand-down, the network's
+return or the PIN, so with Wi-Fi up and the internet gone behind it the alarm sounds until the PIN; what ends it is for
+1.15's design.
 
 Only the timed canary requests an additional best-effort photo. The other paths already
 have a triggering event and must not take the camera again. Every record follows the

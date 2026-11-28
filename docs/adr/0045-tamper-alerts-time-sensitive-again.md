@@ -9,6 +9,8 @@
   alert Time Sensitive, as the iPhone's does, unless the relay's copy of the event already tapped.
 - **Amended 2026-10-27 by ADR 0061** (1.8.2): once three tamper alerts have arrived within a minute, the rest of that
   burst arrive quietly, not Time Sensitive, saying they are one of many.
+- **Amended 2026-11-20 by ADR 0102** (1.14): the test alert is shown Time Sensitive too, on the iPhone and the watch, so
+  it shows whether a Focus would hold a tamper alert back; it is never counted in the burst nor worded as one.
 - **Date:** 2026-10-12
 
 ## Context

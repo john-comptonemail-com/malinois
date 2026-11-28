@@ -30,6 +30,9 @@ final class ProximityMonitor: SensorMonitor {
     private var observer: NSObjectProtocol?
     private var hasTripped = false
 
+    /// The sensor's state; a test injects its own, as `PowerMonitor`'s battery state is injected.
+    var proximityStateProvider: () -> Bool = { UIDevice.current.proximityState }
+
     /// The last known sensor state. `nil` means no resting state has been established yet, and
     /// a transition can't be judged without one — so nothing trips until it is seeded.
     private var lastNear: Bool?
@@ -55,7 +58,7 @@ final class ProximityMonitor: SensorMonitor {
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(Self.restingStateSettle * 1_000_000_000))
             guard let self, self.observer != nil, self.lastNear == nil else { return }
-            self.lastNear = UIDevice.current.proximityState
+            self.lastNear = self.proximityStateProvider()
         }
     }
 
@@ -70,8 +73,13 @@ final class ProximityMonitor: SensorMonitor {
     /// Keeps the resting state: re-arming means "watch again", not "forget where you were".
     func rearm() { hasTripped = false }
 
+    /// A state that changed while nobody could look is the event (the protocol's rule, as `PowerMonitor` applies it;
+    /// glm-5.3-16): a cover that came while the armed session was suspended trips now, and the resting state moves with
+    /// what happened meanwhile, so the next cover is judged against where the phone is, not where it was.
+    func resumeAfterSuspension() { evaluate() }
+
     private func evaluate() {
-        let near = UIDevice.current.proximityState
+        let near = proximityStateProvider()
         let previous = lastNear
         lastNear = near
         guard !hasTripped, Self.shouldTrip(previous: previous, current: near) else { return }
@@ -89,7 +97,7 @@ final class ProximityMonitor: SensorMonitor {
     }
 
     func liveReading() -> SensorReading? {
-        let near = UIDevice.current.proximityState
+        let near = proximityStateProvider()
         return SensorReading(
             value: near ? "Object near" : "Clear",
             // Not "trips when covered" any more: a sensor that is *already* covered — a phone

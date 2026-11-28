@@ -18,54 +18,91 @@ final class EventStore: ObservableObject {
 
     @Published private(set) var events: [Event] = []
 
-    /// True if the on-disk log existed but couldn't be read OR preserved at launch. While
-    /// set, `persist()` refuses to write (so it can't clobber the un-backed-up file) —
-    /// surfaced on Home so a silently non-persisting store can't go unnoticed (R-05).
-    @Published private(set) var loadFailed = false
+    /// Where the reading of the log stands (ADR 0090): one value in place of five flags, changed only by the reading's own
+    /// steps (`load`, `setAside`, the unlock's reload). The store's guards ask it through `acceptsWrites`, `hasReadTheLog`
+    /// and `isWaitingForUnlock`.
+    enum LogReading: Equatable, Sendable {
+        /// Nothing at the log's place, and nothing else the launch reads is sealed: a first launch, or a log set aside at
+        /// an earlier launch with nothing written since. The records in memory are the log's.
+        case noLog
+        /// This launch, or the unlock's reload, read the log and decoded it: the in-memory log is the truth about the disk.
+        case read
+        /// A file the launch reads could not be read while UIKit said the phone was locked, NOT because it is damaged: a
+        /// silent push can launch the app before the unlock, and setting the still-encrypted, healthy log aside would
+        /// strand real evidence (V-01). Nothing is written, and the reading runs again at the unlock notice or the app
+        /// becoming active, whichever comes first (item 86 and its review, ADR 0016); with no log too, since the store's
+        /// other files are sealed as the log would be (item 242's A11).
+        case waitingForUnlock
+        /// The log could not be read on an unlocked phone, did not decode, or was not a plain file, and was moved aside as
+        /// a timestamped backup; a fresh log started (F-11; item 73, review 2 R2.2). `listed` is false for a folder or a
+        /// link, which the list of set-aside logs does not show (it takes plain files only since 1.12, item 218) and Home
+        /// names at that launch (item 224's point 1, ADR 0085). What was moved stays where it was moved, and stops the
+        /// media sweep and the limits' removals, as item 218 decided.
+        case setAside(listed: Bool)
+        /// The log could not be read, and could not be moved aside either: nothing is written, so the un-backed-up file is
+        /// never written over, and Home says so (R-05).
+        case frozen
+    }
 
-    /// True while the log's bytes couldn't be read because Data Protection still holds the key
-    /// (the device locked, or an instant from unlocking), NOT because it's corrupt. A silent
-    /// push can background-launch us before first unlock; renaming the still-encrypted —
-    /// but perfectly healthy — file to a corrupt-backup there would strand real evidence
-    /// (V-01). So we defer: block `persist()` (as `loadFailed` does) and try the load again at
-    /// the unlock notice or when the app becomes active, whichever comes first. Cleared by a
-    /// load that reads the file, or sets it aside once UIKit says the phone is unlocked
-    /// (item 86 and its review, ADR 0016).
-    private var awaitingUnlock = false
+    /// Where the reading of the log stands (ADR 0090).
+    @Published private(set) var reading: LogReading = .noLog
 
-    /// True only when `load()` decoded the on-disk log THIS launch. Together with resolved
-    /// attachment intents, this distinguishes leaks from evidence awaiting attachment.
-    /// Gates the orphan sweep; deliberately left false on a first launch (no file) and
-    /// on every failed/deferred load.
-    private var loadedCleanly = false
+    /// The log could be neither read nor moved aside (`frozen`): Home's red line (R-05).
+    var loadFailed: Bool { reading == .frozen }
 
-    /// Whether the in-memory log is this launch's reading of the log on disk, with no load
-    /// deferred or failed since: the one state in which a record missing from it is provably
-    /// not on disk either. Item 52's follow-up 2 adds the log's own arm records to the
-    /// heartbeat's list of watches only then, before count migration can remove arm rows;
-    /// a log still locked after a restart, or one started fresh, reads as empty. Item 90's
-    /// signer reads it at each write: a signed record missing from a log this launch did not
-    /// read left with that log, and was not retired by the limit.
-    var hasReadTheLog: Bool { loadedCleanly && !loadFailed && !awaitingUnlock }
+    /// The log was set aside and a fresh one started (`setAside`; item 73, review 2 R2.2).
+    var logWasQuarantined: Bool {
+        if case .setAside = reading { return true }
+        return false
+    }
+
+    /// What was set aside is not a log the list shows (`setAside(listed: false)`): Home says so at that launch, in 1.11's
+    /// words (item 224's point 1).
+    var setAsideNotListed: Bool { reading == .setAside(listed: false) }
+
+    /// Whether the in-memory log is this launch's reading of the log on disk (`read`): the one state in which a record
+    /// missing from it is provably not on disk either. Item 52's follow-up 2 adds the log's own arm records to the
+    /// heartbeat's list of watches only then, before count migration can remove arm rows; a log still locked after a
+    /// restart, or one started fresh, reads as empty. Item 90's signer reads it at each write: a signed record missing from
+    /// a log this launch did not read left with that log, and was not retired by the limit. The launch's media sweep runs
+    /// only then.
+    var hasReadTheLog: Bool { reading == .read }
+
+    /// Whether the reading waits for the unlock (`waitingForUnlock`). The seen mark and the reports owed's load wait while
+    /// it does, and run on a frozen log; the unlock's reload runs only while it does.
+    var isWaitingForUnlock: Bool { reading == .waitingForUnlock }
 
     /// True while a deferred load reads the log at unlock (item 57, the 1.6 review's finding 1):
     /// what appears in `events` meanwhile is history from disk, not news, so the watch relay sends
-    /// nothing for it.
+    /// nothing for it. A moment within the reload, not a state the reading rests in (ADR 0090).
     private(set) var isReadingHistory = false
+
+    /// The records this phone made itself (`add`) while the reading waited, until a reload ends with the reading settled
+    /// (ADR 0091). At the unlock their copies in memory, which have every change made since, take the place of their saved
+    /// rows, in the journal and in a log that a reload which waited again part-way through had written; and a wait that
+    /// begins part-way through a reload leaves them in memory as they are. A copy from iCloud is never one of them.
+    private var madeWhileWaiting: Set<UUID> = []
+
+    /// The records a re-upload asked while the reading waited reached (iCloud's encrypted-data reset; the owner's "2a"):
+    /// at the end of a reload that settles, the others are re-queued once (`requeueWhatTheReadingOwes`). Nil when none is
+    /// owed.
+    private var requeueOwedAfterTheReading: Set<UUID>?
+
+    /// Hears how many records a re-upload asked while the reading waited re-queued once the reading had read the log; the
+    /// cloud coordinator's notice counts them with the rest. The sweep that sends them is the one `onTheWaitEnded` asks.
+    var onRequeuedAfterTheReading: ((Int) -> Void)?
+
+    /// Hears that a reload ended the reading's wait for the unlock (the log read, set aside or frozen), after any
+    /// re-queue a reset found meanwhile owed: the launch's sweep ran while the log could not be read and saw none of its
+    /// records, and the unlock brings no trigger of its own, so the cloud coordinator asks for a sweep when anything is
+    /// waiting to go up (GPT-6-d2.1).
+    var onTheWaitEnded: (() -> Void)?
 
     /// True after a RUNTIME persist failure (disk full, I/O error) until the next successful
     /// write (F6): "written to disk" is an async dispatch, and a failed write used to be
     /// log-only — the owner saw events in the UI that were never durably stored. Surfaced on
     /// Home beside `loadFailed`.
     @Published private(set) var persistDegraded = false
-    /// The log could not be decoded and was set aside as a timestamped backup; a fresh log has
-    /// started (item 73, review 2 R2.2). Cleared by the next clean load.
-    @Published private(set) var logWasQuarantined = false
-    /// The log set aside at this launch is not one the list of set-aside logs shows: a folder or a link in the log's place,
-    /// which only an edited backup restored to the phone can put there, the list taking plain files only since 1.12
-    /// (item 218). Home says so at that launch, in 1.11's words (item 224's point 1). The thing set aside stays where it
-    /// was moved, holding the media sweep and the limits' removals, as item 218 decided.
-    @Published private(set) var setAsideNotListed = false
     /// The event logs set aside because they could not be read as a whole (item 122), newest first: listed after each load
     /// (at launch, and after the unlock when the launch could not read the log), once it has set one aside, and kept until
     /// the owner deletes one. Home says so while any is kept; the Event Log lists them at its top.
@@ -88,6 +125,13 @@ final class EventStore: ObservableObject {
     /// A birth-journal append or full sync failed, so the crash-durability promise does not
     /// hold for recent events (item 73, review 1 R6). The full log write still lands them.
     @Published private(set) var journalDegraded = false
+    /// The journal could not be read in full: at a launch the file could not be read while UIKit said the phone was
+    /// unlocked, or was not a plain file; or a line that ended did not decode, an empty one included, as a launch read it
+    /// or as the checkpoint was about to drop it (item 252's rounds e and f). So a record only the journal named may be
+    /// missing from the log. Home says so until Malinois closes (item 224's point 12; ADR 0090's decision 5). The journal
+    /// itself is never written over: the append does not write over one it cannot open, nor the checkpoint one it cannot
+    /// read.
+    @Published private(set) var journalNotReadInFull = false
     /// ioQueue-confined mirror, so the main-actor hop happens only on state CHANGES. Held to the queue by its type, as
     /// the four like it are (`QueueConfined`, item 220's defect 2): each was a field marked unsafe, kept to the queue
     /// by its comment alone.
@@ -95,8 +139,8 @@ final class EventStore: ObservableObject {
     /// Media a limit dropped while the log write before its deletion had failed: deleted after the next write that
     /// succeeds, those that log no longer names (item 165's A1). `ioQueue`-confined, as `persistFailedOnQueue`.
     nonisolated private let mediaOwedDeletion = QueueConfined(Set<String>(), onQueueLabelled: EventStore.ioQueueLabel)
-    private var protectedDataObserver: NSObjectProtocol?
-    private var activeObserver: NSObjectProtocol?
+    /// The wait for the unlock while the reading waits (ADR 0016's two signals; ADR 0090).
+    private let unlockWait = UnlockWait()
 
     /// Whether the device's protected data can be read now: UIKit's answer, injected so a test can
     /// answer the way UIKit does while the app is still being built (item 86; the engine has the
@@ -201,8 +245,16 @@ final class EventStore: ObservableObject {
     nonisolated(unsafe) static var fullSyncFailsForTesting = false
     /// The journal's open for an append fails, as a refused open would (item 187's round B, qwen-5).
     nonisolated(unsafe) static var journalOpenFailsForTesting = false
+    /// The append's look at the journal's last byte fails, as a read that fails would (item 252's round g, f.8).
+    nonisolated(unsafe) static var journalTailLookFailsForTesting = false
     /// Item 243's round s (gpt6-astra-1): every save of the log fails, as a disk refusing it would.
     nonisolated(unsafe) static var logSaveFailsForTesting = false
+    /// Test-only (round j2; the second documents sweep's K3): an unreadable file of reports owed cannot be set aside
+    /// either, so it is frozen.
+    nonisolated(unsafe) static var reportsOwedSetAsideFailsForTesting = false
+    /// Called in the moment after the reading has read the log, at the launch and at the unlock's reload: a test seals a
+    /// file read with the log there, as the keys going in that moment would (round c2). Changes nothing while nil.
+    nonisolated(unsafe) static var afterTheLogIsReadForTesting: (@MainActor () -> Void)?
     #endif
 
     /// The folder this store keeps its log, journal and media in: ~/Documents/MalinoisEvents/,
@@ -261,10 +313,15 @@ final class EventStore: ObservableObject {
         onLogRead?(read)
     }
 
-    /// Whether the log may be written now: its load is not waiting for the phone's unlock and did not fail. The records
-    /// in memory are then the log's, on a first launch with no log too (item 90's signer notes them when this install's
-    /// key is first certified, never to be signed).
-    var acceptsWrites: Bool { !loadFailed && !awaitingUnlock }
+    /// Whether the log may be written now (`noLog`, `read` or `setAside`): the reading is not waiting for the unlock and
+    /// the log is not frozen. The records in memory are then the log's, on a first launch with no log too (item 90's signer
+    /// notes them when this install's key is first certified, never to be signed).
+    var acceptsWrites: Bool {
+        switch reading {
+        case .noLog, .read, .setAside: return true
+        case .waitingForUnlock, .frozen: return false
+        }
+    }
 
     /// - Parameter protectedDataAvailable: whether the device's protected data can be read; UIKit's
     ///   answer unless a test injects one.
@@ -272,6 +329,9 @@ final class EventStore: ObservableObject {
         root = Self.resolvedRoot()
         self.protectedDataAvailable = protectedDataAvailable
         load()
+        #if DEBUG
+        Self.afterTheLogIsReadForTesting?()
+        #endif
         refreshSetAsideLogs()   // item 122: the one this load set aside among them
         let onDisk = events, writesAtLoad = writesQueued   // the log as read, for the signer (item 182, codex-3)
         noteTheLogRead(onDisk)
@@ -306,16 +366,31 @@ final class EventStore: ObservableObject {
     /// Adds a record of this phone's, first in the log whatever its time: the limit takes rows by their place in the
     /// log, so a clock set back never has a new row taken in its own add (the clock, on 92bf0605, the owner's "a").
     /// The signer's line, `placedByItsTime`, at its absence statement's time, goes below every row newer than it
-    /// instead, so it takes no newer row's place in the limit (codex-2 on c2202a26).
-    func add(_ incoming: Event, placedByItsTime: Bool = false) {
+    /// instead, so it takes no newer row's place in the limit (codex-2 on c2202a26).  Returns the record as the log
+    /// has it, the store's mark included, which is the copy a status entry's writer sends (`logStateChange`)
+    /// (gpt6.2-astra-h.2). `staysOnThisPhone` is a decision given in the switch's place: a Delete's note's, for its entry
+    /// at its first writing, and the mark of every record written again (ADR 0098: its note's answer, or not marked);
+    /// nil for a record the switch decides now, as every other record written once is. A record under
+    /// an ID this phone's own row in the log already has adds nothing, and that row is returned as it is (round i's N1:
+    /// an owed entry handed over twice).
+    @discardableResult
+    func add(_ incoming: Event, placedByItsTime: Bool = false, staysOnThisPhone: Bool? = nil) -> Event {
+        if let existing = events.first(where: { $0.id == incoming.id && !$0.isMirrored }) { return existing }
         var event = incoming
-        if keepsNewEventsLocal() { event.keptLocal = true }   // item 115: recorded while iCloud backup is off
+        // Recorded while iCloud backup is off (item 115), or while the switch cannot be read (ADR 0097): it stays. A
+        // decision given takes the switch's place (ADR 0098).
+        if staysOnThisPhone ?? keepsNewEventsLocal() { event.keptLocal = true }
+        // The armed session live now, unless the record's writer stated one: a writer that writes later than what it
+        // records does (ADR 0095).
+        if event.armedSession == nil { event.armedSession = armedSessionForNewEvents() }
+        if isWaitingForUnlock { madeWhileWaiting.insert(event.id) }   // its copy in memory wins at the unlock (ADR 0091)
         appendToJournal(event)        // durable FIRST — the record exists before anything else (ADR 0005)
         // An iCloud copy under the record's ID gives way to it: the evidence signer's line, written again after it was
         // lost here (codex-4 on 417158fe). Left beside it, a later pull would keep the copy.
         events.removeAll { $0.id == event.id && $0.isMirrored }
         let place = placedByItsTime ? (events.lastIndex { $0.startDate > event.startDate }.map { $0 + 1 } ?? 0) : 0
         events.insert(event, at: place)
+        addedByTheReport?.append(event.id)   // a removal's report's entry: its report owed waits for it (ADR 0099)
         // The row this add puts in is never the one its own limit takes, and the rows it does take have their journal
         // lines retired with this write, as the journal's recovery and the load do (codex-1 on 92bf0605, the owner's
         // "a").
@@ -327,6 +402,7 @@ final class EventStore: ObservableObject {
         // kill in between leaves an orphan for the launch sweep, never a dangling reference.
         deleteMediaNames(removedMedia)
         scheduleByteCapPrune()        // byte cap statting runs OFF the trigger path (F-19)
+        return event
     }
 
     /// Folds events mirrored from iCloud into the log, newest-first: a new id is added, and a
@@ -363,7 +439,8 @@ final class EventStore: ObservableObject {
                 }
             } else {
                 byID[e.id] = e
-                if e.isMirrored || Event.isSignerLine(e) {   // the signer's lines by their time (items 182, 190)
+                // The signer's lines by their time (items 182, 190), and a stop's record dated by its times (ADR 0100).
+                if e.isMirrored || Event.isSignerLine(e) || Event.isStopRecordWithItsTimes(e) {
                     byTime.append(e.id)
                 } else {
                     arrived.append(e.id)
@@ -516,10 +593,14 @@ final class EventStore: ObservableObject {
     ///
     /// Both sides are first-hand records from this device, so both survive; ids dedupe them and
     /// the result is newest-first like everything else: what was written while the phone was locked (`queued`, the
-    /// newest first) goes first, as it came, whatever its time (codex-1 on 995f7d98).
+    /// newest first) goes first, as it came, whatever its time (codex-1 on 995f7d98). A record this phone made while the
+    /// reading waited is on both sides as it is in memory: the reload took that copy for its saved rows, the journal's
+    /// line and the log's row (`rows(_:takingTheCopiesMadeWhileWaiting:)`; ADR 0091), since the merge prefers the disk's
+    /// copy of a first-hand record and a saved row is an older one. A copy from iCloud is never taken that way, so it meets
+    /// the rule for copies here.
     ///
     /// **This replaces a real data-loss path** (external review, 2026-08-26). The old code
-    /// cleared `awaitingUnlock` *without reading the disk copy* whenever anything had been added
+    /// ended the wait (`awaitingUnlock`, before ADR 0090) *without reading the disk copy* whenever anything had been added
     /// while locked — its comment said it was keeping those entries "rather than clobber [them]
     /// with the disk copy", but the effect was the reverse: re-enabling persistence meant the
     /// next write put that small in-memory array over the entire historical log. Reachable in
@@ -529,8 +610,10 @@ final class EventStore: ObservableObject {
         merged(local: disk, incoming: queued)
     }
 
-    /// Applies `merged` and persists. Returns how many events were inserted **or updated**,
-    /// so callers can stay quiet when a fetch found nothing.
+    /// Applies `merged` and persists. Returns how many events the log keeps of those inserted **or
+    /// updated**, counted after the limit's pass (round q, GPT-6-p.5), so callers can stay quiet when a
+    /// fetch found nothing; 0, with nothing written, when the limit gives the log back as it was (round p,
+    /// GPT-6-o.11).
     ///
     /// Persistence is keyed on *content having changed*, never on the count having grown
     /// (34-review H8): a mirror superseded by a later revision of itself keeps the count
@@ -543,12 +626,16 @@ final class EventStore: ObservableObject {
         let changes = Self.mergeChanges(from: before, to: next)
         guard changes.inserted + changes.updated > 0 else { return 0 }   // the log as it was (codex-1 on 995f7d98)
         events = next
-        Log.store.info("Merged \(changes.inserted, privacy: .public) new + \(changes.updated, privacy: .public) updated mirrored event(s) from iCloud")
         let removedMedia = pruneToCountCap()
+        // Every copy taken in was removed again by the limit, the log as it was: a page of copies older than all the full
+        // budget keeps (a listed device's arm kept, ADR 0088 as amended). Nothing to write or report (GPT-6-o.11).
+        guard events != before else { return 0 }
+        let kept = Self.mergeChanges(from: before, to: events)   // what the limit's pass left (GPT-6-p.5)
+        Log.store.info("Merged \(kept.inserted, privacy: .public) new + \(kept.updated, privacy: .public) updated mirrored event(s) from iCloud")
         persist()
         deleteMediaNames(removedMedia)   // after the checkpoint (34.H4), as in add()
         scheduleByteCapPrune()
-        return changes.inserted + changes.updated
+        return kept.inserted + kept.updated
     }
 
     // MARK: - New since the owner last looked (item 81)
@@ -594,8 +681,12 @@ final class EventStore: ObservableObject {
     var newRecordCount: Int { Self.newRecordCount(in: events, seen: seenIDs) }
 
     /// The owner has looked: everything in the log now is seen. Home's authenticated
-    /// log navigation calls this before publishing an open or close transition.
+    /// log navigation calls this before publishing an open or close transition. Only when the records in memory are the
+    /// log's (`acceptsWrites`): while the reading waits they are only those made meanwhile, and a mark of them alone made
+    /// the whole history read as new after the unlock (item 251's note); on a frozen log the mark would lose the history's
+    /// too. The mark set when none could be read is `establishSeenMark`'s, which a frozen log still gets.
     func markAllSeen() {
+        guard acceptsWrites else { return }
         saveSeenIDs(Set(events.map(\.id)))
     }
 
@@ -630,24 +721,32 @@ final class EventStore: ObservableObject {
         try? FileManager.default.removeItem(at: restoreOwedURL)
     }
 
-    /// At launch and after the unlock reload: read the mark, or, the first time, adopt what the
-    /// log holds. Waits while the log cannot be read (a locked launch), so the history it adopts
-    /// is the real one.
+    /// At launch and after the unlock reload: read the mark, or, the first time, adopt the log's history, not what
+    /// this phone made while the reading waited. Waits while the log cannot be read (a locked launch), so the history
+    /// it adopts is the real one.
     private func establishSeenMark() {
-        guard seenIDs == nil, !awaitingUnlock else { return }
-        if let data = try? Data(contentsOf: restoreOwedURL),
-           let owed = try? StoredJSON.decode(RestoreOwed.self, from: data) {
+        guard seenIDs == nil, !isWaitingForUnlock else { return }
+        let restore = ProtectedFile.read(restoreOwedURL, protectedDataAvailable: protectedDataAvailable)
+        let seen = ProtectedFile.read(seenURL, protectedDataAvailable: protectedDataAvailable)
+        guard restore != .sealed, seen != .sealed else {   // never written over while the phone is locked (item 242's A11)
+            waitForUnlockForAFileReadWithTheLog()
+            return
+        }
+        if case .bytes(let data) = restore, let owed = try? StoredJSON.decode(RestoreOwed.self, from: data) {
             restoreOwedSince = owed.since
         }
-        if let data = try? Data(contentsOf: seenURL),
-           let stored = try? StoredJSON.decode([UUID].self, from: data) {
+        if case .bytes(let data) = seen, let stored = try? StoredJSON.decode([UUID].self, from: data) {
             seenIDs = Set(stored)
         } else {
-            // The first launch with this feature, or a mark that cannot be read. An empty log
-            // here is a new install: iCloud's records are still to come, and they are history.
-            // Noted before the mark, so a stop between the two notes it again.
-            if events.isEmpty, restoreOwedSince == nil { oweRestore(since: Date()) }
-            markAllSeen()
+            // The first launch with this feature, or a mark that cannot be read: the log's history is adopted as seen. Not
+            // what this phone made while the reading waited, which the unlock's reload has placed by now: those are new
+            // (round i: gpt6.2-astra-h.5). An empty history here is a new install: iCloud's records are still to come, and
+            // they are history (round i's N5). Noted before the mark, so a stop between the two notes it again.
+            let history = events.filter { !madeWhileWaiting.contains($0.id) }
+            // A restore is owed on the log as first read in this run, before any merge or trim: the count limit can take
+            // every older row from the log in memory (ADR 0099's decision 3).
+            if !(firstReadHadHistory ?? !history.isEmpty), restoreOwedSince == nil { oweRestore(since: Date()) }
+            saveSeenIDs(Set(history.map(\.id)))
         }
     }
 
@@ -688,6 +787,9 @@ final class EventStore: ObservableObject {
         if hasReadTheLog { BeatSessionRegistry.seedIfNeeded(from: events) }
         // Each pool by the rows' place in the log, newest first, never by their times, which a clock set back can
         // change (the clock, on 92bf0605, the owner's "a"; an edited backup's order is a stated limit, SECURITY.md).
+        // The arm record of each other device Home lists as armed stays, by Home's own list (ADR 0088, as amended; rounds
+        // o and p, GPT-6-n.2 and o.4).
+        let listedArms = Set(Heartbeat.listedOnHome(events).map(\.session))
         let victims = Set(Self.countEvictionOrder(
             events: events.map { EvictionRow(id: $0.id,
                                              isFlood: $0.sustainedCount != nil,
@@ -695,7 +797,8 @@ final class EventStore: ObservableObject {
                                              isAudit: $0.isStateChange || $0.interrupted == true,
                                              isMirrored: $0.isMirrored,
                                              inFlight: uploadsInFlight[$0.id] != nil || linesHeldForTheSigner.contains($0.id)
-                                                 || $0.id == spared) },
+                                                 || $0.id == spared,
+                                             armsAListedDevice: listedArms.contains($0.id)) },
             incidentCap: Self.maxIncidentEvents, auditCap: Self.maxAuditEvents, mirroredAuditCap: Self.maxMirroredAuditEvents))
         // Item 114: a budget still over after this pass waited for an upload, or for a line the evidence signer holds;
         // check again when it ends or is let go.
@@ -718,22 +821,28 @@ final class EventStore: ObservableObject {
         // 2bbc3574): kept owed until a checkpoint retires it.
         journalRetirementsOwed.formUnion(removed.lazy.map(\.id))
         let watch = evictionWatch()
+        let session = armedSessionForNewEvents()   // the session live at this removal, for its report's entry (ADR 0095)
         // What the marker could count, without a thumbnail, none dropped (item 116, Q1), owed on disk: the file queue
         // writes it before the log the caller saves next, so a kill before the report runs does not lose it (item 166's
         // A1, Codex's codex-1).
         let candidates = removed.filter(\.mayBeAMissedUpload).map(Self.lightCopy)
-        let owed = candidates.isEmpty ? nil : OwedReport(id: UUID(), events: candidates, watch: watch)
+        let owed = candidates.isEmpty ? nil : OwedReport(id: UUID(), events: candidates, watch: watch, session: session)
         if let owed { oweReport(owed) }
         if let report = onCountEviction {
             let ids = Set(removed.map(\.id))
             reportsInFlight.formUnion(ids)
             Task { @MainActor [weak self] in
-                report(removed, watch)   // item 114's marker, outside this mutation
-                self?.reportsInFlight.subtract(ids)
-                if let owed { self?.retireReportsOwed([owed.id]) }
+                // Item 114's marker, outside this mutation, told the armed session live at the removal; once the event
+                // log's reading has settled, asked as it runs (ADR 0099's decision 2).
+                self?.whenTheReadingHasSettled { [weak self] in
+                    guard let self else { return }
+                    let added = runReport { LateReport.$removalSession.withValue(session) { report(removed, watch) } }
+                    reportsInFlight.subtract(ids)
+                    if let owed { retireReportsOwed([owed.id], onceSaved: added) }
+                }
             }
         } else if let owed {
-            unreportedEvictions.append((owed.events, owed.watch, owed.id))   // until the engine listens
+            unreportedEvictions.append((owed.events, owed.watch, owed.id, owed.session))   // until the engine listens
         }
         return removedNames
     }
@@ -772,6 +881,9 @@ final class EventStore: ObservableObject {
         /// Its upload is running (item 114; status entries too, item 116): never taken, and
         /// counted as already going.
         var inFlight = false
+        /// The arm record of another device Home lists as armed (ADR 0088, as amended; rounds o and p): never taken,
+        /// the next oldest entry going in its place, so a device armed for weeks keeps its row on Home.
+        var armsAListedDevice = false
     }
 
     /// Pure retention policy, with newest-first input, in three pools: incidents, this phone's own status entries, and
@@ -779,7 +891,8 @@ final class EventStore: ObservableObject {
     /// including its newest mirror, so cloud input cannot displace owned evidence, then floods, synced evidence and
     /// finally pending evidence, oldest first within each class. Each status pool discards its oldest entries: other
     /// devices' have a pool of their own, so they never displace this phone's own, and no longer go first when this
-    /// phone's own history is full (they did, and so dropped as they arrived: TestFlight 88's step 8).
+    /// phone's own history is full (they did, and so dropped as they arrived: TestFlight 88's step 8). The arm record of
+    /// a device Home lists as armed is never taken (ADR 0088, as amended; rounds o and p).
     /// The newest first-hand row in EACH pool is protected from eviction, including an
     /// in-flight flood anchor. A first-hand pool therefore retains at least one row even
     /// if a caller supplies a zero cap; production budgets are 500 incidents / 100 status / 100 other devices' status.
@@ -797,7 +910,8 @@ final class EventStore: ObservableObject {
             func pass(_ matches: (EvictionRow) -> Bool) {
                 for row in rows.reversed() {
                     guard overflow > 0 else { return }
-                    guard row.id != protected, !row.inFlight, !taken.contains(row.id), matches(row) else { continue }
+                    guard row.id != protected, !row.inFlight, !row.armsAListedDevice, !taken.contains(row.id),
+                          matches(row) else { continue }
                     result.append(row.id)
                     taken.insert(row.id)
                     overflow -= 1
@@ -825,27 +939,43 @@ final class EventStore: ObservableObject {
     /// A limit left something for an upload to finish: apply both again when the uploads end.
     private var limitsWaitForUploads = false
 
-    /// The event limit's removals, for the engine's marker (item 114), with the watch each was made
-    /// in. Called after the removal is saved, on a later turn of the main actor, so a marker the
-    /// engine adds cannot re-enter it. Removals made before it is set (the trims while the log
-    /// loads at launch, item 116's R6, and the reports a launch before still owed, item 166's A1)
-    /// are kept and handed over when it is.
+    /// The event limit's removals, for the engine's marker (item 114), with the watch each was made in. Called after
+    /// the removal is saved, on a later turn of the main actor, so a marker the engine adds cannot re-enter it; the
+    /// armed session that was live at the removal travels with the call (`LateReport.removalSession`; for the removals
+    /// handed over later, the one saved with each report owed, "none" for one saved before 1.14's round j). Removals
+    /// made before it is set (the trims while the log loads at launch, item
+    /// 116's R6, and the reports a launch before still owed, item 166's A1) are kept and handed over when it is, and
+    /// not while the reading waits.
     var onCountEviction: (([Event], Date?) -> Void)? {
         didSet { handOverUnreported() }
     }
 
     /// Hands the removals kept for the report to it, once it is set; each report owed is retired from disk once its
-    /// report has run (item 166's A1).
+    /// report has run (item 166's A1) and a saved log has the entry it wrote (ADR 0099's decision 1).
     private func handOverUnreported() {
-        guard let report = onCountEviction, !unreportedEvictions.isEmpty else { return }
+        // Not while the reading waits: the journal, read with the log, may still bring back a record a report is owed for
+        // (codex-26), so a reading that waits again at the journal hands nothing on (round i's N4).
+        guard !isWaitingForUnlock, let report = onCountEviction, !unreportedEvictions.isEmpty else { return }
         let held = unreportedEvictions
         unreportedEvictions = []
         let ids = Set(held.flatMap { $0.events.map(\.id) })
         reportsInFlight.formUnion(ids)
         Task { @MainActor [weak self] in
-            for batch in held { report(batch.events, batch.watch) }
-            self?.reportsInFlight.subtract(ids)
-            self?.retireReportsOwed(Set(held.map(\.owed)))
+            // Once the event log's reading has settled, asked as they run (ADR 0099's decision 2). Each names the armed
+            // session its removal was made in, saved with its report; "none" for one saved before a report had one.
+            self?.whenTheReadingHasSettled { [weak self] in
+                guard let self else { return }
+                var added: [UUID] = []
+                for batch in held {
+                    added += runReport {
+                        LateReport.$removalSession.withValue(batch.session ?? Event.noArmedSession) {
+                            report(batch.events, batch.watch)
+                        }
+                    }
+                }
+                reportsInFlight.subtract(ids)
+                retireReportsOwed(Set(held.map(\.owed)), onceSaved: added)
+            }
         }
     }
 
@@ -870,7 +1000,7 @@ final class EventStore: ObservableObject {
     /// this store held a moment before, or a launch before still owed (`reportsOwed`), and only until
     /// the engine listens, when the Pro check first answers: normally seconds after launch, though
     /// nothing forces StoreKit to answer. Each carries the id of its report owed.
-    private var unreportedEvictions: [(events: [Event], watch: Date?, owed: UUID)] = []
+    private var unreportedEvictions: [(events: [Event], watch: Date?, owed: UUID, session: String?)] = []
 
     // MARK: - The event limit's removals, for evidence signing (item 182)
 
@@ -923,7 +1053,7 @@ final class EventStore: ObservableObject {
     /// Writes the removals on the file queue, so a write asked for before a log write lands before it; the file goes once
     /// none is left. Not while the log waits for the first unlock or could not be read: no log is written then either.
     private func saveLimitRemovals() {
-        guard !loadFailed, !awaitingUnlock, !limitRemovalsFrozen else { return }
+        guard acceptsWrites, !limitRemovalsFrozen else { return }
         let removals = limitRemovalsAsRemoved
         let url = limitRemovalsURL
         let options = writeProtection
@@ -955,18 +1085,25 @@ final class EventStore: ObservableObject {
     /// 73441cbe): the removals not yet accounted for, as far as this phone's key vouches for them (codex-1 on 73441cbe,
     /// the owner's "1 - a"). A file that cannot be read, or whose check does not hold with the key (edited, or made with a
     /// key this phone does not have, as after a restore onto another iPhone), is set aside, never taken for none and
-    /// written over: the signer names its signed records gone, never retired.
+    /// written over: the signer names its signed records gone, never retired. One sealed while the phone is locked makes
+    /// the reading wait (ADR 0090).
     private func loadLimitRemovals() {
-        guard !awaitingUnlock, !loadFailed else { return }
+        guard acceptsWrites else { return }
         let url = limitRemovalsURL
         var stored: [UUID: RecordIdentity] = [:]
-        if fileManager.fileExists(atPath: url.path) {
-            if let data = try? Data(contentsOf: url), let key = Self.limitRemovalsKey(create: false),
-               let checked = Self.limitRemovals(in: data, key: key) {
+        switch ProtectedFile.read(url, protectedDataAvailable: protectedDataAvailable) {
+        case .nothing: break
+        case .sealed:
+            waitForUnlockForAFileReadWithTheLog()   // never taken for damaged while the phone is locked (item 242's A11)
+            return
+        case .bytes(let data):
+            if let key = Self.limitRemovalsKey(create: false), let checked = Self.limitRemovals(in: data, key: key) {
                 stored = checked
             } else {
                 setLimitRemovalsAside(url)
             }
+        case .unreadable, .notAPlainFile:
+            setLimitRemovalsAside(url)
         }
         if !limitRemovalsFrozen {
             let onDisk = stored
@@ -979,7 +1116,7 @@ final class EventStore: ObservableObject {
     /// After the journal's recovery: a record the log holds was not removed after all (a kill before the log's write),
     /// unless only an iCloud copy holds its ID.
     private func dropLimitRemovalsHeld() {
-        guard !awaitingUnlock, !loadFailed else { return }
+        guard acceptsWrites else { return }
         let before = limitRemovalsAsRemoved.count
         for event in events where !event.isMirrored { limitRemovalsAsRemoved[event.id] = nil }
         if limitRemovalsAsRemoved.count != before { saveLimitRemovals() }
@@ -1077,6 +1214,9 @@ final class EventStore: ObservableObject {
         let id: UUID
         let events: [Event]
         let watch: Date?
+        /// The armed session live at the removal, which its entry names (ADR 0099's decision 2); "none" with none live,
+        /// and nil in a report saved before 1.14's round j or by a store no engine has told of its armed sessions.
+        let session: String?
     }
 
     /// The reports owed, as written beside the log.
@@ -1097,12 +1237,52 @@ final class EventStore: ObservableObject {
         saveReportsOwed()
     }
 
-    /// Drops the reports that have run, and saves what is still owed. The record a report adds is in the journal by then:
-    /// `add` journals it before it returns.
+    /// Drops the reports owed `ids`, and saves what is still owed. While their file is frozen nothing of them is saved, and
+    /// a log write that dropped an event one of them named was refused (`persist`): the log is written again now, so that
+    /// write's records reach the disk without waiting for a later one (chain j; the second documents sweep's K3).
     private func retireReportsOwed(_ ids: Set<UUID>) {
         let before = reportsOwed.count
         reportsOwed.removeAll { ids.contains($0.id) }
-        if reportsOwed.count != before { saveReportsOwed() }
+        guard reportsOwed.count != before else { return }
+        if reportsOwedFrozen { persist() } else { saveReportsOwed() }
+    }
+
+    /// The records of this phone's that a removal's report adds while it runs: its "removed to make room" entry, when the
+    /// marker's allowance writes one (`runReport`). Nil while no report runs.
+    private var addedByTheReport: [UUID]?
+
+    /// The marker the engine wrote in this run whose entry is not saved yet (round j2; the owner's "a" on the second
+    /// documents sweep's K2): it stands for the allowance until a saved log has the entry, when the engine's stored
+    /// marker takes it. In memory only, so a stop before the save leaves the allowance unspent, and the report owed,
+    /// handed over again at the next launch, writes the entry then.
+    var unsavedRemovalMarker: (at: Date, watch: Date?)?
+
+    /// The records the reports still owed name: their account bindings stay through a pruning until the report owed is
+    /// retired, since its next run reads them (round j2; the owner's "a" on the second documents sweep's K2).
+    var recordsNamedByReportsOwed: Set<UUID> {
+        Set(reportsOwed.lazy.flatMap { $0.events.map(\.id) })
+    }
+
+    /// Runs a removal's report and answers the records it added, which its report owed waits for.
+    private func runReport(_ report: () -> Void) -> [UUID] {
+        let outer = addedByTheReport
+        addedByTheReport = []
+        report()
+        let added = addedByTheReport ?? []
+        addedByTheReport = outer.map { $0 + added }
+        return added
+    }
+
+    /// Retires the reports owed `ids` once a saved log has every record their reports added, at once where they added
+    /// none: a report owed goes only by a saved log that has its entry, never because the entry is in memory (ADR 0099's
+    /// decision 1; round j2, the owner's "a" on the documents sweep's J3). One whose entry is never saved in this run
+    /// stays owed, and is handed over again at the next launch.
+    private func retireReportsOwed(_ ids: Set<UUID>, onceSaved added: [UUID]) {
+        // While their file is frozen the reports owed never reach disk, and a log write that drops an event they name is
+        // refused while they are owed: they are retired once their report has run, and the log written then, so the
+        // log's writes go on (the second documents sweep's K3).
+        guard !reportsOwedFrozen, let first = added.first else { retireReportsOwed(ids); return }
+        whenOnDisk(first) { [weak self] in self?.retireReportsOwed(ids, onceSaved: Array(added.dropFirst())) }
     }
 
     /// Writes the reports owed on the file queue, so a write asked for before a log write lands before it; the file goes
@@ -1110,7 +1290,7 @@ final class EventStore: ObservableObject {
     /// read: the log is not written then either, so nothing it held is gone from disk. A write that fails is tried again
     /// by the next log write, which waits for it (`persist`, codex-22).
     private func saveReportsOwed() {
-        guard !loadFailed, !awaitingUnlock, !reportsOwedFrozen else { return }
+        guard acceptsWrites, !reportsOwedFrozen else { return }
         let owed = reportsOwed
         let url = reportsOwedURL
         let options = writeProtection
@@ -1135,17 +1315,29 @@ final class EventStore: ObservableObject {
 
     /// At launch and after the unlock reload, before the journal's recovery and the log's trims, which may owe reports of
     /// their own and write the file (codex-22): the reports a launch before still owed, kept for the report as the launch
-    /// trims are (`handOverUnreported`). A file that cannot be read is set aside, never taken for none and written over.
+    /// trims are (`handOverUnreported`). A file that cannot be read is set aside, never taken for none and written over;
+    /// one sealed while the phone is locked makes the reading wait (ADR 0090).
     private func loadReportsOwed() {
-        guard !awaitingUnlock else { return }
+        guard !isWaitingForUnlock else { return }
         let url = reportsOwedURL
         var stored: [OwedReport] = []
-        if fileManager.fileExists(atPath: url.path) {
-            if let data = try? Data(contentsOf: url), let decoded = try? StoredJSON.decode([OwedReport].self, from: data) {
-                stored = decoded
+        switch ProtectedFile.read(url, protectedDataAvailable: protectedDataAvailable) {
+        case .nothing: break
+        case .sealed:
+            waitForUnlockForAFileReadWithTheLog()   // never taken for damaged while the phone is locked (item 242's A11)
+            return
+        case .bytes(let data):
+            if let decoded = try? StoredJSON.decode([OwedReport].self, from: data) {
+                // A copy saved with the old mark is of a record that stays: no upload missed (ADR 0097's decision 5); an arm
+                // among them leaves the trim list (decision 6).
+                forgetTrimsOfArmsWithTheOldMark(decoded.flatMap(\.events))
+                stored = decoded.map { OwedReport(id: $0.id, events: $0.events.map(\.readingTheOldBackupMark), watch: $0.watch,
+                                                  session: $0.session) }
             } else {
                 setReportsOwedAside(url)
             }
+        case .unreadable, .notAPlainFile:
+            setReportsOwedAside(url)
         }
         if !reportsOwedFrozen {
             let onDisk = stored
@@ -1154,7 +1346,7 @@ final class EventStore: ObservableObject {
         let known = Set(reportsOwed.map(\.id))
         for report in stored where !known.contains(report.id) {
             reportsOwed.append(report)
-            unreportedEvictions.append((report.events, report.watch, report.id))
+            unreportedEvictions.append((report.events, report.watch, report.id, report.session))
         }
         dropReportsOwedForEventsHeld()
         if reportsOwed != stored { saveReportsOwed() }
@@ -1168,11 +1360,11 @@ final class EventStore: ObservableObject {
         guard reportsOwed.contains(where: { $0.events.contains { held.contains($0.id) } }) else { return }
         reportsOwed = reportsOwed.compactMap { report in
             let gone = report.events.filter { !held.contains($0.id) }
-            return gone.isEmpty ? nil : OwedReport(id: report.id, events: gone, watch: report.watch)
+            return gone.isEmpty ? nil : OwedReport(id: report.id, events: gone, watch: report.watch, session: report.session)
         }
         let kept = Dictionary(reportsOwed.map { ($0.id, $0.events) }, uniquingKeysWith: { first, _ in first })
         unreportedEvictions = unreportedEvictions.compactMap { batch in
-            kept[batch.owed].map { ($0, batch.watch, batch.owed) }
+            kept[batch.owed].map { ($0, batch.watch, batch.owed, batch.session) }
         }
         saveReportsOwed()
     }
@@ -1181,7 +1373,12 @@ final class EventStore: ObservableObject {
     /// cannot even be moved, it is never written over, and a log that would drop an event whose report is owed waits.
     private func setReportsOwedAside(_ url: URL) {
         let backup = Self.setAsideURL(for: url)   // a name not yet taken (item 220's defect 4)
-        if (try? fileManager.moveItem(at: url, to: backup)) == nil {
+        #if DEBUG
+        let moved = !Self.reportsOwedSetAsideFailsForTesting && (try? fileManager.moveItem(at: url, to: backup)) != nil
+        #else
+        let moved = (try? fileManager.moveItem(at: url, to: backup)) != nil
+        #endif
+        if !moved {
             reportsOwedFrozen = true
             Log.store.fault("reports-owed.json unreadable and could not be set aside; it is not written over")
         } else {
@@ -1199,9 +1396,14 @@ final class EventStore: ObservableObject {
         return lite
     }
 
-    /// Whether an event added now is recorded while iCloud backup is off (item 115); the engine
-    /// supplies it. Such an event is marked `keptLocal` and never uploads.
+    /// Whether an event added now is to stay on this phone: recorded while iCloud backup is off (item 115), or while the
+    /// backup switch cannot be read, the settings waiting for the unlock (ADR 0097); the engine supplies it. Such an
+    /// event is marked `keptLocal` and never uploads.
     var keepsNewEventsLocal: () -> Bool = { false }
+
+    /// What a record added now says of its armed session (ADR 0095): the ID of the live session's "armed" entry, or
+    /// `Event.noArmedSession`; the engine supplies it. Nil, with no engine, and the record names nothing.
+    var armedSessionForNewEvents: () -> String? = { nil }
 
     /// Marks an event's upload as running: an incident's evidence, or a status entry's record
     /// (item 116, R5).
@@ -1230,12 +1432,76 @@ final class EventStore: ObservableObject {
     /// written, and the limit's removal of one shows the log held it.
     private(set) var linesHeldForTheSigner: Set<UUID> = []
 
+    /// Whether the evidence signer has named the lines it owes in this run, which it does once at its file's first read,
+    /// none or some, once the keys its file lost are dealt with: until then the bindings' pruning waits, those lines'
+    /// bindings being what their next writing reads (ADR 0098's decision 5).
+    private(set) var signerHasNamedItsLines = false
+
+    /// Told once, when the evidence signer first names the lines it owes (`signerHasNamedItsLines`): the cloud coordinator
+    /// prunes the bindings then, where the log is read, so a pruning the launch had to leave does not wait for the app's
+    /// next foreground (item 252's round j4: gemini-4-neon-j.1, gpt6.2-astra-j.2).
+    var onSignerNamedItsLines: (() -> Void)?
+
     /// Holds `ids`, the signer's owed lines, from the limit, in place of those held before; once one is let go, limits
-    /// that waited apply again.
+    /// that waited apply again. The first call tells `onSignerNamedItsLines`.
     func holdLinesForTheSigner(_ ids: Set<UUID>) {
         let letGo = !linesHeldForTheSigner.isSubset(of: ids)
+        let firstNaming = !signerHasNamedItsLines
         linesHeldForTheSigner = ids
+        signerHasNamedItsLines = true
         if letGo { applyLimitsThatWaited() }
+        if firstNaming { onSignerNamedItsLines?() }
+    }
+
+    /// This phone's own records on disk, in the log as read at the launch or the unlock's reload and in the journal's
+    /// lines then read, and in each saved write since, never what is only in memory: the Deletes' notes are read against
+    /// it, and `whenOnDisk` waits on it, for a settings reset's note and a report owed (ADR 0099's decision 1).
+    private(set) var idsOnDisk: Set<UUID> = []
+
+    /// Whether the log, as first read in this run with the journal's lines, had records from before the run's wait (ADR
+    /// 0099's decision 3); nil until it is read, and never decided while the reading waits, when none of the log's
+    /// records is in memory (round j2).
+    private var firstReadHadHistory: Bool?
+
+    /// Work that waits for the event log's reading to settle (ADR 0099's decision 2): the removals' reports, the count
+    /// limit's own among them, the Deletes' entries owed and a settings reset's record. Drained by the reload that ends
+    /// with the reading settled, each item asking again when it runs.
+    private var waitingForTheReading: [@MainActor () -> Void] = []
+
+    /// Work owed once this phone's own record is on disk, by ID (ADR 0099's decision 1): a settings reset's note, and a
+    /// report owed, retired once the entry its report wrote is saved (round j2).
+    private var waitingForTheDisk: [UUID: [@MainActor () -> Void]] = [:]
+
+    /// Runs `work` now, unless the event log's reading waits: then once it has settled (ADR 0099's decision 2). Asked when
+    /// the work runs, not only when it is scheduled, so a wait begun in between holds it.
+    func whenTheReadingHasSettled(_ work: @escaping @MainActor () -> Void) {
+        if isWaitingForUnlock { waitingForTheReading.append(work) } else { work() }
+    }
+
+    /// Runs `work` once this phone's own record `id` is on disk (`idsOnDisk`): now where it is, else at the saved write
+    /// that has it (ADR 0099's decision 1).
+    func whenOnDisk(_ id: UUID, _ work: @escaping @MainActor () -> Void) {
+        if idsOnDisk.contains(id) { work() } else { waitingForTheDisk[id, default: []].append(work) }
+    }
+
+    /// A saved write landed: its records are on disk, and the work that waited for them runs.
+    fileprivate func noteOnDisk(_ stored: Set<UUID>) {
+        idsOnDisk.formUnion(stored)
+        for id in stored {
+            guard let work = waitingForTheDisk.removeValue(forKey: id) else { continue }
+            work.forEach { $0() }
+        }
+    }
+
+    /// The reading has settled: what waited for it is asked again, a turn later, so a wait begun meanwhile holds it.
+    fileprivate func drainWhatWaitedForTheReading() {
+        guard !waitingForTheReading.isEmpty else { return }
+        let waited = waitingForTheReading
+        waitingForTheReading = []
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            for work in waited { whenTheReadingHasSettled(work) }
+        }
     }
 
     /// Whether an upload of the event is running.
@@ -1271,6 +1537,9 @@ final class EventStore: ObservableObject {
     /// capture attached, its upload reopened) is left for the next pass, which judges it as it
     /// is now (item 140, A1).
     private func pruneMediaBytes() async {
+        // Not while the reading waits or the log is frozen: no write could drop the names it would take (ADR 0091:
+        // GPT-6-c1). A pass after the reading has settled judges the media then.
+        guard acceptsWrites else { return }
         let dir = mediaDirectory
         let snapshot = events.map { (id: $0.id,
                                      isFlood: $0.sustainedCount != nil,
@@ -1420,15 +1689,18 @@ final class EventStore: ObservableObject {
     /// rest of the store's file I/O. Every limit and eviction deletes through here, and a file a
     /// set-aside log may refer to is kept (item 120, Codex's V1; ADR 0048): the journal and an
     /// attachment intent can bring an event back, with its photo, after its log was set aside,
-    /// and the limits would then delete evidence the set-aside log keeps. A file goes only once the
-    /// write that drops its reference has succeeded (item 165's A1).
+    /// and the limits would then delete evidence the set-aside log keeps. A file goes only once a
+    /// write that drops its reference was made and has succeeded (item 165's A1; ADR 0091).
     private func deleteMediaNames(_ names: [String]) {
         guard !names.isEmpty else { return }
+        // No write is made while the reading waits or the log is frozen, so none dropped their names: the log on disk may
+        // still name them (ADR 0091: GPT-6-c1).
+        let written = acceptsWrites
         ioQueue.async { [self] in
-            // Only once the log that drops them is down (34.H4): after a failed write the log on disk still names them,
-            // so they wait for the next write that succeeds (item 165's A1). The queue is serial, so the flag is the
+            // Only once the log that drops them is down (34.H4): after a failed write, or none, the log on disk still names
+            // them, so they wait for the next write that succeeds (item 165's A1). The queue is serial, so the flag is the
             // outcome of the write each caller queued just before.
-            if persistFailedOnQueue.get() {
+            if persistFailedOnQueue.get() || !written {
                 mediaOwedDeletion.update { $0.formUnion(names) }
                 return
             }
@@ -1517,7 +1789,7 @@ final class EventStore: ObservableObject {
     /// accumulate without bound.
     ///
     /// Refusals, because deleting evidence by mistake is the one unforgivable failure here:
-    /// runs only when this launch decoded the log (`loadedCleanly` — an empty or partial
+    /// runs only when this launch decoded the log (`hasReadTheLog` — an empty or partial
     /// in-memory log must never be treated as the truth about the disk), refuses wholesale
     /// while any `events.corrupt-*.json` backup exists or the folder cannot be listed (after a
     /// corruption, unreferenced media may be real evidence whose metadata was lost — the F-11
@@ -1528,7 +1800,7 @@ final class EventStore: ObservableObject {
     /// intents additionally suspend sweeping until recovery/checkpoint or bounded aging. The rule itself is pure
     /// (`orphanedMediaNames`).
     private func sweepOrphanedMedia() {
-        guard loadedCleanly, !loadFailed, !awaitingUnlock else { return }
+        guard hasReadTheLog else { return }
         let inMemoryReferences = Set(events.flatMap(\.storedMediaNames))
         ioQueue.async { [self, storeRoot = root] in
             // Recovery may have changed memory while its atomic log replacement failed.
@@ -1541,7 +1813,9 @@ final class EventStore: ObservableObject {
                                   protectedReferences: inMemoryReferences)
             let referenced = inMemoryReferences.union(persisted.flatMap(\.storedMediaNames))
             let pending = storeRoot.appendingPathComponent("MediaAttachments")
-            if FileManager.default.fileExists(atPath: pending.path) {
+            // Anything under the folder's name but nothing: a link that cannot be reached is not "no folder" (item 224's
+            // point 11), and `attachmentFiles` reads a real folder only.
+            if ProtectedFile.look(at: pending) != .nothing {
                 guard let files = attachmentFiles(), files.isEmpty else { return }
             }
             let fm = FileManager.default
@@ -1676,7 +1950,42 @@ final class EventStore: ObservableObject {
     var journalSyncObserverForTesting: (() -> Void)?
     /// Full-log syncs that preceded a checkpoint's retirement of journal lines (53).
     private(set) var logFullSyncsForTesting = 0
+    /// Full syncs of the journal's rewrite, when a checkpoint retires some lines and others are still needed (item
+    /// 234's A3): what replaces the journal reaches the medium before it takes the journal's place.
+    private(set) var journalRewriteFullSyncsForTesting = 0
+    /// Rewrites of the journal tried (GPT-6-d.3): a test waits for one before it looks at what the rewrite left.
+    private(set) var journalRewritesTriedForTesting = 0
     #endif
+
+    /// What the append found in the journal's place (ADR 0096).
+    enum JournalOpening {
+        case opened(FileHandle)
+        case nothing
+        case notAPlainFile
+    }
+
+    /// Opens the journal for an append without following a link, and only when it is a plain file (ADR 0096; item 252's
+    /// gpt6.2-astra-f.5: the append followed a link, and round f's cut then truncated the file it pointed to). A link in
+    /// the journal's place is removed, the link itself and never its file, and the answer is that nothing is there.
+    /// `notAPlainFile` also answers for a journal that cannot be opened at all: either way it is left as it is.
+    static func openJournalForAppending(at url: URL) -> JournalOpening {
+        let descriptor = open(url.path, O_RDWR | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            let failure = errno
+            if failure == ENOENT { return .nothing }
+            var inPlace = stat()
+            guard failure == ELOOP, lstat(url.path, &inPlace) == 0, (inPlace.st_mode & S_IFMT) == S_IFLNK,
+                  unlink(url.path) == 0 else { return .notAPlainFile }
+            Log.store.error("A link stood in the journal's place: removed, the journal begins again")
+            return .nothing
+        }
+        var opened = stat()
+        guard fstat(descriptor, &opened) == 0, (opened.st_mode & S_IFMT) == S_IFREG else {
+            close(descriptor)
+            return .notAPlainFile
+        }
+        return .opened(FileHandle(fileDescriptor: descriptor, closeOnDealloc: true))
+    }
 
     /// Appends the event's birth line BEFORE the caller proceeds — the point (H4/31.F3):
     /// `persist()` is an async full-file write, so a kill between detection and that write
@@ -1696,6 +2005,8 @@ final class EventStore: ObservableObject {
     /// An event that does not encode has no line, and that is an append that failed, said on Home as
     /// any other (item 220's defect 3): it used to be passed over without a word. The log's own write
     /// of such an event fails too, and says so itself.
+    /// The journal is opened only as a plain file, never through a link in its place (`openJournalForAppending`; ADR
+    /// 0096).
     private func appendToJournal(_ event: Event) {
         guard var line = Self.journalLine(for: event) else {
             journalDegraded = true
@@ -1710,22 +2021,51 @@ final class EventStore: ObservableObject {
         var sync: (synced: Bool, errno: Int32, elapsed: Duration)?
         #if DEBUG
         let openFails = Self.journalOpenFailsForTesting
+        let tailLookFails = Self.journalTailLookFailsForTesting
         #else
         let openFails = false
+        let tailLookFails = false
         #endif
-        if !openFails, let handle = try? FileHandle(forUpdating: url) {
-            if let end = try? handle.seekToEnd(), end > 0, (try? handle.seek(toOffset: end - 1)) != nil,
-               let last = try? handle.read(upToCount: 1), last.first != 0x0A {
+        // The journal is opened only as a plain file (ADR 0096): never through a link, which is removed, itself and never
+        // its file, the journal then beginning again; a folder, or a file that cannot be opened, is left as it is.
+        // (A refused open, in a test, is as before: no journal is opened, and one is made only where none is there.)
+        switch openFails ? JournalOpening.nothing : Self.openJournalForAppending(at: url) {
+        case .opened(let handle):
+            // The journal's last byte: a newline, something else, or not known, the look having failed.
+            var endsOnANewline: Bool?
+            if !tailLookFails, let end = try? handle.seekToEnd() {
+                if end == 0 {
+                    endsOnANewline = true   // empty: nothing to end
+                } else if (try? handle.seek(toOffset: end - 1)) != nil, let last = try? handle.read(upToCount: 1),
+                          let byte = last.first {
+                    endsOnANewline = byte == 0x0A
+                }
+            }
+            if endsOnANewline == false {
+                // A torn last line is cut away, so that it never becomes a line that ended (item 252's round f); a whole
+                // record lacking only its newline is ended, as before, and so is a fragment that cannot be cut, which a
+                // later read then says.
+                if (try? handle.seek(toOffset: 0)) != nil, let all = try? handle.readToEnd(),
+                   let torn = Self.journalTornTailStart(all), (try? handle.truncate(atOffset: UInt64(torn))) != nil {
+                    Log.store.info("A torn last journal line was cut away before the next line")
+                } else {
+                    line.insert(0x0A, at: 0)
+                }
+            } else if endsOnANewline == nil {
+                // Not known to end on a newline, the look having failed: the new line stands by itself, and what was
+                // there has ended (item 129's F1, for a look that fails; gpt6.2-astra-f.8).
                 line.insert(0x0A, at: 0)
             }
             appended = ((try? handle.seekToEnd()) != nil) && ((try? handle.write(contentsOf: line)) != nil)
             if appended { sync = Self.fullSync(handle) } else { try? handle.close() }
-        } else {
+        case .nothing:
             // Only a journal that is not there yet is made here: one that could not be opened is never written over, or
-            // the lines the log has not taken yet would be lost (item 187, qwen-5 on 09d997f). The append then fails.
+            // the lines the log has not taken yet would be lost (item 187, qwen-5 on 09d997f).
             appended = (try? line.write(to: url, options: [.completeFileProtectionUnlessOpen, .withoutOverwriting])) != nil
             // First line of a fresh file: the write created it; reopen for the barrier.
             if appended, let handle = try? FileHandle(forWritingTo: url) { sync = Self.fullSync(handle) }
+        case .notAPlainFile:
+            break   // left as it is: the append fails, and Home says so
         }
         if appended {
             journalHasEntries = true
@@ -1753,6 +2093,50 @@ final class EventStore: ObservableObject {
     /// `F_FULLFSYNC` on an open handle — through the drive's cache to the medium — timed, with
     /// `errno` read on the spot. Closes the handle. Called on the main actor by the append
     /// (the trigger path's ~4 ms) and on `ioQueue` by the checkpoint.
+    /// The journal written again with `data` (item 234's A3): a staging file beside it, fully synced (`F_FULLFSYNC`), then
+    /// moved into the journal's place, so that a power cut leaves the old journal or the new one whole. The staging file
+    /// is made new, under the store's protection, and written and synced through the descriptor that made it, as
+    /// `writeSealed` writes the log's (GPT-6-d.3): what was at its name is removed as itself, a file a kill left or a link
+    /// (an edited backup), never written through, and a folder there is left as it is. False, the journal as it was, when
+    /// the staging file cannot be made or written, does not reach the medium, or the move fails.
+    private func replaceJournal(at url: URL, with data: Data) -> Bool {
+        #if DEBUG
+        journalRewritesTriedForTesting += 1
+        #endif
+        let staging = url.deletingLastPathComponent().appendingPathComponent("." + url.lastPathComponent + ".rewrite")
+        guard unlink(staging.path) == 0 || errno == ENOENT else {
+            Log.store.error("The journal's staging name is taken by a folder or cannot be cleared: the journal is left as it was")
+            return false
+        }
+        let descriptor = open(staging.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { return false }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: false)
+        #if targetEnvironment(simulator)
+        let protected = true   // the Simulator keeps no Data Protection (`writeSealed`)
+        #else
+        let protected = Self.protects(descriptor)
+        #endif
+        guard protected, (try? handle.write(contentsOf: data)) != nil else {
+            try? handle.close()
+            unlink(staging.path)
+            return false
+        }
+        let sync = Self.fullSync(handle)   // and closes it
+        guard sync.synced else {
+            Log.store.error("The journal's rewrite did not reach the medium (errno \(sync.errno, privacy: .public)): the journal is left as it was")
+            unlink(staging.path)
+            return false
+        }
+        #if DEBUG
+        journalRewriteFullSyncsForTesting += 1
+        #endif
+        guard rename(staging.path, url.path) == 0 else {
+            unlink(staging.path)
+            return false
+        }
+        return true
+    }
+
     nonisolated private static func fullSync(_ handle: FileHandle) -> (synced: Bool, errno: Int32, elapsed: Duration) {
         var synced = false
         var failure: Int32 = 0
@@ -1777,33 +2161,134 @@ final class EventStore: ObservableObject {
     /// final line of an append the kill cut mid-write, the file's whole reason to exist —
     /// is skipped, never fatal: one bad stitch must not void the rest of the net.
     nonisolated static func journaledEvents(in data: Data) -> [Event] {
-        data.split(separator: 0x0A)
-            .compactMap { try? StoredJSON.decode(Event.self, from: Data($0)) }
+        journaledEventsAsWritten(in: data)
+            .map(\.readingTheOldBackupMark)   // a line with the old mark is a record that stays (ADR 0097's decision 5)
+    }
+
+    /// Pure: the same lines as they were written, the old mark as it is, for the arms read with it (decision 6).
+    nonisolated static func journaledEventsAsWritten(in data: Data) -> [Event] {
+        data.split(separator: 0x0A).compactMap { try? StoredJSON.decode(Event.self, from: Data($0)) }
+    }
+
+    /// Pure (unit-tested): where a torn last line starts in the journal's bytes, for the next append to cut it away
+    /// (item 252's round f, gpt6.2-astra-e.5): the bytes after the last newline, when they are not a record. Nil when the
+    /// last line ended, when what follows the last newline is a whole record lacking only its newline (the append ends
+    /// it instead, item 129's F1), and when there is nothing. A torn line is the one the journal passes over without a
+    /// word (item 144's F5); ended by the next append's newline it read as a line that ended, said or not by whether
+    /// a launch or the checkpoint met it first.
+    nonisolated static func journalTornTailStart(_ data: Data) -> Int? {
+        guard let last = data.last, last != 0x0A else { return nil }
+        let start = data.lastIndex(of: 0x0A).map { data.index(after: $0) } ?? data.startIndex
+        guard (try? StoredJSON.decode(Event.self, from: Data(data[start...]))) == nil else { return nil }
+        return data.distance(from: data.startIndex, to: start)
+    }
+
+    /// Pure (unit-tested): whether a line that ended, its newline written, does not decode (item 224's point 12). A torn
+    /// last line, left by an append a power cut interrupted, has no newline after it: it is the one line the journal skips
+    /// by design (item 144's F5), and says nothing. A last line that ended and does not decode is damage, as a line
+    /// before it is (item 252's gpt6.2-astra-2: every last line was passed over, and the only copy of an event could go
+    /// with no word on Home). An empty line that ended is one too (gpt6.2-astra-e.6): the split used to drop it. The
+    /// writer makes one only where it could not look at the journal's last byte, and that byte was a newline or the
+    /// journal was empty (ADR 0096).
+    nonisolated static func journalSkipsALineThatEnded(_ data: Data) -> Bool {
+        var lines = data.split(separator: 0x0A, omittingEmptySubsequences: false)
+        lines.removeLast()   // what follows the last newline: nothing, or the torn line
+        return lines.contains { (try? StoredJSON.decode(Event.self, from: Data($0))) == nil }
+    }
+
+    /// Pure (unit-tested): saved rows read back at the unlock, each row of a record this phone made while the reading
+    /// waited taken as that record is in memory, the others as they are, in their order (ADR 0091). The log's rows are
+    /// read so: a row of such a record is one that a reload which waited again part-way through wrote, and what changed
+    /// the record afterwards (an upload's completion, an update) waited for a write. Its journal line, the record as it
+    /// was added, is passed over at the reload, which places the copy in memory (`recoverFromJournal`, round h).
+    nonisolated static func rows(_ rows: [Event], takingTheCopiesMadeWhileWaiting made: [Event]) -> [Event] {
+        guard !made.isEmpty else { return rows }
+        let inMemory = Dictionary(made.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return rows.map { inMemory[$0.id] ?? $0 }
+    }
+
+    /// Pure (unit-tested): of what was in memory when the reading began again, the records this phone made itself while
+    /// it waited (`made`), never a copy from iCloud under one's ID (ADR 0091; GPT-6-c2.1).
+    nonisolated static func copiesMadeWhileWaiting(_ queued: [Event], made: Set<UUID>) -> [Event] {
+        queued.filter { made.contains($0.id) && !$0.isMirrored }
     }
 
     /// Folds journal entries the log lost back in (at launch, and again after an unlock
     /// reload). `merged` folds by id, so entries the log already holds are no-ops and
-    /// first-hand rows are never displaced. Runs even when the log came up fresh after a
+    /// first-hand rows are never displaced. A copy from iCloud under a line's ID is not a row the log holds: it gives way
+    /// to the line, this phone's own row, as it gives way to a record added under its ID (item 252's round j4:
+    /// gpt6.2-astra-j.5, with round i's i.12). Runs even when the log came up fresh after a
     /// corruption quarantine — the journal tail is then genuine recovery. Lines are retired
     /// only when a later metadata write SUCCEEDS (`journalCheckpoint`), so a failed recovery
-    /// persist never costs the net; a still-locked launch can't read the protected file and
-    /// no-ops until the unlock reload.
-    private func recoverFromJournal() {
-        guard let data = try? Data(contentsOf: journalFile) else { return }
-        journalHasEntries = !data.isEmpty
-        let known = Set(events.map(\.id))
-        let unheld = Self.journaledEvents(in: data).filter { !known.contains($0.id) }
+    /// persist never costs the net. A journal sealed while the phone is locked makes the reading
+    /// wait, and is read at the unlock reload (ADR 0090); one that cannot be read on an unlocked
+    /// phone, or a line that ended and does not decode, is said on Home (item 224's point 12; item 252).
+    /// At the unlock's reload, `madeWhileWaiting` is what this phone made itself while the reading waited, as it is in
+    /// memory (`copiesMadeWhileWaiting(_:made:)`): the line of such a record is passed over, and the record takes its
+    /// place here from memory, with every change made to it since, together with the others made then and in the order
+    /// they were made (ADR 0091; item 252's gpt6.2-astra-g.9: one with a line came back here, below one that had none,
+    /// which waited for the reconciliation). A copy from
+    /// iCloud is never one of them, so a line only the journal has comes back first-hand and the merge refuses the copy
+    /// (GPT-6-c2.1). They take their place on every outcome of the journal's read but a sealed journal, which makes the
+    /// reading wait again with them in memory: a journal read, absent, unreadable or not a plain file. So they are in the
+    /// log before the reload reads the Deletes' notes and recovers the attachments (round i: gpt6.2-astra-h.4, N1).
+    private func recoverFromJournal(madeWhileWaiting: [Event] = []) {
+        var lines: [Event] = []
+        let read = ProtectedFile.read(journalFile, protectedDataAvailable: protectedDataAvailable)
+        switch read {
+        case .sealed:   // read at the unlock, not passed over until the next launch (item 242's A11)
+            waitForUnlockForAFileReadWithTheLog()
+            return
+        case .nothing, .unreadable, .notAPlainFile:
+            // Neither read nor written over (the append opens no journal it cannot open, and the checkpoint rewrites none it
+            // cannot read): Home says so (item 224's point 12). No journal at all is nothing to say.
+            if read != .nothing {
+                journalNotReadInFull = true
+                Log.store.error("The journal could not be read; it is left as it is")
+            }
+        case .bytes(let data):
+            if Self.journalSkipsALineThatEnded(data) {   // a torn last line is the one skipped by design (item 144's F5)
+                journalNotReadInFull = true
+                Log.store.error("A journal line that ended did not decode and was passed over")
+            }
+            journalHasEntries = !data.isEmpty
+            let asWritten = Self.journaledEventsAsWritten(in: data)
+            forgetTrimsOfArmsWithTheOldMark(asWritten)
+            lines = asWritten.map(\.readingTheOldBackupMark)   // a line with the old mark is a record that stays
+            idsOnDisk.formUnion(asWritten.lazy.filter { !$0.isMirrored }.map(\.id))   // on disk (ADR 0099's decision 1)
+        }
+        // Whether there was history before this run's wait, decided at the first read of the log, on the log as read and
+        // the journal's lines, before any merge or trim, and holding for the run (ADR 0099's decision 3). Never while the
+        // reading waits: a launch that waits has none of the log's records, so its empty log is not the log as read
+        // (round j2; the documents sweep's J2).
+        if firstReadHadHistory == nil, !isWaitingForUnlock {
+            let older: (Event) -> Bool = { !self.madeWhileWaiting.contains($0.id) }
+            firstReadHadHistory = events.contains(where: older) || lines.contains(where: older)
+        }
+        // This phone's own rows: a copy from iCloud under a line's ID gives way to the line, as it gives way to a record
+        // added under its ID (`add`), so the line is never retired with only the copy left in the log (item 252's round
+        // j4: gpt6.2-astra-j.5, with round i's i.12).
+        let known = Set(events.lazy.filter { !$0.isMirrored }.map(\.id))
+        let unheld = lines.filter { !known.contains($0.id) }
         // A row the limit removed after its write landed, its line not yet retired at a kill, is not a write that never
         // landed: never brought back, its removal kept for the signer, its line retired (codex-1 on 995f7d98).
         let removedByTheLimit = Set(unheld.lazy.map(\.id).filter { self.limitRemovalsAsRemoved[$0] != nil })
-        let missing = unheld.filter { !removedByTheLimit.contains($0.id) }
-        guard !missing.isEmpty || !removedByTheLimit.isEmpty else { return }
+        let madeMeanwhile = Set(madeWhileWaiting.map(\.id))
+        let missing = unheld.filter { !removedByTheLimit.contains($0.id) && !madeMeanwhile.contains($0.id) }
+        // What this phone made while the reading waited takes its place here, all of it, as it is in memory and in the
+        // order it was made, whether or not the journal has a line for each (ADR 0091; item 252's gpt6.2-astra-g.9).
+        let made = madeWhileWaiting.filter { !known.contains($0.id) && self.limitRemovalsAsRemoved[$0.id] == nil }
+        guard !missing.isEmpty || !removedByTheLimit.isEmpty || !made.isEmpty else { return }
         var retired = removedByTheLimit
         var removedMedia: [String] = []
-        if !missing.isEmpty {
+        if !missing.isEmpty || !made.isEmpty {
+            // The copies from iCloud under their IDs go first: the merge never lets a row of this phone's replace one.
+            let firstHand = Set(missing.lazy.map(\.id)).union(made.lazy.map(\.id))
+            events.removeAll { $0.isMirrored && firstHand.contains($0.id) }
             // The journal holds them as they came, the oldest first; the log puts the newest first (codex-1 on
             // 995f7d98).
             events = Self.merged(local: events, incoming: Array(missing.reversed()))
+            events = Self.merged(local: events, incoming: made)   // above them: the newest first, as in memory
             let beforePrune = Set(events.map(\.id))
             removedMedia = pruneToCountCap()
             // A recovered line whose event the cap immediately re-evicts must still retire
@@ -1924,7 +2409,14 @@ final class EventStore: ObservableObject {
             return
         }
         let url = journalFile
-        guard let data = try? Data(contentsOf: url) else { return }   // still owed
+        // Read only as a plain file (ADR 0096): a link put in the journal's place is not followed, and stays owed.
+        guard case .plainFile = ProtectedFile.look(at: url), let data = try? Data(contentsOf: url) else { return }
+        // A line that ended and is not a record is dropped below: Home says so first, whether or not a launch read it
+        // (item 252's round f, gpt6.2-astra-e.5). A torn last line is not one, and is shed quietly, as before.
+        if Self.journalSkipsALineThatEnded(data), !journalNotReadInFull {
+            journalNotReadInFull = true
+            Log.store.error("A journal line that ended did not decode; the checkpoint drops it")
+        }
         let survivors = Self.journaledEvents(in: data).filter { !persistedIDs.contains($0.id) }
         if survivors.isEmpty {
             guard (try? FileManager.default.removeItem(at: url)) != nil else { return }   // still owed
@@ -1932,7 +2424,8 @@ final class EventStore: ObservableObject {
         } else {
             var out = Data()
             for event in survivors { if let line = Self.journalLine(for: event) { out.append(line) } }
-            guard (try? out.write(to: url, options: [.atomic, .completeFileProtectionUnlessOpen])) != nil else { return }
+            // The rewrite reaches the medium before it takes the journal's place, as each append does (item 234's A3).
+            guard replaceJournal(at: url, with: out) else { return }   // still owed: the journal as it was
         }
         journalRetirementsOwed.subtract(persistedIDs)   // retired (codex-2 on 995f7d98)
         forgetRemovalsNoLongerOwed()
@@ -1967,6 +2460,8 @@ final class EventStore: ObservableObject {
         var out = incoming
         if current.ownerAttributed == true { out.ownerAttributed = true }
         if current.keptLocal == true { out.keptLocal = true }
+        // The store's own, set at the add: a writer's copy, made before it, has no name unless it stated one (ADR 0095).
+        out.armedSession = current.armedSession
         // A capture's loss, and a check of it still owed, are not taken back by a copy from before them (codex-24).
         if current.mediaDiscarded == true { out.mediaDiscarded = true }
         if current.mediaDiscardUnchecked == true, out.mediaDiscarded != true { out.mediaDiscardUnchecked = true }
@@ -2013,9 +2508,11 @@ final class EventStore: ObservableObject {
     /// lost (item 166's codex-24); the engine supplies it. False for one that can never have gone up, marked at once.
     var discardNeedsCheck: (Event) -> Bool = { _ in true }
 
-    /// The captures whose discard iCloud is still to be asked about (`resolveDiscardCheck`).
+    /// The captures whose discard iCloud is still to be asked about (`resolveDiscardCheck`). Never one marked to stay on
+    /// this phone, whatever is flagged on it and whatever its binding: nothing of it was sent, and the check's fetch
+    /// would name it (ADR 0097's decision 6).
     var capturesAwaitingDiscardCheck: [Event] {
-        events.filter { $0.mediaDiscardUnchecked == true && !$0.isMirrored }
+        events.filter { $0.mediaDiscardUnchecked == true && !$0.isMirrored && $0.keptLocal != true }
     }
 
     /// A capture's full file reached iCloud (item 166's codex-23): its camera token is noted on this phone's own event, so
@@ -2099,9 +2596,28 @@ final class EventStore: ObservableObject {
     /// them. This is the one sanctioned path around the monotonic sync-state guard — the
     /// guard exists so a late duplicate's FAILURE can't walk a synced event back; this is
     /// the opposite case, a deliberate global truth-restoration. Returns how many changed.
+    /// While the reading waits the log's records are not in memory: they are re-queued once a reload has read them (the
+    /// owner's "2a"), each record reached now only once. Reached now are only the records whose copies the unlock takes,
+    /// those this phone made while waiting (ADR 0091): a copy from iCloud under a record's ID is not re-queued (it is the
+    /// capturing phone's to re-upload), and the record the log has under that ID is re-queued once the log is read
+    /// (GPT-6-d.1).
     @discardableResult
     func requeueAllForReupload() -> Int {
-        requeueForReupload { _ in true }
+        if isWaitingForUnlock {
+            let reached = Self.copiesMadeWhileWaiting(events, made: madeWhileWaiting).map(\.id)
+            requeueOwedAfterTheReading = (requeueOwedAfterTheReading ?? []).union(reached)
+        }
+        return requeueForReupload { _ in true }
+    }
+
+    /// The re-upload a reset asked while the reading waited, for the records it did not reach then (the owner's "2a"): at
+    /// the end of a reload that settles, every other record of this phone's is re-queued once, and
+    /// `onRequeuedAfterTheReading` hears how many.
+    private func requeueWhatTheReadingOwes() {
+        guard let reached = requeueOwedAfterTheReading else { return }
+        requeueOwedAfterTheReading = nil
+        let more = requeueForReupload { !reached.contains($0.id) }
+        onRequeuedAfterTheReading?(more)
     }
 
     /// `requeueAllForReupload` for the events `picked` chooses (item 152's lead 13): the iCloud-copies check puts back
@@ -2137,13 +2653,14 @@ final class EventStore: ObservableObject {
             copy.receiptEpoch = (e.receiptEpoch ?? 0) + 1
             // A capture already pruned while synced no longer has its local files or a current cloud receipt.
             // Owe the existing account-bound check in this generation before deciding whether its capture is lost.
-            if e.mediaFilename == nil, e.secondaryMediaFilename == nil, e.mediaDiscarded != true,
+            // Not for a record marked to stay: nothing of it was ever sent (ADR 0097's decision 6).
+            if e.mediaFilename == nil, e.secondaryMediaFilename == nil, e.mediaDiscarded != true, e.keptLocal != true,
                e.primaryCamera != nil || e.secondaryCamera != nil {
                 copy.mediaDiscardUnchecked = true
             }
             if e.cloudSyncState == .synced {
-                copy.cloudSyncState = .pending
-                changed += 1
+                copy.cloudSyncState = .pending   // iCloud's copy is gone
+                if e.keptLocal != true { changed += 1 }   // one marked to stay never goes up again (ADR 0097's decision 6)
             }
             return copy
         }
@@ -2204,7 +2721,7 @@ final class EventStore: ObservableObject {
             let media = Self.mediaDirectoryURL(in: root)
             guard Self.realDirectory(media) else { return }
             let file = media.appendingPathComponent(name)
-            guard Self.look(at: file) == .nothing else {
+            guard ProtectedFile.look(at: file) == .nothing else {
                 Log.store.error("The Vision reference still was not saved: a file is already under its name")
                 return
             }
@@ -2248,35 +2765,10 @@ final class EventStore: ObservableObject {
     /// The rule for a set-aside log and for each photo or clip it names, in its list and its Share, and for the
     /// launch's sweep (item 218's Codex-1): only an edited backup restored to the phone puts a link or a folder where
     /// the app keeps a file. It answers no for what could not be looked at, too; a set-aside log's Delete, which must
-    /// tell that apart, asks `look(at:)` (item 228).
+    /// tell that apart, asks `ProtectedFile.look(at:)` (item 228; ADR 0090), as the launch's reading of the store's files
+    /// and the two sweeps' looks at the folder of captures still being saved do.
     nonisolated static func isPlainFile(_ url: URL) -> Bool {
         (try? FileManager.default.attributesOfItem(atPath: url.path))?[.type] as? FileAttributeType == .typeRegular
-    }
-
-    /// What a look at a path found, by its own attributes, a link's never followed.
-    enum Looked: Sendable {
-        /// A plain file.
-        case plainFile
-        /// Something else: a folder, a link.
-        case notAPlainFile
-        /// Nothing under that name.
-        case nothing
-        /// The look itself failed (the folder it is in cannot be searched, say): what is there is not known.
-        case notKnown
-    }
-
-    /// What is at `url`: `isPlainFile`'s look, with its three ways of not being a plain file told apart (item 228's
-    /// Codex-7 and Codex-8). A set-aside log's Delete needs them apart to say what it did: nothing under a log's name
-    /// is a log already gone, and a look that failed is neither that nor a folder.
-    nonisolated static func look(at url: URL) -> Looked {
-        do {
-            let type = try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
-            return type == .typeRegular ? .plainFile : .notAPlainFile
-        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
-            return .nothing
-        } catch {
-            return .notKnown
-        }
     }
 
     /// The file a photo's or clip's name from the log stands for in the media folder `directory`, when the name is a
@@ -2380,7 +2872,7 @@ final class EventStore: ObservableObject {
     func store(_ source: MediaSource, ext: String, attachingTo event: Event,
                secondary: Bool = false, camera: String, duration: Double? = nil,
                captureIssue: String? = nil) async -> StoredMedia? {
-        guard !loadFailed, !awaitingUnlock,
+        guard acceptsWrites,
               let current = events.first(where: { $0.id == event.id }), current.startDate == event.startDate,
               camera == "front" || camera == "rear",
               duration.map({ $0.isFinite && $0 >= 0 }) ?? true else { return nil }
@@ -2491,7 +2983,8 @@ final class EventStore: ObservableObject {
     /// not save from it either.
     nonisolated static func waitingClipNamesClaimedByIntents() -> Set<String>? {
         let root = resolvedRoot()
-        guard FileManager.default.fileExists(atPath: root.appendingPathComponent("MediaAttachments").path) else { return [] }
+        // A link that cannot be reached is not "no folder" (item 224's point 11): `attachmentFiles` reads a real folder only.
+        guard ProtectedFile.look(at: root.appendingPathComponent("MediaAttachments")) != .nothing else { return [] }
         guard let files = attachmentFiles(in: root) else { return nil }
         var names: Set<String> = []
         for url in files where mayBeIntent(url) {
@@ -2635,7 +3128,7 @@ final class EventStore: ObservableObject {
     /// deferred load only (BACKLOG 176), when every clip it finds is from an earlier run of the app, whose capture has
     /// ended: at an unlock a capture could be saving, or still holding the event of a clip it could not save.
     private func attachWaitingClips() {
-        guard !loadFailed, !awaitingUnlock else { return }
+        guard acceptsWrites else { return }
         ioQueue.async { [weak self] in
             guard let self, let files = self.attachmentFiles() else { return }
             let media = self.root.appendingPathComponent("Media")
@@ -2662,7 +3155,7 @@ final class EventStore: ObservableObject {
     /// Answers whether it attached any.
     @discardableResult
     private func recoverMediaAttachments() -> Bool {
-        guard !loadFailed, !awaitingUnlock else { return false }
+        guard acceptsWrites else { return false }
         let recovered: [AttachmentIntent] = ioQueue.sync {
             guard Self.realDirectory(root), Self.realDirectory(root.appendingPathComponent("Media")),
                   let files = attachmentFiles() else { return [] }
@@ -2892,14 +3385,14 @@ final class EventStore: ObservableObject {
     /// still recovers them — the safe direction.
     private func persist(alsoRetiring: Set<UUID> = []) {
         journalRetirementsOwed.formUnion(alsoRetiring)   // owed until a checkpoint retires them, whatever this write does
-        guard !loadFailed, !awaitingUnlock else { return }   // never overwrite an un-backed-up (R-05) or still-encrypted (V-01) log
+        guard acceptsWrites else { return }   // never overwrite an un-backed-up (R-05) or still-encrypted (V-01) log
         let retiring = journalRetirementsOwed
         let snapshot = events
         writesQueued += 1
         let writeNumber = writesQueued
         let url = metadataURL
         let options = writeProtection
-        let cleanLoad = loadedCleanly
+        let cleanLoad = hasReadTheLog
         let owed = reportsOwed
         let owedURL = reportsOwedURL
         let owedFrozen = reportsOwedFrozen
@@ -2946,9 +3439,11 @@ final class EventStore: ObservableObject {
                 // redundant and can be retired (on the main actor, the journal's one writer).
                 let persistedIDs = Set(snapshot.map(\.id)).union(retiring)
                 Task { @MainActor in self.scheduleJournalCheckpoint(persistedIDs: persistedIDs) }
-                // A Delete's note goes once a saved log holds its entry, never before (item 243's gpt6-astra-1).
-                let stored = Set(snapshot.map(\.id))
-                Task { @MainActor in self.retireSetAsideDeletesOwed(storedIn: stored) }
+                // A Delete's note goes once a saved log has its entry, never before (item 243's gpt6-astra-1); this
+                // phone's own records are on disk now (ADR 0099's decision 1).
+                let ownStored = Set(snapshot.lazy.filter { !$0.isMirrored }.map(\.id))
+                Task { @MainActor in self.retireSetAsideDeletesOwed(storedIn: ownStored) }
+                Task { @MainActor in self.noteOnDisk(ownStored) }
                 // On disk: the signer may sign what it holds (item 90), on the main actor, never on the write's queue.
                 Task { @MainActor in self.onDurableWrite?(writeNumber, snapshot) }
             } catch {
@@ -2972,40 +3467,68 @@ final class EventStore: ObservableObject {
     ///    reads an unlocked phone as locked, ADR 0016), and the app being on screen is not
     ///    trusted to mean unlocked (a lock-screen notification tap can make the app active an
     ///    instant before the keys arrive: KeychainService and RootView, found live 2026-08-30).
+    ///  - a folder or a link in the log's place: set aside at once, whatever the lock state, and a link never followed,
+    ///    whether or not its file can be reached (item 224's point 11; ADR 0090's decision 4);
+    ///  - nothing there: no log, unless another file the launch reads is sealed, which makes the reading wait as a sealed
+    ///    log does (item 242's A11; ADR 0090's decision 3).
     private func load() {
+        idsOnDisk = []   // this phone's own records on disk, as this read finds them (ADR 0099's decision 1)
         let url = metadataURL
-        guard fileManager.fileExists(atPath: url.path) else { return }   // first launch — no file
         let data: Data
-        do {
-            data = try Data(contentsOf: url)
-        } catch {
-            guard protectedDataAvailable() else {
-                // Sealed: a background push-launch before first unlock hits this on a HEALTHY
-                // file, and renaming it — a metadata op that succeeds even while the content is
-                // protected — would strand real evidence in a backup we never re-read (V-01).
-                // Leave it untouched, block persist(), and try again at the unlock notice or
-                // when the app becomes active.
-                awaitingUnlock = true
-                observeForDeferredLoad()
-                Log.store.info("events.json unreadable while the device reads as locked; deferring load until unlock")
-                return
+        switch ProtectedFile.read(url, protectedDataAvailable: protectedDataAvailable) {
+        case .nothing:
+            if anotherFileIsSealed() {
+                waitForUnlock()
+            } else {
+                // The log read is empty: at the unlock's reload, what was recorded meanwhile is not taken for records the
+                // log held (the signer's history), and is merged back after the reading, as with a log read.
+                events = []
+                reading = .noLog
             }
-            // The phone is unlocked and the bytes still cannot be read: broken, not sealed.
-            setAside(url)
             return
+        case .sealed:
+            // Sealed: a background push-launch before first unlock hits this on a HEALTHY
+            // file, and renaming it — a metadata op that succeeds even while the content is
+            // protected — would strand real evidence in a backup we never re-read (V-01).
+            // Leave it untouched, block persist(), and try again at the unlock notice or
+            // when the app becomes active.
+            waitForUnlock()
+            Log.store.info("events.json unreadable while the device reads as locked; deferring load until unlock")
+            return
+        case .notAPlainFile:
+            // Nothing sealed is a folder or a link, so it is set aside whatever the lock state, never followed or read; but
+            // while another file the launch reads is sealed the reading waits first, and sets it aside at the unlock,
+            // where Home says so (a set-aside followed by a wait would end as no log, and say nothing).
+            if anotherFileIsSealed() { waitForUnlock() } else { setAside(url) }
+            return
+        case .unreadable:
+            setAside(url)   // broken on an unlocked phone, where nothing reads as sealed
+            return
+        case .bytes(let read):
+            data = read
         }
         guard let decoded = try? StoredJSON.decode([Event].self, from: data) else {
             setAside(url)   // readable but undecodable: damaged, whatever the lock state
+            return
+        }
+        // A file read with the log that is sealed makes the reading wait before the log's records are used: the wait never
+        // has them in memory, only what was recorded meanwhile, which the limits and the unlock's merge rely on (ADR 0090,
+        // amended: GPT-6-c1, c2).
+        if anotherFileIsSealed() {
+            waitForUnlock()
             return
         }
         // Copies from iCloud held to the limits a fresh one is read under: an older version saved them before 1.8.2's
         // step 32, and a refetch at the same revision does not replace them (codex-13 on 1.8.2). Written back when that
         // changed a row, so the disk no longer holds what was trimmed (codex-13's second look), once the journal and
         // the attachments are recovered (`writeBackBoundedCopies`, codex-18).
-        let bounded = decoded.map(CloudExfiltrator.boundedCopy)
+        // A row a 1.14 development build saved with the old mark is read as one that stays (ADR 0097's decision 5), and
+        // written back so, with the copies held to their limits; an arm among them leaves the trim list (decision 6).
+        forgetTrimsOfArmsWithTheOldMark(decoded)
+        let bounded = decoded.map { CloudExfiltrator.boundedCopy($0.readingTheOldBackupMark) }
         events = bounded
-        awaitingUnlock = false            // a successful read clears any deferred state
-        loadedCleanly = true              // the in-memory log is the truth about the disk
+        idsOnDisk = Set(decoded.lazy.filter { !$0.isMirrored }.map(\.id))
+        reading = .read   // the in-memory log is the truth about the disk; any wait is over
         if bounded != decoded { boundedCopiesOwedAWrite = true }
     }
 
@@ -3122,7 +3645,7 @@ final class EventStore: ObservableObject {
         func answer(_ outcome: SetAsideLogDeletion) -> SetAsideLogDeletionReport {
             SetAsideLogDeletionReport(outcome: outcome, removedLog: removedLog, records: records, mediaRemoved: removed)
         }
-        switch Self.look(at: file) {
+        switch ProtectedFile.look(at: file) {
         case .plainFile:
             break
         case .nothing:
@@ -3145,12 +3668,13 @@ final class EventStore: ObservableObject {
         guard Self.realDirectory(media) else { return answer(.deletedMediaLeft) }
         guard let onPhone = try? manager.contentsOfDirectory(atPath: media.path) else { return answer(.deletedMediaLeft) }
         var named: [String] = []
-        let forms = SetAsideLog.searchForms(of: bytes)
         // Only a file under a name the store gives is the log's (item 231's Codex-10): for such a name the search
         // finds every spelling, in this log and in the others. A name with a UUID before its last dot and anything
-        // after it was taken too, and for those one log's spelling was found and another's was not.
-        for name in onPhone where Self.isStoredMediaName(name) && SetAsideLog.names(name, in: forms) {
-            switch Self.look(at: media.appendingPathComponent(name)) {
+        // after it was taken too, and for those one log's spelling was found and another's was not. One search of the
+        // log collects every such name, not one for each file in the media folder (item 232's DS-5).
+        let inTheLog = SetAsideLog.storedMediaNames(in: SetAsideLog.searchForms(of: bytes))
+        for name in onPhone where inTheLog.contains(name) {
+            switch ProtectedFile.look(at: media.appendingPathComponent(name)) {
             case .plainFile:
                 named.append(name)
             case .notAPlainFile, .nothing:
@@ -3191,7 +3715,7 @@ final class EventStore: ObservableObject {
     /// names went with a set-aside log.
     nonisolated private static func mediaNamedOnDisk(in root: URL) -> Set<String>? {
         let url = root.appendingPathComponent("events.json")
-        switch look(at: url) {
+        switch ProtectedFile.look(at: url) {
         case .nothing: return []
         case .notAPlainFile, .notKnown: return nil
         case .plainFile: break
@@ -3205,7 +3729,7 @@ final class EventStore: ObservableObject {
     /// not followed (item 229, Codex-9's twin): `attachmentFiles` reads a real folder only, and `fileExists` had taken
     /// a link to a folder it could not reach for no folder.
     nonisolated private func mediaNamedByCapturesBeingSaved() -> Set<String>? {
-        guard Self.look(at: root.appendingPathComponent("MediaAttachments")) != .nothing else { return [] }
+        guard ProtectedFile.look(at: root.appendingPathComponent("MediaAttachments")) != .nothing else { return [] }
         guard let files = attachmentFiles() else { return nil }
         var names: Set<String> = []
         for url in files where url.pathExtension == "json" {
@@ -3223,7 +3747,7 @@ final class EventStore: ObservableObject {
     /// folder cannot be listed or a file there cannot be read: what it names is not known. Delete keeps its own reader,
     /// whose "unknown" leaves photos and clips and says so.
     nonisolated private func mediaNamedByCapturesBeingSavedForShare() -> Set<String>? {
-        guard Self.look(at: root.appendingPathComponent("MediaAttachments")) != .nothing else { return [] }
+        guard ProtectedFile.look(at: root.appendingPathComponent("MediaAttachments")) != .nothing else { return [] }
         guard let files = attachmentFiles() else { return nil }
         var names: Set<String> = []
         for url in files where url.pathExtension == "json" {
@@ -3234,79 +3758,108 @@ final class EventStore: ObservableObject {
         return names
     }
 
-    /// Sets a damaged or broken log aside as a timestamped backup and starts fresh (F-11).
+    /// Sets a damaged or broken log aside as a timestamped backup and starts fresh (F-11). The log as read is then
+    /// nothing, as with no log: at the unlock's reload, what was in memory is not taken for its records (the signer's
+    /// history, the record of what is new), and what was made while the reading waited takes its place above what the
+    /// journal brings back (ADR 0091; round i's N3, gpt6.2-astra-h.3).
     private func setAside(_ url: URL) {
-        // The locked-file question is settled — a deferred load that lands here must clear its
-        // flag whatever the quarantine outcome (32.R4): left set, `persist()` stayed refused for
-        // the rest of the process, silently, with nothing on Home saying so. `loadFailed` alone
-        // governs the un-backupable case, and that one IS surfaced.
-        awaitingUnlock = false
+        events = []
+        // The locked-file question is settled: a deferred load that lands here leaves the wait whatever the quarantine
+        // outcome (32.R4: left waiting, `persist()` stayed refused for the rest of the process, silently, with nothing on
+        // Home saying so). `frozen` alone governs the un-backupable case, and that one IS surfaced.
         // Do NOT start empty and let the next persist()
         // silently overwrite it — that would destroy recoverable evidence. Preserve it as a
         // timestamped backup, then start fresh (F-11). Under a name not yet taken (item 220's defect 4): a second
         // set-aside in the same second as one still kept failed to move, and persistence stayed off until a relaunch.
+        // A link is moved as itself, never its file (item 224's point 11).
         let backup = Self.setAsideURL(for: url)
         if (try? fileManager.moveItem(at: url, to: backup)) == nil {
             // Couldn't even preserve it — so refuse to overwrite it either (R-05).
-            // persist() no-ops while this is set, and Home surfaces the frozen state.
-            loadFailed = true
+            // persist() no-ops while frozen, and Home surfaces the frozen state.
+            reading = .frozen
             Log.store.fault("events.json unreadable and un-backupable; persistence disabled to avoid data loss")
         } else {
             Log.store.error("events.json unreadable or corrupt; preserved as \(backup.lastPathComponent, privacy: .public)")
-            logWasQuarantined = true   // Home says so (item 73, review 2 R2.2); the backup is kept (item 120, F5)
-            // The list takes plain files only (item 218): a folder or a link set aside is not listed, and Home says so
-            // itself (item 224's point 1).
-            if !Self.isPlainFile(backup) { setAsideNotListed = true }
+            // Home says so (item 73, review 2 R2.2); the backup stays (item 120, F5). The list takes plain files only (item
+            // 218): a folder or a link set aside is not listed, and Home says so itself (item 224's point 1).
+            reading = .setAside(listed: Self.isPlainFile(backup))
         }
     }
 
-    /// Registers the observers that try a deferred load again (V-01, ADR 0016): the unlock
-    /// notice, or the app becoming active (where UIKit, asked again, answers for the running
-    /// app). Idempotent while they are registered; a load deferred again registers anew.
-    private func observeForDeferredLoad() {
-        guard protectedDataObserver == nil else { return }
-        protectedDataObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.protectedDataDidBecomeAvailableNotification,
-            object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.endDeferredLoad() }
-        }
-        activeObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.didBecomeActiveNotification,
-            object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.endDeferredLoad() }
-        }
+    /// The reading waits for the unlock (V-01, ADR 0016): nothing is written, and the reading runs again at the unlock
+    /// notice or the app becoming active, whichever comes first (where UIKit, asked again, answers for the running app).
+    /// A reading still sealed then waits again.
+    private func waitForUnlock() {
+        reading = .waitingForUnlock
+        unlockWait.begin { [weak self] in self?.reloadAfterUnlock() }
     }
 
-    /// The first of the two notices removes both observers and tries the load again; a load
-    /// that still cannot read a sealed file registers them anew.
-    private func endDeferredLoad() {
-        guard let unlockToken = protectedDataObserver else { return }   // already ended
-        NotificationCenter.default.removeObserver(unlockToken)
-        if let activeToken = activeObserver { NotificationCenter.default.removeObserver(activeToken) }
-        protectedDataObserver = nil
-        activeObserver = nil
-        reloadAfterUnlock()
+    /// A file read with the log was sealed: the reading waits, and nothing of the store's is set aside, removed or written
+    /// over because the phone was locked (ADR 0090's decision 3). A frozen log stays frozen: nothing more of it is read in
+    /// this run, and the sealed file is left as it is.
+    private func waitForUnlockForAFileReadWithTheLog() {
+        guard reading != .frozen else { return }
+        // A wait that begins after the log was read drops what the reading read, the log's records and the journal's: the
+        // wait never has them in memory (ADR 0091: GPT-6-c1, c2). It leaves what this phone made itself while the
+        // reading waited, as it is now, with what the reload's steps added to it (ADR 0091; GPT-6-c2.2): at the launch
+        // there is none; in the unlock's reload, its journal recovery may already have written such a record into the log,
+        // and its copy in memory, not that row, is the record at the next unlock.
+        if reading != .waitingForUnlock { events = events.filter { madeWhileWaiting.contains($0.id) } }
+        waitForUnlock()
+    }
+
+    /// The files the launch and the unlock's reload read beside the log (ADR 0090's decision 3).
+    private var filesReadWithTheLog: [URL] {
+        [journalFile, reportsOwedURL, limitRemovalsURL, setAsideDeletesOwedURL, seenURL, restoreOwedURL]
+    }
+
+    /// Whether one of them cannot be read while UIKit says the phone is locked. Asked when there is no log, which is
+    /// otherwise the reading's only sign of the lock: a launch while the phone was locked took those files, sealed as the
+    /// log would be, for damaged (item 242's A11). A first launch, with none of them, does not wait.
+    private func anotherFileIsSealed() -> Bool {
+        filesReadWithTheLog.contains { ProtectedFile.read($0, protectedDataAvailable: protectedDataAvailable) == .sealed }
     }
 
     private func reloadAfterUnlock() {
-        guard awaitingUnlock else { return }
+        guard isWaitingForUnlock else { return }
         // Whatever was added while the log was unreadable. The realistic case is an
         // interrupted-session record: a background launch before first unlock constructs the
         // engine, and `recoverInterruptedSessionIfNeeded` logs one during construction.
         let queued = events
-        // Reads the disk copy and clears `awaitingUnlock`, or sets a damaged or broken file
-        // aside and clears it too. A file still sealed (the app active an instant before the
-        // keys arrive, or the device re-locked before an unlock notice was handled) leaves both
-        // alone: persistence stays blocked, `queued` is still all we have, and the load waits
-        // again.
+        // Reads the disk copy and ends the wait, or sets a damaged or broken file aside and
+        // ends it too. A file still sealed (the app active an instant before the keys arrive, or
+        // the device re-locked before an unlock notice was handled) leaves both alone:
+        // persistence stays blocked, `queued` is still all we have, and the reading waits again,
+        // with nothing after it run (ADR 0090: each step's own guard used to stop it).
         isReadingHistory = true
         load()
+        guard !isWaitingForUnlock else {
+            isReadingHistory = false
+            return
+        }
+        // Once a reload ends with the reading settled, what was made while it waited is ordinary history (ADR 0091).
+        defer {
+            if !isWaitingForUnlock {
+                madeWhileWaiting.removeAll()
+                requeueWhatTheReadingOwes()   // a reset found while the reading waited (the owner's "2a")
+                onTheWaitEnded?()             // and then what is waiting to go up is sent (GPT-6-d2.1)
+                drainWhatWaitedForTheReading()   // the reports and entries that waited for it (ADR 0099's decision 2)
+            }
+        }
+        #if DEBUG
+        Self.afterTheLogIsReadForTesting?()
+        #endif
         refreshSetAsideLogs()   // item 122: the one this load set aside among them
         let onDisk = events, writesAtLoad = writesQueued   // the log as read, for the signer (item 182, codex-3)
         noteTheLogRead(onDisk)
         loadReportsOwed()      // item 166's A1: before the recovery's and the reconciliation's trims (codex-22)
         loadLimitRemovals()    // item 182: before the recovery too, whose log write writes them (codex-3)
-        recoverFromJournal()   // the protected file is readable now too (ADR 0005)
+        // What this phone made itself while the reading waited, as it is in memory, takes the place of its saved rows: the
+        // log's (a reload that waited again part-way through may have written it) and, in the journal's recovery below,
+        // of its line: placed there with the others made then, in order. A copy from iCloud never does (ADR 0091).
+        let madeHere = Self.copiesMadeWhileWaiting(queued, made: madeWhileWaiting)
+        events = Self.rows(events, takingTheCopiesMadeWhileWaiting: madeHere)
+        recoverFromJournal(madeWhileWaiting: madeHere)
         isReadingHistory = false
         dropReportsOwedForEventsHeld()
         dropLimitRemovalsHeld()
@@ -3342,11 +3895,13 @@ extension EventStore {
     /// The file beside the log that holds the Deletes' notes.
     nonisolated static let setAsideDeletesOwedFileName = "set-aside-deletes-owed.json"
 
-    /// The note a set-aside log's Delete writes before it deletes anything (item 235's A11): which log, when it was set
-    /// aside, the moment of the Delete, and the ID its status entry is written under, which ties the note to its entry.
-    /// At the next launch a note whose entry is in the log is done, one whose log is still there deleted nothing, and
-    /// the others are owed their entry (`loadSetAsideDeletesOwed`). An edited backup could add a note, and so an entry
-    /// saying a log was deleted; it can never take an entry away.
+    /// The note a set-aside log's Delete writes before it deletes anything (item 235's A11): which log, when it was
+    /// set aside, the moment of the Delete, and the ID its status entry is written under, which ties the note to its
+    /// entry, and whether the entry stays on this phone (ADR 0098). At the next launch a note whose entry is on disk as
+    /// this phone's own row is done (ADR 0099), one whose log is still there deleted nothing, and the others are owed
+    /// their entry
+    /// (`loadSetAsideDeletesOwed`). An edited backup could add a note, and so an entry saying a log was deleted; it
+    /// can never take an entry away.
     struct SetAsideDeleteOwed: Codable, Equatable, Sendable {
         /// The ID the Delete's status entry is written under.
         let id: UUID
@@ -3356,14 +3911,20 @@ extension EventStore {
         let setAsideAt: Date?
         /// The moment of the Delete.
         let at: Date
+        /// Whether the entry stays on this phone, decided when the note is written, before the Delete, by the backup rule
+        /// as it answers then: the entry's first writing and every later one take it (ADR 0098). Nil in a note written
+        /// before round i: its entry then goes by its binding, or, with none and no copy, is held.
+        var staysOnThisPhone: Bool?
     }
 
     private var setAsideDeletesOwedURL: URL { rootURL.appendingPathComponent(Self.setAsideDeletesOwedFileName) }
 
-    /// Before a Delete: its note, written on the store's queue, so before the delete's own turn there. The engine writes
-    /// the Delete's entry under the note's ID, then retires the note.
+    /// Before a Delete: its note, written on the store's queue, so before the delete's own turn there. The note
+    /// records whether the entry stays, the backup rule's answer now; the engine writes the entry under the note's ID
+    /// with that decision, and the note goes once a saved log holds the entry.
     func oweSetAsideDeleteEntry(for log: SetAsideLog, at time: Date = Date()) -> SetAsideDeleteOwed {
-        let owed = SetAsideDeleteOwed(id: UUID(), log: log.id, setAsideAt: log.setAsideAt, at: time)
+        let owed = SetAsideDeleteOwed(id: UUID(), log: log.id, setAsideAt: log.setAsideAt, at: time,
+                                      staysOnThisPhone: keepsNewEventsLocal())
         setAsideDeletesOwed.append(owed)
         saveSetAsideDeletesOwed()
         return owed
@@ -3377,6 +3938,22 @@ extension EventStore {
         saveSetAsideDeletesOwed()
     }
 
+    /// An arm a 1.14 development build saved with the old mark leaves the list of armed sessions whose heartbeat trails
+    /// retention trims, wherever the store reads it (the log, the journal, a report owed): nothing is asked of iCloud
+    /// about a record marked to stay, and the list outlives the arm's row (ADR 0097's decision 6; gpt6.2-astra-h.6).
+    private func forgetTrimsOfArmsWithTheOldMark(_ asWritten: [Event]) {
+        let arms = Set(asWritten.lazy.filter { $0.backupUndecided == true && $0.stateChange == "armed" && !$0.isMirrored }
+            .map(\.id))
+        guard !arms.isEmpty else { return }
+        BeatSessionRegistry.forget(arms)
+    }
+
+    /// The records still owed a writing, whose bindings the pruning leaves for it (ADR 0098): each Delete's
+    /// note, and each of the signer's lines owed that the signer has named.
+    var idsOwedAWriting: Set<UUID> {
+        Set(setAsideDeletesOwed.map(\.id)).union(linesHeldForTheSigner)
+    }
+
     /// A Delete that removed nothing: no entry is owed, and its note goes at once.
     func retireSetAsideDeleteOwed(_ id: UUID) {
         let before = setAsideDeletesOwed.count
@@ -3388,7 +3965,7 @@ extension EventStore {
     /// could not be read: the log is not written then either. A write that fails is logged, and the Delete goes on, as it
     /// did before notes.
     private func saveSetAsideDeletesOwed() {
-        guard !loadFailed, !awaitingUnlock else { return }
+        guard acceptsWrites else { return }
         let owed = setAsideDeletesOwed, url = setAsideDeletesOwedURL, options = writeProtection
         ioQueue.async {
             do {
@@ -3405,20 +3982,27 @@ extension EventStore {
 
     /// At launch and after the unlock's reload, once the set-aside logs are listed and the journal recovered (which can
     /// bring an entry back): the notes a launch before left. A note whose log is still listed deleted nothing, and goes;
-    /// one whose entry is in the log was done, and goes; the others are owed their entry, handed to the engine. A file
-    /// that cannot be read is removed, with a log line: its entries are lost, as every such entry was before 1.13.
+    /// one whose entry is on disk as this phone's own row (the log as read, or the journal's lines; never one only in
+    /// memory, or a copy: ADR 0099) was done, and goes; the others are owed their entry, handed to the engine once the
+    /// reading has settled, unless its row is in memory already. A file
+    /// that cannot be read is removed, with a log line: its entries are lost, as every such entry was before 1.13. One
+    /// sealed while the phone is locked makes the reading wait, and is read at the unlock (item 242's A11; ADR 0090).
     func loadSetAsideDeletesOwed() {
-        guard !awaitingUnlock, !loadFailed else { return }
+        guard acceptsWrites else { return }
         let url = setAsideDeletesOwedURL
-        guard fileManager.fileExists(atPath: url.path) else { return }
-        guard let data = try? Data(contentsOf: url),
-              let notes = try? StoredJSON.decode([SetAsideDeleteOwed].self, from: data) else {
+        let read = ProtectedFile.read(url, protectedDataAvailable: protectedDataAvailable)
+        if read == .nothing { return }
+        if read == .sealed {   // never taken for damaged while the phone is locked (item 242's A11)
+            waitForUnlockForAFileReadWithTheLog()
+            return
+        }
+        guard case .bytes(let data) = read, let notes = try? StoredJSON.decode([SetAsideDeleteOwed].self, from: data) else {
             Log.store.error("The Deletes' notes could not be read and were removed")
             try? fileManager.removeItem(at: url)
             return
         }
         let listed = Set(setAsideLogs.map(\.id))
-        let written = Set(events.map(\.id))
+        let written = idsOnDisk   // this phone's own row on disk, never one only in memory or a copy (ADR 0099)
         let owed = notes.filter { !listed.contains($0.log) && !written.contains($0.id) }
         setAsideDeletesOwed = owed
         setAsideDeleteEntriesOwed = owed
@@ -3427,14 +4011,20 @@ extension EventStore {
     }
 
     /// Hands the entries owed to the engine once it listens, a turn of the main actor later (as `handOverUnreported`
-    /// does), so an entry it writes cannot re-enter the load; each note goes once a saved log holds its entry
-    /// (`retireSetAsideDeletesOwed(storedIn:)`, item 243's gpt6-astra-1).
+    /// does), so an entry it writes cannot re-enter the load, and only once the event log's reading has settled, asked
+    /// when they are handed (ADR 0099's decision 2). An entry whose own row is in memory already is not handed over again;
+    /// each note goes once a saved log has its entry (`retireSetAsideDeletesOwed(storedIn:)`, item 243's gpt6-astra-1).
     fileprivate func handOverSetAsideDeletesOwed() {
-        guard let write = onSetAsideDeleteOwed, !setAsideDeleteEntriesOwed.isEmpty else { return }
-        let owed = setAsideDeleteEntriesOwed
-        setAsideDeleteEntriesOwed = []
-        Task { @MainActor in
-            for note in owed { write(note) }
+        guard onSetAsideDeleteOwed != nil, !setAsideDeleteEntriesOwed.isEmpty else { return }
+        Task { @MainActor [weak self] in
+            self?.whenTheReadingHasSettled { [weak self] in
+                guard let self, let write = onSetAsideDeleteOwed else { return }
+                let owed = setAsideDeleteEntriesOwed.filter { note in
+                    !events.contains { $0.id == note.id && !$0.isMirrored }
+                }
+                setAsideDeleteEntriesOwed = []
+                for note in owed { write(note) }
+            }
         }
     }
 }

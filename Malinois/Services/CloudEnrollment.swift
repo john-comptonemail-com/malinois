@@ -29,7 +29,9 @@ final class CloudEnrollment: ObservableObject {
     /// Presentation only; never grants cloud permission or changes an event's account binding.
     enum UploadHoldReason: String, CaseIterable {
         case unknownAccount, differentAccount, verificationRequired, unavailable
-        /// Recorded while iCloud backup was off (item 115): Malinois never uploads it.
+        /// Marked to stay on this phone: recorded while iCloud backup was off (item 115), or while the backup switch
+        /// could not be read (ADR 0097), or written again under its first ID where its Delete's note says it stays
+        /// (ADR 0098). Malinois never uploads it.
         case backupOff
 
         var explanation: String {
@@ -43,7 +45,7 @@ final class CloudEnrollment: ObservableObject {
             case .unavailable:
                 return "Cloud verification information is unavailable. Unlock this device and check Settings → iCloud."
             case .backupOff:
-                return "These events were recorded while iCloud backup was off. Malinois will never upload them, even after backup is turned back on. Use Share on an event to save a copy elsewhere."
+                return "These events were recorded while iCloud backup was off, or before Malinois could read its settings, as can happen right after a restart. Malinois will never upload them, even after backup is turned back on. Use Share on an event to save a copy elsewhere."
             }
         }
     }
@@ -51,7 +53,7 @@ final class CloudEnrollment: ObservableObject {
     /// Explains a local upload hold using already-known state, without prompting or resolving iCloud.
     func uploadHoldReason(for event: Event) -> UploadHoldReason? {
         guard !event.isMirrored, event.cloudSyncState != .synced else { return nil }
-        if event.keptLocal == true { return .backupOff }   // item 115: kept on this device by choice
+        if event.keptLocal == true { return .backupOff }   // item 115, ADR 0097: marked to stay on this phone
         guard let state else { return .unavailable }
         guard let owner = state.owners[event.id.uuidString], !owner.isEmpty else { return .unknownAccount }
         guard let account = resolvedAccount ?? state.observedDifferentAccount ?? state.account else {
@@ -85,11 +87,22 @@ final class CloudEnrollment: ObservableObject {
     private let authenticate: @MainActor (String) async -> Bool
     private let guidedAccess: @MainActor () -> Bool
     private let persist: (Data, URL) throws -> Void
+    /// Whether the phone's protected data can be read now: a file that cannot be read while it can is damaged, one that
+    /// cannot while it cannot is sealed, until the first unlock (ADR 0098's decision 4).
+    private let protectedDataAvailable: @MainActor () -> Bool
     @Published private var state: State?
     private var generation = UUID()
     private var resolvedAccount: String?
     private var authenticating = false
     private var captureHeld = false
+    /// Bindings owed (item 123; the owner's "a"): a record's binding that could not be written when the record was made (a
+    /// full disk), with the account it was to be bound to then, written with the next write that succeeds; never bound to
+    /// an account verified after it.
+    private var owedBindings: [UUID: String] = [:]
+    /// Records made while this file could not be read (before the first unlock, or damaged), each with the backup rule's
+    /// answer at its writing (true: to stay, tied to no account; ADR 0097's decision 3): bound at the file's first read,
+    /// before anything that read starts can change the account, to no account or to the account the file names then.
+    private var owedBindingsUnread: [UUID: Bool] = [:]
 
     /// - Parameters:
     ///   - file: where the grant is kept (tests pass their own).
@@ -99,12 +112,14 @@ final class CloudEnrollment: ObservableObject {
     init(file: URL? = nil,
          authenticate: @escaping @MainActor (String) async -> Bool = CloudEnrollment.deviceAuthentication,
          persist: @escaping (Data, URL) throws -> Void = CloudEnrollment.write,
-         guidedAccess: @escaping @MainActor () -> Bool = { UIAccessibility.isGuidedAccessEnabled }) {
+         guidedAccess: @escaping @MainActor () -> Bool = { UIAccessibility.isGuidedAccessEnabled },
+         protectedDataAvailable: @escaping @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }) {
         self.file = file ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("CloudEnrollment/state.json")
         self.authenticate = authenticate
         self.persist = persist
         self.guidedAccess = guidedAccess
+        self.protectedDataAvailable = protectedDataAvailable
         _ = load()
     }
 
@@ -193,46 +208,140 @@ final class CloudEnrollment: ObservableObject {
         return lease
     }
 
-    /// Whether an event recorded now is recorded while iCloud backup is off (item 115); the engine
+    /// Whether an event recorded now is to stay on this phone: recorded while iCloud backup is off (item 115), or while
+    /// the backup switch cannot be read (ADR 0097); the engine
     /// supplies it. Such an event is registered to no account (item 116, R3): the hold every
     /// version since 1.5.1 keeps, so an older version installed over this one, which ignores
     /// `Event.keptLocal`, still never uploads it.
     var holdsNewEventsLocal: () -> Bool = { false }
 
-    /// Whether an event recorded now is held on this device, tied to no account (`register`): a different account was
-    /// seen since the grant, or iCloud backup is off.
+    /// Whether an event recorded now is held on this device, tied to no account (`newEventsBindToVerifiedAccount`): a
+    /// different account was seen since the grant, or iCloud backup is off or not known.
     private var holdsNewEvents: Bool {
         captureHeld || state?.observedDifferentAccount != nil || holdsNewEventsLocal()
     }
 
     /// Whether an event recorded now is tied to this installation's verified account, so it uploads once iCloud names
     /// that account again, with no new verification (item 140's codex-1): true while a verified installation waits
-    /// for iCloud, offline or after a relaunch. False before the first verification, after another account was seen
-    /// and while iCloud backup is off: Malinois does not upload those events. Presentation only; it grants nothing.
+    /// for iCloud, offline or after a relaunch. False before the first verification, after another account was seen,
+    /// and while iCloud backup is off or its switch cannot be read: Malinois does not upload those events. Presentation
+    /// only; it grants nothing.
     var newEventsBindToVerifiedAccount: Bool {
         guard let account = state?.account, !account.isEmpty else { return false }
         return !holdsNewEvents
     }
 
-    /// Registers ownership at capture time, never opportunistically when an upload is attempted.
-    func registerLocalEvent(_ event: Event) {
+    /// Registers ownership at capture time, never opportunistically when an upload is attempted. A binding that cannot be
+    /// written then (a full disk) or read (before the first unlock) is owed, and written later to the account in force at
+    /// capture (item 123; the owner's "a"), never to one verified after it; it was skipped, and the record held for good.
+    func registerLocalEvent(_ event: Event) { registerLocalEvent(event, staysOnThisPhone: nil) }
+
+    /// The same with a decision given in the backup rule's place, for a first writing decided before it is written (a
+    /// set-aside Delete's entry, by its note: ADR 0098's decision 3); nil, and the rule answers. A binding already there
+    /// stands, whatever is given (ADR 0097's decision 4). A record written again goes through `registerWrittenAgain`.
+    func registerLocalEvent(_ event: Event, staysOnThisPhone: Bool?) {
         guard !event.isMirrored else { return }
-        register(id: event.id)
+        register(id: event.id, staysOnThisPhone: staysOnThisPhone)
     }
 
     /// A watch's heartbeat shares the arm record's identity and account ownership.
     func registerSession(_ id: UUID) { register(id: id) }
 
-    private func register(id: UUID) {
-        guard load(), var next = state, next.owners[id.uuidString] == nil else { return }
+    /// What this phone knows of where a record's first writing went, for its next writing under the same ID (ADR 0098).
+    enum FirstWriting: Equatable {
+        /// The file cannot be read yet (sealed, before the first unlock): the writing waits (decision 4).
+        case notReadableYet
+        /// The file cannot be read on an unlocked phone, or its bytes were read and do not decode (damaged, whatever UIKit
+        /// says of the lock): the record is written, bound to no account.
+        case unreadable
+        /// Bound to no account: it stayed on this phone.
+        case stays
+        /// Bound to this account.
+        case account(String)
+        /// No binding; a copy of it came from iCloud under this account.
+        case copyFrom(String)
+        /// Neither a binding nor a copy: nothing says where it went.
+        case unknown
+    }
+
+    /// Where the record `id`'s first writing went, as this phone knows it now (ADR 0098's decisions 1, 2 and 4): its
+    /// binding, written or owed, which is never changed once written (ADR 0097's decision 4); with none, the account a
+    /// copy of it came from (`remoteOwners`, noted by the fetch that brought it); with neither, nothing. A file that
+    /// cannot be read is told apart from one that has no answer, and a sealed one from a damaged one: a file whose bytes
+    /// were read and do not decode is damaged whatever UIKit says of the lock (item 252's round j4: gemini-4-neon-j.2).
+    func firstWriting(of id: UUID) -> FirstWriting {
+        guard load() else { return fileDamaged || protectedDataAvailable() ? .unreadable : .notReadableYet }
+        if let owner = state?.owners[id.uuidString] ?? owedBindings[id] {
+            return owner.isEmpty ? .stays : .account(owner)
+        }
+        if let supplier = state?.remoteOwners[id.uuidString], !supplier.isEmpty { return .copyFrom(supplier) }
+        return .unknown
+    }
+
+    /// A record written again under its first ID (ADR 0098): bound only to the account its first writing was tied to
+    /// (`account`), or to none, never to the account verified now. A binding already there stands. Where the file cannot
+    /// be read, the record is owed a binding to no account, written at the file's first read unless the file has one
+    /// for it then (`writeBindingsOwedSinceAnUnreadFile`).
+    func registerWrittenAgain(_ id: UUID, to account: String?) {
+        guard load() else {
+            owedBindingsUnread[id] = true
+            return
+        }
+        guard var next = state, next.owners[id.uuidString] == nil, owedBindings[id] == nil else { return }
+        let owner = account ?? ""
+        next.owners[id.uuidString] = owner
+        if !commit(next) { owedBindings[id] = owner }   // a full disk: owed, as it is, for the next write
+    }
+
+    /// A set-aside log's Delete registers its entry's ID when it writes its note, before the Delete (ADR 0098's decision
+    /// 3): as the entry's first writing is registered, by the account's hold then and the note's answer, so a stop
+    /// during the Delete leaves the binding that writing would have made.
+    func registerOwedEntry(_ id: UUID, staysOnThisPhone: Bool) {
+        register(id: id, staysOnThisPhone: staysOnThisPhone)
+    }
+
+    /// A settings reset made in this run registers its record's ID when the reset is recorded, before the record waits
+    /// for the event log's reading (round j2; the owner's "a" on the second documents sweep's K5): by the account's hold
+    /// and the backup rule then, as the record's first writing would be registered, so a stop in the wait leaves the
+    /// binding that writing would have made, which the record written again at the next launch follows (ADR 0098).
+    func registerSettingsResetRecord(_ id: UUID) {
+        register(id: id)
+    }
+
+    private func register(id: UUID, staysOnThisPhone: Bool? = nil) {
+        guard load() else {   // the file cannot be read now: owed, written at its first read
+            // The backup rule's answer is fixed now, at the writing: at the file's first read the switch may say
+            // otherwise (ADR 0097's decision 3). A decision given takes the rule's place (ADR 0098's decision 3).
+            owedBindingsUnread[id] = staysOnThisPhone ?? holdsNewEventsLocal()
+            return
+        }
+        guard var next = state, next.owners[id.uuidString] == nil, owedBindings[id] == nil else { return }
         // Empty binding is a durable hold, so a later cloud mirror cannot adopt this local ID.
         // Offline captures retain their verified owner unless a different account was positively
         // observed. That hold survives relaunch and later identity failures; only new verification
         // or positively resolving the original account permits binding future captures again.
         // Recorded while iCloud backup is off: held the same way, for good (item 116, R3).
-        // The same rule as Home's iCloud row and line (`newEventsBindToVerifiedAccount`).
-        next.owners[id.uuidString] = holdsNewEvents ? "" : (next.account ?? "")
-        _ = commit(next)
+        // The same rule as Home's iCloud row and line (`newEventsBindToVerifiedAccount`); a decision given takes the
+        // backup rule's place (a Delete's entry, by its note: ADR 0098's decision 3).
+        let heldByTheAccount = captureHeld || next.observedDifferentAccount != nil
+        let owner = heldByTheAccount || (staysOnThisPhone ?? holdsNewEventsLocal()) ? "" : (next.account ?? "")
+        next.owners[id.uuidString] = owner
+        if !commit(next) { owedBindings[id] = owner }   // a full disk: owed, with its account, for the next write
+    }
+
+    /// The bindings of records made while this file could not be read, written at its first read (item 123; the owner's
+    /// "a"): to the account the file names, as a record made then would have been bound, before anything that read
+    /// starts can change it. A write that fails leaves them owed with that account, for the next write that succeeds.
+    private func writeBindingsOwedSinceAnUnreadFile() {
+        guard !owedBindingsUnread.isEmpty, let state else { return }
+        // Held by what the file says of the account, as it reads now, or by the backup rule as it answered when the
+        // record was made (ADR 0097's decision 3).
+        let heldByTheAccount = captureHeld || state.observedDifferentAccount != nil
+        for (id, heldAtTheWriting) in owedBindingsUnread where state.owners[id.uuidString] == nil {
+            owedBindings[id] = heldByTheAccount || heldAtTheWriting ? "" : (state.account ?? "")
+        }
+        owedBindingsUnread.removeAll()
+        _ = commit(state)
     }
 
     /// The bindings' one-time rebuild when their file is missing: after a restore from a device backup, which leaves this
@@ -242,11 +351,14 @@ final class CloudEnrollment: ObservableObject {
     /// tied to no account; other devices' copies are left unbound, for the next fetch from the verified account to bind
     /// (`registerRemoteEvents`). A binding already there is never relabelled. Each record it holds is noted as restored,
     /// its upload history unknown (`restoredHolds`; item 166's codex-29), in the same write as its binding, so no kill
-    /// can keep one without the other (codex-31).
+    /// can leave one without the other (codex-31). A record whose binding is owed (`owedBindings`: its write failed) is
+    /// this phone's, bound at capture, not restored: this write carries its binding to the account in force then
+    /// (GPT-6-d.5).
     func holdRestoredEvents(_ events: [Event]) {
         guard load(), var next = state, !next.migrationSeeded else { return }
         var restored = next.restoredHolds ?? []
-        for event in events where !event.isMirrored && next.owners[event.id.uuidString] == nil {
+        for event in events where !event.isMirrored && next.owners[event.id.uuidString] == nil
+            && owedBindings[event.id] == nil {
             next.owners[event.id.uuidString] = ""
             restored.insert(event.id.uuidString)
         }
@@ -266,8 +378,10 @@ final class CloudEnrollment: ObservableObject {
     }
 
     /// Binds newly restored mirrors to the account that supplied them without relabeling existing evidence. A fetch
-    /// that brings no new record leaves the file as it is (1.8.2's step 32, item 152's lead 20): every write reaches
-    /// the storage medium (item 153's MAL-07), and every push from iCloud runs a fetch.
+    /// whose records are all bound already leaves the file as it is (1.8.2's step 32, item 152's lead 20): every write
+    /// reaches the storage medium (item 153's MAL-07), and every push from iCloud runs a fetch. A copy the log no
+    /// longer holds loses its binding at the next foreground's cleanup, so a fetch that brings it again writes it again
+    /// (a cost ADR 0107 states; the look at round p, GPT-6-p.4).
     func registerRemoteEvents(_ events: [Event], lease: Lease) -> Bool {
         guard isCurrent(lease), var next = state else { return false }
         var added = false
@@ -276,6 +390,16 @@ final class CloudEnrollment: ObservableObject {
             added = true
         }
         return !added || commit(next)
+    }
+
+    /// Whether the record is held on this device for good: bound to no account, an empty binding written or owed, as a
+    /// record made before the first verification, after another account was seen or while iCloud backup was off is
+    /// (`register`), and as the restore's rebuild leaves a restored one. No lease ever uploads it (`authorizeUpload`), so
+    /// a sweep asked for it alone would make its identity lookup for nothing (GPT-6-d3.3). A record with no binding
+    /// yet, or one asked while the file cannot be read, is not: its binding may still come.
+    func holdsForGood(_ event: Event) -> Bool {
+        guard !event.isMirrored else { return false }
+        return (state?.owners[event.id.uuidString] ?? owedBindings[event.id])?.isEmpty == true
     }
 
     func authorizeUpload(event: Event, lease: Lease) -> Bool {
@@ -306,6 +430,24 @@ final class CloudEnrollment: ObservableObject {
         return account
     }
 
+    /// Whether the copy `id` from another device is the verified account's, for Home's list of the other devices armed
+    /// (ADR 0106, as amended; round o, GPT-6-n.3): supplied under the account this installation is verified for, or
+    /// with no supplier noted (a copy merged before the fetch noted one). After another account is verified, the copies
+    /// the account before supplied are that account's. Presentation only, it grants nothing; it reads the file as it is
+    /// loaded and never loads it, since a screen asks it while it is drawn.
+    func copyIsOfThisAccount(_ id: UUID) -> Bool {
+        guard let supplier = state?.remoteOwners[id.uuidString], !supplier.isEmpty else { return true }
+        return supplier == state?.account
+    }
+
+    /// Whether `account` is the account this installation is verified for (its durable grant): false before the first
+    /// verification and for another account, nil while the grant cannot be read. A full iCloud's refusal is the
+    /// verified account's (ADR 0103; GPT-6-m3.4). It grants nothing.
+    func isVerifiedAccount(_ account: String) -> Bool? {
+        guard load() else { return nil }
+        return state?.account == account
+    }
+
     /// Whether `event` was bound to `account` as it was recorded (`registerLocalEvent`): the records that may go up to
     /// that account, and the ones the iCloud-copies check looks for there (item 152's lead 13). Never a mirror. It
     /// grants nothing: an upload still needs a current lease (`authorizeUpload`).
@@ -316,9 +458,10 @@ final class CloudEnrollment: ObservableObject {
 
     /// Prunes the bindings no record needs any longer (item 153's MAL-08): one was kept per record ever recorded, and
     /// the whole file is rewritten at every new one. `keeping` is every ID that may still need its binding: the log's
-    /// records (its own and copies), uploads under way, and the watches whose heartbeat records iCloud may hold. The
-    /// hold rule stands for what the log holds; a record gone from it that comes back from iCloud comes back as a copy,
-    /// bound to the account that supplies it (ADR 0039). Call only with the complete log read. Returns how many went.
+    /// records (its own and copies), uploads under way, the watches whose heartbeat records iCloud may hold, and the
+    /// records still owed a writing, which come back first-hand (ADR 0098). The hold rule stands for
+    /// what the log holds; a record gone from it that comes back from iCloud comes back as a copy, bound to the
+    /// account that supplies it (ADR 0039). Call only with the complete log read. Returns how many went.
     @discardableResult
     func pruneBindings(keeping: Set<UUID>) -> Int {
         guard load(), var next = state else { return 0 }
@@ -332,29 +475,46 @@ final class CloudEnrollment: ObservableObject {
         return pruned
     }
 
+    /// Whether the file's last read got its bytes and could not decode them, or found another version: damaged, whatever
+    /// UIKit says of the lock, which can say locked while the app is made on an unlocked phone (item 252's round j4:
+    /// gemini-4-neon-j.2, gpt6.2-astra-j.9). A file whose bytes could not be read may be sealed.
+    private var fileDamaged = false
+
     /// Read failures remain unresolved and are retried after unlock; corrupt or future-version files are never overwritten.
     private func load() -> Bool {
         if state != nil { return true }
+        var bytesRead = false
+        defer { if state == nil { fileDamaged = bytesRead } }
         do {
             let bytes = try Data(contentsOf: file)
+            bytesRead = true
             let stored = try StoredJSON.decode(State.self, from: bytes)
             guard stored.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
             state = stored
             captureHeld = stored.observedDifferentAccount != nil
+            writeBindingsOwedSinceAnUnreadFile()
             return true
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             state = State()
+            writeBindingsOwedSinceAnUnreadFile()
             return true
         } catch {
-            notice = "Cloud verification state is unavailable. Unlock this device and retry; local evidence is kept."
+            // Said once, not again at each read: a screen that reads the grant as it is drawn is not drawn again for
+            // the same notice (GPT-6-m3.17).
+            let unavailable = "Cloud verification state is unavailable. Unlock this device and retry; local evidence is kept."
+            if notice != unavailable { notice = unavailable }
             return false
         }
     }
 
     private func commit(_ next: State) -> Bool {
+        var next = next
+        // Bindings owed since a write that failed go with this one, each to its own account (item 123; the owner's "a").
+        for (id, owner) in owedBindings where next.owners[id.uuidString] == nil { next.owners[id.uuidString] = owner }
         do {
             try persist(JSONEncoder().encode(next), file)
             state = next
+            owedBindings.removeAll()
             return true
         } catch {
             invalidateAccount()

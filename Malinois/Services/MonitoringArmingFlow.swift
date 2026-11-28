@@ -4,12 +4,15 @@ import Foundation
 protocol MonitoringArmingHost: AnyObject {
     // All queried on demand, including after permission or queued timer callbacks.
     var armingState: MonitoringState { get }
+    /// The engine's one derivation of whether the sensors run (ADR 0089), for the cancel that needs no PIN.
+    var armingSessionPhase: SessionPhase { get }
     var armingEntitlementResolved: Bool { get }
     var armingGuidedAccessEnabled: Bool { get }
     var armingWasAutoRecovered: Bool { get }
     var armingDryRunActive: Bool { get }
     var armingFirstArmBriefing: FirstArmBriefing.Parts? { get }
     var armingDevicePasscodeMissingNow: Bool { get }
+    var armingArmAnywayAsked: Bool { get }
 
     func armingStopDryRun()
     func armingSetFirstArmBriefing(_ parts: FirstArmBriefing.Parts?)
@@ -17,6 +20,7 @@ protocol MonitoringArmingHost: AnyObject {
     func armingRefreshSirenVolumeWarning()
     func armingRefreshIdleTimer()
     func armingSetDevicePasscodeMissing(_ missing: Bool)
+    func armingSetArmAnywayAsked(_ asked: Bool)
 
     // Exact existing beginArming fragments, in their original order around the flow's GA-lift choice.
     func armingPrepareWatch()
@@ -83,9 +87,21 @@ final class MonitoringArmingFlow {
     /// a snoop's reach: the countdown has to complete.
     var unconsumedLiftLogged = false
 
+    /// The owner answered "Arm anyway" in this arm (ADR 0101): Start countdown does not ask again until the next arm.
+    var logRiskAcceptedThisArm = false
+    /// "Arm anyway" is owed once the first-arm screen has gone: asked while it is still closing, the system refuses the
+    /// alert (gemini-4-neon-m2.7).
+    var armAnywayOwedAfterBriefing = false
+
+    var armAnywayAsked: Bool {
+        get { host?.armingArmAnywayAsked ?? false }
+        set { host?.armingSetArmAnywayAsked(newValue) }
+    }
+
     var calibrationDuration: TimeInterval { timing.calibrationDuration }
 
     var state: MonitoringState { host?.armingState ?? .disarmed }
+    var sessionPhase: SessionPhase { host?.armingSessionPhase ?? .disarmed }
     var guidedAccessEnabled: Bool { host?.armingGuidedAccessEnabled ?? false }
     var armWasAutoRecovered: Bool { host?.armingWasAutoRecovered ?? false }
     var dryRunActive: Bool { host?.armingDryRunActive ?? false }
@@ -107,6 +123,7 @@ final class MonitoringArmingFlow {
     nonisolated static let armPINCheckInterval = MonitoringEngine.armPINCheckInterval
     nonisolated static let cancelRunKey = MonitoringEngine.cancelRunKey
     nonisolated static let cancelRunGap = MonitoringEngine.cancelRunGap
+    nonisolated static let cancelToldGap = MonitoringEngine.cancelToldGap
     nonisolated static let cancelWriteWait = MonitoringEngine.cancelWriteWait
     func stopDryRun() { host?.armingStopDryRun() }
     func refreshGuidedAccess() { host?.armingRefreshGuidedAccess() }

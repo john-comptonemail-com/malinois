@@ -45,7 +45,7 @@ extension MonitoringTripResponder {
         // NOTE: detection deliberately does NOT stop during disarm PIN entry — only the
         // presentation (flash/alert) is suppressed (see the capture host's `mayFlashScreen` / respond).
         // Suppressing detection here would make a hold on the screen a kill switch.
-        guard state == .armed || (state == .calibrating && showingCalibrationReview) else { return }
+        guard sessionPhase.runningAndIdle else { return }
         recentTrips[sensor] = Date()
         latchedSensors.insert(sensor)
         recordFloodTrip(sensor)
@@ -86,7 +86,9 @@ extension MonitoringTripResponder {
     /// policy and takes the one bounded retry; a runtime error — a session killed under the
     /// engine, which used to stay down and unlogged until the next trigger — is recorded as
     /// an audit event, surfaced, and re-warmed. Never on the trigger hot path: a capture that
-    /// owns the camera is left alone, and the retry yields to it.
+    /// owns the camera is left alone, and the retry yields to it. Both re-warms come while the
+    /// sensors run with no trip answered, the "Calibrated" card included (ADR 0089, amended;
+    /// BACKLOG item 247's fable-b1: under the card the camera stayed down for the armed session).
     func handleCameraSessionEvent(_ event: CameraSessionEvent) {
         switch event {
         case .interrupted(let reason):
@@ -94,29 +96,37 @@ extension MonitoringTripResponder {
             lastInterruption = (reason, Date())   // an attempt in flight may be its casualty (item 65, finding 2)
             captureRetry?.interruptionEnded = false   // a newer interruption postpones the same slot
             guard state.isActive else { return }
-            host?.tripSetCameraNotice(Self.interruptionNotice(reason))
-            interruptionNoticeShowing = true
+            let notice = Self.interruptionNotice(reason)
+            host?.tripSetCameraNotice(notice)
+            interruptionNoticeShown = notice
         case .interruptionEnded:
             Log.engine.info("Camera session interruption ended")
             lastInterruptionEndedAt = Date()
             captureRetry?.interruptionEnded = true
             scheduleInterruptedCaptureRetry()
-            if interruptionNoticeShowing {
-                host?.tripSetCameraNotice(nil)
-                interruptionNoticeShowing = false
+            if let shown = interruptionNoticeShown {
+                host?.tripClearCameraNotice(matching: shown)   // never another notice that replaced it (item 247's D4)
+                interruptionNoticeShown = nil
             }
-            guard state == .armed else { return }
+            guard sessionPhase.runningAndIdle else { return }   // the card too (fable-b1)
             // Not while a trip's capture, or a flood, blackout or retry capture, holds the camera (item 180's A12).
             if cameraShouldBeWarm && !isHandlingTrigger && !cadenceCaptureBusy { warmActiveCamera() }
         case .runtimeError(let description):
             Log.engine.error("Camera session runtime error: \(description, privacy: .public)")
             guard state.isActive else { return }
+            // A report that names another session than the one live now was made in an earlier one and heard late: not
+            // this session's error, so no notice, no entry, and none of this session's wait between repeats (ADR 0095's
+            // decision 3; item 252's gpt6.2-astra-g.8).
+            if let reportedIn = LateReport.cameraReportedIn, reportedIn != Event.noArmedSession,
+               reportedIn != host?.tripArmedSessionName { return }
             let now = Date()
             if let last = lastCameraRuntimeErrorAt, now.timeIntervalSince(last) < timing.cameraErrorDebounce { return }
             lastCameraRuntimeErrorAt = now
             host?.tripSetCameraNotice("The camera session failed (\(description)) - it restarts at the next capture.")
             host?.tripLogCameraError()
-            if state == .armed && cameraShouldBeWarm && !isHandlingTrigger && !cadenceCaptureBusy { warmActiveCamera() }
+            if sessionPhase.runningAndIdle && cameraShouldBeWarm && !isHandlingTrigger && !cadenceCaptureBusy {
+                warmActiveCamera()   // the card too (fable-b1)
+            }
         }
     }
 
@@ -160,7 +170,7 @@ extension MonitoringTripResponder {
     /// them back (item 95).
     private func retryInterruptedCapture() async {
         guard let retry = captureRetry else { return }
-        guard retry.session == armSession, state == .armed || state == .triggered,
+        guard retry.session == armSession, sessionPhase.covert,
               settings.isEnabled(.camera),
               Date().timeIntervalSince(retry.failedAt) <= timing.captureRetryWindow,
               let before = eventStore.events.first(where: { $0.id == retry.eventID }),
@@ -168,7 +178,7 @@ extension MonitoringTripResponder {
             captureRetry = nil
             return
         }
-        guard retry.interruptionEnded, state == .armed, !capturePipeline.isBusy,
+        guard retry.interruptionEnded, sessionPhase == .watching, !capturePipeline.isBusy,
               Self.mayRunCadenceCapture(handlingTrigger: isHandlingTrigger,
                                         capturingUntilClear: isCapturingUntilClear,
                                         cadenceBusy: cadenceCaptureBusy) else { return }
@@ -237,7 +247,7 @@ extension MonitoringTripResponder {
     /// during a capture never latches, so no current path needs it. It stays against a future
     /// path that forgets (see `latchedSensors`, F-15).
     private func refractorySweep() {
-        guard state == .armed else { return }   // never during capture / until-clear
+        guard sessionPhase == .watching else { return }   // never during capture / until-clear
         let due = Self.refractoryDueSensors(latched: latchedSensors,
                                             trips: recentTrips,
                                             now: Date(),
@@ -290,8 +300,21 @@ extension MonitoringTripResponder {
         host?.tripStampTrigger(at: Date())
         let session = armSession
 
+        afterThisStepNamingTheSessionLiveNow { [self] named in
+            await respond(triggeredSensors: triggered, startDate: startDate, session: session, armedSession: named)
+        }
+    }
+
+    /// Runs `work` a step from now, handing it the name of the armed session live at this moment, for the record it
+    /// writes (ADR 0095's decision 3): an incident's record is written a step after its trip, and a disarm in that step
+    /// must not leave the record outside its session. The trip's response, a flood's and a wrong PIN's all start here.
+    func afterThisStepNamingTheSessionLiveNow(_ work: @escaping @MainActor (_ armedSession: String?) async -> Void) {
+        let named = eventStore.armedSessionForNewEvents()
         let lifetime = retainHostForFiniteWork()
-        Task { defer { lifetime.keepAlive() }; await respond(triggeredSensors: triggered, startDate: startDate, session: session) }
+        Task {
+            defer { lifetime.keepAlive() }
+            await work(named)
+        }
     }
 
     private func recordFloodTrip(_ sensor: SensorType) {
@@ -361,8 +384,9 @@ extension MonitoringTripResponder {
             }
             if Date().timeIntervalSince(lastFloodCapture ?? .distantPast) >= floodCaptureInterval {
                 lastFloodCapture = Date()
-                let lifetime = retainHostForFiniteWork()
-                Task { defer { lifetime.keepAlive() }; await captureFloodEvidence(sensors) }   // photo-only, rate-limited
+                afterThisStepNamingTheSessionLiveNow { [self] named in   // photo-only, rate-limited
+                    await captureFloodEvidence(sensors, armedSession: named)
+                }
             }
             reArm()
         } else {
@@ -377,8 +401,10 @@ extension MonitoringTripResponder {
             lastFloodCapture = Date()   // onset capture resets the cadence clock
             // The idle-clear is scheduled by `respond` when the anchor is installed — not here,
             // before it exists (item 65, finding 11).
-            let lifetime = retainHostForFiniteWork()
-            Task { defer { lifetime.keepAlive() }; await respond(triggeredSensors: sensors, startDate: startDate, session: session, sustained: true) }
+            afterThisStepNamingTheSessionLiveNow { [self] named in
+                await respond(triggeredSensors: sensors, startDate: startDate, session: session, sustained: true,
+                              armedSession: named)
+            }
         }
     }
 
@@ -414,7 +440,7 @@ extension MonitoringTripResponder {
               sustainedCount: 1)
     }
 
-    func captureFloodEvidence(_ sensors: [SensorType]) async {
+    func captureFloodEvidence(_ sensors: [SensorType], armedSession: String?) async {
         let session = armSession
         guard settings.isEnabled(.camera) else { return }
         // A trigger or blackout capture owns the camera (34.H10; ADR 0003): this is a
@@ -434,6 +460,7 @@ extension MonitoringTripResponder {
             audioTrace: host?.tripRecentTrace(for: .audio) ?? [],
             visionTrace: host?.tripRecentTrace(for: .vision),
             offline: !connectivity.isOnline)
+        event.armedSession = armedSession   // the session live at its trip, when its caller states it (ADR 0095)
         cloudCoordinator.registerLocalEvent(event)
         beginBindingUse(event.id)   // through the capture, until the upload has it (codex-6 on 0ed887f)
         defer { endBindingUse(event.id) }
@@ -470,6 +497,17 @@ extension MonitoringTripResponder {
         if session == armSession { standDownCameraIfNeeded() }
     }
 
+    /// A disarm's seal of a flood still open (BACKLOG item 247's D2): what the quiet window's end does, at once, while
+    /// the session's Pro snapshot holds, so iCloud and the other devices get the final count the log has. Before, the
+    /// disarm stopped the window's timer and cleared the anchor unsent: they kept the tenth trip's count, or the onset's.
+    /// The anchor itself is cleared after, by `resetFloodAfterDisarm`.
+    func sealFloodAtDisarm() {
+        stopSustainedClearTimer()
+        guard let held = sustainedEvent else { return }
+        eventStore.flush()   // the final coalesced count on disk (F2)
+        pushFactIfCloud(storedAnchor(held))   // the stored record, with anything added since (item 95)
+    }
+
     private func scheduleSustainedClear() {
         sustainedClearTimer?.invalidate()
         sustainedClearTimer = Timer.commonMode(interval: sustainedIdleClear, repeats: false) { [weak self] _ in
@@ -498,7 +536,7 @@ extension MonitoringTripResponder {
     /// `wrongPIN`: the response to a wrong disarm PIN (item 49) — the record carries the attempt,
     /// and the capture is one front still whatever the settings say.
     func respond(triggeredSensors: [SensorType], startDate: Date, session: Int,
-                 sustained: Bool = false, wrongPIN: Bool = false) async {
+                 sustained: Bool = false, wrongPIN: Bool = false, armedSession: String?) async {
         // 1. Record the event IMMEDIATELY (metadata + traces), before touching the
         //    camera — so a tamper is always logged even if capture is slow or fails.
         var event = Event(
@@ -513,6 +551,9 @@ extension MonitoringTripResponder {
             sustainedCount: sustained ? 1 : nil,
             wrongPINCount: wrongPIN ? 1 : nil,
             thermalState: MonitoringEngine.thermalStateName(thermalState()))   // item 38, choice 3
+        // Written a step after its trip: the record names the session that was live then, which its caller read at the
+        // trip, so that a disarm in between does not leave it outside its session (ADR 0095's decision 3).
+        event.armedSession = armedSession
         // A slow Vision trip's record is born naming the still of the view the slow check compared against, and its
         // time, so every copy of the record carries them; the store saves the file once the record is in the log
         // (item 239, ADR 0081's decision 3).

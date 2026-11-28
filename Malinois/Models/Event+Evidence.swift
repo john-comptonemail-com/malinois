@@ -28,6 +28,8 @@ extension Event {
         "uploadedMedia": "upload bookkeeping, kept on this phone only",
         "receiptEpoch": "upload bookkeeping, kept on this phone only",
         "keptLocal": "whether the record may upload, not what it records",
+        "backupUndecided": "an old mark of whether the record may upload, read and no longer written",
+        "armedSession": "which status entries a ZIP shows beside the record: the phone's bookkeeping",
         "cloudMediaManifest": "another device's list of its uploads, on its copies only",
         "thumbnailCameraUnknown": "a label for the screen on this phone's copies, of a thumbnail its attachment covers",
     ]
