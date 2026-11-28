@@ -52,7 +52,7 @@
 
   <h1>Privacy Policy — Malinois</h1>
   <div class="meta">
-    <div><strong>Effective date:</strong> 15 November 2026</div>
+    <div><strong>Effective date:</strong> 28 November 2026</div>
     <div><strong>Developer:</strong> John Compton</div>
     <div><strong>Contact:</strong> <a href="mailto:support@comptonemail.com">support@comptonemail.com</a></div>
   </div>
@@ -75,8 +75,8 @@
     the display off while something covers the sensor at the top of the screen, as in a call; the recording goes
     on.) Nothing is recorded or stored while the camera is
     merely held ready — images are written only when a tripwire fires, or, with the signal-loss
-    response on (the default), when the armed phone has been without the connection it had at
-    arming for 30 seconds and the Motion tripwire has not tripped in the last 10 seconds; an
+    response on (the default), when the armed phone has been without a connection it had while
+    armed for 30 seconds and the Motion tripwire has not tripped in the last 10 seconds; an
     ordinary outage can set this off too.
     <br><br>
     If you turn on the optional <strong>Vision</strong> tripwire, the camera is also used to
@@ -146,10 +146,14 @@
     are uploaded once it is back on. The app’s <em>Cross-device alerts</em> setting turns off the
     alerts to your other devices, not these copies.</li>
     <li><strong>To your other devices (optional).</strong> If enabled, a “tamper detected” alert
-    — and, when the app is disarmed, a “disarmed” alert — is delivered to your other Apple
-    devices signed into the same iCloud account, via Apple’s push infrastructure.</li>
+    — and, when the app is disarmed or an arming countdown is cancelled, a “disarmed” alert — is
+    delivered to your other Apple devices signed into the same iCloud account, via Apple’s push
+    infrastructure. A test alert you send from Malinois goes the same way: a small record in your
+    private iCloud that holds no evidence, which Malinois removes after the next test it sends
+    through iCloud (one it cannot remove waits for a later test).</li>
     <li><strong>To your paired Apple Watch (optional).</strong> With Pro and <em>Cross-device
-    alerts</em> on, your iPhone also sends its own tamper and disarm alerts straight to its paired
+    alerts</em> on, your iPhone also sends its own tamper and disarm alerts, and the test alerts you
+    send, straight to its paired
     Apple Watch, over Apple’s WatchConnectivity, also while iCloud backup is off: the kind of alert,
     the event’s identifier and its time, never a photo, a clip or the event log. The watch keeps the
     identifiers and times of a limited number of recent alerts, and a count of older ones it has

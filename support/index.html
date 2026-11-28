@@ -219,6 +219,9 @@
 
   <h3>Alerts do not arrive on my other device.</h3>
   <ol>
+    <li>On the armed device, tap <strong>Send a test alert</strong> (in Settings, or on the arming
+    screen before the countdown), then check that the test shows on your other devices and your
+    Apple Watch.</li>
     <li>On the armed device, open <strong>Settings → iCloud</strong>. <strong>Cross-device
     alerts</strong> should be on, and iCloud access verified (tap <strong>Verify iCloud
     access</strong> if it is shown).</li>
@@ -231,20 +234,27 @@
     notifications are turned off for Malinois.</li>
   </ol>
 
+  <h3>Home doesn’t list my other armed device.</h3>
+  <p>Home (Pro) lists your other armed devices by their Device label in Settings, or the model’s
+  name when the label is blank. Two devices with the same name show as one, and one with the same
+  name as this device isn’t listed, so give each device its own label. A device is listed once its
+  arm reaches iCloud and Home next checks: when Home appears, when Malinois comes forward, or when
+  you close the Event Log.</p>
+
   <h3>Apple Watch</h3>
   <p>Malinois on Apple Watch shows tamper and disarm alerts on your wrist, including those from the
   iPhone it is paired with (Pro, with Cross-device alerts on). Open Malinois on the watch once: it
   signs up, asks to show alerts, and its screen says whether alerts will arrive.</p>
   <p>When the watch is near its iPhone, the iPhone sends its own alerts straight to the watch.
-  watchOS decides when to wake the watch app for them, so they can take a little while; each says
-  when it happened. The same alert usually comes through iCloud as well, a few seconds earlier, and
-  then the watch can tap twice; it keeps one of them in its list, the copy with the time. When the
-  iPhone's copy comes first, iCloud's comes quietly. Whether the watch taps or sounds follows its
-  notification settings. Alerts more than an hour old, for example after
+  watchOS decides when to wake the watch app for them, so they can take a little while. Each says
+  when it happened, except a test alert, which shows no time, and the alert for a restart or a
+  forced quit, which shows when the iPhone sent it. The same alert usually comes through iCloud as
+  well, a few seconds earlier, and then the watch can tap twice; it keeps one of them in its list,
+  the iPhone's copy. When the iPhone's copy comes first, iCloud's comes quietly. Whether the watch
+  taps or sounds follows its notification settings. Alerts more than an hour old, for example after
   the watch was off, arrive as one summary instead of one by one. When the watch is away from its
   iPhone, alerts come through iCloud, usually within seconds, and without the time. The watch shows
-  only the alert text (with
-  its time, for its own iPhone's alerts) or a summary's count, never photos or details.</p>
+  only the alert text or a summary's count, never photos or details.</p>
 
   <h2 id="evidence">Evidence, iCloud and privacy</h2>
 
@@ -344,7 +354,8 @@
   <p>Vision watches the camera’s view for movement, so it needs the camera running, which costs
   battery. Malinois keeps the camera running only while charging (Battery mode Auto) or always
   (Instant). On battery with Auto, Vision is off and the arming screen says so; your other tripwires
-  work as normal.</p>
+  work as normal. As a guide, an unplugged iPhone 17 Pro with Battery mode Instant and Vision on used
+  about 16% of its battery an hour.</p>
 
   <h3>Which camera does Malinois use?</h3>
   <p>The front camera by default, for an iPhone lying face up. With the Vision tripwire on (Pro), you
