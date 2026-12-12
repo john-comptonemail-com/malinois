@@ -199,6 +199,23 @@ struct EventDetailView: View {
     static let downloadNoRoomNote = "A capture wasn't downloaded: there isn't room for it on this iPhone. Malinois stores "
         + "up to 2 GB of photos and clips here, and a download never deletes others to make room."
 
+    /// A marked event's line, past its armed session's allowance for iCloud (ADR 0114; the owner's approved words,
+    /// 2026-12-05): on this iPhone, where a full capture was stored and Pro is active.
+    static let filesNotUploadedLine =
+        "Full photo or clip not uploaded: its armed session had reached its 1 GB allowance for iCloud."
+    /// The same event's line on another device, in place of its download (the owner's approved words, 2026-12-05).
+    static let filesStayedOnTheArmedIPhoneLine =
+        "The full capture stayed on the armed iPhone: its armed session had reached its 1 GB allowance for iCloud."
+
+    /// Whether `event` shows a capture stored on the armed iPhone, by either camera, not lost there: where the allowance's
+    /// line may show, beside a capture issue of the stored capture too, never beside a loss or where nothing was stored
+    /// (ADR 0114). The cameras' names are set only with a stored capture.
+    static func showsAStoredCapture(_ event: Event) -> Bool {
+        event.mediaDiscarded != true
+            && (event.mediaFilename != nil || event.secondaryMediaFilename != nil || event.primaryCamera != nil
+                || event.secondaryCamera != nil)
+    }
+
     /// The explanation beside the still (item 239; the owner's "wording approved", 2026-11-12).
     static let visionReferenceExplanation =
         "Vision tripped on a slow change: over a third of the view had changed since then."
@@ -232,13 +249,22 @@ struct EventDetailView: View {
                       systemImage: "externaldrive.badge.xmark")
                     .font(.caption2)
                     .foregroundStyle(.orange)
+                    .reportedOnScreen("The storage cap removed the local full capture. No copy is available in iCloud.")
+            }
+            // Past its armed session's allowance, its files were never uploaded (ADR 0114): said on Pro where the record
+            // shows a stored capture; another device shows its own line, and no download.
+            if current.filesStayOnThisPhone == true, !setAside, entitlements.proActive, Self.showsAStoredCapture(current) {
+                let line = current.isMirrored ? Self.filesStayedOnTheArmedIPhoneLine : Self.filesNotUploadedLine
+                Text(line).font(.caption2).foregroundStyle(.secondary).reportedOnScreen(line)
             }
             // Original per-camera coverage remains visible alongside successful evidence.
             // Only a whole-capture failure can describe an attached photo as the bounded retry.
-            ForEach(current.captureFailureMessages, id: \.self) { @Sendable message in
+            // Built on the main thread, as each reports its words to the screen's tests (item 246's loop).
+            MainActorForEach(current.captureFailureMessages, id: \.self) { message in
                 Label(message, systemImage: "camera.badge.ellipsis")
                     .font(.caption2)
                     .foregroundStyle(.orange)
+                    .reportedOnScreen(message)
             }
             // The retrieval half of the Pro backup promise (34.B1): a restored or
             // byte-pruned event has no local media, but its full capture may still be in
@@ -366,6 +392,16 @@ struct EventDetailView: View {
                     current.durationSummary.isEmpty ? String(format: "%.2f s", current.duration) : current.durationSummary)
             }
             row("Triggered by", current.sensorSummary)
+            if current.ownerAttributed == true {   // W12 (BACKLOG 265's group 6, part 3)
+                Text(Event.ownerMarkScreenWords)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .reportedOnScreen(Event.ownerMarkScreenWords)
+            }
+            if let motion = current.motionBarLine {   // W8: the bar and tilt the "armed" record recorded (part 2 (d))
+                row("Motion", motion)
+                    .reportedOnScreen(motion)
+            }
             if let thermal = current.thermalStateSummary {
                 row("Phone temperature", thermal)   // item 38, choice 3
             }

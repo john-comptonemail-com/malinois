@@ -6,10 +6,12 @@
 //  2026-11-14). While an animation ran, SwiftUI's background render thread built the PIN pad's rows of keys, and
 //  Swift 6's main-thread check at the start of the row builder stopped the app (Apple's FB20692404). A closure written
 //  in a view is main-actor code, and SwiftUI stores the builders of loops, geometry readers and timelines and may call
-//  them on that thread. These tests call the pad's loop builders off the main thread, as that thread does; hold the
-//  app's code to the rule that no builder SwiftUI stores and calls while it renders is written as main-actor code; and
-//  go through the flow the crash interrupted, from a first PIN to its confirmation, on a short screen at a large text
-//  size, with each key of each pad there to press.
+//  them on that thread. These tests call the pad's loop builders off the main thread, as that thread does, and go
+//  through the flow the crash interrupted, from a first PIN to its confirmation, on a short screen at a large text
+//  size, with each key of each pad there to press. The rule that no builder SwiftUI stores and calls while it renders
+//  is written as main-actor code, over the app's code, is the release gate's since 1.15 (the static rules,
+//  `tools/release/lib/static_rules.py`, render-builders-sendable; BACKLOG item 265's base line 3), which also fails
+//  where the sources are absent instead of passing there.
 //
 
 import SwiftUI
@@ -36,12 +38,6 @@ private final class Handed<Value>: @unchecked Sendable {
 @MainActor
 final class Item246RoundUTests: XCTestCase {
 
-    private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-    /// The app's targets, whose code the rule covers.
-    private static let appFolders = ["Malinois", "MalinoisWatch", "MalinoisNotificationService",
-                                     "MalinoisWatchNotificationService"]
-    /// The SwiftUI views that store a builder and may call it while they render (item 246).
-    nonisolated private static let storedBuilders = ["ForEach", "GeometryReader", "TimelineView", "Canvas"]
     private static let shortScreen = CGSize(width: 375, height: 667)
 
     override func setUp() {
@@ -77,51 +73,6 @@ final class Item246RoundUTests: XCTestCase {
     func testTheWalkReachesALoopsRowsInsideABody() {
         let body = Handed<Any>(VStack { ForEach(["a", "b"], id: \.self) { @Sendable in Text($0) } }.padding())
         XCTAssertEqual(Self.offTheMainThread { Self.buildLoopRows(in: body.value) }, 2)
-    }
-
-    // MARK: - The rule, over the app's code
-
-    /// No builder SwiftUI stores and calls while it renders is main-actor code (item 246): in the app's code, the
-    /// builder of each `ForEach`, `GeometryReader`, `TimelineView` or `Canvas` is marked `@Sendable`, which makes it
-    /// belong to no actor and lets Swift prove it uses nothing of the main thread's, or the view is one of the app's
-    /// own, which build their content on the main thread. Reads the sources, so it fails on Xcode Cloud, where they are
-    /// not on the test machine.
-    func testNoBuilderSwiftUIStoresAndCallsWhileRenderingIsMainActorCode() throws {
-        var found: [String] = []
-        for folder in Self.appFolders {
-            let base = Self.root.appendingPathComponent(folder)
-            guard let files = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) else {
-                XCTFail("no folder \(folder)")
-                continue
-            }
-            for case let file as URL in files where file.pathExtension == "swift" {
-                let code = Self.codeOnly(try String(contentsOf: file, encoding: .utf8))
-                let path = file.path.replacingOccurrences(of: Self.root.path + "/", with: "")
-                for site in Self.storedBuilderSites(in: code) where !site.sendable {
-                    found.append("\(path):\(site.line) \(site.name)")
-                }
-            }
-        }
-        XCTAssertEqual(found.sorted(), [], "builders SwiftUI may call off the main thread, written as main-actor code")
-    }
-
-    /// The rule's reading finds what it should and only that: a loop, a geometry reader and a timeline whose builders
-    /// are main-actor code; not one marked `@Sendable`, not the app's own views, not a comment or a string.
-    func testTheRulesReadingFindsABuilderWrittenAsMainActorCodeAndNothingElse() {
-        let code = Self.codeOnly(#"""
-            ForEach(items, id: \.self) { item in row(item) }
-            ForEach(items) { @Sendable in Text($0) }
-            MainActorForEach(items) { item in row(item) }
-            GeometryReader { room in content(room) }
-            // ForEach(items) { item in row(item) }
-            let words = "ForEach(items) { item in row(item) }"
-            TimelineView(.periodic(from: .now,
-                                   by: 1)) { context in Text(context.date, style: .time) }
-            GeometryReader { @Sendable proxy in content(proxy.size) }
-            """#)
-        let sites = Self.storedBuilderSites(in: code)
-        XCTAssertEqual(sites.map(\.line), [1, 2, 4, 7, 9])
-        XCTAssertEqual(sites.filter { !$0.sendable }.map(\.name), ["ForEach", "GeometryReader", "TimelineView"])
     }
 
     // MARK: - The flow the crash interrupted
@@ -245,91 +196,6 @@ final class Item246RoundUTests: XCTestCase {
         guard mirror.displayStyle != .class else { return built }
         for child in mirror.children { built += buildLoopRows(in: child.value, depth: depth + 1) }
         return built
-    }
-
-    /// A Swift source with its comments and string literals blanked out and its line breaks kept, so that a search
-    /// finds code only, on the right lines.
-    nonisolated private static func codeOnly(_ source: String) -> String {
-        let chars = Array(source.utf16)
-        var out = chars
-        let space = UInt16(UInt8(ascii: " ")), newline = UInt16(UInt8(ascii: "\n"))
-        let slash = UInt16(UInt8(ascii: "/")), star = UInt16(UInt8(ascii: "*"))
-        let quote = UInt16(UInt8(ascii: "\"")), backslash = UInt16(UInt8(ascii: "\\"))
-        func blank(_ from: Int, _ to: Int) {
-            for index in from..<min(to, chars.count) where chars[index] != newline { out[index] = space }
-        }
-        func at(_ index: Int) -> UInt16? { index < chars.count ? chars[index] : nil }
-        var index = 0
-        while index < chars.count {
-            if chars[index] == slash && at(index + 1) == slash {
-                var end = index
-                while end < chars.count && chars[end] != newline { end += 1 }
-                blank(index, end)
-                index = end
-            } else if chars[index] == slash && at(index + 1) == star {
-                var depth = 0, end = index
-                repeat {
-                    if at(end) == slash && at(end + 1) == star { depth += 1; end += 2 }
-                    else if at(end) == star && at(end + 1) == slash { depth -= 1; end += 2 }
-                    else { end += 1 }
-                } while depth > 0 && end < chars.count
-                blank(index, end)
-                index = end
-            } else if chars[index] == quote {
-                let triple = at(index + 1) == quote && at(index + 2) == quote
-                var end = index + (triple ? 3 : 1)
-                while end < chars.count {
-                    if chars[end] == backslash { end += 2; continue }
-                    if triple && chars[end] == quote && at(end + 1) == quote && at(end + 2) == quote { end += 3; break }
-                    if !triple && chars[end] == quote { end += 1; break }
-                    if !triple && chars[end] == newline { break }
-                    end += 1
-                }
-                blank(index, end)
-                index = end
-            } else {
-                index += 1
-            }
-        }
-        return String(decoding: out, as: UTF16.self)
-    }
-
-    /// Where `code` (comments and strings blanked) hands a builder to one of `storedBuilders`: the line, the view, and
-    /// whether the builder is marked `@Sendable`. A builder passed in any other way than as the trailing closure counts
-    /// as unmarked.
-    nonisolated private static func storedBuilderSites(in code: String) -> [(line: Int, name: String, sendable: Bool)] {
-        let text = code as NSString
-        let pattern = "(?<![A-Za-z0-9_.])(" + storedBuilders.joined(separator: "|") + ")\\s*[({]"
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
-        let chars = Array(code.utf16)
-        let open = Set("([{".utf16), close = Set(")]}".utf16)
-        let brace = UInt16(UInt8(ascii: "{")), newline = UInt16(UInt8(ascii: "\n"))
-        func skipSpace(_ from: Int) -> Int {
-            var index = from
-            while index < chars.count, Character(UnicodeScalar(chars[index]) ?? " ").isWhitespace { index += 1 }
-            return index
-        }
-        var sites: [(line: Int, name: String, sendable: Bool)] = []
-        for match in regex.matches(in: code, range: NSRange(location: 0, length: text.length)) {
-            let name = text.substring(with: match.range(at: 1))
-            var index = match.range.location + match.range.length - 1   // the "(" or "{"
-            if chars[index] != brace {
-                var depth = 0
-                repeat {
-                    if open.contains(chars[index]) { depth += 1 } else if close.contains(chars[index]) { depth -= 1 }
-                    index += 1
-                } while depth > 0 && index < chars.count
-                index = skipSpace(index)
-            }
-            let line = chars[..<match.range.location].filter { $0 == newline }.count + 1
-            guard index < chars.count, chars[index] == brace else {
-                sites.append((line, name, false))
-                continue
-            }
-            let start = skipSpace(index + 1)
-            sites.append((line, name, text.substring(from: start).hasPrefix("@Sendable")))
-        }
-        return sites
     }
 
     /// Waits, releasing the main actor for SwiftUI, until `condition` holds or `seconds` pass.

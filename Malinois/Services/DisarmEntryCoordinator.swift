@@ -47,9 +47,10 @@ final class DisarmEntryCoordinator {
     }
 
     private var timer: Timer?
-    /// Marks the end of the quiet window, which has no event of its own (item 167's A1).
+    /// Marks the warning's deadline, which has no event of its own (item 167's A1; BACKLOG 265's group 6, part 6).
     private var quietTimer: Timer?
-    private var startedAt: Date?
+    /// When the pad opened, on the uptime clock no setting moves (part 6 (c)).
+    private var openedAt: ContinuousClock.Instant?
     /// When the owner's disarm HOLD began (press-down), before the pad opens 5 s later. The
     /// attribution window opens HERE, not at `begin()` — otherwise the very touch that starts a
     /// legitimate disarm is logged as an un-attributed tamper and pushed to the owner's other
@@ -57,7 +58,8 @@ final class DisarmEntryCoordinator {
     private var candidateSince: Date?
     /// Last keypress on the open pad — evidence that someone is actually entering a PIN rather
     /// than merely holding the pad open (A-02).
-    private var lastKeypress: Date?
+    /// On the uptime clock (BACKLOG 265's group 6, part 6 (c)).
+    private var lastKeyAt: ContinuousClock.Instant?
     /// Events captured while the pad was open (or during the hold that opened it). If a correct
     /// PIN then lands they were the owner's own handling → the engine marks them
     /// owner-attributed; otherwise they stand as evidence.
@@ -65,12 +67,61 @@ final class DisarmEntryCoordinator {
 
     init(timing: EngineTiming) { self.timing = timing }
 
+    /// Each pad's own number (BACKLOG 265's group 6, part 6).
+    private(set) var padNumber = 0
+
+    /// The phone's adjustable clock, or a test's.
+    private func wallNow() -> Date {
+        #if DEBUG
+        if let wallClockForTesting { return wallClockForTesting() }
+        #endif
+        return Date()
+    }
+
+    /// The uptime clock now, or a test's.
+    private func uptimeNow() -> ContinuousClock.Instant {
+        #if DEBUG
+        if let uptimeForTesting { return uptimeForTesting() }
+        #endif
+        return ContinuousClock.now
+    }
+
+    /// Seconds on the uptime clock since `instant`; nil without one.
+    private func seconds(since instant: ContinuousClock.Instant?) -> TimeInterval? {
+        guard let instant else { return nil }
+        let elapsed = (uptimeNow() - instant).components
+        return Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+    }
+
+    #if DEBUG
+    /// A test's uptime clock (part 6).
+    var uptimeForTesting: (() -> ContinuousClock.Instant)?
+    /// A test's adjustable clock, the phone's date (part 6).
+    var wallClockForTesting: (() -> Date)?
+    /// The warning's timer, as it fires, set by the pad numbered `pad`.
+    func quietWindowEndedForTesting(pad: Int) { quietWindowEnded(pad: pad) }
+    #endif
+
+    /// Whether a fresh warning waits (BACKLOG 265's group 6, part 6 (a)): the pad open, a key pressed in the last 20
+    /// seconds, and the pad opened less than 30 seconds ago; whichever ends first ends the wait.
+    var warningSuppressed: Bool {
+        guard lightSuppressed, let sinceOpening = seconds(since: openedAt) else { return false }
+        return sinceOpening < timing.disarmWarningCap
+    }
+
+    /// Whether the front camera's white light waits (part 6 (a)): the pad open and a key pressed in the last 20
+    /// seconds, with no 30-second end; a light not given then is not made up later.
+    var lightSuppressed: Bool {
+        guard isActive, let sinceKey = seconds(since: lastKeyAt) else { return false }
+        return sinceKey < timing.disarmActivityGrace
+    }
+
     // MARK: - The two windows
 
     /// Whether the owner-attribution candidate window is open (the hold just began, or the pad
     /// is open).
     private var isCandidateActive: Bool {
-        candidateSince.map { Date().timeIntervalSince($0) < timing.disarmCandidateWindow } ?? false
+        candidateSince.map { wallNow().timeIntervalSince($0) < timing.disarmCandidateWindow } ?? false
     }
 
     /// Whether owner-disarm handling *might* be in progress — the pad is open, or a hold that
@@ -81,14 +132,9 @@ final class DisarmEntryCoordinator {
     var inFlow: Bool { isActive || isCandidateActive }
 
     /// Whether the owner appears to be *actively* entering their PIN right now — the pad is
-    /// open AND a key was pressed within the grace. This is what holds a fresh alert back (shown
-    /// once the grace ends or the pad closes without a correct PIN, item 167's A1) and suppresses
-    /// the capture flash (A-02), both of which fight the raised pad brightness only while the
-    /// owner is genuinely mid-entry.
-    var presentationSuppressed: Bool {
-        isActive && Self.entryIsActive(lastKeypress: lastKeypress, now: Date(),
-                                       grace: timing.disarmActivityGrace)
-    }
+    /// open AND a key was pressed within the grace (A-02): the white light's rule, `lightSuppressed`. A fresh warning
+    /// has its own, which also ends 30 seconds after the pad opened (`warningSuppressed`; BACKLOG 265's group 6, part 6).
+    var presentationSuppressed: Bool { lightSuppressed }
 
     /// Pure (unit-tested). Opening the pad is not the same as using it: the pad stays up for
     /// 30 s of inactivity (up to a 120 s ceiling), so gating on mere openness handed anyone
@@ -106,7 +152,7 @@ final class DisarmEntryCoordinator {
     /// The disarm HOLD began (press-down), before the pad opens 5 s later. Opens the
     /// attribution window so the touch that starts the hold — and anything captured during the
     /// 5 s hold — is attributed to the owner if a correct PIN follows.
-    func noteCandidate() { candidateSince = Date() }
+    func noteCandidate() { candidateSince = wallNow() }
 
     /// The hold was released before the pad opened (a tap, not a disarm): close the candidate
     /// window; those events stand as evidence. No-op once the pad is open.
@@ -124,11 +170,13 @@ final class DisarmEntryCoordinator {
     /// shows once the window ends or the pad closes (item 167's A1); evidence capture and push
     /// are never suppressed.)
     func begin() {
+        padNumber += 1
         setActive(true)
-        lastKeypress = Date()
+        let now = uptimeNow()
+        lastKeyAt = now
+        openedAt = now
         host?.pauseProximityForEntry()
         host?.disarmPresentationChanged()
-        startedAt = Date()
         scheduleTimeout()
         scheduleQuietEnd()
     }
@@ -140,9 +188,9 @@ final class DisarmEntryCoordinator {
         guard isActive else { return }
         // Reflects "a key was just pressed" — what suppresses the alert and flash (A-02).
         // Updated even past the ceiling: the ceiling governs the pad's lifetime, not typing.
-        lastKeypress = Date()
+        lastKeyAt = uptimeNow()
         scheduleQuietEnd()
-        if let startedAt, Date().timeIntervalSince(startedAt) > timing.disarmEntryCeiling { return }
+        if let sinceOpening = seconds(since: openedAt), sinceOpening > timing.disarmEntryCeiling { return }
         scheduleTimeout()
     }
 
@@ -151,9 +199,9 @@ final class DisarmEntryCoordinator {
     func end() {
         timer?.invalidate(); timer = nil
         quietTimer?.invalidate(); quietTimer = nil
-        startedAt = nil
+        openedAt = nil
         setActive(false)
-        lastKeypress = nil
+        lastKeyAt = nil
         candidateSince = nil
         candidateEventIDs.removeAll()
         guard host?.isSessionActive == true else { return }
@@ -173,9 +221,9 @@ final class DisarmEntryCoordinator {
     func takeOwnerEventsOnDisarm() -> Set<UUID> {
         timer?.invalidate(); timer = nil
         quietTimer?.invalidate(); quietTimer = nil
-        startedAt = nil
+        openedAt = nil
         setActive(false)
-        lastKeypress = nil
+        lastKeyAt = nil
         candidateSince = nil
         defer { candidateEventIDs.removeAll() }
         return candidateEventIDs
@@ -188,19 +236,28 @@ final class DisarmEntryCoordinator {
         }
     }
 
-    /// The quiet window ends `disarmActivityGrace` after the last keypress, or the pad opening, with no event of its
-    /// own: this timer marks it, so the screen can show what the window held back (item 167's A1).
+    /// The warning's deadline, the sooner of `disarmActivityGrace` after the last key (or the opening) and
+    /// `disarmWarningCap` after the opening, has no event of its own: this timer marks it, so the screen can show what
+    /// the wait held back (item 167's A1; BACKLOG 265's group 6, part 6). Once that deadline has passed there is no
+    /// timer, and the screen is told at once: a key just past the 30 seconds takes away the timer that would have told it
+    /// (the end look's astra-7).
     private func scheduleQuietEnd() {
-        quietTimer?.invalidate()
-        quietTimer = Timer.commonMode(interval: timing.disarmActivityGrace, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.quietWindowEnded() }
+        quietTimer?.invalidate(); quietTimer = nil
+        guard isActive, let sinceKey = seconds(since: lastKeyAt), let sinceOpening = seconds(since: openedAt) else { return }
+        let remaining = min(timing.disarmActivityGrace - sinceKey, timing.disarmWarningCap - sinceOpening)
+        guard remaining > 0 else { host?.disarmPresentationChanged(); return }
+        let pad = padNumber
+        quietTimer = Timer.commonMode(interval: remaining, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.quietWindowEnded(pad: pad) }
         }
     }
 
-    /// The quiet window ended. The host decides what that shows (a keypress meanwhile keeps the owner's typing quiet); as
-    /// with the pad's timeout, nothing is touched after a disarm.
-    private func quietWindowEnded() {
-        guard host?.isSessionActive == true else { return }
+    /// The warning's timer fired for the pad numbered `pad`. An earlier pad's is refused; the deadlines are read again,
+    /// so a key pressed after the 20 seconds ran out and before this ran moves the wait to its new deadline (-49, -73);
+    /// otherwise the host decides what that shows. As with the pad's timeout, nothing is touched after a disarm.
+    private func quietWindowEnded(pad: Int) {
+        guard pad == padNumber, isActive, host?.isSessionActive == true else { return }
+        if warningSuppressed { scheduleQuietEnd(); return }
         host?.disarmPresentationChanged()
     }
 }

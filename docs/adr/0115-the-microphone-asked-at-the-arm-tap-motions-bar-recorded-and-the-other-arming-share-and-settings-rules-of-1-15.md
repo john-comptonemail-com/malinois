@@ -1,0 +1,99 @@
+# ADR 0115: The microphone asked at the ARM tap, Motion's bar recorded, and the other arming, Share and Settings rules of 1.15
+
+- **Status:** accepted (the owner's rulings on BACKLOG item 265's group 6, 2026-12-05: "all as you recommend, wording
+  approved", every question A; "a", "A, with a look" and "A" on gpt6.2-astra's three design looks, part 5 moved to 1.16
+  by the last; each revision's words approved, "wording approved"; the design `docs/design/arming-share-settings.md`)
+- **Date:** 2026-12-05
+- **Summary:** the ARM tap asks for the microphone when the armed session needs it, as for the camera, never under
+  Guided Access, and the screens say when either is unanswered; Motion's noise starts from the default at each
+  calibration and the bar it learned is recorded on the "armed" record; Share and the Mac verifier say what a record is;
+  a Face ID binding that cannot be read yet changes nothing; the PIN pad's warning waits at most 30 seconds; five lapses
+  are recorded per armed session; the volume, a new audio output and a low battery leave entries; a shared iPad screen
+  is its own reason.
+
+## Context
+
+The ARM tap asked iOS for the camera only (ADR 0011's decision 3); a microphone never asked, as after a reset of iOS's
+privacy settings, left the Sound tripwire deaf and clips silent with nothing said until the owner switched a setting
+again, and the arming screens' camera line said "End Guided Access" where that step was not the one the screen allowed.
+Motion's noise was learned in calibration's 3 seconds, an arm with fewer than two readings used the last arm's, nothing
+recorded the bar, and the Calibrated card's "Unsteady - may false-trip" pointed the wrong way. Share called a record the
+correct PIN marked "You (disarm)", and a signal loss, "detected tampering"; the event's screen showed no mark; the Mac
+verifier never printed the record's own signed facts. A Face ID binding the Keychain could not read yet, as an instant
+after a lock-screen tap, read as none and turned Face ID unlock off (ADR 0056). Someone tapping keys on the PIN pad
+delayed a fresh warning for the pad's lifetime, on the phone's adjustable clock (ADR 0060's decision 2). Every lapse
+while armed wrote a record and an alert. Nothing said the media volume was low, a new audio output connected, or the
+battery low while armed. A screen shared with other apps on an iPad read as "another app was using the camera".
+
+## Decision
+
+1. **The microphone at the ARM tap** (part 1, changing ADR 0011's decision 3). One pure rule (`ArmNeeds`) gives what
+   the armed session the ARM tap starts needs, from Pro read once and the settings Pro gives: the camera (Camera on,
+   which Vision needs too), Sound (the Sound tripwire on and Pro's) and clips with sound (Camera on and allowed, clips
+   as the armed session records them: not Siren mode's photos, not Both on a phone that records both cameras at once,
+   Record audio in clips on). The ARM tap asks for the camera when that need is there and iOS has never asked, then,
+   Guided Access and the answer read again, for the microphone when Sound or clips need it, iOS has never asked and
+   Guided Access is off. Nothing else asks: not the countdown, an automatic re-arm, Test sensors or a capture; Settings'
+   switches ask only with Guided Access off. Under Guided Access the owner's own tap shows a box for each stopped
+   question (W3, W4), an automatic re-arm none; a camera or microphone the arm needs and iOS has not been asked about
+   gets a line with the step the screen it is on allows (W5, W6), on Home, the arming list and the calibration screens.
+   Settings says so too (W1, W2, W25, W30), and its Both caption follows the camera the armed session would use (W29).
+   Whether a clip has sound stays the grant's alone. The engine reads the microphone's answer through the camera's
+   protocol.
+2. **Motion's bar** (part 2). The estimate is today's calculation, moved into one pure function; the noise goes back
+   to the default (0.02 g) at each calibration's start, and with 0 or 1 reading there is no estimate: the default's bar
+   is used, nothing is recorded and the Calibrated card says so (W27). With an estimate and Motion on, the "armed"
+   record carries `motionJoltBarMicroG` (whole millionths of a g) and `motionSensitivity`, set before the store adds
+   it and signed among its facts last, only when present. "Raised" is the recorded bar above its sensitivity's floor,
+   one criterion for the record's words (W7, its summary, so the log's row shown whole, the entry's screen and Share's
+   sentence read it) and the card's (W9); the entry's screen gives the bar rounded up and the tilt (W8). A development
+   build alone saves each calibration's readings and the armed readings to a file, for 1.16's estimate.
+3. **What Share and the verifier say** (part 3). Share's sentence for a marked record and for a signal loss is a log
+   entry (W10, W11); the event's screen shows the mark (W12). The Mac verifier prints the record as the last revision
+   the ZIP shows signed it, called the export's only when the check passed and its number is the export's (W13); a fact
+   the revision lacks reads "not in the record", one of another type "unreadable", never filled in, every name and
+   value quoted. Its first line says the name is not signed (W14), "an App Store build" (W15), and the words under PASS
+   say what the ZIP shows in full and two more things a pass cannot show (W16). Nothing is checked that was not before.
+4. **A Face ID binding's read** (part 4, beside ADR 0056). Five answers, in order: the protected data not available is
+   sealed for now whatever the Keychain answered; "interaction not allowed" is sealed too; a success is bound or
+   changed as before; "not found" and empty are unbound, turning the unlock off as before; any other failure is
+   lasting. Sealed changes nothing and offers nothing, and that pad may try once more when the protected data becomes
+   available (at once if it already is), dropped at a key, a cancel, the pad gone or the background, never cancelling
+   an offer already out. A lasting failure offers nothing, deletes nothing, leaves the setting on and shows W26.
+5. **The siren's quiet start** (part 5): every alarm in Siren mode opens quiet with the ramp on, as before; the repeat
+   rule is 1.16's and not decided here.
+6. **The PIN pad's two deadlines** (part 6, changing ADR 0060's decision 2 and its consequences). A fresh warning waits
+   while a key was pressed in the last 20 seconds and never past 30 seconds after the pad opened; the front camera's
+   screen light still waits 20 seconds after each key, with no 30-second end, and none is made up later. Both on the
+   uptime clock; each pad numbered, an earlier pad's timer refused; a timer's callback reads the deadlines again; a
+   deadline passed while the app was away is acted on at the return.
+7. **Lapses** (part 7). An armed session's first five lapses are recorded and alerted as before; the sixth writes one
+   entry (W18), which the log does not take while the armed session is live, and later ones write and send nothing. A
+   lapse counts when one opens, never at a second notice of leaving; the count starts again at each arm; the
+   countdown's lapse is its own.
+8. **The armed entries** (part 8), best effort, each once per armed session while its sensors run: the media volume iOS
+   reports below half where a siren can sound (W19), the first new audio output iOS reports, by its identifier (W20),
+   and the battery at or below 20% and 10% while unplugged (W21, W22). Other devices read the new kinds.
+9. **A shared iPad screen** (part 9) is an interruption of its own (`interruptedBySharedScreen`, W23), and the camera
+   notice it raises names it too (shown on Home and the arming screens while it lasts, as ADR 0008's decision 4 has it)
+   (W34, after the end look). **The watch** (part 10) names its two routes (W24, W31);
+   **the StoreKit description** (part 11) names the Sound and Vision tripwires.
+
+## Consequences
+
+- An automatic re-arm asks nothing: with the microphone or the camera unanswered its armed session runs without it
+  until the owner's next ARM tap, and its screens say so. A change of Pro between the tap and the arm's snapshot can
+  ask a question the armed session no longer needs, or miss one, which its notice names.
+- A knock or a surface that moves while Motion calibrates can still raise the bar for the armed session, up to 0.25 g
+  at Medium: recorded and named, not prevented; a better estimate is designed in 1.16 from the device step's readings.
+- The verifier prints what a revision signed; it cannot say whether a record left the phone or whether the status
+  entries a ZIP includes are all of the armed session's (SECURITY.md).
+- Someone tapping keys can still have the pad stay up for its lifetime; only the warning is no longer delayed past 30
+  seconds.
+- Past the fifth lapse the other devices are not told of later ones, unless Malinois is closed or the iPhone restarts
+  during one.
+- The armed entries are as far as iOS reports while Malinois runs; an output's entry can carry the name iOS gives it,
+  which can include a person's name (the privacy policy says so).
+- Pointers, not amendments: ADR 0011 (decision 3), ADR 0042 (the watch's screen), ADR 0056, ADR 0060 (decision 2 and
+  its consequences), ADR 0062 (the output entry reuses its name rule), ADR 0068 and ADR 0070 (the verifier's report),
+  ADR 0095 (a kill after the fifth lapse).

@@ -80,7 +80,7 @@ final class Item248RoundM4Tests: XCTestCase {
     nonisolated private func clearTheTestsKeys() {
         let defaults = UserDefaults.standard
         for key in [TestAlert.lastStartKey, CloudExfiltrator.lastTestRecordKey, CloudExfiltrator.testRecordsToRemoveKey,
-                    TestAlert.fullICloudRefusalKey] {
+                    MonitoringEngine.retiredFullICloudRefusalKey] {
             defaults.removeObject(forKey: key)
         }
     }
@@ -172,23 +172,24 @@ final class Item248RoundM4Tests: XCTestCase {
     // MARK: - The full-iCloud refusal and its account (GPT-6-m3.4, m3.5)
 
     /// A lookup that fails with an error iCloud does not classify forgets nothing: the same account named again still
-    /// has its full iCloud, now and after a launch. Red: the failed lookup deleted the saved refusal.
+    /// has its full iCloud. Red: the failed lookup deleted the saved refusal. Since 1.15 none is saved, and a launch names
+    /// no full iCloud until the next ARM tap's check (BACKLOG 265's group 3, part 3(c)).
     func testALookupThatFailsKeepsTheSavedRefusal() async throws {
         let (rig, cloud, calls) = try await makeTestRig(watch: false)
         calls.recordError = CKError(.quotaExceeded)
         await rig.engine.sendTestAlert()
-        XCTAssertNotNil(savedRefusal(), "saved")
+        XCTAssertNil(savedRefusal(), "none saved")
         cloud.accountIdentityForTesting = { throw CKError(.internalError) }
         _ = await cloud.userRecordName()
         cloud.accountIdentityForTesting = { "account-a" }
         _ = await cloud.userRecordName()
-        XCTAssertNotNil(savedRefusal(), "the same account: still saved")
+        XCTAssertNil(savedRefusal(), "the same account: none saved")
         XCTAssertTrue(rig.engine.cloudPushRefusedForQuota, "and shown")
-        XCTAssertTrue(relaunch().cloudPushRefusedForQuota, "and after a launch")
+        XCTAssertFalse(relaunch().cloudPushRefusedForQuota, "a launch names none")
     }
 
     /// iOS's notice that the account changed forgets nothing by itself: iCloud then naming the same account keeps the
-    /// saved refusal. Red: the notice deleted it.
+    /// refusal. Red: the notice deleted it. Since 1.15 none is saved (BACKLOG 265's group 3, part 3(c)).
     func testTheAccountNoticeAloneKeepsTheSavedRefusal() async throws {
         let (rig, cloud, calls) = try await makeTestRig(watch: false)
         calls.recordError = CKError(.quotaExceeded)
@@ -198,7 +199,7 @@ final class Item248RoundM4Tests: XCTestCase {
         let noticed = await waitUntil(timeout: 3) { !rig.enrollment.verified }
         XCTAssertTrue(noticed, "the notice was taken")
         _ = await cloud.userRecordName()
-        XCTAssertNotNil(savedRefusal(), "the same account: still saved")
+        XCTAssertNil(savedRefusal(), "the same account: none saved")
         XCTAssertTrue(rig.engine.cloudPushRefusedForQuota, "and shown")
     }
 
@@ -219,22 +220,27 @@ final class Item248RoundM4Tests: XCTestCase {
     }
 
     /// After a launch, the first lookup that names an account other than the verified one clears the refusal the launch
-    /// restored. Red: the first lookup after a launch was never taken for a change.
+    /// restored. Red: the first lookup after a launch was never taken for a change. Since 1.15 a launch restores none, and
+    /// removes the key a 1.14 install left (BACKLOG 265's group 3, part 3(c)).
     func testTheFirstLookupAfterALaunchNamingAnotherAccountClearsTheRefusal() async throws {
         let (rig, _, calls) = try await makeTestRig(watch: false)
         calls.recordError = CKError(.quotaExceeded)
         await rig.engine.sendTestAlert()
-        XCTAssertNotNil(savedRefusal(), "saved")
+        XCTAssertNil(savedRefusal(), "none saved")
+        UserDefaults.standard.set(true, forKey: MonitoringEngine.retiredFullICloudRefusalKey)   // as 1.14 left it
         let next = CloudExfiltrator(enrollment: CloudEnrollment(file: rig.enrollmentFile, authenticate: { _ in true }))
         next.accountIdentityForTesting = { "account-b" }
         let engine = relaunch(cloud: next)
-        XCTAssertTrue(engine.cloudPushRefusedForQuota, "the launch shows the saved refusal")
+        XCTAssertFalse(engine.cloudPushRefusedForQuota, "the launch shows no saved refusal")
+        XCTAssertNil(savedRefusal(), "and removes the one 1.14 left")
         _ = await next.userRecordName()
         XCTAssertFalse(engine.cloudPushRefusedForQuota, "another account than the one that met it")
         XCTAssertNil(savedRefusal(), "forgotten")
     }
 
     /// Guard: after a launch, iCloud naming the verified account keeps the restored refusal until a save goes through.
+    /// Since 1.15 a launch restores none: the same account names no full iCloud until the next check (BACKLOG 265's group
+    /// 3, part 3(c)).
     func testTheSameAccountAfterALaunchKeepsTheRefusal() async throws {
         let (rig, _, calls) = try await makeTestRig(watch: false)
         calls.recordError = CKError(.quotaExceeded)
@@ -243,8 +249,8 @@ final class Item248RoundM4Tests: XCTestCase {
         next.accountIdentityForTesting = { "account-a" }
         let engine = relaunch(cloud: next)
         _ = await next.userRecordName()
-        XCTAssertTrue(engine.cloudPushRefusedForQuota, "the same account: still full")
-        XCTAssertNotNil(savedRefusal(), "still saved")
+        XCTAssertFalse(engine.cloudPushRefusedForQuota, "the same account: nothing named until the next check")
+        XCTAssertNil(savedRefusal(), "none saved")
     }
 
     // MARK: - A save clears only an older refusal (GPT-6-m3.6)
@@ -270,7 +276,7 @@ final class Item248RoundM4Tests: XCTestCase {
         gate.open()
         _ = await pushing.value
         XCTAssertTrue(rig.engine.cloudPushRefusedForQuota, "the disarm record began before it: the refusal stays")
-        XCTAssertNotNil(savedRefusal(), "and its saved copy")
+        XCTAssertNil(savedRefusal(), "none saved (since 1.15)")
     }
 
     /// An evidence upload that began before a test met a full iCloud does not clear that refusal when it goes through.
@@ -517,6 +523,10 @@ final class Item248RoundM4Tests: XCTestCase {
         cloud.existingSubscriptionsForTesting = { [] }
         cloud.subscriptionSaveForTesting = { _ in true }
         cloud.readSubmitForTesting = { _ in }
+        // The ARM tap's check of iCloud (BACKLOG 265's group 3, part 3), answered here as the rig answers the arm's other
+        // iCloud calls: its real save would mark iCloud unavailable on the simulator, and the test alert with it.
+        cloud.armCheckSaveForTesting = { _, _ in }
+        cloud.armCheckDeleteForTesting = { _ in true }
         cloud.readDeadlineForTesting = 0.2
         cloud.testRecordSaveForTesting = { record in
             if let error = calls.recordError { throw error }
@@ -600,7 +610,7 @@ final class Item248RoundM4Tests: XCTestCase {
                                              timing: EngineCharacterizationTests.fastTiming, thermalState: { .nominal }))
     }
 
-    private func savedRefusal() -> Any? { UserDefaults.standard.object(forKey: TestAlert.fullICloudRefusalKey) }
+    private func savedRefusal() -> Any? { UserDefaults.standard.object(forKey: MonitoringEngine.retiredFullICloudRefusalKey) }
 
     nonisolated private func restoreFolderPermissions() {
         guard let locked = lockedFolder else { return }

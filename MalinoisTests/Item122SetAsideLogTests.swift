@@ -2120,7 +2120,7 @@ final class Item122SetAsideLogTests: XCTestCase {
         KeychainService.clearEnrolledBiometricState()
         let unbound = BiometricKind.current.bindingCaption(for: .unbound)
         settings.biometricUnlock = true
-        let control = try shownOnScreen(PINEntryView(title: "Control", allowBiometrics: true, onSuccess: {}, onCancel: {})
+        let control = try shownOnScreen(PINEntryView(title: "Control", allowBiometrics: true, onSuccess: {}, onCancel: {}, onFailure: {})
             .environmentObject(settings)).shown
         XCTAssertTrue(control.contains(unbound), "the control: a pad that may offer a face or finger says why it does not: \(control)")
         XCTAssertFalse(settings.biometricUnlock, "the control: and turns the unlock off")

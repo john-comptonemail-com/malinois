@@ -75,3 +75,8 @@ or after a different watch has begun. Upload/retry and sync-state updates still 
 and explicit CloudKit refusal notices remain visible. This applies to later sweeps too,
 using the existing event shape (sensorless, not a status/interruption/wrong-PIN record)
 without a new persisted field. Ordinary incident upload classification is unchanged.
+
+Since 1.15 (ADR 0112, BACKLOG item 265's group 3; a third change, so in a record of its own by the owner's rule of
+2026-11-01): the full upload's record failing on the network is judged by this rule at once, before its photos, and an
+armed session writes at most three Signal loss records; later losses sound the siren and show the warning with no
+record, and the fourth writes one quiet status entry saying so. The classification above stands.

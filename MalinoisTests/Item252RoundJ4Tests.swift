@@ -20,6 +20,8 @@ import XCTest
 
 @MainActor
 final class Item252RoundJ4Tests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     nonisolated private static let settingsKey = "com.malinois.settings"
     nonisolated private static let defaultsKeys = ["com.malinois.cloudRetention.lastRun",
                                                    "com.malinois.cloudRetention.lastAttempt",
@@ -40,7 +42,7 @@ final class Item252RoundJ4Tests: XCTestCase {
     }
 
     override func tearDown() {
-        EventStore.logSaveFailsForTesting = false
+        switches.logSaveFails = false
         let defaults = UserDefaults.standard
         if let savedSettings { defaults.set(savedSettings, forKey: Self.settingsKey) }
         else { defaults.removeObject(forKey: Self.settingsKey) }
@@ -84,7 +86,7 @@ final class Item252RoundJ4Tests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertTrue(store.isWaitingForUnlock, "the event log's reading waits")
         let rig = engine(backup: true, enrollment: enrollment, store: store)
         defer { rig.engine.sweepUploadForTesting = nil }
@@ -130,7 +132,7 @@ final class Item252RoundJ4Tests: XCTestCase {
         try XCTUnwrap(EventStore.journalLine(for: status(5, "deleted", id: id)))
             .write(to: try root().appendingPathComponent("events.journal"))   // this phone's own row; its log save lost
         try plantNote(id: id, stays: false)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertEqual(store.events.filter { $0.id == id }.map(\.isMirrored), [false], "this phone's own row; the copy gone")
         let onDisk = try JSONDecoder().decode([Event].self,
@@ -207,7 +209,7 @@ final class Item252RoundJ4Tests: XCTestCase {
     /// A Pro engine with the settings given, the phone unlocked; nothing a sweep offers is sent.
     private func engine(settings: AppSettings, enrollment: CloudEnrollment, store given: EventStore? = nil)
         -> (engine: MonitoringEngine, store: EventStore) {
-        let store = given ?? EventStore()
+        let store = given ?? EventStore(switchesForTesting: switches)
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,

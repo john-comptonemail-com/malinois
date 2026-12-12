@@ -202,7 +202,7 @@ final class Item169ReviewTests: XCTestCase {
             delete: { ids in
                 stand.batches.append(ids)
                 stand.afterBatch?()
-                return (ids.count, false)
+                return .deletedAll(ids)
             })
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: cloud,
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
@@ -294,7 +294,7 @@ final class Item169ReviewTests: XCTestCase {
             },
             delete: { ids in
                 stand.trailDeleted += ids.count
-                return (ids.count, false)
+                return .deletedAll(ids)
             })
         let session = BeatSession(id: UUID(), start: lastBeat)
         _ = await cloud.trimBeatTrails([session], monthsOld: 1, stillWanted: { false })

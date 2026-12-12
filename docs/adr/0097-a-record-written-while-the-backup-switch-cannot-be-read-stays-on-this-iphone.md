@@ -88,6 +88,8 @@ backup is off, and what is recorded until the owner turns it on stays on the pho
    either. (A record made with backup off was already left out by its empty binding. The copies check, a download and
    a reset's count now say it by the mark too; retention's trim of an arm still goes by the arm's binding, and an arm
    read with the old mark leaves its list.)
+   Since 1.15 (ADR 0114, BACKLOG item 265's group 5): an event past its armed session's allowance for iCloud is marked
+   as it is built; its record goes up and its files never do, and the storage limit marks their discard a loss at once.
 7. *Superseded by ADR 0098 (round j): a record written again goes only where its first writing went, and the bindings'
    pruning waits for the evidence signer. As it read in round i:* **A record written again takes the decision of its
    first writing** (round i). Two records can be written again

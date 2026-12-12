@@ -10,6 +10,7 @@
 //
 
 import Foundation
+import os
 
 /// A set-aside event log: the file `EventStore.setAside` kept, `events.corrupt-<seconds>.json` in the store's folder. The
 /// app never writes it after setting it aside.
@@ -95,7 +96,7 @@ struct SetAsideLog: Identifiable, Equatable, Sendable {
     /// Whether one of a set-aside log's search forms has `name`.
     nonisolated static func names(_ name: String, in forms: [Data]) -> Bool {
         #if DEBUG
-        searchesForTesting += 1
+        searches.withLock { $0 += 1 }
         #endif
         return forms.contains { $0.range(of: Data(name.utf8)) != nil }
     }
@@ -106,7 +107,7 @@ struct SetAsideLog: Identifiable, Equatable, Sendable {
     /// finds one by one, for each file in the media folder; Share and Delete ask once, then look each file up.
     nonisolated static func storedMediaNames(in forms: [Data]) -> Set<String> {
         #if DEBUG
-        searchesForTesting += 1
+        searches.withLock { $0 += 1 }
         #endif
         let jpg = Array(".jpg".utf8), mov = Array(".mov".utf8)
         var found: Set<String> = []
@@ -129,8 +130,13 @@ struct SetAsideLog: Identifiable, Equatable, Sendable {
     }
 
     #if DEBUG
-    /// How many times a set-aside log's bytes were searched, for a test to count (item 232's DS-5).
-    nonisolated(unsafe) static var searchesForTesting = 0
+    /// How many times a set-aside log's bytes were searched, for a test to count (item 232's DS-5). Kept under a lock
+    /// (BACKLOG 265): the event store's file queue and Share's detached task add to it while a test reads it.
+    static var searchesForTesting: Int {
+        get { searches.withLock { $0 } }
+        set { searches.withLock { $0 = newValue } }
+    }
+    private static let searches = OSAllocatedUnfairLock(initialState: 0)
     #endif
 
     /// What could be read of a set-aside log.

@@ -33,18 +33,31 @@ extension MonitoringArmingFlow {
     }
 
     /// The ARM tap's work once the PIN check, when it was due, has passed: the camera question on the first tap that
-    /// needs the camera (item 69, ADR 0011), then the arming screen (`beginArming`). Asked while still on Home, so
-    /// never under Guided Access, where iOS records a blocked question as a refusal; a refusal still arms, with the
-    /// existing "Camera access is denied" notice. Vision needs the camera as much as capture does.
+    /// needs the camera (item 69, ADR 0011), then the microphone's when Sound or clips need it (BACKLOG 265's group 6,
+    /// part 1 (b); ADR 0115), then the arming screen (`beginArming`). Asked while still on Home, so never under Guided
+    /// Access, where iOS records a blocked question as a refusal; a refusal still arms, with the existing "denied"
+    /// notices. The arm's needs decide both, from one reading of Pro; Guided Access and the microphone's answer are read
+    /// again just before the microphone's question, after the camera's.
     func armAfterPINCheck() {
         let lifetime = retainHostForFiniteWork()
         Task {
             defer { lifetime.keepAlive() }
             refreshGuidedAccess()
-            if CameraController.cameraPromptIsDue(cameraNeeded: settings.isEnabled(.camera) || settings.isEnabled(.vision),
-                                                  undetermined: camera.videoPermission == .notDetermined,
-                                                  guidedAccessOn: guidedAccessEnabled) {
+            let pro = host?.armingProActive ?? false
+            let multiCam = camera.supportsMultiCam
+            if CameraController.cameraPromptIsDue(
+                cameraNeeded: ArmNeeds.forArm(settings: settings, pro: pro, multiCam: multiCam, cameraAllowed: false).camera,
+                undetermined: camera.videoPermission == .notDetermined,
+                guidedAccessOn: guidedAccessEnabled) {
                 _ = await camera.requestVideoAccess()
+            }
+            refreshGuidedAccess()
+            let needs = ArmNeeds.forArm(settings: settings, pro: pro, multiCam: multiCam,
+                                        cameraAllowed: camera.videoPermission == .authorized)
+            if ArmNeeds.microphoneQuestionIsDue(needed: needs.microphone,
+                                                undetermined: camera.microphonePermission == .undetermined,
+                                                guidedAccessOn: guidedAccessEnabled) {
+                _ = await camera.requestMicrophoneAccess()
             }
             beginArming()
         }

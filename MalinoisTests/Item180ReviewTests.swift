@@ -14,6 +14,8 @@ import XCTest
 
 @MainActor
 final class Item180ReviewTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     private var waiting: URL!
     /// The stores a test made: their queues are drained before the seams are reset, which they read off the main thread.
     private var stores: [EventStore] = []
@@ -25,14 +27,14 @@ final class Item180ReviewTests: XCTestCase {
         TestIsolation.setUp(folderPrefix: "MalinoisItem180Review")
         waiting = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent("Waiting", isDirectory: true)
         try FileManager.default.createDirectory(at: waiting, withIntermediateDirectories: true)
-        EventStore.pendingClipsFolderForTesting = waiting
+        switches.pendingClipsFolder = waiting
     }
 
     override func tearDown() async throws {
         for store in stores { store.drainIOForTesting() }
         stores = []
-        EventStore.clipProtectionRefusedForTesting = false
-        EventStore.pendingClipsFolderForTesting = nil
+        switches.clipProtectionRefused = false
+        switches.pendingClipsFolder = nil
         TestIsolation.tearDown()
         try await super.tearDown()
     }
@@ -45,7 +47,7 @@ final class Item180ReviewTests: XCTestCase {
     }
 
     private func makeStore() -> EventStore {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         stores.append(store)
         return store
     }
@@ -68,9 +70,9 @@ final class Item180ReviewTests: XCTestCase {
     private func clipLeftWaiting(in store: EventStore) async throws -> (event: Event, clip: URL) {
         let event = capture(in: store)
         let clip = try waitingClip()
-        EventStore.clipProtectionRefusedForTesting = true
+        switches.clipProtectionRefused = true
         let stored = await store.store(.clip(clip), ext: "mov", attachingTo: event, camera: "rear", duration: 1)
-        EventStore.clipProtectionRefusedForTesting = false
+        switches.clipProtectionRefused = false
         store.drainIOForTesting()
         XCTAssertNil(stored, "the save was refused: the clip waits, named by its intent")
         return (event, clip)
@@ -112,7 +114,8 @@ final class Item180ReviewTests: XCTestCase {
     func testTheLaunchSweepKeepsAMonthOldClipThatAnIntentNames() async throws {
         let store = makeStore()
         let (event, clip) = try await clipLeftWaiting(in: store)
-        CameraController.sweepPendingClipsAtLaunch(in: waiting, now: Self.aMonthLater)
+        CameraController.sweepPendingClipsAtLaunch(storeFolder: try XCTUnwrap(EventStore.rootOverrideForTesting), in: waiting,
+                                                   now: Self.aMonthLater)
         XCTAssertTrue(FileManager.default.fileExists(atPath: clip.path), "kept for the next unlocked launch")
         let relaunched = makeStore()
         let attached = await eventually { relaunched.events.first { $0.id == event.id }?.mediaFilename != nil }
@@ -125,7 +128,8 @@ final class Item180ReviewTests: XCTestCase {
         let store = makeStore()
         _ = try await clipLeftWaiting(in: store)   // an intent the sweep reads, naming another clip
         let stray = try waitingClip()
-        CameraController.sweepPendingClipsAtLaunch(in: waiting, now: Self.aMonthLater)
+        CameraController.sweepPendingClipsAtLaunch(storeFolder: try XCTUnwrap(EventStore.rootOverrideForTesting), in: waiting,
+                                                   now: Self.aMonthLater)
         XCTAssertFalse(FileManager.default.fileExists(atPath: stray.path), "the stray is removed")
     }
 
@@ -143,7 +147,8 @@ final class Item180ReviewTests: XCTestCase {
         let sealed = try XCTUnwrap(intents.first)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sealed.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sealed.path) }
-        CameraController.sweepPendingClipsAtLaunch(in: waiting, now: Self.aMonthLater)
+        CameraController.sweepPendingClipsAtLaunch(storeFolder: try XCTUnwrap(EventStore.rootOverrideForTesting), in: waiting,
+                                                   now: Self.aMonthLater)
         XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path), "the waiting clip stays")
         XCTAssertTrue(FileManager.default.fileExists(atPath: stray.path), "and so does the stray, until the intents can be read")
     }
@@ -165,10 +170,10 @@ final class Item180ReviewTests: XCTestCase {
     /// intent was removed, and the next launch could not attach the clip.
     func testASaveKeepsTheMonthOldIntentOfAClipStillWaiting() async throws {
         let (event, clip) = try await clipLeftWaiting(in: makeStore())
-        EventStore.clipProtectionRefusedForTesting = true   // the next launch's retry is refused again
+        switches.clipProtectionRefused = true   // the next launch's retry is refused again
         let store = makeStore()   // that launch, which reads the log whole
         store.drainIOForTesting()
-        EventStore.clipProtectionRefusedForTesting = false
+        switches.clipProtectionRefused = false
         let monthOld = Date().addingTimeInterval(-31 * 86_400)
         let waitingIntents = try intents()
         XCTAssertFalse(waitingIntents.isEmpty, "the clip's intent")
@@ -187,10 +192,10 @@ final class Item180ReviewTests: XCTestCase {
     /// kept, as one the store cannot read is. Passes at the fix; its undo check shows it can fail.
     func testASaveKeepsTheIntentOfAClipItCannotLookAt() async throws {
         let (_, clip) = try await clipLeftWaiting(in: makeStore())
-        EventStore.clipProtectionRefusedForTesting = true
+        switches.clipProtectionRefused = true
         let store = makeStore()
         store.drainIOForTesting()
-        EventStore.clipProtectionRefusedForTesting = false
+        switches.clipProtectionRefused = false
         let monthOld = Date().addingTimeInterval(-31 * 86_400)
         for file in try intents() + [clip] {
             try FileManager.default.setAttributes([.modificationDate: monthOld], ofItemAtPath: file.path)

@@ -8,8 +8,9 @@
 //  sheet's own ask can wait on a making: point 2), and whether a share completed with the ZIP's making never asked for
 //  (point 3). Nothing else changes: each ask gets what it got before. The lines name no record: a share's number in this
 //  launch, times since its sheet opened, and the destination, Apple's by its own name and another app's not named.
-//  Through the real share item, with a recorder in place of the log; the event's screen and the log's privacy marker are
-//  read from the source tree. Written before the code, red at that commit (where the item reports nothing and the words
+//  Through the real share item, with a recorder in place of the log; the event's screen is read from the source tree,
+//  and since 1.15 the log's privacy marker is one of the release gate's static rules (`tools/release/lib/static_rules.py`,
+//  share-log-in-the-open; BACKLOG item 265). Written before the code, red at that commit (where the item reports nothing and the words
 //  are empty).
 //
 
@@ -211,16 +212,6 @@ final class Item223ShareDiagnosticTests: XCTestCase {
     func testTheEventScreenReportsTheShareEnd() throws {
         let screen = try source("Malinois/Views/EventDetailView.swift")
         XCTAssertTrue(screen.contains("request.bundle?.shareEnded(destination: destination, completed: completed)"))
-    }
-
-    /// The lines go to the share log by default, in the open (public), so the Console app on the phone shows them; at
-    /// the notice level, which it shows without any setting.
-    func testTheLinesGoToTheShareLogInTheOpen() throws {
-        let item = try source("Malinois/Views/EvidenceBundleItem.swift")
-        XCTAssertTrue(item.contains("report: @escaping @Sendable (String) -> Void = { EvidenceBundleItem.log($0) }"))
-        XCTAssertTrue(item.contains("Log.share.notice(\"\\(line, privacy: .public)\")"))
-        let log = try source("Malinois/Support/Log.swift")
-        XCTAssertTrue(log.contains("static let share  = Logger(subsystem: subsystem, category: \"share\")"))
     }
 
     // MARK: - Helpers

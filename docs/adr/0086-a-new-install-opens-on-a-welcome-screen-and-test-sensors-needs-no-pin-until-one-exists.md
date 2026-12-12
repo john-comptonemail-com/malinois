@@ -24,6 +24,9 @@ show a stranger (SECURITY.md).
    recorded. A new install's tripwires (motion, power, proximity and touch) need no permission, so no prompt appears.
 4. **Set a PIN** opens PIN setup, then Home. From then on Test sensors is behind the PIN (or the face or finger the
    owner allowed for it), as before.
+   Since 1.15 (ADR 0113, BACKLOG item 265's group 4): on Pro, with backup on and an installation never verified, a
+   one-time step after PIN setup and after PIN recovery offers Verify iCloud access, before the trial welcome where that
+   shows.
 5. **After the first disarm,** Home shows a card once, leading to the Event Log through the usual gate; only an install
    that had not armed before sees it.
 

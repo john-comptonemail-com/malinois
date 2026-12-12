@@ -71,14 +71,22 @@ final class VisionMonitor: SensorMonitor {
     /// capture has started. Only then is a frame judged, and only then does a frame read end `stoodDown`, so a frame from
     /// the camera standing down, read late, never does (codex-2 on 63e77b0, deepseek-1 on 1c083ab).
     private var warmedUp = false
+    /// Whether the engine is putting the camera on another lens and that warm-up has not finished under the current count
+    /// (item 252's mythos-B2): frames carry no lens, so none counts, not even its time, until the warm-up's own completion
+    /// ends the pause (`endLensPause`). A stand-down leaves it; the disarm ends it.
+    private var lensPaused = false
 
-    /// Whether the camera's frame tap is actually delivering, set by the engine after a
-    /// warm-up. `nil` = the camera is cold (nothing was attached), `false` = a tap was asked
+    /// Whether the camera's frame tap came up, set by the engine after a warm-up from the tap's connection as the camera's
+    /// setup commits, before any frame flows: a tap that came up may still give Vision no frame, which nothing here sees
+    /// (BACKLOG 265's group 3, RULED 36 a). `nil` = the camera is cold (nothing was attached), `false` = a tap was asked
     /// for and did not come up — either the multi-cam session (camera position Both), or an
     /// inactive connection. The distinction matters: "no frames" with the camera cold is
     /// expected and explained on the arming screen, while "no frames" with the camera warm is
     /// a tripwire the owner enabled and is not getting.
     var tapActive: Bool?
+    /// Called on the main actor for each frame evaluated, as it reaches `noteReading` (BACKLOG 265's group 3, part 4): what
+    /// says Vision runs, and what ends its outage.
+    var onEvaluatedFrame: (() -> Void)?
 
     #if DEBUG
     /// The steady clock a test drives in place of `steadyNow()` (item 190's A7).
@@ -116,6 +124,7 @@ final class VisionMonitor: SensorMonitor {
         if let still, still.generation == stillNumber { referenceStill = still }
         defer { noteReference() }
         if stoodDown && !warmedUp { return }
+        if lensPaused { return }
         let now = steadyNow()
         let gap = lastFrameAt.map { now - $0 }
         lastFrameAt = now
@@ -185,6 +194,7 @@ final class VisionMonitor: SensorMonitor {
         watching = false
         hasTripped = false
         suppressedUntil = nil
+        lensPaused = false
         // The disarm drops the still, and one the camera delivers late is not kept (item 239).
         stillNumber &+= 1
         referenceStill = nil
@@ -208,12 +218,26 @@ final class VisionMonitor: SensorMonitor {
     /// stand-down, which cancelled its request, changes nothing (codex-2 on 63e77b0, the owner's "a").
     func cameraWarmed() { if warming { warmedUp = true } }
 
+    /// The engine is about to put the camera on another lens (after a capture on the other lens, the armed lens again):
+    /// no frame counts until that warm-up's own completion ends the pause, whatever a capture's pause does meanwhile
+    /// (item 252's mythos-B2; the design docs/design/camera-capture.md, section 3).
+    func pauseForLensChange() { lensPaused = true }
+
+    /// The warm-up that put the camera back on the armed lens has finished under the current count: frames count again,
+    /// after a few that only re-anchor; a capture's longer pause still runs to its end (item 252's mythos-B2).
+    func endLensPause() {
+        guard lensPaused else { return }
+        lensPaused = false
+        settleFramesRemaining = Self.settleFrames
+    }
+
     /// A frame read: the row's reading, the first once the warm-up the engine asked for has finished ending "No frames"; a
     /// frame that only re-anchors (around a capture, or after a long cold spell) reads nothing (codex-3 on 424d8ce,
     /// codex-2 on 63e77b0).
     private func noteReading(_ changed: Double) {
         lastChanged = changed
         if warmedUp { stoodDown = false }
+        onEvaluatedFrame?()
     }
 
     /// After a real trigger the scene may legitimately be different (someone is now standing

@@ -17,6 +17,8 @@
 //  F18: the alert extension reads nothing since 1.5.1, yet kept the iCloud entitlement and compiled
 //  four of the app's files. It now holds neither (it still parses CloudKit's push to choose Time
 //  Sensitive, which needs no entitlement). The Time Sensitive device check follows on TestFlight.
+//  Since 1.15 both are the release gate's static rules (`tools/release/lib/static_rules.py`,
+//  alert-extension-sources and alert-extension-no-icloud; BACKLOG item 265).
 //
 //  The Touch gaps (F6's related findings): a tap on the REC badge's corner of the armed screen never
 //  reached the Touch layer, and the 6-second "Calibrated" card, during which the engine already treats
@@ -121,29 +123,6 @@ final class Item124ReviewTests: XCTestCase {
         engine.cancelArming()
         XCTAssertTrue(store.events.contains { $0.stateChange == "armingCancelled" }, "the cancel is on the record")
         XCTAssertEqual(sent.map(\.kind), [.disarm], "the watch hears nothing of a cancelled countdown")
-    }
-
-    // MARK: - F18: the alert extension
-
-    /// No iCloud entitlement: the extension reads no records (since 1.5.1) and parsing a push needs none.
-    func testTheAlertExtensionHoldsNoICloudEntitlement() throws {
-        let entitlements = try text("MalinoisNotificationService/MalinoisNotificationService.entitlements")
-        XCTAssertFalse(entitlements.contains("com.apple.developer.icloud"), entitlements)
-    }
-
-    /// It compiles its own files only (since 1.8.2 its own and the burst rule's), not the app's model files it no
-    /// longer uses. Read from the project file, the one place that says what a target compiles.
-    func testTheAlertExtensionCompilesOnlyItsOwnFile() throws {
-        let project = try text("Malinois.xcodeproj/project.pbxproj")
-        let start = try XCTUnwrap(project.range(of: "71B2C3D4E5F6000000000041 /* Sources */ = {"),
-                                  "the alert extension's Sources phase")
-        let phase = project[start.upperBound...].prefix { $0 != "}" }
-        let files = phase.split(separator: "\n").filter { $0.contains(" in Sources */") }
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-        // Since 1.8.2 also the burst rule (`AlertBurst`, ADR 0061): pure, no app, model or cloud code (item 169's codex-4).
-        let names = files.compactMap { line in ["NotificationService.swift", "AlertBurst.swift"].first { line.contains($0) } }
-        XCTAssertEqual(files.count, 2, "the extension compiles: \(files)")
-        XCTAssertEqual(Set(names), ["NotificationService.swift", "AlertBurst.swift"], "\(files)")
     }
 
     // MARK: - The Touch gaps

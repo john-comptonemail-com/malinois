@@ -153,13 +153,19 @@ final class MonitoringEngine: ObservableObject {
             hidden: OnboardingState.notificationAskHidden)
         guard cheapOnesHold else { return false }
         return cloud.enrollment.enrolledAccount != nil   // its durable grant (item 155's A11)
-            || Self.otherDeviceSeen(events: eventStore.events, thisDevice: DeviceInfo.name)
+            || Self.otherDeviceSeen(events: eventStore.events, thisDevice: DeviceInfo.name, thisDeviceID: DeviceIdentity.current())
     }
     /// Home makes Apple's rating request while this is true (BACKLOG 137; `MonitoringEngine+RatingRequest.swift`).
     @Published var ratingRequestPending = false
     /// The arming screen says the camera could not be asked for because Guided Access was on
-    /// (item 69, leg 11 on 40); computed at every arm.
+    /// (item 69, leg 11 on 40); computed at every arm, for the owner's own ARM tap only (BACKLOG 265's group 6, part 1 (c)).
     @Published private(set) var cameraAskBlockedByGuidedAccess = false
+    /// The same for the microphone, with what needs it (W3); nil when its question was not stopped.
+    @Published private(set) var micAskBlockedByGuidedAccess: MicClause?
+    /// The camera this arm needs, unanswered by iOS (W5), and the microphone, with what needs it (W6); computed at every
+    /// arm, and Home says them after it (part 1 (d)).
+    @Published private(set) var cameraUnanswered = false
+    @Published private(set) var micUnanswered: MicClause?
 
     /// iCloud's encrypted data was reset (34.H13): Apple purged the cloud copies, and this
     /// device is re-uploading what it still holds. Surfaced until the next arm.
@@ -180,10 +186,23 @@ final class MonitoringEngine: ObservableObject {
             }
         }
     }
-    /// Whether Home and the arm check name iCloud's refusal: a full iCloud's is the verified account's, so it is not
-    /// named while iCloud says there is no account, and is named again when the account is back (GPT-6-m4.5).
-    var cloudRefusalShown: Bool {
+    /// Whether an event waits in the coordinator's list of refused files: a photo or clip iCloud refused after its record
+    /// landed, until the event's own upload goes through in full or it leaves the log (BACKLOG 265's group 3, part 1;
+    /// RULED 28 C). In memory: a relaunch forgets it.
+    @Published private(set) var fileRefusalsPending = false
+    /// Whether the refusal slot is named: a full iCloud's is the verified account's, so it is not named while iCloud says
+    /// there is no account, and is named again when the account is back (GPT-6-m4.5).
+    var slotRefusalShown: Bool {
         cloudPushRefused && !(cloudPushRefusedForQuota && ArmCheck.accountConfirmedAbsent(cloud.accountState))
+    }
+    /// Whether Home and the arm check show a refusal: the slot's, or a refused file's (BACKLOG 265's group 3, part 1).
+    var cloudRefusalShown: Bool { slotRefusalShown || fileRefusalsPending }
+    /// Whether the refusal shown names a full iCloud: only the slot's, never a refused file's, whose record reached iCloud
+    /// and alerted the other devices (RULED 7 C). A full iCloud's line shows first; the general line once it clears.
+    var cloudRefusalNamesFullICloud: Bool { cloudPushRefusedForQuota && slotRefusalShown }
+    /// Home's refusal line, nil while none shows (BACKLOG 265's group 3, part 1).
+    var uploadRefusalLine: String? {
+        cloudRefusalShown ? HomeView.uploadRefusedLine(quota: cloudRefusalNamesFullICloud) : nil
     }
 
     /// Set at launch when a prior armed session didn't end cleanly (force-quit /
@@ -447,6 +466,11 @@ final class MonitoringEngine: ObservableObject {
     /// told the person who had ended it "you didn't leave it this way" after every normal
     /// cycle. A launch removes what a 1.3 (44) install left behind.
     private static let retiredGuidedAccessAtDisarmKey = "com.malinois.guidedAccess.atLastDisarm"
+    /// Whether a test last found iCloud full, saved by 1.14 (ADR 0105's decision 5), retired by 1.15 (BACKLOG 265's group
+    /// 3, part 3(c)): each ARM tap checks iCloud itself. A launch removes what a 1.14 install left, without reading it.
+    nonisolated static let retiredFullICloudRefusalKey = "com.malinois.testAlert.fullICloudRefusal"
+    /// Home's notice that the automatic re-arm was skipped, saved until the next arm (BACKLOG 265's group 3, part 7).
+    nonisolated static let reArmSkippedNoticeKey = "com.malinois.recovery.reArmSkippedNotice"
 
     /// Installs synchronous one-way mirrors before settings resolution can write or upload a record.
     private func installCloudCoordinatorMirrors() {
@@ -454,12 +478,10 @@ final class MonitoringEngine: ObservableObject {
         cloudCoordinator.onCloudResetNoticeChange = { [weak self] in self?.cloudResetNotice = $0 }
         cloudCoordinator.onCloudPushRefusedChange = { [weak self] in self?.cloudPushRefused = $0 }
         cloudCoordinator.onCloudPushRefusedForQuotaChange = { [weak self] in self?.cloudPushRefusedForQuota = $0 }
-        // A test's refusal for a full iCloud outlasts a launch until a save begun after it goes through: an upload's is
-        // found again by the pending sweep, a test's would not be (gpt-6.2-astra-m.19; ADR 0103).
-        if UserDefaults.standard.bool(forKey: TestAlert.fullICloudRefusalKey) {
-            cloudCoordinator.cloudPushRefusedForQuota = true
-            cloudCoordinator.cloudPushRefused = true
-        }
+        cloudCoordinator.onFileRefusalsChange = { [weak self] in self?.fileRefusalsPending = $0 }
+        // Since 1.15 no refusal outlasts a launch: each ARM tap checks iCloud itself (BACKLOG 265's group 3, part 3(c)).
+        // What a 1.14 install saved goes, unread.
+        UserDefaults.standard.removeObject(forKey: Self.retiredFullICloudRefusalKey)
         // It is the verified account's: iCloud naming another clears it, the first lookup after a launch included; a
         // lookup that fails, or iOS's notice alone, clears nothing (GPT-6-m3.4, m3.5).
         cloud.anotherAccountNamed = { [weak self] in self?.cloudCoordinator.forgetFullICloudRefusal() }
@@ -794,6 +816,8 @@ final class MonitoringEngine: ObservableObject {
         defaults.set(now, forKey: Self.recoveryTimeKey)
         guard !Self.isCrashLoop(lastAttempt: last, now: now) else {
             reArmSkipped = true   // Home says so (fable-3)
+            // Saved until the next arm, before the owed re-arm's marker retires (BACKLOG 265's group 3, part 7; -20).
+            defaults.set(true, forKey: Self.reArmSkippedNoticeKey)
             logStateChange("reArmSkipped")   // and the Event Log, quietly (item 132's remainder; item 153's MAL-10)
             retireRecoveryMarker(Self.pendingReArmKey)   // the recorded refusal consumes this attempt
             return
@@ -864,10 +888,22 @@ final class MonitoringEngine: ObservableObject {
         Log.engine.warning("Armed session sent to the background; monitoring has stopped")
         // Before the sensors are live (the countdown, or calibration before its card) the lapse is the countdown's;
         // under the card they are, and it is one while armed (item 74's line 6, BACKLOG item 247).
-        logInterruptedSession(cause: Self.backgroundInterruptionCause(guidedAccessOn: guidedAccessEnabled,
-                                                                      duringCountdown: !sessionPhase.sensorsRunning))
-        UserDefaults.standard.set(true, forKey: Self.backgroundLapseLoggedKey)   // after the record (item 144's L)
-        if sessionPhase.sensorsRunning, backgroundLapseStartedAt == nil { backgroundLapseStartedAt = lapseNow }   // item 153's MAL-06
+        if !sessionPhase.sensorsRunning {
+            logInterruptedSession(cause: Self.backgroundInterruptionCause(guidedAccessOn: guidedAccessEnabled, duringCountdown: true))
+            UserDefaults.standard.set(true, forKey: Self.backgroundLapseLoggedKey)   // after the record (item 144's L)
+        } else if backgroundLapseStartedAt == nil {
+            // A lapse counts, and for the first five is recorded, only when one opens (BACKLOG 265's group 6, part 7).
+            backgroundLapseStartedAt = lapseNow   // item 153's MAL-06
+            lapsesThisSession += 1
+            if lapsesThisSession <= Self.maxLapseRecords {
+                logInterruptedSession(cause: Self.backgroundInterruptionCause(guidedAccessOn: guidedAccessEnabled,
+                                                                              duringCountdown: false))
+                UserDefaults.standard.set(true, forKey: Self.backgroundLapseLoggedKey)   // after the record (item 144's L)
+            } else if lapsesThisSession == Self.maxLapseRecords + 1 {
+                logStateChange(Event.lapsesCappedKind)
+            }
+        }
+        noteOutagesAppLeft()   // open outages stop running while away (BACKLOG 265's group 3, part 4)
     }
 
     /// Pure (unit-tested; review 3, R3.3 + item 74, line 6): what sent an active session to the
@@ -912,7 +948,8 @@ final class MonitoringEngine: ObservableObject {
     @discardableResult
     func logStateChange(_ kind: String, id: UUID = UUID(), sessionCloudAllowed: Bool? = nil, at: Date? = nil,
                         armedSession: String? = nil, staysOnThisPhone: Bool? = nil,
-                        writtenAgain: WrittenAgain? = nil) -> Event {
+                        writtenAgain: WrittenAgain? = nil,
+                        motionBar: (microG: Int, sensitivity: Sensitivity)? = nil) -> Event {
         // `.pending` rather than `.localOnly`: these now DO leave the device (BACKLOG 8),
         // via the silent `TamperEventState` type. `exfiltrate` resolves the state — and
         // marks it `.localOnly` for a genuinely free user, so the badge stays honest.
@@ -925,6 +962,10 @@ final class MonitoringEngine: ObservableObject {
         // The store names the session live now; a writer that writes later than what it records states it, and an entry
         // under a time of its own is not of this moment: none (ADR 0095's decision 3).
         event.armedSession = armedSession ?? (at != nil ? Event.noArmedSession : nil)
+        // The "armed" record's Motion facts, set before the store adds it, so its first signed revision has them
+        // (BACKLOG 265's group 6, part 2 (b)).
+        event.motionJoltBarMicroG = motionBar?.microG
+        event.motionSensitivity = motionBar?.sensitivity.rawValue
         // A first writing is registered by the backup rule, or by the decision given; one written again under its first
         // ID only to the account its first writing was tied to, or to none (ADR 0098).
         if let writtenAgain { cloud.enrollment.registerWrittenAgain(id, to: writtenAgain.account) }
@@ -973,13 +1014,38 @@ final class MonitoringEngine: ObservableObject {
     let clockWatch = ClockWatch()
     /// The thermal record kinds this watch has written: each is written once a session.
     var thermalKindsLogged: Set<String> = []
+    /// Motion's and Vision's outages in the live armed session (BACKLOG 265's group 3, part 4).
+    var outages = TripwireOutages()
+    /// The armed session's new signal losses, for the cap on their records (BACKLOG 265's group 3, part 6).
+    var signalLossesThisSession = 0
+    /// The armed session's lapses, for the cap on their records (BACKLOG 265's group 6, part 7).
+    var lapsesThisSession = 0
+    /// The volume, output and battery entries the armed session has written, each once (part 8), and their observers.
+    var armedEntriesLogged: Set<String> = []
+    var armedEntriesObservers: [NSObjectProtocol] = []
+    /// The photos and clips an armed session may store for iCloud before Malinois uploads no more of them (ADR 0114): 1 GB,
+    /// or a test's own.
+    var uploadAllowanceBytes: Int64 = 1_000_000_000
+    /// The bytes of the photos and clips stored for iCloud, by the armed session their records name (ADR 0114). In memory:
+    /// a relaunch ends the armed session, and its re-arm starts a session of its own.
+    var storedForUpload: [String: Int64] = [:]
+    /// The armed sessions whose allowance entry was written (ADR 0114).
+    var allowanceEntriesWritten: Set<String> = []
+    /// The armed session whose entry of its own removed records is written and not yet saved (ADR 0114).
+    var sessionRemovalEntryUnsaved: String?
+
+    /// Home's notice of a skipped re-arm, saved until the next arm (BACKLOG 265's group 3, part 7; RULED B), shown by a
+    /// later launch once the settings have loaded, as the skip itself waits for them (-18).
+    func showSavedReArmSkippedNotice() {
+        if UserDefaults.standard.bool(forKey: Self.reArmSkippedNoticeKey) { reArmSkipped = true }
+    }
 
     /// Re-enter the arming flow after a recovered interruption, skipping the Guided
     /// Access coaching (it was presumably already set up) so the device re-protects on
     /// its own. The grace countdown still runs, so the owner can cancel if present.
     private func reArmAfterRecovery() {
         guard state == .disarmed else { return }
-        beginArming()
+        beginArming(origin: .automaticReArm)   // checks no iCloud (BACKLOG 265's group 3, part 3; -9)
         armWasAutoRecovered = true   // must set AFTER beginArming (which clears it)
         refreshGuidedAccess()
         // Bypasses the "Require Guided Access" gate on purpose: a crash may well have ended
@@ -1001,6 +1067,7 @@ final class MonitoringEngine: ObservableObject {
         // (item 239, ADR 0081).
         camera.onVisionFrame = { [weak vision] frame, still in vision?.ingest(frame, still: still) }
         vision.onReferenceStillWanted = { [camera] number in camera.requestVisionStill(generation: number) }
+        vision.onEvaluatedFrame = { [weak self] in self?.handleVisionFrameEvaluated() }   // BACKLOG 265's group 3, part 4
         for (_, m) in monitors {
             m.onTrip = { [weak self] type in self?.handleTrip(type) }
         }
@@ -1116,6 +1183,9 @@ final class MonitoringEngine: ObservableObject {
         guidedAccessForTesting = on
         refreshGuidedAccess()
     }
+    /// Test-only (the end look's astra-20): changes Guided Access as iOS would before its notice is handled, the engine
+    /// not reading it: only the engine's own next read takes the change.
+    func setGuidedAccessAnswerForTesting(on: Bool) { guidedAccessForTesting = on }
     private var guidedAccessForTesting: Bool?
     /// Test-only (1.8.2's step 34): whether the phone has no passcode, as the engine reads it. The Simulator has one.
     var devicePasscodeMissingForTesting: Bool?
@@ -1129,6 +1199,12 @@ final class MonitoringEngine: ObservableObject {
     /// Test-only (BACKLOG item 247's D1): whether the phone is on a charger, as the engine reads it at the arm, at go-live
     /// and for Test Sensors (`chargingNow`).
     var chargingForTesting: Bool?
+    /// Test-only (BACKLOG 265's group 6, part 6): the PIN pad's deadlines, for their clock.
+    var disarmEntryForTesting: DisarmEntryCoordinator { disarmEntry }
+    /// Test-only (BACKLOG 265's group 6, part 2): the Motion tripwire's monitor, for its calibration's readings.
+    var motionMonitorForTesting: MotionMonitor? { monitors[.motion] as? MotionMonitor }
+    /// Test-only (BACKLOG 265's group 6, part 8): the battery's level and state, as the armed entries read them.
+    var batteryForTesting: (() -> (level: Float, state: UIDevice.BatteryState))?
     /// Test-only (round m): whether a paired watch running Malinois would get the test alert's watch part, in place of
     /// the link's answer (the Simulator has no watch).
     var testAlertWatchReadyForTesting: Bool?
@@ -1175,6 +1251,7 @@ final class MonitoringEngine: ObservableObject {
     func handleBatteryStateChange(charging: Bool) {
         guard charging != isCharging else { return }
         isCharging = charging
+        if !charging { noteBatteryWhileArmed() }   // an unplugging (BACKLOG 265's group 6, part 8)
         objectWillChange.send()   // the arm check's Vision line follows the charger (item 258's mythos-5)
         // Test Sensors runs only disarmed: arming ends it. An armed session's sensors run under the "Calibrated" card
         // too, so a charger change there applies the setting at once (ADR 0089; item 247's D1).
@@ -1223,17 +1300,29 @@ final class MonitoringEngine: ObservableObject {
     /// Stands the camera down, and Vision with it: a frame still on its way, or from a warm-up still running, counts for
     /// nothing until the engine has the camera up again, and that warm-up's late answer writes nothing (no tap state, no
     /// failure notice), as at the disarm (item 190's codex-5 on 29d6501 and deepseek-1 on 1c083ab, the owner's "a").
-    /// Every stand-down the engine makes comes here. Internal for MonitoringEngine+TestSensors.swift.
+    /// Every stand-down the engine decides comes here. Nothing while a capture has the camera: its release decides then
+    /// (BACKLOG 265's group 2, B's rule 1; ADR 0111). Internal for MonitoringEngine+TestSensors.swift.
     func standDownCamera() {
-        camera.shutDown()
+        guard !capturePipeline.isBusy else { return }
+        noteVisionStopped(.stoodDown)   // on battery under Auto, once Vision ran: its outage's stop (BACKLOG 265's group 3, part 4)
+        stopCamera()
+    }
+
+    /// The stop itself, with no gate: the stand-down's bookkeeping, then the camera's stop. The disarm calls it directly,
+    /// so no capture holds its stop back (BACKLOG 265's group 2, B's rule 1). The count moves before the stop reaches the
+    /// camera, so a warm-up decided earlier cannot be admitted behind the stop and start the camera after it (the end
+    /// look's -8).
+    private func stopCamera() {
         noteCameraStoodDown()
+        camera.shutDown()
     }
 
     /// The camera stood down, by the engine or by a capture's timeout (the pipeline's quarantine,
-    /// `captureCameraQuarantined`): a warm-up still running is stale, and Vision counts frames for nothing until the
-    /// engine has the camera up again (item 190's deepseek-1 on 1c083ab, codex-1 and deepseek-1 on f476178).
+    /// `captureCameraQuarantined`): a stop moves the camera's count, so a warm-up still on its way is dropped at the camera's
+    /// queue and its late answer is stale (BACKLOG 265's group 2, B's rule 2), and Vision counts frames for nothing until
+    /// the engine has the camera up again (item 190's deepseek-1 on 1c083ab, codex-1 and deepseek-1 on f476178).
     private func noteCameraStoodDown() {
-        cameraWarmGeneration += 1
+        _ = camera.moveAdmissionCount()
         visionMonitor?.cameraStoodDown()
     }
 
@@ -1328,23 +1417,29 @@ final class MonitoringEngine: ObservableObject {
     var cloudAllowed: Bool { armedPro || entitlements.proActive }
 
     /// Whether the camera session should be kept warm right now, per the user's
-    /// battery-readiness setting and the current charging state.
-    private var cameraShouldBeWarm: Bool {
+    /// battery-readiness setting and the current charging state. Internal for MonitoringEngine+TripwireOutages.swift: a
+    /// frame counts for Vision's outages only with the camera warm under this policy (BACKLOG 265's group 3, part 4).
+    var cameraShouldBeWarm: Bool {
         settings.isEnabled(.camera) && settings.cameraReadiness.keepsCameraWarm(charging: isCharging)
     }
 
     // MARK: - Camera warm-up at arm (the bounded warm-up itself is EvidenceCapturePipeline.withDeadline)
 
-    /// Bumped on every new warm intent, every stand-down (`standDownCamera`) and the disarm. A
-    /// warm-up that outlived its deadline still finishes eventually on the session queue;
-    /// comparing against the generation it was started under keeps its state writes
-    /// (vision-tap status, warm-up-failure notices) from clobbering whatever a NEWER warm has
-    /// since established, or from landing once the engine has stood the camera down.
-    private var cameraWarmGeneration = 0
+    /// Whether a two-camera start failed in this armed session, in a capture's fallback or in the engine's (BACKLOG 265's
+    /// group 2, B's rule 5): the engine then warms the front camera alone until the next arm, or Test Sensors' next
+    /// opening, which try both cameras again. Captures still try both each time.
+    var bothCamerasFailedThisArm = false
 
     /// Brings up the session for whichever camera(s) the settings select — used both
     /// for the pre-arm warm and when Auto flips back to warm (device plugged in).
+    ///
+    /// One user of the camera at a time (BACKLOG 265's group 2; ADR 0111): nothing while a capture has the camera, whose
+    /// release decides then (B's rule 1). Each call is a new decision: it moves the camera's count, and the warm-up carries
+    /// the count's new value, so the camera's queue drops it once anything later has moved the count (rule 2): a newer
+    /// decision, a stop, a capture's claim, the siren taking the microphone. Its timeout, its success, the Vision tap's
+    /// state and its failure notice are this request's only while the count is still its own.
     func warmActiveCamera() {
+        guard !capturePipeline.isBusy else { return }
         guard settings.isEnabled(.camera) else { return }
         // Never asked yet (Guided Access blocked the ARM tap's ask, item 69): no warm-up and
         // no "camera unavailable" notice — the arming screen carries the honest one.
@@ -1367,58 +1462,111 @@ final class MonitoringEngine: ObservableObject {
         // stays up continuously instead of being rebuilt per trigger.
         let forClips = captureModeNow.isClip
         camera.clipAudio = Self.clipAudioAllowed(setting: settings.clipAudio,
-                                                 micGranted: AVAudioApplication.shared.recordPermission == .granted)
-        cameraWarmGeneration += 1
-        let generation = cameraWarmGeneration
-        // Each task below holds the engine until its warm-up ends or the deadline passes; the warm-up
-        // itself, which can outlast the deadline, holds it only weakly, so one that ends late does not
-        // keep the engine alive. The strong hold is written out (`[self, camera]`, item 210): left
-        // implicit, it drew the compiler's warning that the inner weak capture differs from it.
-        if effectiveCameraPosition == .both && camera.supportsMultiCam {
-            Task { [self, camera] in
-                do {
-                    _ = try await EvidenceCapturePipeline.withDeadline(timing.warmUpDeadline) { [weak self] in
-                        let reconfigured = try await camera.warmUpMultiCam(forClips: forClips)
-                        await self?.cameraWarmUpSucceeded(generation)   // and with both cameras (item 190's codex-1 on 6223aae)
-                        return reconfigured
-                    }
-                }
-                catch { if generation == cameraWarmGeneration { reportCameraWarmupFailure(error) } }
-                guard generation == cameraWarmGeneration else { return }   // a newer warm owns the state now
-                visionMonitor?.tapActive = camera.visionTapActive
-                visionTapUnavailable = (camera.visionTapActive == false)
-                refreshMicNotice()
-            }
-        } else {
-            let warmCamera: CameraChoice
-            switch effectiveCameraPosition {
-            case .rear: warmCamera = .rear
-            case .auto: warmCamera = resolveAutoCamera()
-            default:    warmCamera = .front   // front, both-unsupported
-            }
-            Task { [self, camera] in
-                do {
-                    _ = try await EvidenceCapturePipeline.withDeadline(timing.warmUpDeadline) { [weak self] in
-                        let reconfigured = try await camera.warmUp(forClips: forClips, camera: warmCamera)
-                        await self?.cameraWarmUpSucceeded(generation)   // in time or late (item 190's codex-1 on 6223aae)
-                        return reconfigured
-                    }
-                }
-                catch { if generation == cameraWarmGeneration { reportCameraWarmupFailure(error) } }
-                guard generation == cameraWarmGeneration else { return }   // a newer warm owns the state now
-                visionMonitor?.tapActive = camera.visionTapActive
-                visionTapUnavailable = (camera.visionTapActive == false)
-                refreshMicNotice()
+                                                 micGranted: camera.microphonePermission == .granted)
+        let target = engineWarmUpTarget
+        let admission = camera.moveAdmissionCount()
+        // A warm-up onto another lens than the camera last ran pauses Vision until its own completion (item 252's
+        // mythos-B2): frames carry no lens, so one from the lens before must not count against the new one.
+        if let ran = camera.visionLens, ran != (target == .both ? .front : target) { visionMonitor?.pauseForLensChange() }
+        // The task holds the engine until its warm-up ends or the deadline passes; the warm-up itself, which can outlast
+        // the deadline, holds it only weakly (`engineWarmUp`), so one that ends late does not keep the engine alive.
+        Task { [self] in
+            switch await engineWarmUp(target, forClips: forClips, admission: admission) {
+            case .done:
+                break
+            case .bothFailed(let notRunning):
+                await fallBackToTheFront(forClips: forClips, admission: admission, notRunning: notRunning)
             }
         }
     }
 
-    /// The camera's warm-up for the warm request numbered `generation` succeeded, in time or after its deadline, whose
-    /// wait abandons a warm-up rather than stopping it: Test Sensors' Vision row reads frames from now, unless a newer
-    /// warm owns the state (item 190's codex-2 on 63e77b0 and codex-1 on 6223aae, the owner's "a").
-    private func cameraWarmUpSucceeded(_ generation: Int) {
-        guard generation == cameraWarmGeneration else { return }
+    /// The lens an engine warm-up asks for: both cameras where the device can and the setting says so, unless both failed
+    /// in this armed session (B's rule 5); the rear for Rear; Auto's lens by the phone's position now; else the front.
+    private var engineWarmUpTarget: CameraChoice {
+        switch effectiveCameraPosition {
+        case .both: return camera.supportsMultiCam && !bothCamerasFailedThisArm ? .both : .front
+        case .rear: return .rear
+        case .auto: return resolveAutoCamera()
+        default:    return .front
+        }
+    }
+
+    /// What an engine warm-up left for its caller: nothing more to do, or a two-camera start that failed (by an error, or
+    /// started and left stopped) under a current count, for the front fallback.
+    private enum EngineWarmUpEnd { case done, bothFailed(notRunning: Bool) }
+
+    /// One engine warm-up of `target` under `admission`, bounded by the warm-up's deadline. Its answer is this request's
+    /// only while `admission` is still the count: an outdated one, or one the camera's queue dropped, writes nothing. A
+    /// start that leaves the camera running ends Vision's lens pause, in time or late (`engineWarmUpRan`).
+    private func engineWarmUp(_ target: CameraChoice, forClips: Bool, admission: Int) async -> EngineWarmUpEnd {
+        let state: CameraWarmState
+        do {
+            state = try await EvidenceCapturePipeline.withDeadline(timing.warmUpDeadline) { [weak self, camera] in
+                let state = try await camera.warmUpForEngine(forClips: forClips, camera: target, admission: admission)
+                if state == .running { await self?.engineWarmUpRan(admission) }
+                return state
+            }
+        } catch {
+            guard camera.admissionIsCurrent(admission) else { return .done }
+            if target == .both, error as? CameraController.CameraError != .timedOut { return .bothFailed(notRunning: false) }
+            reportCameraWarmupFailure(error)
+            noteEngineWarmUpAnswered()
+            return .done
+        }
+        guard camera.admissionIsCurrent(admission) else { return .done }   // a newer decision or a stop owns the state now
+        if target == .both, state == .notRunning { return .bothFailed(notRunning: true) }
+        // Both cameras run: the engine's own rear notice from an earlier fallback is no longer true (the end look's -5).
+        if target == .both, state == .running { clearCaptureNotice(matching: Self.bothFallbackNotice) }
+        noteEngineWarmUpAnswered()
+        return .done
+    }
+
+    /// The engine's fallback after a failed two-camera start (BACKLOG 265's group 2, B's rule 5): the front camera alone,
+    /// under the same count, so a stop or a disarm landing meanwhile drops it too. It succeeds only with the front running
+    /// afterwards; then the rear's notice shows, where no other notice does. A front iOS has interrupted writes no notice:
+    /// the interruption's own handler says what holds the camera (the end look's -3). A failing front gives the warm-up
+    /// failure notice, as any failed warm-up does; in every case the tap's state and the microphone's notice follow, as
+    /// after any warm-up that answers.
+    private func fallBackToTheFront(forClips: Bool, admission: Int, notRunning: Bool) async {
+        bothCamerasFailedThisArm = true
+        Log.engine.error("Two-camera warm-up failed (\(notRunning ? "left stopped" : "refused", privacy: .public)); warming the front camera alone")
+        do {
+            let state = try await EvidenceCapturePipeline.withDeadline(timing.warmUpDeadline) { [weak self, camera] in
+                let state = try await camera.warmUpForEngine(forClips: forClips, camera: .front, admission: admission)
+                if state == .running { await self?.engineWarmUpRan(admission) }
+                return state
+            }
+            guard camera.admissionIsCurrent(admission) else { return }
+            guard state != .notRunning else {
+                reportCameraWarmupFailure(CameraController.CameraError.sessionNotRunning)
+                noteEngineWarmUpAnswered()
+                return
+            }
+            if state == .running, cameraNotice == nil { cameraNotice = Self.bothFallbackNotice }
+            noteEngineWarmUpAnswered()
+        } catch {
+            guard camera.admissionIsCurrent(admission) else { return }
+            reportCameraWarmupFailure(error)
+            noteEngineWarmUpAnswered()
+        }
+    }
+
+    /// An engine warm-up under `admission` left the camera running, in time or after its deadline, whose wait abandons a
+    /// warm-up rather than stopping it: while `admission` is still the count, Test Sensors' Vision row reads frames from
+    /// now (item 190's codex-2 on 63e77b0 and codex-1 on 6223aae, the owner's "a"), and Vision's pause across a lens change
+    /// ends (item 252's mythos-B2).
+    private func engineWarmUpRan(_ admission: Int) {
+        guard camera.admissionIsCurrent(admission) else { return }
         visionMonitor?.cameraWarmed()
+        visionMonitor?.endLensPause()
+    }
+
+    /// A current engine warm-up answered, whether it ran, failed or timed out (as 1.14 did after any; BACKLOG 265's group
+    /// 2): the Vision tap's state and the microphone's notice, from the setup as it stands.
+    private func noteEngineWarmUpAnswered() {
+        visionMonitor?.tapActive = camera.visionTapActive
+        visionTapUnavailable = (camera.visionTapActive == false)
+        refreshMicNotice()
     }
 
     /// Permission preflight (F7): a denied camera or microphone must be surfaced at ARM
@@ -1432,20 +1580,12 @@ final class MonitoringEngine: ObservableObject {
         if settings.isEnabled(.camera), cam == .denied || cam == .restricted {
             cameraNotice = "Camera access is denied - no photo or video evidence can be captured. Allow Camera in iOS Settings → Privacy."
         }
-        if settings.isEnabled(.camera), cam == .notDetermined {
-            // Only reachable when Guided Access blocked the ARM tap's ask (item 69, leg 11).
-            cameraNotice = "The camera hasn't been allowed yet: iOS can't ask while Guided Access is on. End Guided Access and tap ARM again to allow it."
-        }
+        // A camera never asked is said by its own line, with each screen's step (W5; BACKLOG 265's group 6, part 1 (d)).
         // Clips need the mic as much as the Sound tripwire does (34.H12): with Sound off
         // and clip capture on, a denied microphone meant every clip recorded SILENTLY with
-        // no warning anywhere — discovered only on playback, after the incident.
-        if Self.micPermissionMatters(audioSensorOn: sensorEnabled(.audio),
-                                     cameraOn: settings.isEnabled(.camera),
-                                     captureIsClip: effectiveCaptureMode.isClip,
-                                     multiCam: effectiveCameraPosition == .both
-                                        && camera.supportsMultiCam,
-                                     clipAudioOn: settings.clipAudio),
-           AVAudioApplication.shared.recordPermission == .denied {
+        // no warning anywhere — discovered only on playback, after the incident. The arm's needs decide it, so Siren
+        // mode's photos bring no denied-clip warning (part 1 (a)).
+        if armNeeds.microphone, camera.microphonePermission == .denied {
             audioNotice = "Microphone access is denied - the Sound tripwire won't run and video clips will have no audio. Allow Microphone in iOS Settings → Privacy."
         }
     }
@@ -1554,8 +1694,12 @@ final class MonitoringEngine: ObservableObject {
     /// (item 67), so "any mirrored record" showed the notifications line on a single-device
     /// account after any reinstall (leg 10 on 43, fail-accepted). Only a record stamped with
     /// another device's name counts; a relabelled device sees the line once, and Hide covers it.
-    nonisolated static func otherDeviceSeen(events: [Event], thisDevice: String) -> Bool {
-        events.contains { $0.isMirrored && $0.sourceDevice != thisDevice }
+    nonisolated static func otherDeviceSeen(events: [Event], thisDevice: String, thisDeviceID: UUID? = nil) -> Bool {
+        events.contains { event in
+            guard event.isMirrored else { return false }
+            if let id = event.sourceDeviceID, let thisDeviceID { return id != thisDeviceID }   // ADR 0113
+            return event.sourceDevice != thisDevice
+        }
     }
 
     /// Home's Hide button (item 69): remembered per install; Settings → iCloud keeps the ask.
@@ -1607,13 +1751,30 @@ final class MonitoringEngine: ObservableObject {
         armingFlow.armingBlockedByEntitlementCheck
     }
 
+    /// The bar Motion's calibration learned for this arm, in whole micro-g with its sensitivity, when Motion is on and
+    /// learned one (BACKLOG 265's group 6, part 2 (b)): the "armed" record's two facts; nil otherwise.
+    var armedMotionBar: (microG: Int, sensitivity: Sensitivity)? {
+        guard sensorEnabled(.motion), let motion = monitors[.motion] as? MotionMonitor, motion.isEnabled else { return nil }
+        return motion.calibratedBar
+    }
+
+    /// The Calibrated card's Motion words (part 2 (c)): with no estimate, W27; a raised bar, W9, on the row's criterion;
+    /// otherwise today's "Very stable" or "Stable" by the noise.
+    nonisolated static let motionNotCalibratedWords = "Not calibrated: too few motion readings"
+    nonisolated static let motionRaisedCardWords = "Unsteady: light bumps may not trip"
+
     /// Turns the raw calibration numbers into plain-language quality labels.
     func makeCalibrationSummary() -> CalibrationSummary {
         var motionQ: String?, motionD: String?, audioQ: String?, audioD: String?
         if settings.isEnabled(.motion), let m = monitors[.motion] as? MotionMonitor {
-            let n = m.calibratedNoiseFloor
-            motionQ = n < 0.008 ? "Very stable" : n < 0.02 ? "Stable" : "Unsteady - may false-trip"
-            motionD = String(format: "Background motion: %.3f g", n)
+            if let bar = m.calibratedBar {
+                let n = m.calibratedNoiseFloor
+                motionQ = MotionMonitor.isRaised(microG: bar.microG, sensitivity: bar.sensitivity)
+                    ? Self.motionRaisedCardWords : n < 0.008 ? "Very stable" : "Stable"
+                motionD = String(format: "Background motion: %.3f g", n)
+            } else {
+                motionQ = Self.motionNotCalibratedWords   // no reading to measure: no background figure either
+            }
         }
         if sensorEnabled(.audio), let a = monitors[.audio] as? AudioMonitor {
             if !a.healthy {
@@ -1658,6 +1819,8 @@ final class MonitoringEngine: ObservableObject {
         }
         startThermalSentinel()           // item 38; idempotent within a watch
         startClockWatch()                // item 113
+        observeArmedEntries()            // BACKLOG 265's group 6, part 8
+        noteBatteryWhileArmed()          // a phone already low at go-live
         // Reconcile the camera to the readiness policy at go-live: charging may have
         // changed during the grace/calibration since beginArming's pre-warm decision.
         isCharging = chargingNow
@@ -1744,10 +1907,11 @@ final class MonitoringEngine: ObservableObject {
     /// the alarm, never a hold (N-01).
     ///
     /// Starting a *fresh* alert is gated on `activeEntry` — the owner appears to be TYPING
-    /// their PIN right now (the pad is up AND a key was pressed within the last 20 s; see
-    /// `DisarmEntryCoordinator.presentationSuppressed`, A-02) — so a legitimate disarm isn't spammed with alerts
-    /// fighting the raised pad brightness. Held back, not dropped (`.deferred`, item 167's A1): it shows once the typing
-    /// stops (the same 20 s) or the pad closes without a correct PIN. Mere pad *openness* is deliberately not enough:
+    /// their PIN right now (the pad is up AND a key was pressed within the last 20 s, and it opened less than 30 s ago;
+    /// see `DisarmEntryCoordinator.warningSuppressed`, A-02, BACKLOG 265's group 6, part 6) — so a legitimate disarm
+    /// isn't spammed with alerts fighting the raised pad brightness. Held back, not dropped (`.deferred`, item 167's A1):
+    /// it shows once the typing stops (the same 20 s), 30 s after the pad opened, or when the pad closes without a
+    /// correct PIN. Mere pad *openness* is deliberately not enough:
     /// the pad stays up for 30–150 s of inactivity, so gating on openness handed anyone
     /// willing to do the 5-second hold that much guaranteed silence. Nor is the broader
     /// "disarm candidate" window: that opens on any touch-down, and gating there let a snoop
@@ -1856,9 +2020,13 @@ final class MonitoringEngine: ObservableObject {
     /// fires. The wait is bounded since 1.8.1 (item 152's lead 6): a session queue that never
     /// answers must not keep the alarm silent, and a release that lands late restarts it.
     func soundSiren(fullVolume: Bool) {
+        noteVolumeWhileArmed()   // as an alarm is about to sound (BACKLOG 265's group 6, part 8)
         if sensorEnabled(.audio) { monitors[.audio]?.stop() }
         audioPausedForSiren = true
         let mustReleaseMic = effectiveCaptureMode.isClip && settings.isEnabled(.camera)
+        // An engine warm-up asked before this, which may want the microphone for clips, is dropped at the camera's queue
+        // instead of attaching it under the alarm (BACKLOG 265's group 2, B's rule 4). The release itself has no gate.
+        if mustReleaseMic { _ = camera.moveAdmissionCount() }
         Task { @MainActor in
             // Release the microphone, not the camera (BACKLOG 17). The conflict is over the
             // audio session, which only the mic input holds — so the video pipeline can keep
@@ -1989,7 +2157,6 @@ final class MonitoringEngine: ObservableObject {
             logStateChange("armingCancelled")
         }
         armSession &+= 1   // invalidate any in-flight trigger response
-        cameraWarmGeneration += 1   // a warm-up still answering is stale: its state writes are dropped (review 3, R3.1)
         // A correct PIN means the owner: anything captured while the pad was open was their
         // own handling, so attribute it rather than spamming the log with it. The coordinator
         // tears its own state down (which clears the @Published mirror) and hands back the set.
@@ -2035,8 +2202,11 @@ final class MonitoringEngine: ObservableObject {
         armingFlow.clearReview()
         for (_, m) in monitors { m.stop() }
         stopThermalSentinel()   // item 38
+        stopObservingArmedEntries()   // BACKLOG 265's group 6, part 8
         clockWatch.stop()       // item 113
-        standDownCamera()
+        // The disarm's stop has no gate (BACKLOG 265's group 2, B's rule 1): beside a capture's quarantine above, it stops
+        // the camera, and its move of the count makes a warm-up still running stale (review 3, R3.1).
+        stopCamera()
         if let armedSince {
             let end = Date()
             lastArmedDuration = end.timeIntervalSince(armedSince)
@@ -2094,7 +2264,7 @@ extension MonitoringEngine: DisarmEntryHost {
     /// closed without a correct PIN, and not while the owner may still be typing, whatever repaints the screen; one
     /// already up is kept alive instead. A disarm clears what is owed.
     private func presentOwedAlertIfDue() {
-        guard alertOwedAfterEntry, !disarmEntry.presentationSuppressed else { return }
+        guard alertOwedAfterEntry, !disarmEntry.warningSuppressed else { return }
         alertOwedAfterEntry = false
         switch Self.alertAction(showsMessage: settings.responseMode.showsMessage, alertActive: alertActive,
                                 activeEntry: false) {
@@ -2108,14 +2278,19 @@ extension MonitoringEngine: DisarmEntryHost {
 // MARK: - Capture pipeline host (1.3 step 5)
 
 extension MonitoringEngine: CapturePipelineHost {
-    /// Return the camera to cold standby only when no newer response owns it. A cadence
-    /// capture may finish storage after a trigger starts in the same watch; the trigger's
-    /// completion handles standby instead. Callers also reject replaced watch sessions.
-    func standDownCameraIfNeeded() {
-        guard !cameraShouldBeWarm, !capturePipeline.isBusy,
-              !isHandlingTrigger, !isCapturingUntilClear else { return }
+    /// The one decision about the camera when a capture lets it go (BACKLOG 265's group 2, B's rule 3; ADR 0111), from
+    /// the state at that moment: a trip response still running decides at its own end, after its escalation (rule 4);
+    /// else a retry that is due goes first, and one that takes no capture makes this decision again; else the camera as
+    /// the arm or the go-live sets it (warm on the armed lens and use, or down), as Test Sensors sets it, or down on Home.
+    func decideCameraAtRelease() {
+        guard !isHandlingTrigger else { return }
+        if tripResponder.captureRetry?.interruptionEnded == true {
+            scheduleInterruptedCaptureRetry()
+            return
+        }
         cameraStandbyTimer?.invalidate(); cameraStandbyTimer = nil
-        standDownCamera()
+        let warm = state != .disarmed ? cameraShouldBeWarm : dryRunActive && visionTapWanted && cameraShouldBeWarm
+        if warm { warmActiveCamera() } else { standDownCamera() }
     }
 
     var captureSessionIsOver: Bool { state == .disarmed }
@@ -2133,16 +2308,16 @@ extension MonitoringEngine: CapturePipelineHost {
     func untilClearClipReachedWarningTime() {
         guard state != .disarmed, settings.responseMode != .siren else { return }
         switch Self.alertAction(showsMessage: settings.responseMode.showsMessage, alertActive: alertActive,
-                                activeEntry: disarmEntry.presentationSuppressed) {
+                                activeEntry: disarmEntry.warningSuppressed) {
         case .present: presentAlert()
         case .deferred: alertOwedAfterEntry = true   // shown once the typing stops or the pad closes (item 167's A1)
         case .extend, .none: break
         }
     }
-    /// Skipped while the disarm PIN pad is up (presentation suppressed) and while the tamper
-    /// alert is already on screen — the first (pre-alert) capture got the lit shot, and a
-    /// re-flash would tell the thief a photo is being taken right now.
-    var mayFlashScreen: Bool { !disarmEntry.presentationSuppressed && !alertActive }
+    /// Skipped while the owner types on the disarm PIN pad (a key in the last 20 s, with no 30-second end: BACKLOG 265's
+    /// group 6, part 6) and while the tamper alert is already on screen — the first (pre-alert) capture got the lit shot,
+    /// and a re-flash would tell the thief a photo is being taken right now.
+    var mayFlashScreen: Bool { !disarmEntry.lightSuppressed && !alertActive }
     func setCaptureFlash(_ on: Bool) {
         captureFlash = on
         refreshBrightness()
@@ -2157,8 +2332,22 @@ extension MonitoringEngine: CapturePipelineHost {
         for (_, m) in monitors where m.isEnabled { m.rearmAndRebaseline() }
     }
     func suppressVision(for seconds: TimeInterval) { visionMonitor?.suppress(for: seconds) }
-    func captureCameraBecameAvailable() { scheduleInterruptedCaptureRetry() }
+    /// A capture let the camera go: the arm's line about a capture whose time ran out goes (a notice that replaced it
+    /// stays), and the camera is decided once (B's rule 3).
+    func captureCameraBecameAvailable() {
+        clearCaptureNotice(matching: Self.stuckCameraLine)
+        decideCameraAtRelease()
+    }
     func captureCameraQuarantined() { noteCameraStoodDown() }
+    func noteBothCamerasFailed() { bothCamerasFailedThisArm = true }
+
+    /// The arm's line when the camera is still held by an earlier capture whose time ran out (BACKLOG 265's group 2, part
+    /// 2; the owner's approved words, 2026-12-02).
+    static let stuckCameraLine = "Camera unavailable - an earlier capture has not finished, so photos and clips will fail. Close Malinois from the app switcher and open it again."
+    /// The notice of the engine's fallback to the front camera after a failed Both (BACKLOG 265's group 2, B's rule 5), in
+    /// the owner's words (b) of 2026-12-03: the one place they are written. A capture's own fallback keeps its words, which
+    /// point at the event it made (`EvidenceCapturePipeline`); an engine warm-up makes no event.
+    static let bothFallbackNotice = "Rear camera unavailable - photos and clips may come from the front camera only."
 
     func clearCaptureNotice(matching notice: String) {
         if cameraNotice == notice { cameraNotice = nil }
@@ -2227,6 +2416,8 @@ struct EngineTiming: Sendable {
     var blackoutDebounce: TimeInterval = 30
     var stationaryWindow: TimeInterval = 10
     var cameraStandbyDelay: TimeInterval = 2
+    /// How long a tripwire's stop lasts before it is an outage (BACKLOG 265's group 3, part 4): Sound's 30 s, for Vision.
+    var tripwireOutageThreshold: TimeInterval = 30
     var floodWindow: TimeInterval = 60
     var sustainedIdleClear: TimeInterval = 30
     var floodCaptureInterval: TimeInterval = 20
@@ -2234,6 +2425,8 @@ struct EngineTiming: Sendable {
     var disarmEntryCeiling: TimeInterval = 120
     var disarmCandidateWindow: TimeInterval = 8
     var disarmActivityGrace: TimeInterval = 20
+    /// The longest a fresh warning waits after the PIN pad opened, whatever keys are pressed (BACKLOG 265's group 6, part 6).
+    var disarmWarningCap: TimeInterval = 30
     var alertDuration: TimeInterval = 8
     /// Item 92: disarmed under Guided Access, how long the screen stays on after Guided Access
     /// starts, a disarm or a cancelled countdown, or the app's return to the screen. Ten minutes
@@ -2305,6 +2498,9 @@ extension MonitoringEngine: MonitoringCloudHost {
     var cloudHostLiveArmedSessionName: String? { liveArmedSession == nil ? nil : armedSessionName }
     func cloudRefreshNotificationHealth() async { await refreshNotificationHealth() }
     func cloudRecordBackupChange(_ kind: String) { _ = logStateChange(kind) }
+    func cloudLogStatusEntry(_ kind: String, id: UUID, armedSession: String) {
+        _ = logStateChange(kind, id: id, armedSession: armedSession)
+    }
     func cloudWriteOwedReinstallRecord() { writeOwedReinstallRecord() }
     func cloudHostArmedCheck() { runArmedCheck() }
 }
@@ -2343,6 +2539,8 @@ extension MonitoringEngine: MonitoringTripHost {
     func tripStampTrigger(at date: Date) { lastTriggerDate = date }
     func tripPublishEventCount(_ count: Int) { eventCount = count }
     func tripNoteCandidateEvent(_ id: UUID) { disarmEntry.noteCandidateEvent(id) }
+    func tripFilesStayOnThisPhone(_ armedSession: String?) -> Bool? { filesStayOnThisPhone(session: armedSession) }
+    func tripNoteMarkedEvent(_ event: Event) { noteMarkedEvent(event) }
     func tripReturnToArmedAndRecheckBlackout() {
         state = .armed
         recheckBlackoutOnReturnToArmed()
@@ -2351,7 +2549,7 @@ extension MonitoringEngine: MonitoringTripHost {
     /// Keeps the existing flood's running warning alive without starting a new one over entry.
     func tripExtendConfiguredFloodAlert() {
         if Self.alertAction(showsMessage: settings.responseMode.showsMessage, alertActive: alertActive,
-                            activeEntry: disarmEntry.presentationSuppressed) == .extend { extendAlertWindow() }
+                            activeEntry: disarmEntry.warningSuppressed) == .extend { extendAlertWindow() }
     }
     func tripEscalateFlood() { escalate(.flood) }
     /// The unchanged final response policy, after the responder has checked its session and re-armed.
@@ -2371,7 +2569,7 @@ extension MonitoringEngine: MonitoringTripHost {
             escalate(.blackout)
         } else {
             switch Self.alertAction(showsMessage: settings.responseMode.showsMessage,
-                                    alertActive: alertActive, activeEntry: disarmEntry.presentationSuppressed) {
+                                    alertActive: alertActive, activeEntry: disarmEntry.warningSuppressed) {
             case .present:  presentAlert()          // start fresh (not over the owner's typing)
             case .extend:   extendAlertWindow()     // keep a running alarm alive despite a screen touch
             case .deferred: alertOwedAfterEntry = true   // shown once the typing stops or the pad closes (item 167's A1)
@@ -2379,7 +2577,7 @@ extension MonitoringEngine: MonitoringTripHost {
             }
         }
     }
-    func tripStandDownCameraIfNeeded() { standDownCameraIfNeeded() }
+    func tripDecideCameraAtRelease() { decideCameraAtRelease() }
     func tripWarmActiveCamera() { warmActiveCamera() }
     func tripResolveAutoCamera() -> CameraChoice { resolveAutoCamera() }
     var tripSessionPhase: SessionPhase { sessionPhase }
@@ -2407,6 +2605,7 @@ extension MonitoringEngine: MonitoringArmingHost {
     func armingRefreshIdleTimer() { refreshIdleTimer() }
     func armingSetDevicePasscodeMissing(_ missing: Bool) { devicePasscodeMissing = missing }
     var armingArmAnywayAsked: Bool { armAnywayAsked }
+    var armingProActive: Bool { entitlements.proActive }
     func armingSetArmAnywayAsked(_ asked: Bool) { armAnywayAsked = asked }
     /// The original physical preparation, before the flow evaluates the first-arm lift.
     func armingPrepareWatch() {
@@ -2417,23 +2616,66 @@ extension MonitoringEngine: MonitoringArmingHost {
         // readiness policy pre-warms it: on battery with Auto readiness the camera cold-starts
         // at the trigger, and 1.3 (40) left the mic off there (item 69, leg 8 on 40).
         camera.clipAudio = Self.clipAudioAllowed(setting: settings.clipAudio,
-                                                 micGranted: AVAudioApplication.shared.recordPermission == .granted)
+                                                 micGranted: camera.microphonePermission == .granted)
         recoveredInterruptedSession = false   // dismiss the recovery note once re-arming
-        reArmSkipped = false                  // and the skipped re-arm's (fable-3)
+        reArmSkipped = false                  // and the skipped re-arm's (fable-3), saved one included (part 7)
+        UserDefaults.standard.removeObject(forKey: Self.reArmSkippedNoticeKey)
+        signalLossesThisSession = 0           // each armed session's Signal loss records count from zero (part 6)
+        lapsesThisSession = 0                 // and its lapses (BACKLOG 265's group 6, part 7)
+        armedEntriesLogged = []               // and its volume, output and battery entries (part 8)
         visionTapUnavailable = false          // last session's verdict on the tap is not this session's (item 65, finding 15)
+        bothCamerasFailedThisArm = false      // each arm tries both cameras again (BACKLOG 265's group 2, B's rule 5)
         cloudCoordinator.resetWatchNotices()   // a new watch gets fresh cloud notices; an iCloud refusal stays (ADR 0101)
         armWasAutoRecovered = false           // a manual arm is user-initiated (cancellable)
         refreshSirenVolumeWarning()
         refreshFreeStorage()                  // the arm check's storage line (ADR 0101)
         refreshDeviceName()
         refreshGuidedAccess()
-        cameraAskBlockedByGuidedAccess = Self.cameraAskBlocked(
-            guidedAccessOn: guidedAccessEnabled,
-            cameraNeeded: settings.isEnabled(.camera) || settings.isEnabled(.vision),
-            undetermined: camera.videoPermission == .notDetermined)
     }
+
+    /// What the armed session being prepared needs (BACKLOG 265's group 6, part 1 (a)), from its own Pro snapshot.
+    var armNeeds: ArmNeeds {
+        ArmNeeds.forArm(settings: settings, pro: armedPro, multiCam: camera.supportsMultiCam,
+                        cameraAllowed: camera.videoPermission == .authorized)
+    }
+
+    /// The boxes and the unanswered lines, from the arm's needs (part 1 (c), (d)): a box only where the owner's own ARM
+    /// tap's question was stopped by Guided Access, so an automatic re-arm, which asked nothing, gets none; and a line for
+    /// a camera or microphone this arm needs that iOS has not been asked about, its step the screen's own.
+    private func refreshPermissionQuestions(origin: ArmOrigin) {
+        let needs = armNeeds
+        let ownTap = origin == .ownerTap
+        let micUnasked = camera.microphonePermission == .undetermined
+        cameraAskBlockedByGuidedAccess = ownTap && Self.cameraAskBlocked(guidedAccessOn: guidedAccessEnabled,
+                                                                         cameraNeeded: needs.camera,
+                                                                         undetermined: camera.videoPermission == .notDetermined)
+        micAskBlockedByGuidedAccess = ownTap && guidedAccessEnabled && micUnasked ? needs.micClause : nil
+        cameraUnanswered = needs.camera && camera.videoPermission == .notDetermined
+        micUnanswered = micUnasked ? needs.micClause : nil
+    }
+    /// Home's unanswered lines after the owner may have answered iOS, or switched off what needed the camera or the
+    /// microphone (the end look's astra-2): while disarmed, a line goes once its permission has an answer or the next
+    /// arm would not need it, the microphone's clause follows what still needs it, and none is added (only an arm does
+    /// that). The needs from Pro as it answers now: the disarm left the armed session's snapshot off.
+    func refreshUnansweredPermissions() {
+        guard state == .disarmed else { return }
+        let needs = ArmNeeds.forArm(settings: settings, pro: entitlements.proActive, multiCam: camera.supportsMultiCam,
+                                    cameraAllowed: camera.videoPermission == .authorized)
+        if cameraUnanswered { cameraUnanswered = needs.camera && camera.videoPermission == .notDetermined }
+        if micUnanswered != nil { micUnanswered = camera.microphonePermission == .undetermined ? needs.micClause : nil }
+    }
+    /// The owner's ARM tap's check of iCloud, which the warm-up starts with its lease (BACKLOG 265's group 3, part 3(a));
+    /// none for the automatic re-arm.
+    private func iCloudCheck(for origin: ArmOrigin) -> (@MainActor (CloudEnrollment.Lease) -> Void)? {
+        guard origin == .ownerTap else { return nil }
+        return { [weak self] lease in
+            guard let self else { return }
+            cloudCoordinator.checkICloudTakesASave(lease: lease)
+        }
+    }
+
     /// The original physical setup after the lift choice, including root-owned finite cloud/health work.
-    func armingPresentGuidedAccessCheck() {
+    func armingPresentGuidedAccessCheck(origin: ArmOrigin) {
         // Know the charging state so the camera-readiness policy is correct from the
         // very first pre-warm decision (and stays live via the battery observer).
         UIDevice.current.isBatteryMonitoringEnabled = true
@@ -2470,8 +2712,11 @@ extension MonitoringEngine: MonitoringArmingHost {
             // As for the refresh on a returning connection: the callback holds the engine weakly, the task the cloud
             // and, weakly, the engine, which notes whether the setup is still owed.
             let alertsWanted: @MainActor () -> Bool = { [weak self] in self?.alertSubscriptionWanted ?? false }
+            // The owner's ARM tap checks that iCloud takes a save, as soon as the lookup answers, whatever the alerts
+            // switch says; the automatic re-arm checks nothing (BACKLOG 265's group 3, part 3(a); -1, -9).
+            let checkICloud = iCloudCheck(for: origin)
             Task { [cloud, weak self] in
-                let nothingOwed = await cloud.warmUp(alertsWanted: alertsWanted)
+                let nothingOwed = await cloud.warmUp(alertsWanted: alertsWanted, onLease: checkICloud)
                 self?.noteAlertSetup(generation, nothingOwed: nothingOwed)
             }
         }
@@ -2479,8 +2724,13 @@ extension MonitoringEngine: MonitoringArmingHost {
         cameraNotice = (effectiveCameraPosition == .both && !camera.supportsMultiCam)
             ? "This device doesn't support multi-cam - “Both” captures the front camera only."
             : nil
+        // The camera still held by an earlier capture whose time ran out (BACKLOG 265's group 2, part 2; item 247's D6):
+        // every capture fails until its work returns or Malinois is opened again, so the arm says so. Its release clears
+        // the line (`captureCameraBecameAvailable`).
+        if capturePipeline.holdsExpiredCapture { cameraNotice = Self.stuckCameraLine }
         audioNotice = nil
         sirenNotice = nil
+        refreshPermissionQuestions(origin: origin)
         refreshPermissionNotices()
         Task { await refreshNotificationHealth() }   // 34.H7 — before the owner walks away
         guard settings.isEnabled(.camera) else { return }

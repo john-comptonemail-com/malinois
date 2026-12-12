@@ -290,6 +290,7 @@ final class CloudEnrollmentTests: XCTestCase {
         UserDefaults.standard.set(try JSONEncoder().encode(held + [eligible]), forKey: "com.malinois.beats.sessions")
         UserDefaults.standard.set(true, forKey: "com.malinois.beats.sessionsSeeded")
         engine.settings.cloudRetention = .months12
+        engine.recordProtectionChanges()   // Settings closed: the clean-up acts on the period recorded (ADR 0114)
         var asked: [UUID] = []
         engine.beatTrailsTrimForTesting = { sessions in
             asked = sessions.map(\.id)
@@ -433,7 +434,8 @@ extension CloudEnrollmentTests {
         try CloudEnrollment.write(Data("damaged".utf8), to: path)
         let gate = CloudEnrollment(file: path, authenticate: { _ in true })
         let local = event()
-        XCTAssertEqual(gate.uploadHoldReason(for: local), .unavailable)
+        // Since 1.15 a file read and not decoded has a reason of its own, pointing to Settings' notice (ADR 0113).
+        XCTAssertEqual(gate.uploadHoldReason(for: local), .damaged)
         let summary = EventLogView.syncSummary(events: [local], enrollment: gate)
         XCTAssertEqual(summary.retryableCount, 0)
         XCTAssertEqual(summary.heldCount, 1)

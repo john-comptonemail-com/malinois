@@ -114,7 +114,10 @@ struct WatchAlertStatus: Equatable {
         case (.failed, _, _, _):
             return status("Can't receive alerts", "This watch couldn't sign up for alerts. Open Malinois on the watch again later.")
         case (_, .unavailable, _, _):
-            return status("iCloud unavailable", "Alerts come through iCloud. Sign in to iCloud on the iPhone this watch is paired with.")
+            // W31 (BACKLOG 265's group 6, part 10): iCloud carries the other devices' alerts; the link, the iPhone's own.
+            return status("iCloud unavailable", "Alerts from your other devices come through iCloud; this watch's iPhone can "
+                          + "also send its own over the link between them. Sign in to iCloud on the iPhone this watch is "
+                          + "paired with.")
         case (_, _, .denied, _):
             return status("Notifications are off", "Turn on notifications for Malinois in the Watch app on your iPhone.")
         case (_, _, _, .missing):
@@ -122,7 +125,12 @@ struct WatchAlertStatus: Equatable {
         case (_, _, _, .unreadable(let reason)):
             return status("Can't check alerts", "iCloud didn't answer: \(reason) Open Malinois on the watch again later.")
         case (.registered, .available, .allowed, .found):
-            return status("Ready for alerts", "When Malinois detects tampering on one of your devices, the alert arrives here.")
+            // W24 (part 10): the two routes an alert takes, and no promise beyond them.
+            return status("Ready for alerts", "When Malinois detects tampering on one of your devices, the alert can come "
+                          + "here. Alerts from this watch's iPhone can come over the link between them; any device's can come "
+                          + "through iCloud, sent when that device can reach iCloud and received when this watch has a "
+                          + "connection, through its iPhone's internet or its own Wi-Fi or cellular. watchOS decides when it "
+                          + "shows.")
         default:
             return status("Checking…", "Setting up alerts on this watch.")
         }

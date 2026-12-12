@@ -116,7 +116,7 @@ final class Item144ArmPINCheckTests: XCTestCase {
         let settings = AppSettings()
         settings.biometricUnlock = true   // the owner's Face ID unlock on: the arm gate still never offers it
         let pad = PINEntryView(title: HomeView.Gate.arm.prompt, allowBiometrics: HomeView.Gate.arm.allowsBiometrics,
-                               onSuccess: {}, onCancel: {})
+                               onSuccess: {}, onCancel: {}, onFailure: {})
             .environmentObject(settings)
         let shown = try shownOnScreen(pad).shown
         XCTAssertTrue(shown.contains("Enter PIN to arm"), "shown: \(shown)")

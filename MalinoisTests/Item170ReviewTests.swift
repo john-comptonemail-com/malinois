@@ -29,6 +29,8 @@ import XCTest
 
 @MainActor
 final class Item170ReviewTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     nonisolated private static let keys = [MonitoringEngine.cancelRunKey, AlertBurst.arrivalsKey,
                                            AlertBurst.burstKey(AlertBurst.arrivalsKey)]
 
@@ -39,7 +41,6 @@ final class Item170ReviewTests: XCTestCase {
     }
 
     override func tearDown() {
-        MainActor.assumeIsolated { EventStore.writeDelayForTesting = 0 }   // XCTest's main thread (item 181's point 2)
         for key in Self.keys { UserDefaults.standard.removeObject(forKey: key) }
         TestIsolation.tearDown()
         super.tearDown()
@@ -66,7 +67,7 @@ final class Item170ReviewTests: XCTestCase {
         cloud.saveAttemptForTesting = { _ in throw CKError(.networkUnavailable) }
         let settings = AppSettings()
         settings.gracePeriodSeconds = 60
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
@@ -96,12 +97,12 @@ final class Item170ReviewTests: XCTestCase {
         let phone = try await offlinePhone()
         cancelACountdown(phone)
         phone.store.drainIOForTesting()
-        EventStore.writeDelayForTesting = 0.3
+        switches.writeDelay = 0.3
         cancelACountdown(phone)
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         let disk = try JSONDecoder().decode([Event].self, from: Data(contentsOf: root.appendingPathComponent("events.json")))
         XCTAssertEqual(disk.first { $0.stateChange == "armingCancelled" }?.cancelCount, 2, "the second cancel is on disk")
-        EventStore.writeDelayForTesting = 0
+        switches.writeDelay = 0
         phone.store.drainIOForTesting()
     }
 
@@ -233,15 +234,16 @@ final class Item170ReviewTests: XCTestCase {
     }
 
     /// Codex's two timelines: three within a minute, then one every 40 seconds well past fifty arrivals, or one every two
-    /// minutes well past an hour. The burst stays quiet to the end: no gap of 150 seconds ended it. Red at the round's
-    /// red commit: loud again at the 53rd, and after the hour.
-    func testABurstOutlastingItsRecordStaysQuiet() {
+    /// minutes well past an hour. No gap of 150 seconds ends the burst; since 1.15 the first alert at least ten minutes
+    /// after the last that sounded sounds again (BACKLOG 265's group 4, part 6), and nothing else does.
+    func testABurstOutlastingItsRecordStaysQuietButForItsReminders() {
         let quick: [TimeInterval] = [0, 10, 20]
-        for spacing in [40.0, 120.0] {
+        // The sparse arrivals at 20 + spacing * k that come at least ten minutes after the last that sounded.
+        for (spacing, reminders) in [(40.0, [15, 30, 45, 60]), (120.0, Array(stride(from: 5, through: 60, by: 5)))] {
             let sparse: [TimeInterval] = (1...60).map { 20 + Double($0) * spacing }
             let quiet = quietness(quick + sparse)
-            XCTAssertEqual(Array(quiet.prefix(3)), [false, false, false], "spacing \(spacing): the first three tap")
-            XCTAssertEqual(quiet.dropFirst(3).firstIndex(of: false), nil, "spacing \(spacing): loud again")
+            XCTAssertEqual(quiet.indices.filter { !quiet[$0] }, [0, 1, 2] + reminders.map { 2 + $0 },
+                           "spacing \(spacing): the first three, then the reminders")
         }
     }
 
@@ -261,12 +263,13 @@ final class Item170ReviewTests: XCTestCase {
 
     /// A burst running by the extensions' record: its last arrival 40 seconds ago, the arrivals kept one every 40
     /// seconds, which hold no three within a minute (its first three long gone).
+    /// Since 1.15 the record also holds the last alert that sounded, here five minutes ago, inside the ten minutes after
+    /// which one sounds again (BACKLOG 265's group 4, part 6).
     private func keepARunningBurst() {
         let now = Date()
-        UserDefaults.standard.set([120.0, 80, 40].map { now.addingTimeInterval(-$0).timeIntervalSince1970 },
-                                  forKey: AlertBurst.arrivalsKey)
-        UserDefaults.standard.set(now.addingTimeInterval(-40).timeIntervalSince1970,
-                                  forKey: AlertBurst.burstKey(AlertBurst.arrivalsKey))
+        AlertBurst.commit(AlertBurst.Record(arrivals: [120.0, 80, 40].map { now.addingTimeInterval(-$0) },
+                                            burstLast: now.addingTimeInterval(-40), lastSounded: now.addingTimeInterval(-300)),
+                          defaults: .standard, key: AlertBurst.arrivalsKey)
     }
 
     /// Through the iPhone's extension: the running burst keeps the next tamper alert quiet. Red at the round's red
@@ -288,8 +291,9 @@ final class Item170ReviewTests: XCTestCase {
     }
 
     /// Through the watch app's relay inbox: three quick relayed tamper alerts, then one every 40 seconds, sixty of
-    /// them, each under an hour old: all but the first three come quietly. Red at the round's red commit: loud again.
-    func testTheRelayInboxKeepsALongSparseBurstQuiet() async throws {
+    /// them, each under an hour old: all but the first three come quietly, but for the first one at least ten minutes after
+    /// the last that sounded (since 1.15: BACKLOG 265's group 4, part 6).
+    func testTheRelayInboxKeepsALongSparseBurstQuietButForItsReminders() async throws {
         let relay = try RelayRig()
         defer { relay.cleanUp() }
         for n in 0..<63 {
@@ -299,8 +303,8 @@ final class Item170ReviewTests: XCTestCase {
         }
         let levels = relay.posted.map(\.content.interruptionLevel)
         XCTAssertEqual(levels.count, 63)
-        XCTAssertEqual(Array(levels.prefix(3)), [.timeSensitive, .timeSensitive, .timeSensitive])
-        XCTAssertEqual(levels.dropFirst(3).firstIndex { $0 != .passive }, nil, "loud again")
+        XCTAssertEqual(levels.indices.filter { levels[$0] != .passive }, [0, 1, 2, 17, 32, 47, 62],
+                       "the first three, then one every ten minutes")
     }
 
     // MARK: - Relayed alerts the watch could not show (step 56; codex-4)

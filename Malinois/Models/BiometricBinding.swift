@@ -11,11 +11,14 @@
 
 import Foundation
 import LocalAuthentication
+import Security
+import UIKit
 
 enum BiometricBinding {
     /// Whether the unlock may be offered: bound (the enrolled set is the one at opt-in), unbound (nothing on record),
-    /// or changed (a face or finger was added or removed, or iOS reports none).
-    enum Verdict: Equatable { case bound, unbound, changed }
+    /// or changed (a face or finger was added or removed, or iOS reports none); sealed (the binding cannot be read yet)
+    /// or lasting (its read fails while it could be read) (BACKLOG 265's group 6, part 4).
+    enum Verdict: Equatable { case bound, unbound, changed, sealed, lasting }
 
     /// Pure (unit-tested): the state at opt-in against the state iOS reports now. Nothing on record is unbound (an
     /// install updating with the unlock on, or a binding whose write was refused); a different state, or none now, is
@@ -54,6 +57,47 @@ enum BiometricBinding {
     #if DEBUG
     /// A test's enrolled state, in place of iOS's (the simulator enrolls nothing).
     nonisolated(unsafe) static var stateForTesting: (() -> Data?)?
+    /// A test's answer to whether the phone's protected data is available (part 4).
+    nonisolated(unsafe) static var protectedDataAvailableForTesting: Bool?
+    /// A test's answer to the binding's read alone (part 4): its status and data, in place of the Keychain's.
+    nonisolated(unsafe) static var bindingReadForTesting: (() -> (status: OSStatus, data: Data?))?
+    #endif
+
+    /// What the binding's read answers (BACKLOG 265's group 6, part 4 (a)): sealed for now, the state on record (none
+    /// for "not found"), or a lasting failure.
+    enum BindingRead: Equatable { case sealed, stored(Data?), lasting }
+
+    /// Whether the phone's protected data is available now, as the Keychain needs for the binding's read.
+    @MainActor static var protectedDataAvailable: Bool {
+        #if DEBUG
+        if let protectedDataAvailableForTesting { return protectedDataAvailableForTesting }
+        #endif
+        return UIApplication.shared.isProtectedDataAvailable
+    }
+
+    /// The binding's read, its five answers told apart in this order (part 4 (a)): the protected data not available is
+    /// sealed for now, whatever the Keychain answered; then "interaction not allowed" is sealed too; a success is the
+    /// state on record (bound, changed or, read as empty, unbound); "not found" is none on record (unbound); any other
+    /// failure is lasting.
+    @MainActor static func readBinding() -> BindingRead {
+        guard protectedDataAvailable else { return .sealed }
+        let read = rawBindingRead()
+        switch read.status {
+        case errSecSuccess: return .stored(read.data)
+        case errSecInteractionNotAllowed: return .sealed
+        case errSecItemNotFound: return .stored(nil)
+        default: return .lasting
+        }
+    }
+
+    private static func rawBindingRead() -> (status: OSStatus, data: Data?) {
+        #if DEBUG
+        if let bindingReadForTesting { return bindingReadForTesting() }
+        #endif
+        return KeychainService.enrolledBiometricStateRead()
+    }
+
+    #if DEBUG
     /// A test's answer to whether a biometric can be evaluated.
     nonisolated(unsafe) static var canEvaluateForTesting: Bool?
     #endif
@@ -72,9 +116,16 @@ enum BiometricBinding {
 
     /// The pad's check before an offer, after `canEvaluateBiometrics` succeeded on `context`: bound, or the unlock
     /// turns off and the binding clears, with the verdict for the pad's caption. Off stays off until Settings, behind
-    /// the PIN, turns it on again and binds it afresh.
+    /// the PIN, turns it on again and binds it afresh. A read sealed for now, or failing for good, changes nothing: no
+    /// offer, the setting on and the binding where it is (part 4 (b), (c)).
     @MainActor static func checkBeforeOffer(context: LAContext, settings: AppSettings) -> Verdict {
-        let verdict = verdict(stored: KeychainService.enrolledBiometricState, current: state(of: context))
+        let stored: Data?
+        switch readBinding() {
+        case .sealed: return .sealed
+        case .lasting: return .lasting
+        case .stored(let data): stored = data
+        }
+        let verdict = verdict(stored: stored, current: state(of: context))
         if verdict != .bound {
             settings.biometricUnlock = false   // off until Settings turns it on again (ADR 0056)
             KeychainService.clearEnrolledBiometricState()
@@ -83,14 +134,61 @@ enum BiometricBinding {
     }
 }
 
+/// A pad's biometric request as its one retry sees it (part 4): whether one is out, and its end.
+@MainActor
+protocol BiometricRequesting: AnyObject {
+    var isOut: Bool { get }
+    func cancel()
+}
+
+/// The one retry of a pad whose binding's read was sealed for now (BACKLOG 265's group 6, part 4 (b)): this pad's
+/// alone, run once when the phone's protected data becomes available while the pad is still up, or at once if it
+/// already is when the pad listens. A key, a cancel, the pad gone, another gate or the background drops it; an offer
+/// already out is never cancelled for it.
+@MainActor
+final class SealedReadRetry {
+    /// Pure (unit-tested): whether the retry runs: only while still waiting (no key, cancel, departure, background or
+    /// other gate since), not yet retried, with the protected data available and no offer out.
+    nonisolated static func mayRetry(waiting: Bool, alreadyRetried: Bool, protectedDataAvailable: Bool,
+                                     offerOut: Bool) -> Bool {
+        waiting && !alreadyRetried && protectedDataAvailable && !offerOut
+    }
+
+    private var waiting = false
+    private var retried = false
+
+    /// A sealed read: the pad waits for the protected data, unless its one retry was spent.
+    func arm() { if !retried { waiting = true } }
+
+    /// A key, a cancel, the pad gone, another gate or the background: no retry.
+    func drop() { waiting = false }
+
+    /// The protected data's notice: the one retry, when the rule allows, through `retry`, which reads every gate again.
+    func protectedDataAvailable(request: BiometricRequesting, available: Bool, retry: () -> Void) {
+        guard Self.mayRetry(waiting: waiting, alreadyRetried: retried, protectedDataAvailable: available,
+                            offerOut: request.isOut) else { return }
+        retried = true
+        waiting = false
+        retry()
+    }
+
+    /// The pad starts listening after a sealed read: the data already available, the retry at once.
+    func listen(request: BiometricRequesting, available: Bool, retry: () -> Void) {
+        protectedDataAvailable(request: request, available: available, retry: retry)
+    }
+}
+
 /// The pad's one biometric request at a time (item 153's MAL-12): a success opens the screen only while the request
 /// that asked for it is still the current one. A newer request, the pad going away or the app going to the background
 /// ends it, so a late answer to an earlier request cannot open a screen asked for later. Like `PINRecoveryView`'s
 /// `requestID`. Unit-tested.
 @MainActor
-final class BiometricRequest {
+final class BiometricRequest: BiometricRequesting {
     private var current: UUID?
     private var context: LAContext?
+
+    /// Whether a request is out.
+    var isOut: Bool { current != nil }
 
     /// Starts a request for `context`, ending any earlier one; returns its token.
     func begin(_ context: LAContext) -> UUID {

@@ -273,7 +273,7 @@ final class Item168ReviewTests: XCTestCase {
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(), entitlements: entitlements,
                                                           timing: timing, thermalState: { .nominal }))
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled, "the verification succeeded")
         await engine.cloudAccessVerified()
         entitlements.resolveForTesting(as: .trial)

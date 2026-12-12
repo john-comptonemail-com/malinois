@@ -29,7 +29,8 @@ final class Item172ReviewTests: XCTestCase {
         }
         XCTAssertEqual(quiet, [false, false, false, true])
         XCTAssertEqual(AlertBurst.record(defaults: defaults, key: "burst"),
-                       AlertBurst.Record(arrivals: Array(repeating: base, count: 4), burstLast: base), "all four kept")
+                       AlertBurst.Record(arrivals: Array(repeating: base, count: 4), burstLast: base, lastSounded: base),
+                       "all four kept, the third the last that sounded")
     }
 
     /// A record in both forms: the one value (one arrival, no burst running) and the earlier form's key with a burst's

@@ -138,8 +138,9 @@ extension MonitoringEngine {
             if !reason.persists { scheduleAlertDismiss() }   // extend the flood window
             return
         }
-        // Snapshot cloud authorization with the record, before any asynchronous work.
-        let record = reason == .blackout ? logBlackoutRecord() : nil
+        // Snapshot cloud authorization with the record, before any asynchronous work. Within the armed session's cap:
+        // past three, no record and no frame (BACKLOG 265's group 3, part 6).
+        let record = reason == .blackout ? signalLossRecordWithinTheCap() : nil
         let sessionAllowed = cloudAllowed
         if reason == .blackout { blackoutEscalated = true }
         escalation = reason
@@ -184,13 +185,27 @@ extension MonitoringEngine {
         refreshBrightness()
     }
 
+    /// The most Signal loss records an armed session writes (BACKLOG 265's group 3, part 6; RULED A).
+    nonisolated static let maxSignalLossRecords = 3
+
+    /// A new signal loss's record, within the armed session's cap (part 6; RULED A, 17 a): the first three are written as
+    /// before; the fourth writes one quiet entry saying records stopped, and later ones nothing: no record, so no frame,
+    /// no message to the paired watch and no alert to the other devices. Only a new loss counts, one `escalate` accepts
+    /// after its guard against repeats (-17); the siren and the warning are not capped.
+    func signalLossRecordWithinTheCap() -> Event? {
+        signalLossesThisSession += 1
+        if signalLossesThisSession <= Self.maxSignalLossRecords { return logBlackoutRecord() }
+        if signalLossesThisSession == Self.maxSignalLossRecords + 1 { logStateChange(Event.signalLossCappedKind) }
+        return nil
+    }
+
     /// Writes the sensorless "Signal loss" record synchronously before any interference
     /// warning, even with the camera off, and schedules the Pro fact upload. Connectivity
     /// reflects the observed path: a network-class upload failure can escalate while that
     /// path still looks online, so it must not be labelled captured offline.
     /// Sensor traces preserve context; this records suspected interference, not its cause.
     func logBlackoutRecord() -> Event {
-        let event = Event(startDate: Date(), endDate: Date(),
+        var event = Event(startDate: Date(), endDate: Date(),
                           triggeredSensors: [],
                           motionTrace: monitors[.motion]?.recentTrace() ?? [],
                           audioTrace: monitors[.audio]?.recentTrace() ?? [],
@@ -198,8 +213,10 @@ extension MonitoringEngine {
                           cloudSyncState: .pending,
                           capturedOffline: !connectivity.isOnline,
                           thermalState: Self.thermalStateName(thermalState()))   // item 38, choice 3
+        event.filesStayOnThisPhone = filesStayOnThisPhone(session: armedSessionName)   // past the allowance (ADR 0114)
         cloud.enrollment.registerLocalEvent(event)
-        eventStore.add(event)
+        let record = eventStore.add(event)
+        noteMarkedEvent(record)
         eventCount = eventStore.events.count
         pushFactIfCloud(event)   // get the fact out immediately (Pro only)
         return event

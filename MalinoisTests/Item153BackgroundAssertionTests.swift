@@ -80,7 +80,7 @@ final class Item153BackgroundAssertionTests: XCTestCase {
         let policy = CloudEnrollment(file: directory.appendingPathComponent("enrollment.json"), authenticate: { _ in true })
         let cloud = CloudExfiltrator(enrollment: policy)
         cloud.accountIdentityForTesting = { "account-A" }
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         try XCTSkipUnless(enrolled, "the enrollment could not be written")
         cloud.saveAttemptForTesting = { _ in }
         cloud.accountIdentityForTesting = { timeline.note("lookup"); return "account-A" }
@@ -191,7 +191,7 @@ final class Item153BackgroundAssertionTests: XCTestCase {
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled, "the verification succeeded")
         await engine.cloudAccessVerified()
         if armed {

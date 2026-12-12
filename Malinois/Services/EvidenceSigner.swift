@@ -125,6 +125,12 @@ actor EvidenceSigner {
         let statement: Data
     }
 
+    /// A retention statement the file holds, its signature checked (ADR 0114): its line, and the counters it names.
+    private struct RetentionLine {
+        let ref: SignatureRef
+        let retired: [EvidenceForm.Retired]
+    }
+
     /// An absence statement's line in the event log: its ID, made from the statement (`lineID(for:)`), and the
     /// statement's records.
     private struct OwedLine {
@@ -144,6 +150,10 @@ actor EvidenceSigner {
     private let now: @Sendable () -> Date
     private let retryAfter: TimeInterval
     private let logWarning: @Sendable (String) -> Void
+    /// The most bytes a statement may have for its readers to take it: theirs, or a test's own (ADR 0114).
+    private let maximumStatementBytes: Int
+    /// The retention statements the file holds: one, once the next retirement or share has named the others (ADR 0114).
+    private var retentionsInFile: [RetentionLine] = []
 
     private var loaded = false
     /// A key made and its statement, waiting for Apple's certification (tried again with the same statement).
@@ -247,6 +257,7 @@ actor EvidenceSigner {
     ///   - linesOwedChanged: told which lines are owed their note, to hold from the limit (item 182).
     ///   - keyList: where the keys this install certified are kept beside the file, where no edit of a backup reaches
     ///     (item 190's A3): the Keychain's in the app; none, for a test of the file alone.
+    ///   - maximumStatementBytes: the most bytes an export statement may have, the readers' limit unless a test gives one.
     ///   - logWarning: where the line saying signatures were thrown away goes (item 206): the phone's log, whose text is
     ///     public, so it carries a count and nothing of a record; a test's list.
     init(file: EvidenceSignatureFile, keys: any EvidenceKeyService, mediaDirectory: URL, app: String,
@@ -254,8 +265,10 @@ actor EvidenceSigner {
          removalsAccounted: (@Sendable (Set<UUID>) -> Void)? = nil,
          linesOwedChanged: (@Sendable (Set<UUID>) -> Void)? = nil,
          keyList: (any EvidenceKeyListStore)? = nil,
+         maximumStatementBytes: Int = EvidenceJSON.maximumBytes,
          logWarning: @escaping @Sendable (String) -> Void = { Log.store.warning("\($0, privacy: .public)") }) {
         self.file = file
+        self.maximumStatementBytes = maximumStatementBytes
         self.keys = keys
         self.mediaDirectory = mediaDirectory
         self.app = app
@@ -394,13 +407,18 @@ actor EvidenceSigner {
     /// signed (no key, or the signing failed: a bundle without one would end its check in problems; item 187,
     /// deepseek-1 on 09d997f); nil when the file cannot be read now, or before the signer has compared the log on disk in
     /// this launch (codex-3 on 68bd96b3), or while a signed record it found gone cannot be named, which it tries first
-    /// (codex-1 on 401fe979).
+    /// (codex-1 on 401fe979); and nil while the retention statements an earlier version left cannot be made one.
     func export(of record: UUID, showing: Set<UUID>) async -> EvidenceExportSnapshot? {
         await startSigning()
         defer { finishSigning() }
         guard loadIfNeeded(), lastHeld != nil, writeHeldLines() else { return nil }   // a refused line first (item 188)
         guard await nameWhatIsOwedNow() else { return nil }
         if !cleanupOwed.isEmpty, drop(cleanupOwed) { cleanupOwed = [] }   // retired signatures leave first (codex-2 on ba2e282e)
+        // A file an earlier version left with several retention statements: one naming them, at the share's time, so the
+        // bundle shows one; while they cannot be made one, no bundle, and the next share tries again (ADR 0114).
+        if retentionsInFile.count > 1 {
+            guard let key = current, await compactRetentionStatements(key: key) else { return nil }
+        }
         var signedExport = false
         if current != nil, let revision = records[record]?.revision {
             // Counters known not kept, named before the export statement, which ends the bundle (item 188).
@@ -647,7 +665,13 @@ actor EvidenceSigner {
             heldLines.append(entry)
             return false
         }
-        if let counter = Self.counter(of: assertion) { account(key: key, counter: counter, statement: statement) }
+        if let counter = Self.counter(of: assertion) {
+            account(key: key, counter: counter, statement: statement)
+            if case .retention(let retention) = statement {
+                retentionsInFile.append(RetentionLine(ref: SignatureRef(key: key, counter: counter, statement: EvidenceHash.sha256(bytes)),
+                                                      retired: retention.retired))
+            }
+        }
         if let record, case .record(let form) = statement {
             note(record: record, revision: form.revision, startDate: Self.startDate(of: form), kind: Self.kind(of: form),
                  interrupted: Self.interrupted(of: form), content: content ?? Data(), statement: EvidenceHash.sha256(bytes),
@@ -699,6 +723,8 @@ actor EvidenceSigner {
             let statement = EvidenceForm.Statement.export(EvidenceForm.Export(
                 record: record, revision: revision, signedAt: milliseconds(), app: app,
                 shown: Self.shownCounters(in: entries, showing: showing)))
+            // One its readers would refuse is not signed: no counter is spent on it, and there is no bundle (ADR 0114).
+            guard EvidenceForm.bytes(statement).count <= maximumStatementBytes else { return false }
             // Kept naming no record, so no record's retirement drops it: the next bundle has no gap where it was.
             guard await sign(statement, record: nil, key: key, content: nil), let after = file.read() else { return false }
             if after.last(where: { $0.kind == .signature })?.statement == EvidenceForm.bytes(statement) {
@@ -789,17 +815,18 @@ actor EvidenceSigner {
     private func retire(_ gone: [UUID]) async -> Bool {
         guard let key = current else { return false }   // retired once a key can sign the statement
         let byKey = Dictionary(grouping: gone.flatMap { records[$0]?.signatures ?? [] }, by: \.key)
-        let retired = byKey.keys.sorted { $0.lexicographicallyPrecedes($1) }.map { keyID in
-            EvidenceForm.Retired(keyID: keyID, counters: EvidenceForm.counterRanges(byKey[keyID, default: []].map(\.counter)))
-        }
-        if !retired.isEmpty {
+        if !byKey.isEmpty {
+            // The statement names the file's earlier retention statements too, and what they named, and they leave the
+            // file with the signatures retired, so it has one (ADR 0114).
+            let earlier = retentionsInFile
+            let retired = Self.retired(byKey.mapValues { EvidenceForm.counterRanges($0.map(\.counter)) }, naming: earlier)
             let statement = EvidenceForm.Retention(signedAt: milliseconds(), app: app, retired: retired)
             guard await sign(.retention(statement), record: nil, key: key, content: nil) else { return false }
             // Exactly the signatures retired leave the file. A rewrite that fails (a full disk) leaves them there:
             // dropped at a later pass, never with one made since, and the statement, read back at a relaunch, keeps them
             // retired (codex-4 on 73441cbe, codex-3 on 417158fe).
             let signatures = Set(gone.flatMap { records[$0]?.signatures ?? [] }
-                .map { SignatureRef(key: $0.key, counter: $0.counter, statement: $0.statement) })
+                .map { SignatureRef(key: $0.key, counter: $0.counter, statement: $0.statement) }).union(earlier.map(\.ref))
             if !drop(signatures) {
                 cleanupOwed.formUnion(signatures)
                 Log.store.error("Evidence signing: retired signatures stay in the file until a later write")
@@ -814,11 +841,47 @@ actor EvidenceSigner {
 
     /// Rewrites the file without `signatures`, by each one's key, counter and statement; false when it could not.
     private func drop(_ signatures: Set<SignatureRef>) -> Bool {
-        file.dropSignatures { entry in
+        let dropped = file.dropSignatures { entry in
             guard let key = entry.key, let counter = entry.assertion.flatMap(Self.counter(of:)),
                   let statement = entry.statement else { return false }
             return signatures.contains(SignatureRef(key: key, counter: counter, statement: EvidenceHash.sha256(statement)))
         }
+        if dropped { retentionsInFile.removeAll { signatures.contains($0.ref) } }
+        return dropped
+    }
+
+    /// A retention statement's list (ADR 0114): `counters` by key, with each of `earlier`'s own counter and every counter
+    /// it named, joined, the keys in order. A successor key's statement names its predecessors' as it may.
+    private static func retired(_ counters: [Data: [ClosedRange<UInt32>]], naming earlier: [RetentionLine]) -> [EvidenceForm.Retired] {
+        var ranges = counters
+        for line in earlier {
+            ranges[line.ref.key, default: []].append(line.ref.counter...line.ref.counter)
+            for named in line.retired { ranges[named.keyID, default: []] += named.counters }
+        }
+        return ranges.keys.sorted { $0.lexicographicallyPrecedes($1) }.map {
+            EvidenceForm.Retired(keyID: $0, counters: EvidenceVerifier.merged(ranges[$0, default: []]))
+        }
+    }
+
+    /// One retention statement naming the file's several, an earlier version's, signed before a share's export statement,
+    /// and they leave the file (ADR 0114): true once it is signed. It names no counter as unkept: the key's accounting
+    /// already counts them. A key App Attest lost at its signing is renewed, as at the export statement, and the statement
+    /// signed with the new one.
+    private func compactRetentionStatements(key: Data) async -> Bool {
+        if await signCompaction(key: key) { return true }
+        guard current == nil else { return false }
+        await certify(records: nil)
+        guard let renewed = current else { return false }
+        return await signCompaction(key: renewed)
+    }
+
+    private func signCompaction(key: Data) async -> Bool {
+        let earlier = retentionsInFile
+        let statement = EvidenceForm.Retention(signedAt: milliseconds(), app: app, retired: Self.retired([:], naming: earlier))
+        guard await sign(.retention(statement), record: nil, key: key, content: nil) else { return false }
+        let lines = Set(earlier.map(\.ref))
+        if !drop(lines) { cleanupOwed.formUnion(lines) }
+        return true
     }
 
     /// Signs an absence statement naming `gone`, signed records that left the log other than by its limit (the owner's
@@ -980,6 +1043,7 @@ actor EvidenceSigner {
     /// the launch read is known (item 190's codex-2 on 424d8ce, the owner's "a").
     private func loadIfNeeded() -> Bool {
         if loaded { return true }
+        _ = file.removeLinkIfAnswered()   // a link in the file's place goes once the launch has answered (ADR 0113)
         guard let entries = file.read() else { return false }
         // The list with the file, or neither (codex-2 on 29d6501, the owner's "a"): one that cannot be read now (before the
         // phone's first unlock since it started, or a fault) is never taken as none, so no key is made without it; both
@@ -1153,6 +1217,10 @@ actor EvidenceSigner {
                 noteAbsence(absence, statement: statement)
             case .retention(let retention)?:
                 noteRetired(retention.retired)
+                if let counter = Self.counter(of: assertion) {
+                    retentionsInFile.append(RetentionLine(ref: SignatureRef(key: key, counter: counter, statement: formHash),
+                                                          retired: retention.retired))
+                }
             default:
                 break
             }

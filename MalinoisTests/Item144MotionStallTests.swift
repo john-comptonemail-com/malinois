@@ -72,15 +72,8 @@ final class Item144MotionStallTests: XCTestCase {
         Event(startDate: Date(), endDate: Date(), triggeredSensors: [], cloudSyncState: .pending, stateChange: kind)
     }
 
-    // MARK: - The rule
-
-    /// Only a watch's first stall writes the record: a stream that keeps stalling must not fill the status history.
-    func testOnlyAWatchsFirstStallWritesTheRecord() {
-        XCTAssertTrue(MonitoringEngine.motionStallRecordDue(count: 1), "the first stall of a watch")
-        for count in [0, 2, 3, 50] {
-            XCTAssertFalse(MonitoringEngine.motionStallRecordDue(count: count), "stall #\(count) writes nothing")
-        }
-    }
+    // The rule since 1.15: the first stall of each outage writes the record, for up to three outages of an armed
+    // session, and the first reading after it another (BACKLOG 265's group 3, part 4; Item265TripwireOutageTests).
 
     // MARK: - The engine
 
@@ -121,7 +114,7 @@ final class Item144MotionStallTests: XCTestCase {
         let rig = makeRig()
         arm(rig)
         let motion = rig.engine.makeMotionMonitor()
-        motion.onStall?(1)
+        motion.onStall?(1, 3)
         XCTAssertEqual(motionRecords(rig), ["motionStalled"])
         rig.engine.disarm()
     }
@@ -132,7 +125,7 @@ final class Item144MotionStallTests: XCTestCase {
         arm(rig)
         let motion = rig.engine.monitorForTesting(.motion) as? MotionMonitor
         XCTAssertNotNil(motion, "the engine built a motion monitor")
-        motion?.onStall?(1)
+        motion?.onStall?(1, 3)
         XCTAssertEqual(motionRecords(rig), ["motionStalled"])
         rig.engine.disarm()
     }

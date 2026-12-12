@@ -74,7 +74,7 @@ final class Item248RoundM6Tests: XCTestCase {
     nonisolated private func clearTheTestsKeys() {
         let defaults = UserDefaults.standard
         for key in [TestAlert.lastStartKey, CloudExfiltrator.lastTestRecordKey, CloudExfiltrator.testRecordsToRemoveKey,
-                    TestAlert.fullICloudRefusalKey] {
+                    MonitoringEngine.retiredFullICloudRefusalKey] {
             defaults.removeObject(forKey: key)
         }
     }
@@ -217,7 +217,7 @@ final class Item248RoundM6Tests: XCTestCase {
         await cloud.refreshAccountState()
         let hidden = await waitUntil(timeout: 5) { !screen.recorder.shown.contains { $0.hasSuffix(ArmCheck.iCloudFullLine) } }
         XCTAssertTrue(hidden, "signed out, no full iCloud named: \(screen.recorder.shown)")
-        XCTAssertNotNil(savedRefusal(), "saved for the account's return")
+        XCTAssertNil(savedRefusal(), "none saved (since 1.15)")
         cloud.accountStatusForTesting = .available   // the same account back
         cloud.accountIdentityForTesting = { "account-a" }
         await cloud.refreshAccountState()
@@ -372,7 +372,7 @@ final class Item248RoundM6Tests: XCTestCase {
         UserDefaults.standard.set(Date().addingTimeInterval(-3600), forKey: TestAlert.lastStartKey)
     }
 
-    private func savedRefusal() -> Any? { UserDefaults.standard.object(forKey: TestAlert.fullICloudRefusalKey) }
+    private func savedRefusal() -> Any? { UserDefaults.standard.object(forKey: MonitoringEngine.retiredFullICloudRefusalKey) }
 
     private func settingsScreen(_ rig: Rig, _ cloud: CloudExfiltrator) -> some View {
         SettingsView()

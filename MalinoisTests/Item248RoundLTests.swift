@@ -340,6 +340,18 @@ final class Item248RoundLTests: XCTestCase {
         XCTAssertEqual(levels.last, .grey)
     }
 
+    /// With no full iCloud beside it, the alert setup's line takes its place among the orange lines, after the settings'
+    /// line and before the siren's lines, the list still red, then orange, then grey. Item 248's test gap (round l's order
+    /// test, which since round m2 has a full iCloud beside which the setup line is not listed), written with BACKLOG 265's
+    /// group 4.
+    func testTheSetupLineTakesItsPlaceAmongTheOrangeLines() {
+        let owed = input { $0.settingsWereReset = true; $0.alertSetupOwed = true; $0.volumeLow = true; $0.mode = .stealth }
+        XCTAssertEqual(texts(owed), [HomeView.settingsResetNotice, ArmCheck.alertSetupOwedLine, ArmCheck.lowVolumeLine,
+                                     ArmCheck.sirenInEveryModeLine])
+        let levels = ArmCheck.lines(owed).map(\.level)
+        XCTAssertEqual(levels, levels.sorted(), "orange, then grey")
+    }
+
     // MARK: - Where a siren can sound (item 252's mythos-B7 (c))
 
     /// A siren can sound in Siren mode, and in every mode with Alarm on suspected attack on. Red: Siren mode only.

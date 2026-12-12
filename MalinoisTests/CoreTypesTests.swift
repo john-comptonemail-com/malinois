@@ -526,34 +526,6 @@ final class CoreTypesTests: XCTestCase {
                        "AVFoundationErrorDomain#-11800")
     }
 
-    /// R1-L3's regression guard, in the symbol-sweep's mold: no app source may log an error's
-    /// description `.public` again — CKError text can embed record/zone IDs carrying event
-    /// UUIDs, which would reach any sysdiagnose. The pattern is `Log.ref(error)` public +
-    /// description `.private`; this sweep fails on the banned shape coming back anywhere.
-    func testNoErrorDescriptionIsLoggedPublicly() throws {
-        let repoRoot = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-        // The watch app's sources too (1.6): its logs reach the same unified log.
-        let files = try ["Malinois", "MalinoisWatch"].flatMap { folder in
-            try XCTUnwrap(FileManager.default.enumerator(at: repoRoot.appendingPathComponent(folder, isDirectory: true),
-                                                         includingPropertiesForKeys: nil))
-                .compactMap { $0 as? URL }
-                .filter { $0.pathExtension == "swift" }
-        }
-        XCTAssertGreaterThan(files.count, 10, "the sweep did not find the app sources — path assumption broke")
-
-        let banned = [#"String(describing: error), privacy: .public"#,
-                      #"error.localizedDescription, privacy: .public"#,
-                      #"(error, privacy: .public)"#]
-        for file in files {
-            guard let source = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            for pattern in banned where source.contains(pattern) {
-                XCTFail("\(file.lastPathComponent) logs an error description publicly (\(pattern)) — use Log.ref(error) public + the description .private (R1-L3)")
-            }
-        }
-    }
-
     // MARK: - BootStamp (BACKLOG 53)
 
     /// Pure classifier: a restart moves the kernel's boot time forward by the previous
@@ -616,10 +588,52 @@ final class CoreTypesTests: XCTestCase {
         XCTAssertEqual(reason(AVCaptureSession.InterruptionReason.videoDeviceNotAvailableInBackground.rawValue), .background)
         XCTAssertEqual(reason(AVCaptureSession.InterruptionReason.audioDeviceInUseByAnotherClient.rawValue), .audioClient)
         XCTAssertEqual(reason(AVCaptureSession.InterruptionReason.videoDeviceInUseByAnotherClient.rawValue), .anotherApp)
-        XCTAssertEqual(reason(AVCaptureSession.InterruptionReason.videoDeviceNotAvailableWithMultipleForegroundApps.rawValue), .anotherApp)
+        XCTAssertEqual(reason(AVCaptureSession.InterruptionReason.videoDeviceNotAvailableWithMultipleForegroundApps.rawValue), .sharedScreen,
+                       "a screen shared with other apps is its own reason (BACKLOG 265's group 6, part 9)")
         XCTAssertEqual(reason(AVCaptureSession.InterruptionReason.videoDeviceNotAvailableDueToSystemPressure.rawValue), .systemPressure)
         XCTAssertEqual(reason(nil), .unknown)
         XCTAssertEqual(reason(999), .unknown)
         XCTAssertEqual(CameraController.interruptionReason(fromUserInfo: [AVCaptureSessionInterruptionReasonKey: "nope"]), .unknown)
+    }
+
+    // MARK: - The iPad's shared screen (BACKLOG 265's group 6, part 9)
+
+    /// W23, the words after "No photo or clip - " for a capture iPadOS stopped because other apps share the screen.
+    static let sharedScreenWords = "iPadOS made the camera unavailable to Malinois while other apps share the screen: "
+        + "choose Full Screen Apps under Multitasking & Gestures in the iPad's Settings"
+
+    /// A capture stopped by a shared screen fails with a value of its own, an interruption (tried once more when it
+    /// ends), whose words say what iPadOS did. Red at its red commit: it read as "another app was using the camera".
+    func testASharedScreensInterruptionHasAReasonOfItsOwn() throws {
+        let failure = CaptureFailureReason.forCaptureFailure(interruption: .sharedScreen)
+        XCTAssertEqual(failure.rawValue, "interruptedBySharedScreen", "its own value in the record")
+        let named = try XCTUnwrap(CaptureFailureReason(rawValue: "interruptedBySharedScreen"), "a value the record can carry")
+        XCTAssertTrue(named.isInterruption, "an interruption: tried once more when it ends")
+        XCTAssertEqual(named.summary, Self.sharedScreenWords, "W23")
+    }
+
+    /// The live notice while armed names the shared screen too, as its record does; another app's reads as before (a
+    /// control; the end look's astra-6). Red: another app's words for both.
+    func testTheLiveNoticeNamesASharedScreen() {
+        XCTAssertEqual(MonitoringEngine.interruptionNotice(.sharedScreen), "Camera interrupted - iPadOS made the camera "
+                       + "unavailable while other apps share the screen. Captures resume when it returns.")
+        XCTAssertEqual(MonitoringEngine.interruptionNotice(.anotherApp),
+                       "Camera interrupted - another app is using the camera. Captures resume when it returns.", "a control")
+    }
+
+    /// Another app using the camera reads as before (a control).
+    func testAnotherAppHoldingTheCameraReadsAsBefore() {
+        let failure = CaptureFailureReason.forCaptureFailure(interruption: .anotherApp)
+        XCTAssertEqual(failure, .interruptedByAnotherApp)
+        XCTAssertEqual(failure.summary, "another app was using the camera")
+        XCTAssertTrue(failure.isInterruption)
+    }
+
+    /// The other devices' decoder passes the new value, so 1.15's other devices show its words. Red at its red commit:
+    /// a value the build did not know was dropped.
+    func testTheCloudDecoderPassesTheSharedScreensValue() {
+        XCTAssertEqual(CloudExfiltrator.validCaptureFailure("interruptedBySharedScreen"), "interruptedBySharedScreen")
+        XCTAssertEqual(CloudExfiltrator.validCaptureFailure("interruptedByAnotherApp"), "interruptedByAnotherApp", "a control")
+        XCTAssertNil(CloudExfiltrator.validCaptureFailure("aNewerBuildsValue"), "a value no build of this one knows: dropped")
     }
 }

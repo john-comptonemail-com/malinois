@@ -24,6 +24,8 @@ Delete, a PIN change and a settings change each leave one (item 234's A10, from 
    name with nothing under it counts as deleted, so how many files went is not known.
 3. **The daily automatic retention writes no entry** (the owner's D4): it follows a setting, and every change of that
    setting is already in the log.
+   Since 1.15 (ADR 0114, BACKLOG item 265's group 5): its first deletion of a full photo or clip under each period on
+   each iPhone writes one entry, and it acts only on the period the log recorded.
 
 ## Consequences
 
@@ -41,8 +43,11 @@ decision changes; what they say does.
   (`MonitoringEngine+AuditRecords.swift`), not "once the purge has sent its deletions". So a purge the app ended part
   way leaves no entry, and neither does one whose deletions iCloud may have made without its answer arriving. A note
   written before the first batch, as a set-aside log's Delete writes one (ADR 0083), and an entry whenever a batch went,
-  are for 1.14 (item 242's A8).
+  were planned for 1.14 (item 242's A8) and are in neither 1.14 nor 1.15 (not taken into 1.15 under the rule of
+  2026-11-19, BACKLOG item 265).
 - **Decision 3:** its reason does not hold for a change made and taken back in one visit to Settings. The picker writes
   the setting at once; a return to the screen with Settings still open (Notification Centre pulled down, a Face ID
   sheet) runs the daily retention on it; and the change is recorded only when Settings closes or at an arm. So a pass
-  can delete on a value the log never shows. A pass that acts only on a recorded value is for 1.14 (item 242's A4).
+  can delete on a value the log never shows. A pass that acts only on a recorded value came with 1.15 (item 242's A4;
+  ADR 0114, decision 1).
+  Since 1.15 it does (ADR 0114).

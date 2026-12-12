@@ -109,8 +109,9 @@ extension MonitoringTripResponder {
                 interruptionNoticeShown = nil
             }
             guard sessionPhase.runningAndIdle else { return }   // the card too (fable-b1)
-            // Not while a trip's capture, or a flood, blackout or retry capture, holds the camera (item 180's A12).
-            if cameraShouldBeWarm && !isHandlingTrigger && !cadenceCaptureBusy { warmActiveCamera() }
+            // Not while a trip's capture, or a flood, blackout or retry capture, holds the camera (item 180's A12), nor with
+            // a retry due: its own capture warms the camera, and its release decides (BACKLOG 265's group 2, B's rule 1).
+            if cameraShouldBeWarm && !isHandlingTrigger && !cadenceCaptureBusy && captureRetry == nil { warmActiveCamera() }
         case .runtimeError(let description):
             Log.engine.error("Camera session runtime error: \(description, privacy: .public)")
             guard state.isActive else { return }
@@ -176,6 +177,9 @@ extension MonitoringTripResponder {
               let before = eventStore.events.first(where: { $0.id == retry.eventID }),
               before.mediaFilename == nil, before.secondaryMediaFilename == nil else {
             captureRetry = nil
+            // A release that found this retry due left the camera to it; it takes no capture, so the release's decision
+            // is made now (BACKLOG 265's group 2, B's rule 3).
+            decideCameraAtRelease()
             return
         }
         guard retry.interruptionEnded, sessionPhase == .watching, !capturePipeline.isBusy,
@@ -187,13 +191,10 @@ extension MonitoringTripResponder {
         captureRetry = nil
         cadenceCaptureBusy = true
         defer { cadenceCaptureBusy = false }
+        // Its release decides the camera (BACKLOG 265's group 2, B's rule 3), from the state then: a replacement watch's
+        // camera is that watch's.
         let outcome = await capturePipeline.capture(from: retry.camera, mode: .photo,
                                                     illumination: settings.illumination, preservation: .init(event: before, store: eventStore))
-        defer {
-            // A capture already started may still preserve evidence after disarm, but its
-            // completion must not stand down the camera belonging to a replacement watch.
-            if retry.session == armSession { standDownCameraIfNeeded() }
-        }
         guard let cap = outcome.capture, let stored = await eventStore.store(cap.source, ext: cap.ext,
                 attachingTo: before, camera: cap.camera.rawValue) else {
             Log.engine.warning("Retry capture after the interruption failed too — the record keeps its reason")
@@ -422,8 +423,9 @@ extension MonitoringTripResponder {
     /// exists to prevent. The marker is invisible in the UI (the detail label only renders
     /// "sustained ×n" for n > 1), so nothing else would catch its removal.
     ///
-    /// The trade is deliberate: a genuine attack never runs long enough to reach the cap,
-    /// whereas a vibrating desk does — so flood stills are the right thing to shed first.
+    /// Flood stills go before this phone's other incidents but its owner's disarm records and other devices' copies; the
+    /// live armed session's first 50 incidents and its newest stay while it is live, so a long handling on a full log
+    /// has its start and its latest photo left (ADR 0114).
     nonisolated static func makeFloodEvidenceEvent(sensors: [SensorType],
                                                    motionTrace: [Double],
                                                    audioTrace: [Double],
@@ -441,7 +443,6 @@ extension MonitoringTripResponder {
     }
 
     func captureFloodEvidence(_ sensors: [SensorType], armedSession: String?) async {
-        let session = armSession
         guard settings.isEnabled(.camera) else { return }
         // A trigger or blackout capture owns the camera (34.H10; ADR 0003): this is a
         // rate-limited EXTRA still, and the flood's sustained event already records the
@@ -461,10 +462,12 @@ extension MonitoringTripResponder {
             visionTrace: host?.tripRecentTrace(for: .vision),
             offline: !connectivity.isOnline)
         event.armedSession = armedSession   // the session live at its trip, when its caller states it (ADR 0095)
+        event.filesStayOnThisPhone = host?.tripFilesStayOnThisPhone(armedSession)   // past the allowance (ADR 0114)
         cloudCoordinator.registerLocalEvent(event)
         beginBindingUse(event.id)   // through the capture, until the upload has it (codex-6 on 0ed887f)
         defer { endBindingUse(event.id) }
         eventStore.add(event)
+        host?.tripNoteMarkedEvent(event)
         host?.tripPublishEventCount(eventStore.events.count)
         let fact = event
         pushFactIfCloud(fact)
@@ -480,7 +483,7 @@ extension MonitoringTripResponder {
         if let cap = outcome.capture, let stored = await eventStore.store(cap.source, ext: cap.ext,
                     attachingTo: event, camera: cap.camera.rawValue) {
             event.mediaFilename = stored.filename
-            event.primaryCamera = cam.rawValue
+            event.primaryCamera = cap.camera.rawValue   // the lens it was taken on (BACKLOG 265's group 2, part 1)
             event.thumbnailData = stored.thumbnail
         } else {
             event.captureFailure = (outcome.failure ?? .storageFailed).rawValue   // the why, on the record (54)
@@ -494,7 +497,7 @@ extension MonitoringTripResponder {
         // authorization (sixth-review F3).
         let ev = eventStore.events.first { $0.id == event.id } ?? event
         exfiltrateInBackground(ev, cloudAllowedOverride: sessionAllowed)
-        if session == armSession { standDownCameraIfNeeded() }
+        // The capture's release decided the camera (BACKLOG 265's group 2, B's rule 3).
     }
 
     /// A disarm's seal of a flood still open (BACKLOG item 247's D2): what the quiet window's end does, at once, while
@@ -554,6 +557,8 @@ extension MonitoringTripResponder {
         // Written a step after its trip: the record names the session that was live then, which its caller read at the
         // trip, so that a disarm in between does not leave it outside its session (ADR 0095's decision 3).
         event.armedSession = armedSession
+        // Past its session's allowance for iCloud, marked as it is built, so every copy of it carries the mark (ADR 0114).
+        event.filesStayOnThisPhone = host?.tripFilesStayOnThisPhone(armedSession)
         // A slow Vision trip's record is born naming the still of the view the slow check compared against, and its
         // time, so every copy of the record carries them; the store saves the file once the record is in the log
         // (item 239, ADR 0081's decision 3).
@@ -566,6 +571,7 @@ extension MonitoringTripResponder {
         beginBindingUse(event.id)   // through the capture, until the upload has it (codex-6 on 0ed887f)
         defer { endBindingUse(event.id) }
         eventStore.add(event)
+        host?.tripNoteMarkedEvent(event)
         if let reference { eventStore.saveVisionReference(reference.jpeg, for: event) }
         host?.tripPublishEventCount(eventStore.events.count)
         // Captured during the owner's disarm flow (from the hold press-down through PIN
@@ -719,12 +725,14 @@ extension MonitoringTripResponder {
         // 5. Re-arm the sensors NOW so the next tamper is caught immediately.
         reArm()
 
-        // 5a. Return the camera to cold standby if the readiness policy says so
-        //     (Battery saver, or Auto on battery) — this capture is the reason it was
-        //     up. This is also the warm→cold handoff after an unplug trigger.
-        standDownCameraIfNeeded()
-
+        // 6. The escalation decision, which may sound the siren.
         host?.tripFinishCapturedResponse()
+
+        // 7. Then the camera, once, from the state now (BACKLOG 265's group 2, B's rules 3 and 4): after the escalation,
+        //    so its use follows the siren's (clips become photos while a siren sounds or is due). Down in Battery saver,
+        //    or Auto on battery, this capture being the reason it was up (the warm→cold handoff after an unplug trigger
+        //    too); else warm on the armed lens and use, Vision's lens with it.
+        decideCameraAtRelease()
     }
 
     private func reArm() {
@@ -777,6 +785,8 @@ extension MonitoringTripResponder {
         switch reason {
         case .background:     why = "the app is not in the foreground"
         case .anotherApp:     why = "another app is using the camera"
+        // A screen shared with other apps on an iPad, named as its record names it (part 9; the end look's astra-6).
+        case .sharedScreen:   why = "iPadOS made the camera unavailable while other apps share the screen"
         case .audioClient:    why = "another app is using the microphone"
         case .systemPressure: why = "iOS shed it under system pressure (heat or load)"
         case .unknown:        why = "the system took it"

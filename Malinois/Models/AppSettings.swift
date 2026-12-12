@@ -339,7 +339,9 @@ final class AppSettings: ObservableObject, Codable {
         clipAudio = false   // video only until the owner adds sound (item 69)
         notifyOtherDevices = true
         cloudBackup = true   // item 115
-        cloudRetention = .months12
+        // Keep forever until the owner picks a period (ADR 0114): a new install, a reinstall or a second device deletes
+        // nothing in iCloud by a setting nobody chose there.
+        cloudRetention = .forever
         jammingResponse = true
         responseMode = .alert
         alertMessage = AppSettings.defaultAlertMessage
@@ -535,7 +537,9 @@ final class AppSettings: ObservableObject, Codable {
         case .sealed:   // still before the unlock: the next signal tries again
             waitForTheNextSignal()
             return
-        case .fresh: loaded = AppSettings()
+        case .fresh:
+            loaded = AppSettings()
+            loaded.noneStoredAtLoad = true
         case .stored(let data): loaded = Self.decodeOrReset(data)
         }
         adopt(loaded)
@@ -552,6 +556,7 @@ final class AppSettings: ObservableObject, Codable {
     private func adopt(_ loaded: AppSettings) {
         wasResetAtLoad = loaded.wasResetAtLoad   // a store reset at the unlock is a reset too (codex-10)
         resetInThisRun = loaded.resetInThisRun
+        noneStoredAtLoad = loaded.noneStoredAtLoad
         enabledSensors = loaded.enabledSensors
         sensitivities = loaded.sensitivities
         triggerMode = loaded.triggerMode
@@ -651,6 +656,10 @@ final class AppSettings: ObservableObject, Codable {
     /// it written again, going only where its first writing went (ADR 0098). Per object, as `wasResetAtLoad` is.
     private(set) var resetInThisRun = false
 
+    /// Whether the load found no settings stored (ADR 0114): a new install's, or an install that never had them saved,
+    /// which an update from an earlier version can be. The engine tells the two apart by the protection baseline.
+    private(set) var noneStoredAtLoad = false
+
     /// The reset whose record is still owed (codex-10's residual on 1.8.2): noted as a reset saves the defaults, before
     /// they are saved, and cleared once the engine has written the record and the new baseline
     /// (`noteResetRecorded`), so the app ending in between leaves the next launch owing them, not reading the saved
@@ -692,7 +701,9 @@ final class AppSettings: ObservableObject, Codable {
             return waiting
         case .fresh:
             finishLoad()
-            return AppSettings()
+            let fresh = AppSettings()
+            fresh.noneStoredAtLoad = true
+            return fresh
         case .stored(let data):
             let loaded = decodeOrReset(data)
             finishLoad()

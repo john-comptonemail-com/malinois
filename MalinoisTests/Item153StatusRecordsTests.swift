@@ -60,7 +60,7 @@ final class Item153StatusRecordsTests: XCTestCase {
                                                           camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: timing, thermalState: { .nominal }))
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled, "the verification succeeded")
         await engine.cloudAccessVerified()
         return Rig(engine: engine, store: store, cloud: cloud, enrollment: enrollment)

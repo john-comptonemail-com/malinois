@@ -26,6 +26,81 @@ import ImageIO
 import Synchronization
 import UIKit
 
+/// A camera setup's state after a warm-up's start (BACKLOG 265's group 2, B's rule 5): Apple reports a start that failed
+/// with a runtime-error notification, not a throw (`AVCaptureSession.h`, `startRunning`), so a warm-up answers what it
+/// left.
+enum CameraWarmState: Equatable, Sendable {
+    case running
+    /// Started, but iOS has taken the camera for now (a call, another app); it resumes when the interruption ends.
+    case interrupted
+    case notRunning
+}
+
+/// What the two-camera setup's warm-up left (BACKLOG 265's group 2): whether to let exposure settle (it was rebuilt, or
+/// started cold), and its state after the start.
+struct CameraWarmUp: Equatable, Sendable {
+    let settle: Bool
+    let state: CameraWarmState
+}
+
+/// The guard before each photo and clip start (BACKLOG 265's group 2, item 259; ADR 0111): Apple's photo call and a
+/// clip's start raise an exception, which ends the app, when asked for something the output cannot do at that moment
+/// (`AVCapturePhotoOutput.h`, the photo rules). The controller gathers these facts on the camera's queue, for each
+/// output, before anything else is done for the request; an output refused gets nothing.
+enum CaptureGuard {
+    /// Why an output was refused, the first failed check in this order.
+    enum Refusal: String, Equatable, Sendable, CaseIterable {
+        case notRunning, interrupted, outputNotInSession, noConnection, connectionDisabled, connectionInactive,
+             jpegUnavailable, qualityAboveMaximum, flashModeUnsupported
+    }
+
+    /// The facts about one output at the moment of its request.
+    struct Facts: Equatable, Sendable {
+        var running: Bool
+        var interrupted: Bool
+        var outputInSession: Bool
+        var connectionPresent: Bool
+        var connectionEnabled: Bool
+        var connectionActive: Bool
+        /// A photo output's: JPEG among its available codecs, its quality maximum and its supported flash modes. A clip's
+        /// start reads none of them.
+        var jpegAvailable = true
+        var maximumQuality: AVCapturePhotoOutput.QualityPrioritization = .quality
+        var supportedFlashModes: Set<AVCaptureDevice.FlashMode> = [.off, .on, .auto]
+    }
+
+    /// What a photo request asks of its output.
+    struct PhotoRequest: Equatable, Sendable {
+        let quality: AVCapturePhotoOutput.QualityPrioritization
+        let flash: AVCaptureDevice.FlashMode
+    }
+
+    /// The request for a photo from an output with `facts`: balanced quality where the output's maximum allows it, else
+    /// that maximum (speed, by default, on the two-camera setup: `AVCapturePhotoOutput.h`); the LED when `wantFlash`
+    /// asks for it and the output supports it, else off.
+    static func photoRequest(wantFlash: Bool, facts: Facts) -> PhotoRequest {
+        let quality = min(AVCapturePhotoOutput.QualityPrioritization.balanced.rawValue, facts.maximumQuality.rawValue)
+        return PhotoRequest(quality: AVCapturePhotoOutput.QualityPrioritization(rawValue: quality) ?? .speed,
+                            flash: wantFlash && facts.supportedFlashModes.contains(.on) ? .on : .off)
+    }
+
+    /// Why an output with `facts` is refused for a clip's start (`photo` nil) or for the photo request `photo`, or nil:
+    /// the first failed check, in `Refusal`'s order.
+    static func refusal(_ facts: Facts, photo: PhotoRequest?) -> Refusal? {
+        if !facts.running { return .notRunning }
+        if facts.interrupted { return .interrupted }
+        if !facts.outputInSession { return .outputNotInSession }
+        if !facts.connectionPresent { return .noConnection }
+        if !facts.connectionEnabled { return .connectionDisabled }
+        if !facts.connectionActive { return .connectionInactive }
+        guard let photo else { return nil }
+        if !facts.jpegAvailable { return .jpegUnavailable }
+        if photo.quality.rawValue > facts.maximumQuality.rawValue { return .qualityAboveMaximum }
+        if !facts.supportedFlashModes.contains(photo.flash) { return .flashModeUnsupported }
+        return nil
+    }
+}
+
 /// The engine's view of the camera — everything `MonitoringEngine` asks of the capture
 /// pipeline, and nothing else (1.3 consolidation, step 3: the first seam). `CameraController`
 /// is the only production conformer; tests stand in a fake so the trigger response, the
@@ -48,6 +123,12 @@ protocol EvidenceCamera: AnyObject, Sendable {
     /// whether the camera is granted afterwards. Here for the same reason as `videoPermission`: a test's fake answers
     /// for itself, and no real alert stops a test (item 162's G1).
     func requestVideoAccess() async -> Bool
+    /// The microphone permission as iOS reports it, here for the same reason as `videoPermission` (BACKLOG 265's group 6,
+    /// part 1 (f)).
+    var microphonePermission: CameraController.MicrophonePermission { get }
+    /// The ARM tap's microphone question: asks iOS when it has never been asked, and answers whether the microphone is
+    /// granted afterwards (part 1 (b)).
+    func requestMicrophoneAccess() async -> Bool
     /// Whether a clip session attaches the microphone. The engine sets it at arm from the
     /// owner's "Record audio in clips" setting AND the microphone permission; the controller
     /// never attaches an unauthorized mic, so iOS never raises the permission prompt on its own.
@@ -70,7 +151,23 @@ protocol EvidenceCamera: AnyObject, Sendable {
     /// still, the newest number asked for.
     func requestVisionStill(generation: Int)
     func warmUp(forClips: Bool, camera: CameraChoice) async throws -> Bool
-    func warmUpMultiCam(forClips: Bool) async throws -> Bool
+    /// A capture's warm-up of the two-camera setup: whether to let exposure settle, and the setup's state after its start
+    /// (BACKLOG 265's group 2, B's rule 5).
+    func warmUpMultiCam(forClips: Bool) async throws -> CameraWarmUp
+    /// Moves the count of the engine's camera decisions and answers its new value (BACKLOG 265's group 2, B's rule 2): at
+    /// each engine warm-up decision, each stop, a capture's claim on the camera and the siren taking the microphone.
+    func moveAdmissionCount() -> Int
+    /// Whether `admission` is still the count's value: nothing has moved it since.
+    func admissionIsCurrent(_ admission: Int) -> Bool
+    /// An engine warm-up of `camera` (`.front`, `.rear`, or `.both` for the two-camera setup), admitted on the camera's
+    /// queue only while `admission` is still the count's value; an outdated one throws `CameraError.superseded` and does
+    /// nothing (BACKLOG 265's group 2, B's rule 2). Answers the setup's state after its start. A capture's own warm-ups
+    /// carry no count.
+    func warmUpForEngine(forClips: Bool, camera: CameraChoice, admission: Int) async throws -> CameraWarmState
+    /// The lens the camera last ran, for Vision's pause across a change of lens (BACKLOG 265's group 2, part 3): the
+    /// single camera's lens, or `.front` for the two-camera setup, whose Vision tap is on the front lens; nil before the
+    /// camera has run.
+    var visionLens: CameraChoice? { get }
     /// Whether the store that holds clips until the log takes them has room for `outputs` new
     /// clips (item 112): the same budget a clip reserves from when it starts. Counted off the main thread, where the
     /// trigger's response runs: up to 1,200 files are read (glm-5.3-35).
@@ -83,14 +180,19 @@ protocol EvidenceCamera: AnyObject, Sendable {
     func isLowLight() async -> Bool
     func isLowLightFront() async -> Bool
     func isLowLightRear() async -> Bool
-    func captureStill(hardwareFlash: Bool) async throws -> Data
-    func beginClip(torch: Bool)
+    /// A photo from the single camera, with the lens bound to its request when it was submitted (BACKLOG 265's group 2).
+    func captureStill(hardwareFlash: Bool) async throws -> (data: Data, lens: CameraChoice)
+    /// Begins a clip on the single camera. Answers the lens of the file Apple's start was made for, or nil when no start
+    /// was made (BACKLOG 265's group 2): the capture then fails at once instead of waiting out the clip's length.
+    func beginClip(torch: Bool) async -> CameraChoice?
     func endClip() async throws -> URL
     func captureBothStills(rearHardwareFlash: Bool) async throws -> (front: Data?, rear: Data?)
     /// Deliver each photo independently while the other camera may still be waiting.
     func captureBothStills(rearHardwareFlash: Bool,
                            onFinalized: @escaping @Sendable (Data, CameraChoice) async -> Void) async -> (front: Data?, rear: Data?)
-    func beginBothClips(rearTorch: Bool)
+    /// Begins a clip on both cameras. Answers the lenses whose start Apple's call was made for (BACKLOG 265's group 2):
+    /// none fails the capture at once; one of the two records the other as missing.
+    func beginBothClips(rearTorch: Bool) async -> Set<CameraChoice>
     func endBothClips() async throws -> (front: URL?, rear: URL?)
     /// Deliver each lens independently so one stalled delegate cannot hide the other movie.
     func endBothClips(onFinalized: @escaping @Sendable (URL, CameraChoice) async -> Void) async -> (front: URL?, rear: URL?)
@@ -136,6 +238,8 @@ extension CameraController: EvidenceCamera {
     var supportsMultiCam: Bool { Self.supportsMultiCam }
     var videoPermission: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .video) }
     func requestVideoAccess() async -> Bool { await Self.requestCameraAccessIfUndetermined() }
+    var microphonePermission: MicrophonePermission { Self.microphonePermission }
+    func requestMicrophoneAccess() async -> Bool { await Self.requestMicrophoneAccessIfUndetermined() }
     /// The mic is attached only when the owner asked for clip audio AND iOS has granted it.
     private var wantsMic: Bool { clipAudio && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
     var isRecordingActivePublisher: AnyPublisher<Bool, Never> { $isRecordingActive.eraseToAnyPublisher() }
@@ -145,7 +249,12 @@ extension CameraController: EvidenceCamera {
 // Published state and callbacks retain their documented delivery rules.
 final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
 
-    enum CameraError: Error { case unauthorized, unavailable, captureFailed, timedOut, sessionNotRunning }
+    /// `superseded`: an engine warm-up whose count had moved, dropped on the camera's queue (BACKLOG 265's group 2, B's
+    /// rule 2); `refused`: the guard refused the output, for the reason given (item 259).
+    enum CameraError: Error, Equatable {
+        case unauthorized, unavailable, captureFailed, timedOut, sessionNotRunning, superseded
+        case refused(CaptureGuard.Refusal)
+    }
     private enum Lens { case front, rear }
 
     /// Whether this device can capture both cameras at once.
@@ -160,6 +269,66 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     nonisolated(unsafe) private var finalizedClipHandler: (@Sendable (URL, CameraChoice) -> Void)?
     nonisolated(unsafe) private var fileHandlers: [URL: (@Sendable (URL, CameraChoice) -> Void)] = [:]
     nonisolated(unsafe) private var fileCameras: [URL: CameraChoice] = [:]
+    /// The count of the engine's camera decisions (BACKLOG 265's group 2, B's rule 2).
+    nonisolated(unsafe) private var admissionCount = 0
+    /// The lens the camera last ran (`EvidenceCamera.visionLens`).
+    nonisolated(unsafe) private var lastRunLens: CameraChoice?
+
+    nonisolated func moveAdmissionCount() -> Int {
+        ownershipLock.withLock { admissionCount &+= 1; return admissionCount }
+    }
+
+    nonisolated func admissionIsCurrent(_ admission: Int) -> Bool {
+        ownershipLock.withLock { admissionCount == admission }
+    }
+
+    nonisolated var visionLens: CameraChoice? { ownershipLock.withLock { lastRunLens } }
+
+    #if DEBUG
+    /// Test-only switches (BACKLOG 265's group 2), behind one lock: `cameraRuns` has the controller count its camera as
+    /// running and allowed, so that on a simulator, which has no camera, the requests reach the output and Apple's calls;
+    /// `facts` sets the guard's facts at the call; `submitPhoto` and `startRecording` stand in for Apple's photo call and
+    /// a clip's start (the valid requests of the guard's tests), each with what it was asked; `torchLit` notes the torch
+    /// lit for a clip's start. `refusals` records each output the guard refused, with its reason. `multiCamSupported` has
+    /// the controller count the device as able to run both cameras, so that an engine warm-up of Both reaches the camera's
+    /// queue; `beforeQueueCountCheck` runs on the camera's queue before each of an engine warm-up's checks of the count, as
+    /// a stop or a newer decision landing while the request waits there would (the end look's -13).
+    struct TestHooks {
+        var cameraRuns = false
+        var facts: (@Sendable (Slot, CaptureGuard.Facts) -> CaptureGuard.Facts)?
+        var submitPhoto: (@Sendable (Slot, CaptureGuard.PhotoRequest, Int64) -> Void)?
+        var startRecording: (@Sendable (Slot, URL) -> Void)?
+        var torchLit: (@Sendable (Slot) -> Void)?
+        var refusals: [(Slot, CaptureGuard.Refusal)] = []
+        var multiCamSupported = false
+        var beforeQueueCountCheck: (@Sendable () -> Void)?
+    }
+    let testHooks = Mutex<TestHooks>(TestHooks())
+    #endif
+
+    /// Whether `owner` runs, or a test has the camera count as running (`TestHooks.cameraRuns`).
+    nonisolated private func runs(_ owner: AVCaptureSession) -> Bool {
+        #if DEBUG
+        if testHooks.withLock({ $0.cameraRuns }) { return true }
+        #endif
+        return owner.isRunning
+    }
+
+    /// Whether iOS allows the camera, or a test has it count as allowed (`TestHooks.cameraRuns`).
+    nonisolated private var videoAllowed: Bool {
+        #if DEBUG
+        if testHooks.withLock({ $0.cameraRuns }) { return true }
+        #endif
+        return AVCaptureDevice.authorizationStatus(for: .video) == .authorized
+    }
+
+    /// Whether the device runs both cameras at once, or a test has it count as able (`TestHooks.multiCamSupported`).
+    nonisolated private var multiCamAllowed: Bool {
+        #if DEBUG
+        if testHooks.withLock({ $0.multiCamSupported }) { return true }
+        #endif
+        return Self.supportsMultiCam
+    }
 
     nonisolated func setFinalizedClipHandler(_ handler: (@Sendable (URL, CameraChoice) -> Void)?) {
         ownershipLock.withLock {
@@ -309,7 +478,12 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     /// Photo continuations keyed by the capture's settings uniqueID, so a delegate
     /// callback always resumes exactly its own capture — even if an earlier still
     /// timed out and a new one started (no cross-wiring, no leaked continuation).
-    nonisolated(unsafe) private var photoConts: [Int64: CheckedContinuation<Data, Error>] = [:]
+    nonisolated(unsafe) private var photoConts: [Int64: PhotoWaiter] = [:]
+    /// A photo's waiter, with the lens bound to its request when it was submitted (BACKLOG 265's group 2).
+    private struct PhotoWaiter {
+        let cont: CheckedContinuation<(data: Data, lens: CameraChoice), Error>
+        let lens: CameraChoice
+    }
     /// Movie waiters keep their exact file association through deadline expiry.
     /// Quarantine prevents slot reuse until the prior waiter and shutdown drain.
     nonisolated(unsafe) private var movieConts: [Slot: CheckedContinuation<URL, Error>] = [:]
@@ -332,6 +506,10 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     /// full disk or a session error), so the until-clear loop stops waiting on a recording that has stopped (BACKLOG
     /// 180's A1). Read and written only on `sessionQueue`, as `clipInterrupted`.
     nonisolated(unsafe) private var clipRecordingEnded = false
+    /// The outputs whose recording the current clip attempt started (BACKLOG 265's group 2, finding 3): the clip's end
+    /// stops and collects only these, so a refused output's slot never hands over a file left there earlier. Read and
+    /// written only on `sessionQueue`.
+    nonisolated(unsafe) private var startedClipSlots: Set<Slot> = []
     /// Why the clip in progress was interrupted (item 54); reset with `clipInterrupted`.
     nonisolated(unsafe) private var clipInterruptionReasonValue: CaptureInterruptionReason?
     /// Why the session is interrupted right now — set on the interruption, cleared when it ends.
@@ -488,17 +666,17 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
         Task { @MainActor in LateReport.$cameraReportedIn.withValue(reportedIn) { handler(event) } }
     }
 
-    /// Pure (unit-tested). The system's interruption reason, as this app names it. Two
-    /// system reasons — another client holds the video device, or several foreground apps
-    /// share the screen — read the same to the owner: another app has the camera.
+    /// Pure (unit-tested). The system's interruption reason, as this app names it: another client using the video device
+    /// is another app; several foreground apps sharing an iPad's screen is a reason of its own (BACKLOG 265's group 6,
+    /// part 9).
     nonisolated static func interruptionReason(fromUserInfo userInfo: [AnyHashable: Any]?) -> CaptureInterruptionReason {
         guard let raw = userInfo?[AVCaptureSessionInterruptionReasonKey] as? Int,
               let reason = AVCaptureSession.InterruptionReason(rawValue: raw) else { return .unknown }
         switch reason {
         case .videoDeviceNotAvailableInBackground:               return .background
         case .audioDeviceInUseByAnotherClient:                   return .audioClient
-        case .videoDeviceInUseByAnotherClient,
-             .videoDeviceNotAvailableWithMultipleForegroundApps: return .anotherApp
+        case .videoDeviceInUseByAnotherClient:                   return .anotherApp
+        case .videoDeviceNotAvailableWithMultipleForegroundApps: return .sharedScreen
         case .videoDeviceNotAvailableDueToSystemPressure:        return .systemPressure
         // iOS 26: raised only by Apple's sensitive-content analyzer, which the app never uses
         // (the 1.4 audit); named so the switch is complete, read as `.unknown` as before.
@@ -557,30 +735,56 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     /// avoids blank/stale frames that come from mutating a live session.
     @discardableResult
     nonisolated func warmUp(forClips: Bool, camera: CameraChoice) async throws -> Bool {
-        try await warmUp(forClips: forClips, camera: camera, audioHandoffDeadline: nil)
+        try await warmUp(forClips: forClips, camera: camera, audioHandoffDeadline: nil, admission: nil).settle
     }
 
     /// Stop/configure/start is one queue operation, so disarm's shutdown cannot run between
     /// the stop and restart. Recheck the deadline after blocking stop/configuration work.
     nonisolated func warmUpForAudioHandoff(camera: CameraChoice, deadline: Date) async throws -> Bool {
-        try await warmUp(forClips: true, camera: camera, audioHandoffDeadline: deadline)
+        try await warmUp(forClips: true, camera: camera, audioHandoffDeadline: deadline, admission: nil).settle
+    }
+
+    /// An engine warm-up (`EvidenceCamera.warmUpForEngine`): dropped with `superseded`, at its submission and again on the
+    /// camera's queue before each step that touches the camera, once `admission` is no longer the count (BACKLOG 265's
+    /// group 2, B's rule 2); else the setup's state after its start.
+    nonisolated func warmUpForEngine(forClips: Bool, camera: CameraChoice, admission: Int) async throws -> CameraWarmState {
+        guard admissionIsCurrent(admission) else { throw CameraError.superseded }
+        if camera == .both { return try await warmUpMultiCam(forClips: forClips, admission: admission).state }
+        return try await warmUp(forClips: forClips, camera: camera, audioHandoffDeadline: nil, admission: admission).state
+    }
+
+    /// On the camera's queue: whether an engine warm-up's count is still the count (a capture's warm-up carries none).
+    nonisolated private func checkAdmission(_ admission: Int?) throws {
+        #if DEBUG
+        if admission != nil, let landing = testHooks.withLock({ $0.beforeQueueCountCheck }) { landing() }
+        #endif
+        if let admission, !admissionIsCurrent(admission) { throw CameraError.superseded }
+    }
+
+    /// The state `owner` is in after its start: Apple reports a failed start with a runtime-error notification, not a
+    /// throw (BACKLOG 265's group 2, B's rule 5). A start that runs, or that iOS has interrupted for now, puts Vision's
+    /// frames on `lens` (`visionLens`).
+    nonisolated private func stateAfterStart(of owner: AVCaptureSession, lens: CameraChoice) -> CameraWarmState {
+        let state: CameraWarmState = runs(owner) ? .running : owner.isInterrupted ? .interrupted : .notRunning
+        if state != .notRunning { ownershipLock.withLock { lastRunLens = lens } }
+        return state
     }
 
     nonisolated private func warmUp(forClips: Bool, camera: CameraChoice,
-                                    audioHandoffDeadline: Date?) async throws -> Bool {
+                                    audioHandoffDeadline: Date?, admission: Int?) async throws -> CameraWarmUp {
         guard let epoch = admittedEpoch() else { throw CameraError.timedOut }
-        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
-            throw CameraError.unauthorized
-        }
+        guard videoAllowed else { throw CameraError.unauthorized }
         let position: AVCaptureDevice.Position = camera == .rear ? .back : .front
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Bool, Error>) in
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<CameraWarmUp, Error>) in
             sessionQueue.async {
                 do {
                     guard self.owns(epoch) else { throw CameraError.timedOut }
+                    try self.checkAdmission(admission)
                     if let deadline = audioHandoffDeadline, Date() >= deadline { throw CameraError.timedOut }
                     if self.mcSession.isRunning { self.mcSession.stopRunning() }
                     if audioHandoffDeadline != nil, self.session.isRunning { self.session.stopRunning() }
                     guard self.owns(epoch) else { throw CameraError.timedOut }
+                    try self.checkAdmission(admission)
                     if let deadline = audioHandoffDeadline, Date() >= deadline { throw CameraError.timedOut }
                     let wasRunning = self.session.isRunning
                     // The SAME rule `configure` applies — deliberately not a second copy of
@@ -597,11 +801,13 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
                     if needsReconfig && wasRunning { self.session.stopRunning() }
                     let didReconfigure = try self.configure(forClips: forClips, position: position)
                     guard self.owns(epoch) else { throw CameraError.timedOut }
+                    try self.checkAdmission(admission)
                     if let deadline = audioHandoffDeadline, Date() >= deadline { throw CameraError.timedOut }
                     if !self.session.isRunning { self.session.startRunning() }
                     // Settle on a reconfigure OR a cold start — a session that wasn't
                     // running needs the same exposure ramp as a freshly-configured one.
-                    cont.resume(returning: didReconfigure || !wasRunning)
+                    cont.resume(returning: CameraWarmUp(settle: didReconfigure || !wasRunning,
+                                                        state: self.stateAfterStart(of: self.session, lens: camera == .rear ? .rear : .front)))
                 } catch {
                     cont.resume(throwing: error)
                 }
@@ -615,22 +821,28 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     /// started a cold session (so the caller can let exposure settle). Throws if the
     /// device can't support the requested multi-cam configuration.
     @discardableResult
-    nonisolated func warmUpMultiCam(forClips: Bool) async throws -> Bool {
+    nonisolated func warmUpMultiCam(forClips: Bool) async throws -> CameraWarmUp {
+        try await warmUpMultiCam(forClips: forClips, admission: nil)
+    }
+
+    /// `warmUpMultiCam`, dropped as `warmUpForEngine` says once an engine warm-up's `admission` is no longer the count.
+    nonisolated private func warmUpMultiCam(forClips: Bool, admission: Int?) async throws -> CameraWarmUp {
         guard let epoch = admittedEpoch() else { throw CameraError.timedOut }
-        guard Self.supportsMultiCam else { throw CameraError.unavailable }
-        guard AVCaptureDevice.authorizationStatus(for: .video) == .authorized else {
-            throw CameraError.unauthorized
-        }
-        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Bool, Error>) in
+        guard multiCamAllowed else { throw CameraError.unavailable }
+        guard videoAllowed else { throw CameraError.unauthorized }
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<CameraWarmUp, Error>) in
             sessionQueue.async {
                 do {
                     guard self.owns(epoch) else { throw CameraError.timedOut }
+                    try self.checkAdmission(admission)
                     if self.session.isRunning { self.session.stopRunning() }
                     let wasRunning = self.mcSession.isRunning
                     try self.configureMultiCam(forClips: forClips)
                     guard self.owns(epoch) else { throw CameraError.timedOut }
+                    try self.checkAdmission(admission)
                     if !self.mcSession.isRunning { self.mcSession.startRunning() }
-                    cont.resume(returning: !wasRunning)
+                    // Vision's tap sits on the front lens of the two-camera setup (`attachVisionTapToMultiCam`).
+                    cont.resume(returning: CameraWarmUp(settle: !wasRunning, state: self.stateAfterStart(of: self.mcSession, lens: .front)))
                 } catch {
                     cont.resume(throwing: error)
                 }
@@ -783,7 +995,13 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
                                         configuredForClips: configuredForClips, wantClips: forClips,
                                         configuredVision: configuredVision, wantVision: visionTapEnabled,
                                         micDropped: micDropped,
-                                        configuredWithMic: configuredWithMic, wantMic: attachMic) else { return false }
+                                        configuredWithMic: configuredWithMic, wantMic: attachMic) else {
+            // Used as it is: the Vision tap's state is this setup's own, not the answer the other setup left (the end
+            // look's -1).
+            visionTapActive = Self.tapStateOnReuse(wanted: visionTapEnabled, outputInSetup: session.outputs.contains(visionOutput),
+                                                   connectionActive: visionOutput.connection(with: .video)?.isActive ?? false)
+            return false
+        }
 
         // Take the tap back from the multi-cam session before trying to add it here.
         if visionTapEnabled { releaseVisionOutput(from: mcSession) }
@@ -915,7 +1133,14 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
         guard Self.multiCamNeedsReconfiguration(isConfigured: mcConfigured,
                                                 configuredForClips: mcForClips, wantClips: forClips,
                                                 configuredVision: mcConfiguredVision,
-                                                wantVision: visionTapEnabled) else { return }
+                                                wantVision: visionTapEnabled) else {
+            // Used as it is: the Vision tap's state is this setup's own. A two-camera setup that shed its tap over its
+            // hardware budget, used again after a single camera's photo had the tap working, read that camera's true and
+            // cleared the owner's Vision warning (the end look's -1).
+            visionTapActive = Self.tapStateOnReuse(wanted: visionTapEnabled, outputInSetup: mcSession.outputs.contains(visionOutput),
+                                                   connectionActive: visionOutput.connection(with: .video)?.isActive ?? false)
+            return
+        }
 
         // …and the same in the other direction, or the multi-cam attach is refused instead.
         if visionTapEnabled { releaseVisionOutput(from: session) }
@@ -1068,6 +1293,16 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
         fromMultiCam ? (single, false) : (false, multiCam)
     }
 
+    /// Pure (unit-tested; BACKLOG 265's group 2, the end look's -1): the Vision tap's state for a setup used as it is,
+    /// without a rebuild. nil with the tap off; else whether the tap's output is in this setup and its connection active.
+    /// The output belongs to one setup at a time, and its connection answers for whichever setup holds it, so the setup's
+    /// own outputs decide: a two-camera setup that shed its tap over its hardware budget reads false even while the
+    /// single camera's setup holds the tap and its connection answers active.
+    nonisolated static func tapStateOnReuse(wanted: Bool, outputInSetup: Bool, connectionActive: Bool) -> Bool? {
+        guard wanted else { return nil }
+        return outputInSetup && connectionActive
+    }
+
     /// Whether the multi-cam session has to be rebuilt to satisfy the requested shape.
     ///
     /// The mirror of `needsReconfiguration` for the other session, separate only because
@@ -1144,30 +1379,49 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
 
     /// A still from the active single camera. `hardwareFlash` fires the LED
     /// (rear only; front is lit by the app's screen flash).
-    nonisolated func captureStill(hardwareFlash: Bool) async throws -> Data {
+    nonisolated func captureStill(hardwareFlash: Bool) async throws -> (data: Data, lens: CameraChoice) {
         try await capturePhoto(slot: .single, flash: hardwareFlash)
     }
 
-    /// Begins a clip on the single-camera movie output.
-    nonisolated func beginClip(torch: Bool) {
-        guard let epoch = admittedEpoch() else { return }
-        sessionQueue.async {
-            guard self.owns(epoch) else { return }
-            guard !self.movieOutput.isRecording else { return }
-            guard self.session.isRunning else { return }   // nothing starts on a stopped session; endClip then fails fast (R3.1)
-            self.clipInterrupted = false
-            self.clipRecordingEnded = false
-            self.clipInterruptionReasonValue = nil
-            self.discardParkedClip(.single)
-            guard let destination = Self.pendingMovieDestinations(outputs: 1)?.first else { return }
-            // Lit only once there is somewhere to record (item 108, F8): lit before, a refused
-            // clip left the torch on, recording nothing, until the clip's end turned it off.
-            if torch { self.setTorch(true, device: self.videoDevice) }
-            let url = destination.url
-            self.movieOutput.maxRecordedFileSize = destination.limit
-            self.registerFile(url, camera: self.configuredPosition == .back ? .rear : .front)
-            self.movieExpectedURLs[.single] = url
-            self.movieOutput.startRecording(to: url, recordingDelegate: self)
+    /// Begins a clip on the single-camera movie output, and answers the lens of its file once Apple's start was made for
+    /// it, or nil when none was (`EvidenceCamera.beginClip`).
+    nonisolated func beginClip(torch: Bool) async -> CameraChoice? {
+        guard let epoch = admittedEpoch() else { return nil }
+        return await withCheckedContinuation { (cont: CheckedContinuation<CameraChoice?, Never>) in
+            sessionQueue.async {
+                self.startedClipSlots = []
+                guard self.owns(epoch), !self.movieOutput.isRecording else {
+                    cont.resume(returning: nil)
+                    return
+                }
+                self.clipInterrupted = false
+                self.clipRecordingEnded = false
+                self.clipInterruptionReasonValue = nil
+                self.discardParkedClip(.single)
+                // The guard (BACKLOG 265's group 2, item 259; ADR 0111), before the torch, the file and the start: a clip's
+                // start raises, ending the app, on an output that cannot record now. Nothing starts on a stopped session
+                // either (R3.1); the pipeline then fails the clip at once.
+                if let refusal = CaptureGuard.refusal(self.guardFacts(slot: .single, photo: false), photo: nil) {
+                    self.refuse(refusal, slot: .single)
+                    cont.resume(returning: nil)
+                    return
+                }
+                guard let destination = Self.pendingMovieDestinations(outputs: 1)?.first else {
+                    cont.resume(returning: nil)
+                    return
+                }
+                // Lit only once there is somewhere to record (item 108, F8): lit before, a refused
+                // clip left the torch on, recording nothing, until the clip's end turned it off.
+                if torch { self.setTorch(true, device: self.videoDevice); self.noteTorchLit(.single) }
+                let url = destination.url
+                let lens = self.lens(of: .single)
+                self.movieOutput.maxRecordedFileSize = destination.limit
+                self.registerFile(url, camera: lens)
+                self.movieExpectedURLs[.single] = url
+                self.startRecording(slot: .single, to: url)
+                self.startedClipSlots = [.single]
+                cont.resume(returning: lens)
+            }
         }
     }
 
@@ -1191,51 +1445,58 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
         async let rear = capturePhoto(slot: .rear, flash: rearHardwareFlash)
         let f = try? await front
         let r = try? await rear
-        return (f, r)
+        return (f?.data, r?.data)
     }
 
     /// Each completed photo leaves its sibling's wait immediately, with its physical lens.
     nonisolated func captureBothStills(rearHardwareFlash: Bool,
                                        onFinalized: @escaping @Sendable (Data, CameraChoice) async -> Void) async -> (front: Data?, rear: Data?) {
-        async let front = finalizePhoto(slot: .front, flash: false, lens: .front, onFinalized: onFinalized)
-        async let rear = finalizePhoto(slot: .rear, flash: rearHardwareFlash, lens: .rear, onFinalized: onFinalized)
+        async let front = finalizePhoto(slot: .front, flash: false, onFinalized: onFinalized)
+        async let rear = finalizePhoto(slot: .rear, flash: rearHardwareFlash, onFinalized: onFinalized)
         return await (front, rear)
     }
 
-    nonisolated private func finalizePhoto(slot: Slot, flash: Bool, lens: CameraChoice,
+    nonisolated private func finalizePhoto(slot: Slot, flash: Bool,
                                            onFinalized: @escaping @Sendable (Data, CameraChoice) async -> Void) async -> Data? {
-        guard let data = try? await capturePhoto(slot: slot, flash: flash) else { return nil }
-        await onFinalized(data, lens)
-        return data
+        guard let shot = try? await capturePhoto(slot: slot, flash: flash) else { return nil }
+        await onFinalized(shot.data, shot.lens)
+        return shot.data
     }
 
-    /// Begins a clip on BOTH cameras at once.
-    nonisolated func beginBothClips(rearTorch: Bool) {
-        guard let epoch = admittedEpoch() else { return }
-        sessionQueue.async {
-            guard self.owns(epoch) else { return }
-            guard self.mcSession.isRunning else { return }   // as beginClip (R3.1)
-            self.clipInterrupted = false
-            self.clipRecordingEnded = false
-            self.clipInterruptionReasonValue = nil
-            self.discardParkedClip(.front)
-            self.discardParkedClip(.rear)
-            guard !self.frontMovieOutput.isRecording, !self.rearMovieOutput.isRecording,
-                  let destinations = Self.pendingMovieDestinations(outputs: 2) else { return }
-            if rearTorch { self.setTorch(true, device: self.rearDevice) }   // as beginClip (item 108, F8)
-            if !self.frontMovieOutput.isRecording {
-                let url = destinations[0].url
-                self.frontMovieOutput.maxRecordedFileSize = destinations[0].limit
-                self.registerFile(url, camera: .front)
-                self.movieExpectedURLs[.front] = url
-                self.frontMovieOutput.startRecording(to: url, recordingDelegate: self)
-            }
-            if !self.rearMovieOutput.isRecording {
-                let url = destinations[1].url
-                self.rearMovieOutput.maxRecordedFileSize = destinations[1].limit
-                self.registerFile(url, camera: .rear)
-                self.movieExpectedURLs[.rear] = url
-                self.rearMovieOutput.startRecording(to: url, recordingDelegate: self)
+    /// Begins a clip on BOTH cameras at once, and answers the lenses whose start Apple's call was made for
+    /// (`EvidenceCamera.beginBothClips`).
+    nonisolated func beginBothClips(rearTorch: Bool) async -> Set<CameraChoice> {
+        guard let epoch = admittedEpoch() else { return [] }
+        return await withCheckedContinuation { (cont: CheckedContinuation<Set<CameraChoice>, Never>) in
+            sessionQueue.async {
+                self.startedClipSlots = []
+                guard self.owns(epoch) else { cont.resume(returning: []); return }
+                self.clipInterrupted = false
+                self.clipRecordingEnded = false
+                self.clipInterruptionReasonValue = nil
+                self.discardParkedClip(.front)
+                self.discardParkedClip(.rear)
+                guard !self.frontMovieOutput.isRecording, !self.rearMovieOutput.isRecording,
+                      let destinations = Self.pendingMovieDestinations(outputs: 2) else { cont.resume(returning: []); return }
+                // The guard for each output, as beginClip's (item 259): a refused output starts nothing, its sibling still
+                // starts, and the rear's torch is lit only for a rear clip that will start (item 108, F8).
+                let able = [Slot.front, .rear].filter { slot in
+                    guard let refusal = CaptureGuard.refusal(self.guardFacts(slot: slot, photo: false), photo: nil) else { return true }
+                    self.refuse(refusal, slot: slot)
+                    return false
+                }
+                if rearTorch, able.contains(.rear) { self.setTorch(true, device: self.rearDevice); self.noteTorchLit(.rear) }
+                var started: Set<CameraChoice> = []
+                for (index, slot) in [Slot.front, .rear].enumerated() where able.contains(slot) {
+                    let lens = self.lens(of: slot)
+                    self.movieOutput(for: slot).maxRecordedFileSize = destinations[index].limit
+                    self.registerFile(destinations[index].url, camera: lens)
+                    self.movieExpectedURLs[slot] = destinations[index].url
+                    self.startRecording(slot: slot, to: destinations[index].url)
+                    self.startedClipSlots.insert(slot)
+                    started.insert(lens)
+                }
+                cont.resume(returning: started)
             }
         }
     }
@@ -1269,7 +1530,75 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
 
     // MARK: - Capture primitives
 
-    private enum Slot: Hashable { case single, front, rear }
+    /// The capture outputs: the single camera's, and the two-camera setup's front and rear.
+    enum Slot: Hashable, Sendable { case single, front, rear }
+
+    /// The lens of a slot's output: the single camera's as it was last configured, or the slot's own.
+    private func lens(of slot: Slot) -> CameraChoice {
+        switch slot {
+        case .single: return configuredPosition == .back ? .rear : .front
+        case .front:  return .front
+        case .rear:   return .rear
+        }
+    }
+
+    /// Apple's photo call for `slot`, or a test's stand-in for it (`TestHooks.submitPhoto`).
+    private func submit(_ settings: AVCapturePhotoSettings, slot: Slot) {
+        #if DEBUG
+        if let standIn = testHooks.withLock({ $0.submitPhoto }) {
+            standIn(slot, CaptureGuard.PhotoRequest(quality: settings.photoQualityPrioritization, flash: settings.flashMode),
+                    settings.uniqueID)
+            return
+        }
+        #endif
+        photoOutput(for: slot).capturePhoto(with: settings, delegate: self)
+    }
+
+    /// Apple's start of a recording on `slot`'s output, or a test's stand-in for it (`TestHooks.startRecording`).
+    private func startRecording(slot: Slot, to url: URL) {
+        #if DEBUG
+        if let standIn = testHooks.withLock({ $0.startRecording }) { standIn(slot, url); return }
+        #endif
+        movieOutput(for: slot).startRecording(to: url, recordingDelegate: self)
+    }
+
+    /// The guard's facts about `slot`'s photo output (`photo`) or movie output, gathered on the camera's queue (BACKLOG
+    /// 265's group 2, item 259), or a test's, set at the call (`TestHooks.facts`).
+    private func guardFacts(slot: Slot, photo: Bool) -> CaptureGuard.Facts {
+        let owner: AVCaptureSession = slot == .single ? session : mcSession
+        let output: AVCaptureOutput = photo ? photoOutput(for: slot) : movieOutput(for: slot)
+        let connection = output.connection(with: .video)
+        var facts = CaptureGuard.Facts(running: runs(owner), interrupted: owner.isInterrupted,
+                                       outputInSession: owner.outputs.contains(output),
+                                       connectionPresent: connection != nil,
+                                       connectionEnabled: connection?.isEnabled == true,
+                                       connectionActive: connection?.isActive == true)
+        if photo {
+            let photoOutput = photoOutput(for: slot)
+            facts.jpegAvailable = photoOutput.availablePhotoCodecTypes.contains(.jpeg)
+            facts.maximumQuality = photoOutput.maxPhotoQualityPrioritization
+            facts.supportedFlashModes = Set(photoOutput.supportedFlashModes)
+        }
+        #if DEBUG
+        if let rewrite = testHooks.withLock({ $0.facts }) { facts = rewrite(slot, facts) }
+        #endif
+        return facts
+    }
+
+    /// An output the guard refused: its reason goes to the log, and to a test (`TestHooks.refusals`).
+    private func refuse(_ refusal: CaptureGuard.Refusal, slot: Slot) {
+        Log.camera.error("Capture refused on the \(String(describing: slot), privacy: .public) output: \(refusal.rawValue, privacy: .public)")
+        #if DEBUG
+        testHooks.withLock { $0.refusals.append((slot, refusal)) }
+        #endif
+    }
+
+    /// Tells a test the torch was lit for `slot`'s clip (`TestHooks.torchLit`).
+    private func noteTorchLit(_ slot: Slot) {
+        #if DEBUG
+        testHooks.withLock { $0.torchLit }?(slot)
+        #endif
+    }
 
     private func photoOutput(for slot: Slot) -> AVCapturePhotoOutput {
         switch slot {
@@ -1287,26 +1616,28 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
         }
     }
 
-    private func capturePhoto(slot: Slot, flash: Bool) async throws -> Data {
+    private func capturePhoto(slot: Slot, flash: Bool) async throws -> (data: Data, lens: CameraChoice) {
         guard let epoch = admittedEpoch() else { throw CameraError.timedOut }
         return try await withCheckedThrowingContinuation { cont in
             sessionQueue.async {
                 guard self.owns(epoch) else { cont.resume(throwing: CameraError.timedOut); return }
-                // A stopped session never answers (review 3, R3.1): the disarm's shutdown can land
-                // between the pipeline's last check and this hop, and AVFoundation's reaction to a
-                // capture on a stopped session is not something to rely on. Refuse here, on the
-                // queue where the order of the two is settled.
-                let owner: AVCaptureSession = slot == .single ? self.session : self.mcSession
-                guard owner.isRunning else {
-                    cont.resume(throwing: CameraError.sessionNotRunning)
+                // The guard (BACKLOG 265's group 2, item 259; ADR 0111), before anything else is done for the request:
+                // Apple's photo call raises, ending the app, when the output cannot take the request at this moment. A
+                // stopped session is refused here too (review 3, R3.1), on the queue where the disarm's stop and this
+                // request are ordered.
+                let facts = self.guardFacts(slot: slot, photo: true)
+                let request = CaptureGuard.photoRequest(wantFlash: flash, facts: facts)
+                if let refusal = CaptureGuard.refusal(facts, photo: request) {
+                    self.refuse(refusal, slot: slot)
+                    cont.resume(throwing: CameraError.refused(refusal))
                     return
                 }
-                let output = self.photoOutput(for: slot)
                 let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
-                settings.flashMode = (flash && output.supportedFlashModes.contains(.on)) ? .on : .off
-                let id = settings.uniqueID
-                self.photoConts[id] = cont
-                output.capturePhoto(with: settings, delegate: self)
+                settings.photoQualityPrioritization = request.quality
+                settings.flashMode = request.flash
+                // The lens is bound to the request here, as it is submitted (BACKLOG 265's group 2).
+                self.photoConts[settings.uniqueID] = PhotoWaiter(cont: cont, lens: self.lens(of: slot))
+                self.submit(settings, slot: slot)
                 // The pipeline's independent clock bounds its caller. Retain this unique-ID
                 // waiter for late evidence; quarantine prevents new work until it drains.
 
@@ -1320,6 +1651,11 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     private func endRecording(slot: Slot) async throws -> URL {
         try await withCheckedThrowingContinuation { cont in
             sessionQueue.async {
+                // Only an output this attempt started has anything to stop or collect (BACKLOG 265's group 2, finding 3).
+                guard self.startedClipSlots.remove(slot) != nil else {
+                    cont.resume(throwing: CameraError.captureFailed)
+                    return
+                }
                 // An interruption may have already finalized this clip before we
                 // asked it to stop — return that salvaged partial rather than failing.
                 if let finalized = self.movieFinalizedURLs.removeValue(forKey: slot) {
@@ -1458,8 +1794,13 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     /// month without one used to cost the incident its recording. While the intents cannot all be read (they are sealed
     /// while the phone is locked, as in a launch in the background), it cannot tell which clips are waiting, and removes
     /// nothing; a later launch with the phone unlocked sweeps.
-    nonisolated static func sweepPendingClipsAtLaunch(in root: URL? = nil, now: Date = Date()) {
-        guard let waiting = EventStore.waitingClipNamesClaimedByIntents() else { return }
+    /// `storeFolder` is the event store's folder, whose attachment notes name the clips to keep, handed in by the launch,
+    /// which reads it on the main thread (BACKLOG 265); `root` is where the clips wait, the camera's own folder unless a
+    /// test names another. The two are different folders, and the mix-up that loses evidence is the camera's folder
+    /// handed in as `storeFolder`: no notes are there, so the sweep would keep no clip and remove every month-old one
+    /// waiting, those a refused save left included.
+    nonisolated static func sweepPendingClipsAtLaunch(storeFolder: URL, in root: URL? = nil, now: Date = Date()) {
+        guard let waiting = EventStore.waitingClipNamesClaimedByIntents(in: storeFolder) else { return }
         sweepOrphanedPendingClips(in: root, now: now, keeping: waiting)
     }
 
@@ -1512,14 +1853,33 @@ extension CameraController: AVCapturePhotoCaptureDelegate {
     nonisolated func photoOutput(_ output: AVCapturePhotoOutput,
                                  didFinishProcessingPhoto photo: AVCapturePhoto,
                                  error: Error?) {
-        let data = photo.fileDataRepresentation()
-        let id = photo.resolvedSettings.uniqueID
-        let failure = error
+        photoProcessed(id: photo.resolvedSettings.uniqueID, data: photo.fileDataRepresentation(), error: error)
+    }
+
+    /// Apple's processing callback for the photo `id`, as the delegate hands it over: on the camera's queue, the photo's
+    /// waiter, if it still waits, gets the photo or the error.
+    nonisolated func photoProcessed(id: Int64, data: Data?, error: Error?) {
         sessionQueue.async {
-            guard let cont = self.photoConts.removeValue(forKey: id) else { return }
-            if let failure { cont.resume(throwing: failure) }
-            else if let data { cont.resume(returning: data) }
-            else { cont.resume(throwing: CameraError.captureFailed) }
+            guard let waiter = self.photoConts.removeValue(forKey: id) else { return }
+            if let error { waiter.cont.resume(throwing: error) }
+            else if let data { waiter.cont.resume(returning: (data, waiter.lens)) }
+            else { waiter.cont.resume(throwing: CameraError.captureFailed) }
+        }
+    }
+
+    nonisolated func photoOutput(_ output: AVCapturePhotoOutput,
+                                 didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
+                                 error: Error?) {
+        photoCaptureFinished(id: resolvedSettings.uniqueID, error: error)
+    }
+
+    /// Apple's last callback for the photo `id` (BACKLOG 265's group 2, glm-5.3-1): it comes after the processing
+    /// callback, and both reach the camera's queue in that order, so a photo still waiting here got no processing: it
+    /// fails, as a failed capture, instead of waiting for an answer that will not come.
+    nonisolated func photoCaptureFinished(id: Int64, error: Error?) {
+        sessionQueue.async {
+            guard let waiter = self.photoConts.removeValue(forKey: id) else { return }
+            waiter.cont.resume(throwing: CameraError.captureFailed)
         }
     }
 }
@@ -1533,6 +1893,11 @@ extension CameraController: AVCaptureFileOutputRecordingDelegate {
                                 error: Error?) {
         let slot: Slot = output === frontMovieOutput ? .front
                        : output === rearMovieOutput  ? .rear : .single
+        recordingDidFinish(slot: slot, at: outputFileURL, error: error)
+    }
+
+    /// Apple's movie finish callback for `slot`'s recording to `outputFileURL`, as the delegate hands it over.
+    nonisolated func recordingDidFinish(slot: Slot, at outputFileURL: URL, error: Error?) {
         let failure = error
         let delivery = ownershipLock.withLock { () -> ((@Sendable (URL, CameraChoice) -> Void)?, CameraChoice?) in
             recordingCompletions[outputFileURL] = Self.recordingSucceeded(error: error)
@@ -1582,6 +1947,20 @@ extension CameraController: AVCaptureFileOutputRecordingDelegate {
             movieExpectedURLs[.single] = url
             recordingFinished(slot: .single, at: url, failure: failure)
         }
+    }
+
+    /// Test-only (BACKLOG 265's group 2): a finished file left waiting on `slot` for its stop, as an interruption leaves
+    /// one.
+    nonisolated func parkClipForTesting(_ url: URL, slot: Slot) {
+        sessionQueue.sync { movieFinalizedURLs[slot] = url }
+    }
+
+    /// Test-only (BACKLOG 265's group 2): the photos waiting for Apple's answer, the slots waiting for a recording's
+    /// finish, the files registered for a finished-clip handler, and the slots whose clip's end waits for its recording's
+    /// finish (the end look's -16).
+    nonisolated func waitersForTesting() -> (photos: Int, movies: Set<Slot>, files: Int, stops: Set<Slot>) {
+        let queued = sessionQueue.sync { (photoConts.count, Set(movieExpectedURLs.keys), Set(movieConts.keys)) }
+        return (queued.0, queued.1, ownershipLock.withLock { fileCameras.count }, queued.2)
     }
     #endif
 }

@@ -34,6 +34,8 @@ held back while the pad is in use is dropped.
    the PIN entry's coordinator marks its end with a timer, started when the pad opens and again at each keypress
    (`DisarmEntryCoordinator.scheduleQuietEnd`); the engine shows the warning only when no keypress is recent
    (`presentOwedAlertIfDue`).
+   Since 1.15 (ADR 0115, BACKLOG item 265's group 6): the warning waits at most 30 s after the pad opened, whatever keys
+   are pressed, on the uptime clock; the capture light still waits 20 s after each key.
 3. A correct PIN clears it with the rest of the watch. A warning already up when it comes due is kept alive instead,
    by the rule's "extend". Stealth owes none.
 4. Unchanged: the capture flash is still skipped while the owner types and is not made up later (a later flash would
@@ -57,7 +59,7 @@ held back while the pad is in use is dropped.
 - Whoever opens the pad and does not enter the correct PIN gets the warning (in Siren mode, the siren) for an incident
   that ended while the pad was in use: 20 s after the last keypress at most, or when the pad closes. Someone tapping
   keys can still hold it back for as long as they keep tapping, up to the pad's lifetime (about 150 s), and gets it
-  when the pad closes.
+  when the pad closes. Since 1.15 (ADR 0115): at most 30 s from the pad's opening.
 - An owner who stops typing for 20 s mid-entry sees the warning come up above the pad (decision 5), as a new trip's
   warning now does on an idle open pad.
 - Not taken: (b), which shows nothing to someone who opened the pad and put the phone down until the pad's own

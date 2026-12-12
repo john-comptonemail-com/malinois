@@ -28,6 +28,11 @@ struct RootView: View {
     /// in UserDefaults.
     @State private var showTrialWelcome = false
 
+    /// The one-time step offering Verify iCloud access, at the end of PIN setup and of PIN recovery (ADR 0113), and the
+    /// trial welcome that follows it there.
+    @State private var showVerificationStep = false
+    @State private var trialWelcomeAfterStep = false
+
     /// One-time Guided Access nudge, evaluated when a session ends (see `maybePromptGuidedAccess`).
     @State private var showGuidedAccessPrompt = false
 
@@ -49,13 +54,22 @@ struct RootView: View {
                     Button("Retry", action: refreshPINStateIfUnresolved)
                 }.padding(32)
             case .recovery:
-                if let recovery { PINContinuityView(kind: recovery) { finishRecovery() } }
+                if let recovery {
+                    PINContinuityView(kind: recovery, onWrongPIN: { engine.noteWrongPIN(on: .resume) },
+                                      onDone: { finishRecovery() })
+                        .onAppear { engine.noteRecoveryShown() }   // the reinstall record's question, asked now (ADR 0109)
+                }
             case .welcome:
                 WelcomeView(onSeeItWork: { showWelcomeTest = true }, onSetAPIN: { pinSetupChosen = true })
             case .pinSetup:
                 PINSetupView {
                     needsPINSetup = false
-                    showTrialWelcome = !OnboardingState.hasSeenTrialWelcome && entitlements.status == .trial
+                    let next = FirstRunVerification.afterPINSetup(
+                        stepWanted: engine.firstRunVerificationWanted,
+                        trialWelcomeDue: !OnboardingState.hasSeenTrialWelcome && entitlements.status == .trial)
+                    showVerificationStep = next.step
+                    trialWelcomeAfterStep = next.step && next.trialWelcome
+                    showTrialWelcome = !next.step && next.trialWelcome
                 }
             case .app:
                 switch engine.state {
@@ -93,6 +107,12 @@ struct RootView: View {
             guard duration != nil else { return }
             maybePromptGuidedAccess()
         }
+        .onAppear { noteLaunchQuestionIfAnswered() }
+        .fullScreenCover(isPresented: $showVerificationStep, onDismiss: {
+            if trialWelcomeAfterStep { trialWelcomeAfterStep = false; showTrialWelcome = true }
+        }, content: {
+            FirstRunVerificationView { showVerificationStep = false }
+        })
         .fullScreenCover(isPresented: $showTrialWelcome) {
             TrialWelcomeView { OnboardingState.hasSeenTrialWelcome = true; showTrialWelcome = false }
         }
@@ -127,6 +147,14 @@ struct RootView: View {
         pinStateUnresolved = false
         recovery = KeychainService.pendingRecovery
         needsPINSetup = presence == .absent
+        noteLaunchQuestionIfAnswered()
+    }
+
+    /// The launch's question whether an earlier install's evidence is there has had its answer once the PIN decision has
+    /// read the folder and no recovery is due: the evidence signer may then remove a link in its file's place (ADR 0113).
+    private func noteLaunchQuestionIfAnswered() {
+        guard !pinStateUnresolved, recovery == nil else { return }
+        EvidenceSignatureFile.noteLaunchQuestionAnswered()
     }
 
     /// Local recovery completed with either the existing PIN or a successfully written
@@ -138,5 +166,8 @@ struct RootView: View {
         guard presence != .sealedByLock else { pinStateUnresolved = true; return }
         recovery = KeychainService.pendingRecovery
         needsPINSetup = presence == .absent
+        noteLaunchQuestionIfAnswered()
+        showVerificationStep = FirstRunVerification.afterRecovery(goesOnToPINSetup: needsPINSetup,
+                                                                  stepWanted: engine.firstRunVerificationWanted)
     }
 }

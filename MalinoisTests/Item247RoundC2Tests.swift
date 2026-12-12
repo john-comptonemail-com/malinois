@@ -13,7 +13,7 @@
 //  sealed later in the reading drops what was read. Guards: the restore note sealed alone (gpt6-astra's note), the reset
 //  of `isReadingHistory` when a reload finds the log still sealed (GLM 5.3's note), and a copy of one of the log's
 //  records that arrives while the reading waits. A plain file with its read permission removed stands in for a sealed
-//  one, with UIKit's answer given; `EventStore.afterTheLogIsReadForTesting`, which changes no behaviour, seals a file in
+//  one, with UIKit's answer given; `switches.afterTheLogIsRead`, which changes no behaviour, seals a file in
 //  the moment after the log is read, as the keys going then would, one test for each file read after it. Written before
 //  the fix; the first nine fail at that commit.
 //
@@ -31,13 +31,15 @@ import XCTest
 
 @MainActor
 final class Item247RoundC2Tests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem247C2")
     }
 
     override func tearDown() {
-        EventStore.afterTheLogIsReadForTesting = nil
+        switches.afterTheLogIsRead = nil
         Self.unsealTheStoresFiles()
         TestIsolation.tearDown()
         super.tearDown()
@@ -53,7 +55,7 @@ final class Item247RoundC2Tests: XCTestCase {
         try plantLog([old.event])
         try sealReportsOwed()
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "the reading waits")
         store.mediaBudgetForTesting = 8   // the photo is 16 bytes, over it
         store.add(motionEvent())
@@ -71,7 +73,7 @@ final class Item247RoundC2Tests: XCTestCase {
         try plantLog(newer + [oldest.event])   // newest first, the oldest last
         try sealReportsOwed()
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "the reading waits")
         store.add(motionEvent())
         store.drainIOForTesting()
@@ -90,7 +92,7 @@ final class Item247RoundC2Tests: XCTestCase {
         try plantLog([earlier])
         try sealReportsOwed()
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "the reading waits")
         XCTAssertFalse(store.events.contains { $0.id == earlier.id }, "with none of the log's records in memory")
         XCTAssertNil(store.logReadAtLaunch, "and the signer hears no log read before the unlock")
@@ -106,9 +108,9 @@ final class Item247RoundC2Tests: XCTestCase {
         let owed = try file("reports-owed.json")
         try Data("[]".utf8).write(to: owed)
         let phone = LockState()
-        EventStore.afterTheLogIsReadForTesting = { Self.seal(owed) }
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
-        EventStore.afterTheLogIsReadForTesting = nil
+        switches.afterTheLogIsRead = { Self.seal(owed) }
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
+        switches.afterTheLogIsRead = nil
         XCTAssertFalse(store.acceptsWrites, "the reading waits")
         XCTAssertFalse(store.events.contains { $0.id == earlier.id }, "and has dropped what it read")
         unlock(phone)
@@ -119,7 +121,7 @@ final class Item247RoundC2Tests: XCTestCase {
     /// the file as it is; at the unlock it is read, not set aside.
     func testTheLimitsRemovalsSealedJustAfterTheLogIsReadDropWhatWasRead() throws {
         let key = SymmetricKey(size: .bits256)
-        EventStore.limitRemovalsKeyForTesting = { _ in key }
+        switches.limitRemovalsKey = { _ in key }
         let earlier = incident(secondsAgo: 60)
         try plantLog([earlier])
         let removals = try file(EventStore.limitRemovalsFileName)
@@ -196,16 +198,16 @@ final class Item247RoundC2Tests: XCTestCase {
         let owed = try file("reports-owed.json")
         try Data("[]".utf8).write(to: owed)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         let recorded = motionEvent()
         store.add(recorded)
-        EventStore.afterTheLogIsReadForTesting = {
+        switches.afterTheLogIsRead = {
             Self.seal(owed)
             phone.unlocked = false   // the keys go again
         }
         unlock(phone)
         XCTAssertTrue(pump(until: { !phone.unlocked }, timeout: 3), "the reload read the log, and the keys went")
-        EventStore.afterTheLogIsReadForTesting = nil
+        switches.afterTheLogIsRead = nil
         settle(0.3)
         XCTAssertFalse(store.acceptsWrites, "the reading waits again")
         XCTAssertEqual(store.events.map(\.id), [recorded.id], "what was read dropped, what was recorded meanwhile still there")
@@ -223,7 +225,7 @@ final class Item247RoundC2Tests: XCTestCase {
         try plantLog([incident(secondsAgo: 60)])
         Self.seal(try file("events.json"))
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         let recorded = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion], cloudSyncState: .pending)
         store.add(recorded)
         store.setSyncState(.synced, for: recorded.id)
@@ -241,7 +243,7 @@ final class Item247RoundC2Tests: XCTestCase {
         try plantLog([incident(secondsAgo: 60)])
         Self.seal(try file("events.json"))
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         let start = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
         var recorded = Event(startDate: start, endDate: start, triggeredSensors: [.motion], cloudSyncState: .pending)
         store.add(recorded)
@@ -278,7 +280,7 @@ final class Item247RoundC2Tests: XCTestCase {
         try JSONEncoder().encode(RestoreOwedAsWritten(since: since)).write(to: note)
         Self.seal(note)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "the reading waits")
         XCTAssertNil(store.logReadAtLaunch, "before the signer hears a log read")
         XCTAssertEqual(permissions(of: note), 0, "the note left as it is")
@@ -293,7 +295,7 @@ final class Item247RoundC2Tests: XCTestCase {
         try plantLog([incident(secondsAgo: 60)])
         Self.seal(try file("events.json"))
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         settle(0.3)
         XCTAssertFalse(store.acceptsWrites, "still waiting")
@@ -309,7 +311,7 @@ final class Item247RoundC2Tests: XCTestCase {
         try plantLog([logged])
         Self.seal(try file("events.json"))
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         var copy = logged
         copy.endDate = at.addingTimeInterval(42)
         store.merge([copy])
@@ -336,9 +338,9 @@ final class Item247RoundC2Tests: XCTestCase {
     /// (the hook stands in for the keys going then); the reading then waits.
     private func launchSealingJustAfterTheLogIsRead(_ url: URL) throws -> Launched {
         let phone = LockState()
-        EventStore.afterTheLogIsReadForTesting = { Self.seal(url) }
-        defer { EventStore.afterTheLogIsReadForTesting = nil }
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        switches.afterTheLogIsRead = { Self.seal(url) }
+        defer { switches.afterTheLogIsRead = nil }
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "the reading waits")
         return Launched(store: store, phone: phone)
     }

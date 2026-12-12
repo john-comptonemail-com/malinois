@@ -95,6 +95,16 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
     /// written before this shipped.
     var sourceDevice: String?
 
+    /// The identifier the other device's record carried (ADR 0113), read leniently: a value that is not a UUID reads as
+    /// none, and never stops the log's reading. Nil on this phone's own records and on copies that carried none.
+    var sourceDeviceIdentifier: StoredDeviceIdentifier?
+
+    /// `sourceDeviceIdentifier`'s UUID; nil when there is none.
+    var sourceDeviceID: UUID? {
+        get { sourceDeviceIdentifier?.uuid }
+        set { sourceDeviceIdentifier = newValue.map { StoredDeviceIdentifier(uuid: $0) } }
+    }
+
     /// Which generation of this event's cloud record this copy came from — the app's own
     /// monotonic revision, not CloudKit's change tag.
     ///
@@ -147,6 +157,11 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
     /// (`readingTheOldBackupMark`); nil otherwise.
     var keptLocal: Bool?
 
+    /// Malinois does not upload this event's full photo or clip: its armed session had already stored its allowance of
+    /// files for iCloud when the event was built (ADR 0114). Its record, thumbnail and alert go as any event's. Carried in
+    /// the record's `metadataJSON`, so another device offers no download; nil otherwise.
+    var filesStayOnThisPhone: Bool?
+
     /// An old mark, read and never written (ADR 0097's decision 5): a 1.14 development build saved it on a record
     /// written while the backup switch could not be read, to be decided later (ADR 0094, superseded). A saved row that
     /// has it is read as a record marked to stay (`readingTheOldBackupMark`), and saved again without it.
@@ -180,6 +195,11 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
     var visionReferenceFilename: String?
     /// When the camera took that still, by the phone's clock (item 239): a signed fact of the records that have one.
     var visionReferenceTakenAt: Date?
+    /// On an "armed" record whose calibration learned a bar (BACKLOG 265's group 6, part 2): the bar Motion compared each
+    /// jolt with, in whole millionths of a g, and the sensitivity it was learned at (`low`, `medium` or `high`). Signed
+    /// facts of the records that have them; nil on every other record.
+    var motionJoltBarMicroG: Int?
+    var motionSensitivity: String?
     /// Whether the thumbnail's camera is not known (item 237's second half): set where a downloaded file gave the first
     /// place its camera's name while the record already had a thumbnail, which came with no camera named (another
     /// device's record from before 1.2 (31)). The event's screen then names no camera over that thumbnail when it stands
@@ -287,7 +307,7 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
             || !(cloudMediaManifest ?? []).isEmpty
         // A check still owed means iCloud was not yet asked (codex-24). Never for a record marked to stay, whatever its
         // synced flag or receipts say: the download's fetch would name it (ADR 0097's decision 6; gpt6.2-astra-h.7).
-        return captured && keptLocal != true
+        return captured && keptLocal != true && filesStayOnThisPhone != true   // never uploaded past the allowance (ADR 0114)
             && (isMirrored || cloudSyncState == .synced || !(uploadedMedia ?? []).isEmpty || mediaDiscardUnchecked == true)
     }
 
@@ -299,10 +319,23 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
             let sentence = sensorSummary.hasSuffix(".") ? sensorSummary : sensorSummary + "."   // a stop's ends its own
             return "Malinois log entry on \(timestamp): \(sentence)"
         }
-        var text = "Malinois detected tampering on \(timestamp) - \(shareClause)."
+        // A signal loss, and a record the correct PIN marked, are log entries, never "detected tampering" (BACKLOG 265's
+        // group 6, part 3: W11, W10).
+        if isSignalLoss { return "Malinois log entry on \(timestamp): \(Self.signalLossShareWords)" }
+        var text = ownerAttributed == true
+            ? "Malinois log entry on \(timestamp): \(shareClause) \(Self.ownerMarkShareWords)"
+            : "Malinois detected tampering on \(timestamp) - \(shareClause)."
         if !durationSummary.isEmpty { text += " Recording: \(durationSummary)." }
         return text
     }
+
+    /// W10's end: a record the log marks "You (disarm)", after its clause (part 3).
+    static let ownerMarkShareWords = "while the phone was being disarmed, and the correct PIN followed, so the log marks it You "
+        + "(disarm)."
+    /// W11: what every signal loss shows, with no duration, stillness or cause (part 3).
+    static let signalLossShareWords = "Signal loss: while armed, Malinois suspected its connection had been cut."
+    /// W12: the mark on the event's screen, under "Triggered by" (part 3).
+    static let ownerMarkScreenWords = "You (disarm): recorded while the phone was being disarmed, and the correct PIN followed"
 
     /// The capture failure in the owner's words (item 54); nil when there was none, or the
     /// raw value is one this build does not know.
@@ -473,6 +506,9 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
     /// rendered differently in the log (no media, no sync badge).
     var isStateChange: Bool { stateChange != nil }
 
+    /// A wrong PIN on a pad other than the armed screen's (ADR 0109): the one status entry Home counts as new.
+    var isWrongPINEntry: Bool { stateChange.flatMap(WrongPINPad.init(kind:)) != nil }
+
     /// The existing sensorless interference diagnostic, distinct from lifecycle/status
     /// and wrong-PIN records. It reports an alarm already raised; its upload cannot itself
     /// justify another alarm. Computed from existing fields, including older cloud copies.
@@ -480,9 +516,40 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
         triggeredSensors.isEmpty && !isStateChange && interrupted != true && (wrongPINCount ?? 0) == 0
     }
 
+    /// Whether this arm record's recorded bar is above its recorded sensitivity's floor (BACKLOG 265's group 6, part 2
+    /// (c)), read on the stored whole micro-g: the one criterion of the row's words (W7) and the card's (W9). Never on
+    /// another device's copy, or a record without both facts.
+    var motionBarRaised: Bool {
+        guard let bar = recordedMotionBar else { return false }
+        return MotionMonitor.isRaised(microG: bar.microG, sensitivity: bar.sensitivity)
+    }
+
+    /// The "Motion" row of an arm record's screen (W8, part 2 (d)): the recorded bar in g rounded up to the next
+    /// thousandth, so a raised bar never shows the floor's figure, and the tilt its recorded sensitivity sets; nil
+    /// without both facts (before 1.15, no estimate, Motion off) or on another device's copy.
+    var motionBarLine: String? {
+        guard let bar = recordedMotionBar else { return nil }
+        let thousandths = (bar.microG + 999) / 1000
+        return String(format: "Trips on a jolt above %d.%03d g or a tilt of %.1f°", thousandths / 1000, thousandths % 1000,
+                      MotionMonitor.tiltThreshold(bar.sensitivity))
+    }
+
+    /// The two Motion facts, read: this phone's own "armed" record with a bar and a sensitivity it knows, the bar one a
+    /// calibration can learn, at most 1 g (a larger one, as a damaged record could carry, is not read: the end look's
+    /// astra-15).
+    private var recordedMotionBar: (microG: Int, sensitivity: Sensitivity)? {
+        guard stateChange == "armed", !isMirrored, let microG = motionJoltBarMicroG, microG >= 0, microG <= 1_000_000,
+              let sensitivity = motionSensitivity.flatMap(Sensitivity.init(rawValue:)) else { return nil }
+        return (microG, sensitivity)
+    }
+
+    /// W7: an "armed" record's words when calibration raised Motion's bar (part 2 (c)), its summary, so the log's row,
+    /// the entry's screen and Share's sentence read them.
+    static let motionRaisedArmedWords = "Monitoring armed; Motion less sensitive: the phone was moving while it calibrated"
+
     var sensorSummary: String {
         switch stateChange {
-        case "armed":    return "Monitoring armed"
+        case "armed":    return motionBarRaised ? Self.motionRaisedArmedWords : "Monitoring armed"
         case "disarmed": return "Monitoring disarmed"
         case "gaLifted": return "Guided Access requirement lifted for one arm"
         case "cameraError": return "Camera session failed while armed"
@@ -499,21 +566,44 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
         case "pinChanged":        return "Malinois PIN changed in Settings; the current PIN was entered first"   // item 153's MAL-03
         case "guidedAccessEnded": return "Guided Access ended while armed; monitoring went on"   // item 153's MAL-05; item 155's A7; item 240's words
         case "unsyncedRemoved":   return "Events not fully backed up to iCloud were removed to make room (log full)"   // items 114, 116
+        case Self.sessionRecordsRemovedKind?:   // ADR 0114, the owner's approved words (2026-12-05)
+            return "Some of this armed session's records were removed to make room (log full)"
+        case Self.uploadAllowanceReachedKind?:
+            return "This armed session reached its 1 GB allowance of photos and clips for iCloud: Malinois does not upload "
+                + "later ones, and their events and thumbnails still go to iCloud"
         case "reArmSkipped":      return "Not re-armed automatically: Malinois was closed again within 90 seconds of re-arming itself"   // item 153's MAL-10
         case "settingsReset":     return "Settings couldn't be read and were reset to their defaults"   // codex-10
         case Self.signaturesMissingKind?:   // item 190's A3
             return "Signatures this iPhone made earlier are missing: its earlier events can no longer be shared signed"
         case "backupOff":         return "iCloud backup turned off: events recorded while it is off are never uploaded"   // item 115; item 168's deepseek-2
         case "backupOn":          return "iCloud backup turned on"
+        case Self.visionStoodDownKind?:   // BACKLOG 265's group 3, part 4; the approved words (section 12)
+            return "Vision tripwire unavailable while armed: this iPhone went on battery, and Battery mode Auto turns the camera off"
+        case Self.visionInterruptedKind?: return "Vision tripwire unavailable while armed: iOS interrupted the camera"
+        case Self.iCloudUnreachableKind?:   // part 5(b)
+            return "iCloud unreachable while armed: this iPhone showed a network but couldn't reach iCloud, so uploads and alerts may not have gone out"
+        case Self.signalLossCappedKind?:   // part 6
+            return "Signal lost again while armed: later signal losses in this armed session sound the siren but are not recorded or sent to your other devices or this iPhone's paired Apple Watch"
+        case Self.volumeLowKind?:   return "Media volume below half while armed: the siren may be hard to hear"   // part 8, W19
+        case Self.batteryLow20Kind?: return "Battery at or below 20% while armed"   // W21
+        case Self.batteryLow10Kind?: return "Battery at or below 10% while armed: the iPhone may shut down soon"   // W22
+        case Self.lapsesCappedKind?:   // BACKLOG 265's group 6, part 7; W18
+            return "Malinois left the screen again while armed: later times in this armed session are not recorded or sent to your other devices or this iPhone's paired Apple Watch, unless Malinois is closed or the iPhone restarts during one"
         default:         break
         }
         if let kind = stateChange, let words = Self.protectionChangeSummary(kind: kind) { return words }
         if let kind = stateChange, let words = Self.clockChangeSummary(kind: kind) { return words }   // item 113
         if let kind = stateChange, let words = Self.resumedSummary(kind: kind) { return words }   // item 153's MAL-06
+        if let kind = stateChange, let words = Self.outageEndSummary(kind: kind) { return words }   // BACKLOG 265's group 3
         if let kind = stateChange, let words = Self.sirenElsewhereSummary(kind: kind) { return words }   // 1.8.2's step 26
+        if let kind = stateChange, let name = Self.outputConnectedName(kind: kind) {   // BACKLOG 265's group 6, part 8; W20
+            return "Audio output connected while armed: \(name.isEmpty ? "headphones or another device" : name)"
+        }
         if let kind = stateChange, let words = Self.signedRecordsGoneSummary(kind: kind) { return words }   // item 182
         if let kind = stateChange, let words = Self.setAsideDeletedSummary(kind: kind) { return words }   // item 234
         if let kind = stateChange, let words = Self.iCloudMediaPurgedSummary(kind: kind) { return words }   // item 235's A10
+        if let kind = stateChange, let words = Self.iCloudMediaAutoPurgedSummary(kind: kind) { return words }   // ADR 0114
+        if let kind = stateChange, let pad = WrongPINPad(kind: kind) { return pad.sentence }   // ADR 0109
         // A status entry this build does not know (a newer build's kind, or a damaged log) is
         // never "Signal loss", which asserts an attack. The cloud decoder already drops unknown
         // kinds; this covers the local log (item 105, F-09).
@@ -756,6 +846,38 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
         return Int64(seconds)
     }
 
+    // MARK: - The automatic clean-up's entry (ADR 0114)
+
+    private static let iCloudMediaAutoPurgedPrefix = "iCloudMediaAutoPurged."
+
+    /// The status kind of the automatic clean-up's first deletion under a period on this iPhone, in the manual one's form:
+    /// "iCloudMediaAutoPurged.<months>.<events>.<failed>", `events` those of which iCloud deleted a file.
+    static func iCloudMediaAutoPurgedKind(_ purged: ICloudMediaPurged) -> String {
+        iCloudMediaAutoPurgedPrefix + iCloudMediaPurgedKind(purged).dropFirst(iCloudMediaPurgedPrefix.count)
+    }
+
+    /// What such a kind records; nil for any other kind or a malformed one, by the manual kind's rule.
+    static func iCloudMediaAutoPurged(kind: String) -> ICloudMediaPurged? {
+        guard kind.hasPrefix(iCloudMediaAutoPurgedPrefix) else { return nil }
+        return iCloudMediaPurged(kind: iCloudMediaPurgedPrefix + kind.dropFirst(iCloudMediaAutoPurgedPrefix.count))
+    }
+
+    /// The entry's words (the owner's, 2026-12-05): "Automatic clean-up deleted full photos and clips of 37 events older
+    /// than 12 months from iCloud. Later daily clean-ups under this setting add no entry.", "1 event" and "1 month" in the
+    /// singular, and " Some couldn't be deleted." after the first sentence when part failed; nil unless `kind` is one.
+    static func iCloudMediaAutoPurgedSummary(kind: String) -> String? {
+        guard let purged = iCloudMediaAutoPurged(kind: kind) else { return nil }
+        let events = purged.events == 1 ? "1 event" : "\(purged.events) events"
+        let months = purged.months == 1 ? "1 month" : "\(purged.months) months"
+        let first = "Automatic clean-up deleted full photos and clips of \(events) older than \(months) from iCloud."
+        return first + (purged.failed ? " Some couldn't be deleted." : "") + " Later daily clean-ups under this setting add no entry."
+    }
+
+    /// The entry that the event limit took a record of the live armed session past its first ones (ADR 0114).
+    static let sessionRecordsRemovedKind = "sessionRecordsRemoved"
+    /// The entry that an armed session reached its allowance of photos and clips for iCloud (ADR 0114).
+    static let uploadAllowanceReachedKind = "uploadAllowanceReached"
+
     // MARK: - Clock changes (item 113)
 
     /// The status kind for a clock jump seen during a watch (item 113): "clockChanged.8040" for a
@@ -834,6 +956,70 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
         guard seconds < 3_600 else { return clockJumpWords(seconds) }
         let minutes = seconds / 60, rest = seconds % 60
         return rest > 0 ? "\(minutes) min \(rest) s" : "\(minutes) min"
+    }
+
+    // MARK: - Outages of a tripwire or of iCloud while armed (BACKLOG 265's group 3, parts 4, 5 and 6)
+
+    /// The outages whose end carries its length in the kind, as a resume's does: "motionRestored.125".
+    enum OutageEnd: String, CaseIterable, Sendable {
+        case motion = "motionRestored", vision = "visionRestored", iCloud = "iCloudReachable"
+    }
+
+    /// Vision stood down on battery under Battery mode Auto, for 30 seconds of an armed session.
+    static let visionStoodDownKind = "visionStoodDown"
+    /// iOS interrupted the camera while Malinois was in front, for 30 seconds of an armed session.
+    static let visionInterruptedKind = "visionInterrupted"
+    /// Two beats in a row missed iCloud while the phone showed a network.
+    static let iCloudUnreachableKind = "iCloudUnreachable"
+    /// The armed session's fourth signal loss: later ones write no record.
+    static let signalLossCappedKind = "signalLossCapped"
+    /// The armed session's sixth lapse: later ones write no record (BACKLOG 265's group 6, part 7).
+    static let lapsesCappedKind = "lapsesCapped"
+    /// The media volume iOS reported below half in an armed session where a siren can sound (part 8).
+    static let volumeLowKind = "volumeLow"
+    /// The battery at or below 20%, and at or below 10%, while armed and unplugged (part 8).
+    static let batteryLow20Kind = "batteryLow20"
+    static let batteryLow10Kind = "batteryLow10"
+    private static let outputConnectedPrefix = "outputConnected."
+
+    /// The status kind for the first new audio output of an armed session, its name as `sirenOutputName` gives it
+    /// (part 8): "outputConnected.Owner's AirPods Pro".
+    static func outputConnectedKind(name: String) -> String { outputConnectedPrefix + sirenOutputName(name) }
+
+    /// The output an output-connected kind names, "" when iOS gave none; nil for any other kind, or one whose name is not
+    /// as `outputConnectedKind` writes it.
+    static func outputConnectedName(kind: String) -> String? {
+        guard kind.hasPrefix(outputConnectedPrefix) else { return nil }
+        let name = String(kind.dropFirst(outputConnectedPrefix.count))
+        return sirenOutputName(name) == name ? name : nil
+    }
+
+    /// The status kind for an outage's end after `seconds`: "visionRestored.720".
+    static func outageEndKind(_ end: OutageEnd, seconds: Int) -> String { end.rawValue + "." + String(max(1, seconds)) }
+
+    /// The outage an end's kind records, with its length; nil for any other kind, a malformed one, or one beyond a century.
+    /// Only the number as `outageEndKind` writes it, as for a resume (`resumedSeconds`).
+    static func outageEnd(kind: String) -> (end: OutageEnd, seconds: Int)? {
+        for end in OutageEnd.allCases {
+            let prefix = end.rawValue + "."
+            guard kind.hasPrefix(prefix) else { continue }
+            let digits = kind.dropFirst(prefix.count)
+            guard let seconds = Int(digits), String(seconds) == digits,
+                  seconds > 0, seconds <= 100 * 365 * 86_400 else { return nil }
+            return (end, seconds)
+        }
+        return nil
+    }
+
+    /// An outage's end in the approved words (section 12), its length as a lapse reads (`lapseWords`): "Motion tripwire
+    /// working again after 2 min 5 s without readings"; nil unless `kind` is an outage's end.
+    static func outageEndSummary(kind: String) -> String? {
+        guard let (end, seconds) = outageEnd(kind: kind) else { return nil }
+        switch end {
+        case .motion: return "Motion tripwire working again after \(lapseWords(seconds)) without readings"
+        case .vision: return "Vision tripwire working again after \(lapseWords(seconds))"
+        case .iCloud: return "iCloud reachable again after \(lapseWords(seconds))"
+        }
     }
 
     // MARK: - The siren played away from this iPhone's speaker (1.8.2's step 26; ADR 0062)
@@ -1031,6 +1217,7 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
             "ownerAttributed": ownerAttributed ?? false,
             "interrupted": interrupted ?? false
         ]
+        if let device = DeviceIdentity.current() { payload["deviceID"] = device.uuidString }   // ADR 0113
         if let n = sustainedCount { payload["sustainedCount"] = n }
         if let n = wrongPINCount, n > 0 { payload["wrongPINCount"] = n }   // item 49
         if let thermal = thermalState { payload["thermalState"] = thermal }   // item 38, choice 3
@@ -1040,6 +1227,7 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
         if let camera = secondaryCamera { payload["secondaryCamera"] = camera }
         if let d = secondaryDuration { payload["secondaryDuration"] = d }
         if mediaDiscarded == true { payload["mediaDiscarded"] = true }
+        if filesStayOnThisPhone == true { payload["filesStayOnThisPhone"] = true }   // another device offers no download (ADR 0114)
         if let reason = captureFailure { payload["captureFailure"] = reason }
         if let failures = captureFailuresByCamera, !failures.isEmpty {
             payload["captureFailuresByCamera"] = failures
@@ -1071,6 +1259,74 @@ enum InterruptionCause: String, CaseIterable, Sendable {
     /// during the grace seconds (item 74, line 6). Named for the countdown so the relaunch's
     /// "Arming did not complete" can stand down: one interruption, one record.
     case backgroundedDuringCountdown
+}
+
+/// The PIN pads other than the armed screen's disarm pad (ADR 0109; BACKLOG item 242's A10): Home's four gates, Settings'
+/// Change PIN, a set-aside log's Delete, the pad that stops an automatic re-arm and the one that resumes after a
+/// reinstall. A wrong PIN on one is a status entry of the pad's own kind, "wrongPIN." and its name; the armed screen's
+/// pad keeps its own record, with a photo (item 49).
+enum WrongPINPad: String, CaseIterable, Sendable {
+    case log, settings, test, arm, changePIN, deleteSetAside, stopReArm, resume
+
+    /// What every one of these kinds begins with.
+    static let kindPrefix = "wrongPIN."
+
+    /// The status entry's kind for a wrong PIN on this pad.
+    var kind: String { Self.kindPrefix + rawValue }
+
+    /// The pad a status kind names; nil for any other kind, a "wrongPIN." kind naming no pad of these included, which
+    /// the cloud decoder drops (ADR 0109).
+    init?(kind: String) {
+        guard kind.hasPrefix(Self.kindPrefix) else { return nil }
+        self.init(rawValue: String(kind.dropFirst(Self.kindPrefix.count)))
+    }
+
+    /// The Event Log's sentence for this pad's entry (the owner's approved words, 2026-12-02).
+    var sentence: String {
+        switch self {
+        case .log:            "Wrong PIN entered to view the Event Log"
+        case .settings:       "Wrong PIN entered to open Settings"
+        case .test:           "Wrong PIN entered to test sensors"
+        case .arm:            "Wrong PIN entered to arm"
+        case .changePIN:      "Wrong PIN entered to change the PIN"
+        case .deleteSetAside: "Wrong PIN entered to delete a set-aside log"
+        case .stopReArm:      "Wrong PIN entered to stop re-arming"
+        case .resume:         "Wrong PIN entered to resume with the existing PIN"
+        }
+    }
+}
+
+/// A device identifier as the log keeps it (ADR 0113): decoding never fails, and a value that is not a UUID reads as none.
+struct StoredDeviceIdentifier: Codable, Equatable, Hashable, Sendable {
+    let uuid: UUID?
+
+    init(uuid: UUID?) { self.uuid = uuid }
+
+    init(from decoder: Decoder) {
+        let text = (try? decoder.singleValueContainer()).flatMap { try? $0.decode(String.self) }
+        uuid = text.flatMap { UUID(uuidString: $0) }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        if let uuid { try container.encode(uuid.uuidString) } else { try container.encodeNil() }
+    }
+}
+
+/// This device's identifier for its records (ADR 0113): made once and kept in the Keychain for this device only.
+enum DeviceIdentity {
+    /// The identifier, made the first time it is asked for; nil when it cannot be read now.
+    nonisolated static func current() -> UUID? {
+        #if DEBUG
+        if let overrideForTesting { return overrideForTesting }
+        #endif
+        return KeychainService.deviceIdentifier(create: true)
+    }
+
+    #if DEBUG
+    /// A test's identifier for this device, in place of the Keychain's; nil outside tests. Set on the main thread only.
+    nonisolated(unsafe) static var overrideForTesting: UUID?
+    #endif
 }
 
 enum DeviceInfo {

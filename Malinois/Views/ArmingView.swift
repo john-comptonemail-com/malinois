@@ -11,6 +11,15 @@ import AVFoundation
 import SwiftUI
 
 struct ArmingView: View {
+    /// The arming list's caption with the camera on Both (W28): when the iPhone can't run the two cameras at once, the
+    /// front camera records alone, its clip with sound by the grant-only rule; when one camera's recording fails or stops
+    /// while both run, the other's clip is saved, silent. Each piece holds words only this caption has, which the release
+    /// checks look for.
+    static let bothCaption = "With the camera on Both, clips of both cameras are video only and will not contain audio. If the iPhone can't run "
+        + "the two cameras at once, the front camera records alone, and its clip can have sound if Record audio in "
+        + "clips is on and the microphone is allowed. If one camera's recording fails or stops while both run, the other's "
+        + "clip is saved, without sound."
+
     /// Texts item 240 tests: "the armed session" for "the watch" (the owner, 2026-11-12: "(a), (i), 1 to 4 approved"),
     /// and what to do when iOS says Guided Access is unavailable (from the support page; "wording approved").
     static let guidedAccessOnSubtitle = "The device is locked to Malinois - a snoop can't switch apps or use the power-off slider. A forced restart still ends the armed session."
@@ -53,6 +62,8 @@ struct ArmingView: View {
 
     var body: some View {
         VStack(spacing: 28) {
+            // While the screen is recorded or mirrored: the line atop every step (item 243's fable-4).
+            ScreenCaptureLine()
             switch engine.state {
             case .guidedAccessCheck: guidedAccessStep
             case .arming:            graceStep.scrollingIfNeeded()
@@ -156,7 +167,7 @@ struct ArmingView: View {
            settings.effectiveCameraPosition(pro: entitlements.proActive) == .both,
            CameraController.supportsMultiCam,
            settings.effectiveCaptureMode(pro: entitlements.proActive).isClip {
-            parts.append("With the camera on Both, clips are video only and will not contain audio.")
+            parts.append(Self.bothCaption)
         }
         // Clip audio is off by default (item 69); said before arming, like the Both caveat.
         if settings.isEnabled(.camera), settings.responseMode != .siren,
@@ -425,8 +436,15 @@ struct ArmingView: View {
         if entitlements.proActive && !settings.cloudBackup {
             armTimeNotice(MonitoringEngine.backupOffNotice, systemImage: "icloud.slash", centered: centered)
         }
-        if let notice = engine.cameraNotice, centered || !engine.cameraAskBlockedByGuidedAccess {
+        // A camera or microphone this arm needs and iOS has not been asked about, with these screens' step (W5, W6;
+        // BACKLOG 265's group 6, part 1 (d)): "Calibrating sensors…" and the Calibrated card have no Cancel.
+        if engine.cameraUnanswered {
+            armTimeNotice(ArmCheck.unansweredCameraLine(on: .calibration), systemImage: "video.slash", centered: centered)
+        } else if let notice = engine.cameraNotice, centered || !engine.cameraAskBlockedByGuidedAccess {
             armTimeNotice(notice, systemImage: "video.slash", centered: centered)
+        }
+        if let clause = engine.micUnanswered {
+            armTimeNotice(ArmCheck.unansweredMicLine(clause, on: .calibration), systemImage: "mic.slash", centered: centered)
         }
         if let notice = engine.audioNotice {
             armTimeNotice(notice, systemImage: "mic.slash", centered: centered)
@@ -671,7 +689,11 @@ struct RecoveryCancelPINView: View {
         PINEntryView(title: "Enter PIN to stop re-arming") {
             onDone()
             engine.disarm()
-        } onCancel: { onDone() }
+        } onCancel: {
+            onDone()
+        } onFailure: {
+            engine.noteWrongPIN(on: .stopReArm)   // a status entry naming the pad (ADR 0109)
+        }
         .background(Color.black.ignoresSafeArea())
         .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher)
     }

@@ -28,6 +28,7 @@ iCloud backup turned off, a set-aside log deleted, iCloud space freed.
    other devices' out. (As amended below: other devices' budget passes over the arm record of a device Home lists as
    armed.)
 3. **The incident budget is as ADR 0035 has it:** mirrored copies of incidents go first.
+   Since 1.15 (ADR 0114, BACKLOG item 265's group 5): after this phone's own disarm records (question 4).
 4. As before (ADR 0035 and its amendments): the newest first-hand row in each of this phone's budgets stays, and a row
    whose upload is running is left alone until it ends.
 
@@ -43,7 +44,8 @@ iCloud backup turned off, a set-aside log deleted, iCloud space freed.
 - An entry a phone dropped before this change comes back at its next pull that reaches it: a pull asks for the newest
   records, and the entry is still in iCloud.
 - Other devices' incidents still go first once a phone has 500 incidents of its own: no document promises otherwise,
-  and a phone rarely gets there; noted in BACKLOG item 242.
+  and a phone rarely gets there; noted in BACKLOG item 242. Since 1.15 they go after the owner's own disarm records
+  (ADR 0114).
 - The Debug seed of status records fills this phone's own budget only; no copy gives way to it.
 - Tests: `Item242RoundQTests`, through the rule (`EventStore.countEvictionOrder`) and through the real store with a pulled
   "reinstalled" entry.
@@ -63,3 +65,6 @@ the same name could leave the arm Home showed to the budget. And a merge this bu
 taken in removed again, writes nothing to the event log and reports no new record (GPT-6-o.11). Since round q a merge
 reports only the copies the log keeps (GPT-6-p.5). Tests: `Item248RoundOTests`, `Item248RoundPTests` and
 `Item248RoundQTests`, through the real store.
+
+Since 1.15 (ADR 0113, BACKLOG item 265's group 4): Home lists at most ten devices, so the arms spared are at most ten
+and count within the pool's 100, which stays at 100.

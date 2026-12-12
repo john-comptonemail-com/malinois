@@ -246,6 +246,7 @@ final class Item153BindingPruneTests: XCTestCase {
         engine.confirmGuidedAccessAndStartGrace()
         let armed = await waitFor({ engine.state == .armed }, timeout: 5)
         XCTAssertTrue(armed, "armed")
+        try spendTheSessionsFirstRows(engine, store)
         for _ in 0..<MonitoringEngine.floodTripThreshold {
             engine.handleTrip(.motion)
             let settled = await waitFor({ engine.state == .armed }, timeout: 3)
@@ -342,6 +343,7 @@ final class Item153BindingPruneTests: XCTestCase {
         engine.confirmGuidedAccessAndStartGrace()
         let armed = await waitFor({ engine.state == .armed }, timeout: 5)
         XCTAssertTrue(armed, "armed")
+        try spendTheSessionsFirstRows(engine, store)
         for _ in 0..<MonitoringEngine.floodTripThreshold {
             engine.handleTrip(.motion)
             let settled = await waitFor({ engine.state == .armed }, timeout: 3)
@@ -421,6 +423,17 @@ final class Item153BindingPruneTests: XCTestCase {
                                      timeout: 3)
         XCTAssertTrue(finished, "the still's final metadata reached iCloud")
         rig.engine.disarm()
+    }
+
+    /// The live armed session's first 50 incidents stay while it is live (ADR 0114): fifty of its records come first, so
+    /// the flood's records, past them, can leave the full log as these tests need.
+    private func spendTheSessionsFirstRows(_ engine: MonitoringEngine, _ store: EventStore) throws {
+        let session = try XCTUnwrap(engine.liveArmedSession).uuidString
+        store.merge((1...EventStore.liveSessionFirstIncidents).map { _ in
+            var event = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch], cloudSyncState: .synced)
+            event.armedSession = session
+            return event
+        })
     }
 
     private func makeEngine(store: EventStore, cloud: CloudExfiltrator) -> MonitoringEngine {

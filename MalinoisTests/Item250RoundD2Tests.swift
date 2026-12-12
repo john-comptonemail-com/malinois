@@ -18,13 +18,15 @@ import XCTest
 
 @MainActor
 final class Item250RoundD2Tests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem250D2")
     }
 
     override func tearDown() {
-        EventStore.logSaveFailsForTesting = false
+        switches.logSaveFails = false
         Self.unsealTheStoresFiles()
         TestIsolation.tearDown()
         super.tearDown()
@@ -42,7 +44,7 @@ final class Item250RoundD2Tests: XCTestCase {
         try plantLog([uploaded])
         Self.seal(try file("events.json"))
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "the reading waits")
         var copy = uploaded
         copy.sourceDevice = "Owner's iPhone"   // as the pull names it: this phone's own upload
@@ -136,7 +138,7 @@ final class Item250RoundD2Tests: XCTestCase {
         let target = try file("elsewhere.txt")
         try Data("untouched".utf8).write(to: target)
         try FileManager.default.createSymbolicLink(at: try file(".events.journal.rewrite"), withDestinationURL: target)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let unsaved = try rewriteTheJournalWithOneLineLeft(store)
         XCTAssertEqual(try Data(contentsOf: target), Data("untouched".utf8), "the file the link points at is untouched")
         let kind = try FileManager.default.attributesOfItem(atPath: try file("events.journal").path)[.type]
@@ -152,11 +154,11 @@ final class Item250RoundD2Tests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let inside = folder.appendingPathComponent("inside.txt")
         try Data("inside".utf8).write(to: inside)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let saved = motionEvent(), unsaved = motionEvent()
         store.add(saved)
         store.drainIOForTesting()
-        EventStore.logSaveFailsForTesting = true
+        switches.logSaveFails = true
         store.add(unsaved)
         store.drainIOForTesting()
         XCTAssertTrue(pump(until: { store.journalRewritesTriedForTesting > 0 }, timeout: 3), "the checkpoint tried")
@@ -234,7 +236,7 @@ final class Item250RoundD2Tests: XCTestCase {
     /// still needed, and nothing is left at the staging name.
     func testTheJournalsRewriteReplacesAFileAKillLeftAtItsStagingName() throws {
         try Data("left by a kill".utf8).write(to: try file(".events.journal.rewrite"))
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let unsaved = try rewriteTheJournalWithOneLineLeft(store)
         XCTAssertEqual(try journalIDs(), [unsaved.id], "the journal written again")
         XCTAssertFalse(FileManager.default.fileExists(atPath: try file(".events.journal.rewrite").path),
@@ -281,7 +283,7 @@ final class Item250RoundD2Tests: XCTestCase {
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let cloud = CloudExfiltrator(enrollment: CloudEnrollment(file: Self.rigEnrollmentFile(), authenticate: { _ in true }))
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
@@ -297,7 +299,7 @@ final class Item250RoundD2Tests: XCTestCase {
         let saved = motionEvent(), unsaved = motionEvent()
         store.add(saved)
         store.drainIOForTesting()   // its write landed; the checkpoint that retires its line comes later
-        EventStore.logSaveFailsForTesting = true
+        switches.logSaveFails = true
         store.add(unsaved)          // its line is in the journal, and its write fails
         store.drainIOForTesting()
         XCTAssertTrue(pump(until: { store.journalRewritesTriedForTesting > 0 }, timeout: 3), "the checkpoint wrote the journal again")

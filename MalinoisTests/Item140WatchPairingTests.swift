@@ -12,7 +12,9 @@
 //  Codex's look at 75 (62b4b31), codex-1: the tidy-up at iCloud's wake never ran, since the watch app had no
 //  remote-notification background mode, and nothing else tidied; and a list that never answered would hold every
 //  relayed alert back. Now the app is woken, and tidies when it opens and at a repeat of a relayed alert; a list read
-//  has a deadline. Their tests too were written first, red.
+//  has a deadline. Their tests too were written first, red. The background mode itself, in the watch app's Info.plist
+//  for both builds, is one of the release gate's static rules since 1.15 (`tools/release/lib/static_rules.py`,
+//  watch-woken-by-pushes; BACKLOG item 265).
 //  TestFlight 76 (the owner, 2026-10-20): with the watch app closed, tamper alerts "came through with times, some
 //  (maybe most) were just silent": the relayed copy was posted quietly because iCloud's Time Sensitive copy was in the
 //  list, and iCloud's copy had not tapped. Since 77 (the owner's "A") the relayed copy always alerts as in 74, and the
@@ -514,17 +516,6 @@ final class Item140WatchPairingTests: XCTestCase {
     }
 
     private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-
-    /// iCloud's pushes wake the watch app: the remote-notification background mode, in the watch app's Info.plist, for
-    /// Debug and Release (Apple's `WKApplicationDelegate`: the callback is for apps with that mode).
-    func testTheWatchAppIsWokenByICloudsPushes() throws {
-        let data = try Data(contentsOf: Self.root.appendingPathComponent("MalinoisWatch/Info.plist"))
-        let plist = try XCTUnwrap(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
-        XCTAssertEqual(plist["UIBackgroundModes"] as? [String], ["remote-notification"])
-        let project = try String(contentsOf: Self.root.appendingPathComponent("Malinois.xcodeproj/project.pbxproj"),
-                                 encoding: .utf8)
-        XCTAssertEqual(project.components(separatedBy: "INFOPLIST_FILE = MalinoisWatch/Info.plist;").count - 1, 2)
-    }
 
     /// The watch tidies the list when it opens and when an iCloud push wakes it.
     func testTheWatchTidiesWhenItOpensAndWhenICloudWakesIt() throws {

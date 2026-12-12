@@ -76,6 +76,8 @@ gpt6.2-astra's look at round f found two things in the append (BACKLOG item 252)
   folder.
 - The evidence signer's own file is still appended to through a link (item 224's point 7, its other place): left for
   that item.
+  Since 1.15 (ADR 0113, BACKLOG item 265's group 4): the signer's file is opened as the journal is, and a link in its
+  place is removed once the launch has answered whether an earlier install's evidence is there.
 - An append whose look failed can leave an empty line, or end a fragment, which a later read says on Home: a notice
   where the alternative was a record's line lost.
 - ADR 0090's decision 5 is marked as restated here, and ADR 0005's amendment of round f has gained the look that

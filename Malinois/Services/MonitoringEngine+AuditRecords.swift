@@ -6,7 +6,8 @@
 //  a PIN-holder could lock the owner out without a record, and Guided Access ending while the watch was live, the
 //  earliest sign of its passcode-holder, given while the phone is still online. Both are now quiet status entries on
 //  the silent audit type, like "disarmed" and "gaLifted": pushed to the owner's other devices on Pro, no alert.
-//  Since item 234 (1.12) a set-aside log's Delete is a third: it removes records and photos from the phone.
+//  Since item 234 (1.12) a set-aside log's Delete is a third: it removes records and photos from the phone. Since 1.15
+//  a wrong PIN on any pad but the armed screen's is a fourth (item 242's A10, ADR 0109).
 //
 
 import Foundation
@@ -51,6 +52,14 @@ extension MonitoringEngine {
     /// (ADR 0040).
     func notePINChanged() {
         logStateChange("pinChanged")
+    }
+
+    /// A wrong PIN on `pad`, any pad but the armed screen's, whose attempt has its own record (item 49): one status entry
+    /// naming the pad, written at once, with no photo and no alert, uploaded on Pro as the other status entries are
+    /// (ADR 0109). It names the session live then: none, but on the re-arm's pad left up through the calibration card,
+    /// whose entry names that session (a limit the ADR states).
+    func noteWrongPIN(on pad: WrongPINPad) {
+        logStateChange(pad.kind)
     }
 
     /// Settings' Change PIN saves the new PIN through here (item 162's G1): the save and its record are one step, so a

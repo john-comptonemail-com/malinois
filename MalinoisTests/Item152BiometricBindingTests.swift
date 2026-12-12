@@ -151,7 +151,7 @@ final class Item152BiometricBindingTests: XCTestCase {
     }
 
     private func pad(_ settings: AppSettings) -> some View {
-        PINEntryView(title: "Enter PIN", allowBiometrics: true, onSuccess: {}, onCancel: {})
+        PINEntryView(title: "Enter PIN", allowBiometrics: true, onSuccess: {}, onCancel: {}, onFailure: {})
             .environmentObject(settings)
     }
 

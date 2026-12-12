@@ -246,6 +246,104 @@ struct WelcomeView: View {
     }
 }
 
+// MARK: - Verification in the first run (ADR 0113)
+
+/// The one-time step at the end of PIN setup and of PIN recovery that offers Verify iCloud access (ADR 0113): nothing is
+/// saved for it, so it shows at that moment or not at all.
+enum FirstRunVerification {
+    static let title = "Back up to iCloud and alert your other devices"
+    static let text = "With Pro, Malinois uploads evidence to your private iCloud and alerts your other Apple devices "
+        + "through iCloud only after you verify iCloud access on this iPhone. Malinois won't upload anything recorded "
+        + "before you verify."
+    static let verifyButton = "Verify iCloud access"
+    static let notNowButton = "Not now"
+    static let underTheButton = "Uses Face ID, Touch ID, or your device passcode."
+    static let noAccountLine = "iCloud isn't available on this iPhone right now. When it is, verify in Settings → iCloud."
+
+    /// Pure (unit-tested): whether the step shows, at the end of PIN setup or recovery: on Pro (nil: the entitlement
+    /// check has not answered yet, and there is no step), with iCloud backup on, when the enrollment file reads with no
+    /// account ever granted, not under Guided Access, where iOS holds the device check, and only while the engine is
+    /// disarmed, so it never covers a countdown or an armed session.
+    static func stepWanted(pro: Bool?, backupOn: Bool, noAccountEverGranted: Bool, guidedAccess: Bool,
+                           disarmed: Bool) -> Bool {
+        pro == true && backupOn && noAccountEverGranted && !guidedAccess && disarmed
+    }
+
+    /// What follows PIN setup: the step, when wanted, then the trial welcome, when due.
+    static func afterPINSetup(stepWanted: Bool, trialWelcomeDue: Bool) -> (step: Bool, trialWelcome: Bool) {
+        (stepWanted, trialWelcomeDue)
+    }
+
+    /// What follows a PIN recovery: the step, when wanted, unless the recovery goes on to Set a PIN, whose end offers it.
+    static func afterRecovery(goesOnToPINSetup: Bool, stepWanted: Bool) -> Bool {
+        stepWanted && !goesOnToPINSetup
+    }
+}
+
+/// The step's screen (ADR 0113): why to verify, Verify iCloud access and Not now. The verification is the engine's, as
+/// Settings' button runs it; the screen closes once it is verified or the owner chooses Not now.
+struct FirstRunVerificationView: View {
+    @EnvironmentObject private var engine: MonitoringEngine
+    var onDone: () -> Void
+    @State private var busy = false
+    @State private var note: String?
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 22) {
+                Image(systemName: "icloud.and.arrow.up")
+                    .font(.system(size: 56))
+                    .foregroundStyle(.tint)
+                    .padding(.top, 24)
+                Text(FirstRunVerification.title)
+                    .font(.title2.bold())
+                    .multilineTextAlignment(.center)
+                    .reportedOnScreen(FirstRunVerification.title)
+                Text(FirstRunVerification.text)
+                    .font(.body)
+                    .multilineTextAlignment(.center)
+                    .reportedOnScreen(FirstRunVerification.text)
+                VStack(spacing: 8) {
+                    Button(busy ? "Verifying…" : FirstRunVerification.verifyButton) { verify() }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(busy)
+                    Text(FirstRunVerification.underTheButton)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .reportedOnScreen(FirstRunVerification.underTheButton)
+                    if let note {
+                        Text(note)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .multilineTextAlignment(.center)
+                            .reportedOnScreen(note)
+                    }
+                }
+                Button(FirstRunVerification.notNowButton, action: onDone)
+                    .disabled(busy)
+            }
+            .padding(24)
+        }
+        .background(Color.black.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
+        .interactiveDismissDisabled()
+    }
+
+    private func verify() {
+        busy = true
+        note = nil
+        Task {
+            let outcome = await engine.verifyCloudAccess()
+            busy = false
+            switch outcome {
+            case .verified: onDone()
+            case .unavailable: note = FirstRunVerification.noAccountLine
+            case .notVerified: note = engine.cloud.enrollment.notice
+            }
+        }
+    }
+}
+
 // MARK: - Trial welcome
 
 /// Shown once, immediately after PIN setup.
@@ -256,9 +354,10 @@ struct TrialWelcomeView: View {
     /// What Pro adds: icon, title, detail (item 140 pins its words).
     static let proRows: [(String, String, String)] = [
         ("icloud.and.arrow.up", "Evidence backed up to your private iCloud",
-         "Uploading starts as soon as a tamper fires, so evidence can outlast the phone being switched off or lost."),
+         "Once you verify iCloud access, uploading starts as soon as a tamper fires, so evidence can outlast the phone being "
+            + "switched off or lost."),
         ("iphone.radiowaves.left.and.right", "Alerts on your other Apple devices",
-         "Your other devices get a tamper alert when they can be reached."),
+         "Once you verify iCloud access, your other devices get a tamper alert through iCloud when they can be reached."),
         ("camera.on.rectangle", "Both cameras at once, longer clips", "More frames, and the face plus the room together."),
         ("waveform", "The Sound tripwire", "Trips on a sudden sound nearby."),
         ("eye", "The Vision tripwire", "While the camera is ready (on a charger by default), it watches its view for movement.")
@@ -397,6 +496,9 @@ struct GuidedAccessPromptView: View {
     static let sessionNotice = "That session ran **without Guided Access**. Malinois caught what happened - but anyone holding your phone could have swiped the app away or powered it off before the evidence uploaded."
     /// What Guided Access does about calls and Siri (item 140 pins its words).
     static let callsAndSiri = "Calls and Siri are restricted, and the siren comes back after a call"
+    /// The setup's last step, at each arm; an iPhone SE triple-clicks its Home button.
+    static let armingStep = "Then whenever you arm Malinois: tap ARM first, and on the arming screen "
+        + "triple-click the side (or Home) button and tap Start."
 
     var body: some View {
         ScrollView {
@@ -436,7 +538,7 @@ struct GuidedAccessPromptView: View {
                         .font(.subheadline.weight(.bold))
                     step(1, "Settings → Accessibility → Guided Access → turn it on.")
                     step(2, Self.passcodeStep)
-                    step(3, "Then whenever you arm Malinois: tap ARM first, and on the arming screen triple-click the side button and tap Start.")
+                    step(3, Self.armingStep)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(16)

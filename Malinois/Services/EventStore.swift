@@ -189,28 +189,22 @@ final class EventStore: ObservableObject {
         return KeychainService.hasPriorLocalEvidence(in: docs.appendingPathComponent("MalinoisEvents", isDirectory: true))
     }
 
+    /// `containerHasPriorEvents`, asked of this store's own folder: the container's in the app, and a test's own under
+    /// the isolation seam (ADR 0109's decision 7: the reinstall record's question, as a test lays the folder out).
+    nonisolated var folderHasPriorEvents: Bool { KeychainService.hasPriorLocalEvidence(in: root) }
+
     #if DEBUG
     /// Test-only (the isolation seam, 1.3 step 3): redirects the store's whole on-disk
     /// footprint — log, journal, media — to a directory the test owns. Set it before building
     /// an `EventStore`, clear it in tearDown. Each store reads it ONCE, when it is built (item
     /// 84): moving or clearing it later never redirects a store that already exists — one that
     /// outlived its test used to follow it into the next test's folder, or into the test host's
-    /// real log. Compiled out of Release, so no shipped path can ever consult it.
+    /// real log. Compiled out of Release, so no shipped path can ever consult it. Read and set on the main thread only
+    /// (BACKLOG 265): each store reads it as it is built, and the launch's sweep of waiting clips is handed the folder
+    /// rather than reading this from its own thread. The store's other test switches are its own (`switchesForTesting`).
     nonisolated(unsafe) static var rootOverrideForTesting: URL?
     /// Observes the crash window after committed media, before the caller can attach it.
     var attachmentPublishedForTesting: ((UUID, String) -> Void)?
-    /// Observes every snapshot the store writes, on the I/O queue, after the write and its attachment checkpoint
-    /// (item 155's S1, Codex's second look): the store's root, the snapshot and the bytes on disk, so a test can keep
-    /// the disk as a kill right after that write would leave it. Static like `rootOverrideForTesting`: set before the
-    /// store under test writes, cleared by the isolation's tearDown. Compiled out of Release. Main-actor isolated, like
-    /// the store (item 155's T1): `persist` reads it when it queues a write and hands the write that observer, so the
-    /// I/O queue never touches this static (reading it there raced the tests that set it), and a write calls the
-    /// observer that was set when it was queued, never one set while it waited.
-    static var checkpointObserverForTesting: (@Sendable (URL, [Event], Data) -> Void)?
-    /// Test-only (item 170's codex-2): each queued log write first waits this long on the I/O queue, as a slow disk
-    /// would, so a test can read the files as a kill before the write would leave them. Read when the write is queued,
-    /// as the observer is. Compiled out of Release.
-    static var writeDelayForTesting: TimeInterval = 0
     /// Drains queued disk writes before a test removes a crash-snapshot directory.
     func drainIOForTesting() { ioQueue.sync {} }
     /// Runs the attachment recovery now, as a retry's recovery at launch can while a capture saves (BACKLOG 176's
@@ -225,36 +219,6 @@ final class EventStore: ObservableObject {
     var downloadMeasuredForTesting: (@MainActor () async -> Void)?
     /// Whether no byte-limit pass is running or owed: a test waits on it before a step that must not race one.
     var byteCapPruneIdleForTesting: Bool { !byteCapPruneRunning }
-    /// Called on the I/O queue with the staged copy, before its size is checked against the
-    /// record: a test shortens it there, as a short write would.
-    nonisolated(unsafe) static var stagedCopyForTesting: ((URL) -> Void)?
-    /// Called on the I/O queue with the store's folder as a set-aside log's delete begins there (item 235's A11): a test
-    /// reads the Deletes' notes as they are on disk then.
-    nonisolated(unsafe) static var setAsideDeleteBeginsForTesting: ((URL) -> Void)?
-    /// Stands in for a phone locked past its grace period (1.8.2's step 63, the audit's lead 7), which the Simulator does
-    /// not enforce: a file of the store's under "complete unless open" cannot be reopened by its path.
-    nonisolated(unsafe) static var sealedForTesting = false
-    /// Step 63: iOS refuses to raise a waiting clip to the store's protection.
-    nonisolated(unsafe) static var clipProtectionRefusedForTesting = false
-    /// Step 63: where the camera's clips wait, in place of `CameraController.pendingClipsFolder`.
-    nonisolated(unsafe) static var pendingClipsFolderForTesting: URL?
-    /// BACKLOG 176's codex-3: the writer stops before renaming a file that replaces one, leaving its temporary file, as
-    /// a kill there would.
-    nonisolated(unsafe) static var killBeforeReplacingForTesting = false
-    /// Item 182 (codex-2 on 995f7d98): the log's full sync before a journal checkpoint fails, as a disk refusing it would.
-    nonisolated(unsafe) static var fullSyncFailsForTesting = false
-    /// The journal's open for an append fails, as a refused open would (item 187's round B, qwen-5).
-    nonisolated(unsafe) static var journalOpenFailsForTesting = false
-    /// The append's look at the journal's last byte fails, as a read that fails would (item 252's round g, f.8).
-    nonisolated(unsafe) static var journalTailLookFailsForTesting = false
-    /// Item 243's round s (gpt6-astra-1): every save of the log fails, as a disk refusing it would.
-    nonisolated(unsafe) static var logSaveFailsForTesting = false
-    /// Test-only (round j2; the second documents sweep's K3): an unreadable file of reports owed cannot be set aside
-    /// either, so it is frozen.
-    nonisolated(unsafe) static var reportsOwedSetAsideFailsForTesting = false
-    /// Called in the moment after the reading has read the log, at the launch and at the unlock's reload: a test seals a
-    /// file read with the log there, as the keys going in that moment would (round c2). Changes nothing while nil.
-    nonisolated(unsafe) static var afterTheLogIsReadForTesting: (@MainActor () -> Void)?
     #endif
 
     /// The folder this store keeps its log, journal and media in: ~/Documents/MalinoisEvents/,
@@ -263,8 +227,14 @@ final class EventStore: ObservableObject {
     /// yet, and the next access retries.
     nonisolated private let root: URL
 
-    /// Where a store built now keeps its files. Creates nothing.
-    nonisolated private static func resolvedRoot() -> URL {
+    #if DEBUG
+    /// This store's test switches (`SwitchesForTesting`; BACKLOG 265), given when it is built and held for its life.
+    nonisolated let switchesForTesting: SwitchesForTesting
+    #endif
+
+    /// Where a store built now keeps its files. Creates nothing. Read on the main thread: the launch hands it to its sweep
+    /// of waiting clips (BACKLOG 265).
+    nonisolated static func resolvedRoot() -> URL {
         #if DEBUG
         if let override = rootOverrideForTesting { return override }
         #endif
@@ -323,32 +293,28 @@ final class EventStore: ObservableObject {
         }
     }
 
+    #if DEBUG
+    /// - Parameters:
+    ///   - protectedDataAvailable: whether the device's protected data can be read; UIKit's answer unless a test injects
+    ///     one.
+    ///   - switchesForTesting: this store's test switches (Debug builds only; BACKLOG 265), every one off unless the test
+    ///     sets it.
+    init(protectedDataAvailable: @escaping @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable },
+         switchesForTesting: SwitchesForTesting = SwitchesForTesting()) {
+        self.switchesForTesting = switchesForTesting
+        root = Self.resolvedRoot()
+        self.protectedDataAvailable = protectedDataAvailable
+        openTheLog()
+    }
+    #else
     /// - Parameter protectedDataAvailable: whether the device's protected data can be read; UIKit's
     ///   answer unless a test injects one.
     init(protectedDataAvailable: @escaping @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }) {
         root = Self.resolvedRoot()
         self.protectedDataAvailable = protectedDataAvailable
-        load()
-        #if DEBUG
-        Self.afterTheLogIsReadForTesting?()
-        #endif
-        refreshSetAsideLogs()   // item 122: the one this load set aside among them
-        let onDisk = events, writesAtLoad = writesQueued   // the log as read, for the signer (item 182, codex-3)
-        noteTheLogRead(onDisk)
-        loadReportsOwed()   // item 166's A1: before the journal's recovery and the launch trims add their own (codex-22)
-        loadLimitRemovals()   // item 182: before the journal's recovery too, whose log write writes them (codex-3)
-        recoverFromJournal()
-        dropReportsOwedForEventsHeld()   // the journal may have brought one back
-        dropLimitRemovalsHeld()          // or a removal's record
-        loadSetAsideDeletesOwed()        // item 235's A11: the Deletes' notes, once their entries could be back
-        enforceCountCapsAfterLoad()
-        recoverMediaAttachments()
-        attachWaitingClips()   // a clip a sealed phone kept waiting before the app ended (step 63)
-        writeBackBoundedCopies()
-        sweepOrphanedMedia()
-        establishSeenMark()   // item 81
-        handTheSignerTheLogRead(onDisk, writesAtLoad: writesAtLoad)
+        openTheLog()
     }
+    #endif
 
     /// Tells the signer the log on disk as the store read it, when no write follows to tell it (item 182, codex-3 on
     /// 68bd96b3, the owner's "a"), so the signer compares at launch, or at the unlock, not only at the first write. Not
@@ -434,7 +400,7 @@ final class EventStore: ObservableObject {
             if let existing = byID[e.id] {
                 if supersedes(incoming: e, existing: existing) {
                     byID[e.id] = inheritingLocalEnrichment(existing: existing, incoming: e)
-                } else if let learned = learningTheLoss(existing: existing, incoming: e) {
+                } else if let learned = learningFromACopy(existing: existing, incoming: e) {
                     byID[e.id] = learned
                 }
             } else {
@@ -508,6 +474,7 @@ final class EventStore: ObservableObject {
     nonisolated static func inheritingLocalEnrichment(existing: Event, incoming: Event) -> Event {
         var out = carryingFiles(of: existing, into: incoming)
         if existing.mediaDiscarded == true { out.mediaDiscarded = true }   // never taken back (item 166's A2)
+        if existing.isMirrored, let known = existing.sourceDeviceID { out.sourceDeviceID = known }   // never replaced (ADR 0113)
         // A thumbnail whose camera is not known stays so while the newer copy names no camera for the first place either
         // (item 237): the place's name is still the downloaded file's.
         if existing.thumbnailCameraUnknown == true, incoming.primaryCamera == nil { out.thumbnailCameraUnknown = true }
@@ -575,6 +542,17 @@ final class EventStore: ObservableObject {
         var learned = existing
         learned.mediaDiscarded = true
         return learned
+    }
+
+    /// Pure (unit-tested): what a held mirror learns from a copy of itself that does not replace it, in one pass: the loss
+    /// flag (`learningTheLoss`), and the identifier of the device that made it, when it has none (ADR 0113). Never over an
+    /// identifier already there, and never on first-hand evidence; nil when nothing is learned.
+    nonisolated static func learningFromACopy(existing: Event, incoming: Event) -> Event? {
+        var learned = learningTheLoss(existing: existing, incoming: incoming) ?? existing
+        if existing.isMirrored, incoming.isMirrored, existing.sourceDeviceID == nil, let id = incoming.sourceDeviceID {
+            learned.sourceDeviceID = id
+        }
+        return learned == existing ? nil : learned
     }
 
     /// How many events are still waiting to reach iCloud — the count behind the Event Log's
@@ -645,10 +623,15 @@ final class EventStore: ObservableObject {
 
     /// The records the owner has seen: every record in the log when the Event Log was last
     /// opened or closed (it is PIN-gated, so opening it means the owner), plus the history a
-    /// restore brought in (`mergeFromCloud(_:)`). Kept on this device only, beside the log. Nil
-    /// until established: the first time the log can be read with this feature, whatever it
+    /// restore brought in (`mergeFromCloud(_:)`), plus the records seen before that the log has since dropped, up to
+    /// `seenDroppedLimit` of them (the end look's finding 2 on 1.15's PIN screens). Kept on this device only, beside
+    /// the log. Nil until established: the first time the log can be read with this feature, whatever it
     /// already holds counts as seen (history, not news).
     @Published private(set) var seenIDs: Set<UUID>?
+
+    /// The seen mark as stored, in its order (`seenMark(seen:log:previous:droppedLimit:)`): the log's records first,
+    /// then those the log has dropped, the most recently dropped first.
+    private var seenOrder: [UUID] = []
 
     /// The file beside the log that says a restore is owed (item 89, C1).
     static let restoreOwedFileName = "restore-owed.json"
@@ -670,29 +653,56 @@ final class EventStore: ObservableObject {
     private var seenURL: URL { rootURL.appendingPathComponent(Self.seenFileName) }
 
     /// Pure (unit-tested): how many records are new since the owner last looked: the records
-    /// Home counts (everything but arm/disarm and the other state records) that are not in
-    /// `seen`. Nothing is new until the mark exists.
+    /// Home counts (everything but arm/disarm and the other status entries, a wrong PIN's on a pad
+    /// other than the armed screen's excepted, ADR 0109) that are not in `seen`. Nothing is new
+    /// until the mark exists.
     nonisolated static func newRecordCount(in events: [Event], seen: Set<UUID>?) -> Int {
         guard let seen else { return 0 }
-        return events.lazy.filter { !$0.isStateChange && !seen.contains($0.id) }.count
+        return events.lazy.filter { (!$0.isStateChange || $0.isWrongPINEntry) && !seen.contains($0.id) }.count
     }
 
     /// What Home's Event Log button counts.
     var newRecordCount: Int { Self.newRecordCount(in: events, seen: seenIDs) }
 
-    /// The owner has looked: everything in the log now is seen. Home's authenticated
+    /// The owner has looked: everything in the log now is seen, and what was seen before stays seen when the log has
+    /// dropped it (`seenMark(seen:log:previous:droppedLimit:)`). Home's authenticated
     /// log navigation calls this before publishing an open or close transition. Only when the records in memory are the
     /// log's (`acceptsWrites`): while the reading waits they are only those made meanwhile, and a mark of them alone made
     /// the whole history read as new after the unlock (item 251's note); on a frozen log the mark would lose the history's
     /// too. The mark set when none could be read is `establishSeenMark`'s, which a frozen log still gets.
     func markAllSeen() {
         guard acceptsWrites else { return }
-        saveSeenIDs(Set(events.map(\.id)))
+        let log = events.map(\.id)
+        saveSeenIDs(Self.seenMark(seen: log, log: Set(log), previous: seenOrder, droppedLimit: Self.seenDroppedLimit))
+    }
+
+    /// How many records the seen mark lists that the log no longer holds: as many as one pull from iCloud can bring
+    /// back, four queries (two record types, each in two schema generations) of up to `maxEvents` records each. A record
+    /// the log drops when its pool is full can come back with a pull under its own ID, and is not new then (the end
+    /// look's finding 2 on 1.15's PIN screens: a wrong PIN's status entry, in a pool of 100, counted as new again).
+    static let seenDroppedLimit = 4 * maxEvents
+
+    /// Pure (unit-tested): the seen mark to store, in order: `seen`, the log's records the owner has seen, in the log's
+    /// order; then the records of `previous`, the mark as it was, that the log (`log`) no longer holds, each once and
+    /// at most `droppedLimit` of them. The mark lists the log's records before those it had dropped, so the ones
+    /// dropped since come first, and the longest gone are the first past the limit (the end look's finding 2).
+    nonisolated static func seenMark(seen: [UUID], log: Set<UUID>, previous: [UUID], droppedLimit: Int) -> [UUID] {
+        var mark = seen
+        var listed = Set(seen)
+        var dropped = 0
+        for id in previous where !log.contains(id) && !listed.contains(id) {
+            guard dropped < droppedLimit else { break }
+            mark.append(id)
+            listed.insert(id)
+            dropped += 1
+        }
+        return mark
     }
 
     /// A pull from iCloud: `merge(_:)`, and while a restore is owed, the records it inserted
     /// that are dated before the install count as seen: history, not news. Anything dated after
-    /// it, and any record the log already held, keeps its own state.
+    /// it, and any record the log already held, keeps its own state, and what the log has dropped stays seen, as at
+    /// the log's opening (the end look's finding 2 on 1.15's PIN screens).
     @discardableResult
     func mergeFromCloud(_ incoming: [Event]) -> Int {
         let before = Set(events.map(\.id))
@@ -701,7 +711,10 @@ final class EventStore: ObservableObject {
             let inserted = events.filter { !before.contains($0.id) }
             let history = Self.historyIDs(inserted: inserted, installedAt: since)
             if !history.isEmpty {
-                saveSeenIDs(seen.union(history).intersection(Set(events.map(\.id))))
+                let log = events.map(\.id)
+                let seenNow = log.filter { seen.contains($0) || history.contains($0) }
+                saveSeenIDs(Self.seenMark(seen: seenNow, log: Set(log), previous: seenOrder,
+                                          droppedLimit: Self.seenDroppedLimit))
             }
         }
         return changed
@@ -737,6 +750,7 @@ final class EventStore: ObservableObject {
         }
         if case .bytes(let data) = seen, let stored = try? StoredJSON.decode([UUID].self, from: data) {
             seenIDs = Set(stored)
+            seenOrder = stored
         } else {
             // The first launch with this feature, or a mark that cannot be read: the log's history is adopted as seen. Not
             // what this phone made while the reading waited, which the unlock's reload has placed by now: those are new
@@ -746,7 +760,7 @@ final class EventStore: ObservableObject {
             // A restore is owed on the log as first read in this run, before any merge or trim: the count limit can take
             // every older row from the log in memory (ADR 0099's decision 3).
             if !(firstReadHadHistory ?? !history.isEmpty), restoreOwedSince == nil { oweRestore(since: Date()) }
-            saveSeenIDs(Set(history.map(\.id)))
+            saveSeenIDs(history.map(\.id))
         }
     }
 
@@ -756,9 +770,12 @@ final class EventStore: ObservableObject {
         try? data.write(to: restoreOwedURL, options: writeProtection)
     }
 
-    private func saveSeenIDs(_ ids: Set<UUID>) {
-        seenIDs = ids
-        guard let data = try? JSONEncoder().encode(Array(ids)) else { return }
+    /// Stores the mark in its order (`seenOrder`), a list of IDs beside the log, which a version before 1.15 reads as
+    /// the set it always was.
+    private func saveSeenIDs(_ ids: [UUID]) {
+        seenOrder = ids
+        seenIDs = Set(ids)
+        guard let data = try? JSONEncoder().encode(ids) else { return }
         try? data.write(to: seenURL, options: writeProtection)
     }
 
@@ -790,6 +807,8 @@ final class EventStore: ObservableObject {
         // The arm record of each other device Home lists as armed stays, by Home's own list (ADR 0088, as amended; rounds
         // o and p, GPT-6-n.2 and o.4).
         let listedArms = Set(Heartbeat.listedOnHome(events).map(\.session))
+        // The armed session live at this pass, its first rows passed over (ADR 0114).
+        let pinned = Self.liveSessionPins(events, liveSession: armedSessionForNewEvents())
         let victims = Set(Self.countEvictionOrder(
             events: events.map { EvictionRow(id: $0.id,
                                              isFlood: $0.sustainedCount != nil,
@@ -798,7 +817,9 @@ final class EventStore: ObservableObject {
                                              isMirrored: $0.isMirrored,
                                              inFlight: uploadsInFlight[$0.id] != nil || linesHeldForTheSigner.contains($0.id)
                                                  || $0.id == spared,
-                                             armsAListedDevice: listedArms.contains($0.id)) },
+                                             armsAListedDevice: listedArms.contains($0.id),
+                                             isOwnerDisarm: $0.ownerAttributed == true && !$0.isMirrored,
+                                             pinned: pinned.contains($0.id)) },
             incidentCap: Self.maxIncidentEvents, auditCap: Self.maxAuditEvents, mirroredAuditCap: Self.maxMirroredAuditEvents))
         // Item 114: a budget still over after this pass waited for an upload, or for a line the evidence signer holds;
         // check again when it ends or is let go.
@@ -868,66 +889,6 @@ final class EventStore: ObservableObject {
         // not touch them. Retire trimmed rows only after their absence is saved durably.
         persist(alsoRetiring: retired)
         deleteMediaNames(removedMedia)
-    }
-
-    /// The count-retention facts for one row. Status includes arm/disarm, settings changes
-    /// and interruption records; all other rows use the incident budget.
-    struct EvictionRow {
-        let id: UUID
-        var isFlood = false
-        var isSynced = false
-        var isAudit = false
-        var isMirrored = false
-        /// Its upload is running (item 114; status entries too, item 116): never taken, and
-        /// counted as already going.
-        var inFlight = false
-        /// The arm record of another device Home lists as armed (ADR 0088, as amended; rounds o and p): never taken,
-        /// the next oldest entry going in its place, so a device armed for weeks keeps its row on Home.
-        var armsAListedDevice = false
-    }
-
-    /// Pure retention policy, with newest-first input, in three pools: incidents, this phone's own status entries, and
-    /// other devices' status entries (ADR 0088; item 242's round q). The incident pool first discards mirrored copies,
-    /// including its newest mirror, so cloud input cannot displace owned evidence, then floods, synced evidence and
-    /// finally pending evidence, oldest first within each class. Each status pool discards its oldest entries: other
-    /// devices' have a pool of their own, so they never displace this phone's own, and no longer go first when this
-    /// phone's own history is full (they did, and so dropped as they arrived: TestFlight 88's step 8). The arm record of
-    /// a device Home lists as armed is never taken (ADR 0088, as amended; rounds o and p).
-    /// The newest first-hand row in EACH pool is protected from eviction, including an
-    /// in-flight flood anchor. A first-hand pool therefore retains at least one row even
-    /// if a caller supplies a zero cap; production budgets are 500 incidents / 100 status / 100 other devices' status.
-    /// A row whose upload is running is never taken and no newer row is taken in its place: it
-    /// counts as already going, and the store applies the limit again when the upload ends, by
-    /// when the row is usually synced and goes without loss (item 114, from item 108's F5).
-    nonisolated static func countEvictionOrder(events: [EvictionRow], incidentCap: Int, auditCap: Int,
-                                               mirroredAuditCap: Int = maxMirroredAuditEvents) -> [UUID] {
-        func evict(_ rows: [EvictionRow], cap: Int, incidents: Bool) -> [UUID] {
-            let protected = rows.first { !$0.isMirrored }?.id
-            var overflow = rows.count - max(0, cap) - rows.filter { $0.inFlight && $0.id != protected }.count
-            guard overflow > 0 else { return [] }
-            var result: [UUID] = []
-            var taken = Set<UUID>()
-            func pass(_ matches: (EvictionRow) -> Bool) {
-                for row in rows.reversed() {
-                    guard overflow > 0 else { return }
-                    guard row.id != protected, !row.inFlight, !row.armsAListedDevice, !taken.contains(row.id),
-                          matches(row) else { continue }
-                    result.append(row.id)
-                    taken.insert(row.id)
-                    overflow -= 1
-                }
-            }
-            pass { $0.isMirrored }
-            if incidents {
-                pass { $0.isFlood }
-                pass { $0.isSynced }
-            }
-            pass { _ in true }
-            return result
-        }
-        return evict(events.filter { !$0.isAudit }, cap: incidentCap, incidents: true)
-            + evict(events.filter { $0.isAudit && !$0.isMirrored }, cap: auditCap, incidents: false)
-            + evict(events.filter { $0.isAudit && $0.isMirrored }, cap: mirroredAuditCap, incidents: false)
     }
 
     // MARK: - Uploads in flight (item 114, from item 108's F5)
@@ -1097,7 +1058,7 @@ final class EventStore: ObservableObject {
             waitForUnlockForAFileReadWithTheLog()   // never taken for damaged while the phone is locked (item 242's A11)
             return
         case .bytes(let data):
-            if let key = Self.limitRemovalsKey(create: false), let checked = Self.limitRemovals(in: data, key: key) {
+            if let key = limitRemovalsKey(create: false), let checked = Self.limitRemovals(in: data, key: key) {
                 stored = checked
             } else {
                 setLimitRemovalsAside(url)
@@ -1135,24 +1096,19 @@ final class EventStore: ObservableObject {
     /// This phone's key for the removals' check, made at the first write that needs it. `ioQueue`-confined.
     nonisolated private func limitRemovalsKeyOnQueue() -> SymmetricKey? {
         if let read = limitRemovalsKeyRead.get() { return read }
-        let key = Self.limitRemovalsKey(create: true)
+        let key = limitRemovalsKey(create: true)
         limitRemovalsKeyRead.set(key)
         return key
     }
 
     /// The key that checks the removals' file: this phone's, kept in the keychain for this device only
-    /// (`KeychainService.limitRemovalsKey`), or a test's.
-    nonisolated static func limitRemovalsKey(create: Bool) -> SymmetricKey? {
+    /// (`KeychainService.limitRemovalsKey`), or this store's test key (`switchesForTesting`), whose nil means no key.
+    nonisolated func limitRemovalsKey(create: Bool) -> SymmetricKey? {
         #if DEBUG
-        if let limitRemovalsKeyForTesting { return limitRemovalsKeyForTesting(create) }
+        if let key = switchesForTesting.limitRemovalsKey { return key(create) }
         #endif
         return KeychainService.limitRemovalsKey(create: create)
     }
-
-    #if DEBUG
-    /// A test's key for the removals' check, in place of the keychain's.
-    nonisolated(unsafe) static var limitRemovalsKeyForTesting: (@Sendable (Bool) -> SymmetricKey?)?
-    #endif
 
     /// The removals' file: each removal, by ID ascending, with what the removed row was, and their check, an HMAC-SHA256
     /// with this phone's key, so an edited backup restored can neither add a record to them (codex-1 on 73441cbe) nor
@@ -1374,7 +1330,7 @@ final class EventStore: ObservableObject {
     private func setReportsOwedAside(_ url: URL) {
         let backup = Self.setAsideURL(for: url)   // a name not yet taken (item 220's defect 4)
         #if DEBUG
-        let moved = !Self.reportsOwedSetAsideFailsForTesting && (try? fileManager.moveItem(at: url, to: backup)) != nil
+        let moved = !switchesForTesting.reportsOwedSetAsideFails && (try? fileManager.moveItem(at: url, to: backup)) != nil
         #else
         let moved = (try? fileManager.moveItem(at: url, to: backup)) != nil
         #endif
@@ -1404,6 +1360,10 @@ final class EventStore: ObservableObject {
     /// What a record added now says of its armed session (ADR 0095): the ID of the live session's "armed" entry, or
     /// `Event.noArmedSession`; the engine supplies it. Nil, with no engine, and the record names nothing.
     var armedSessionForNewEvents: () -> String? = { nil }
+
+    /// Told of each camera file stored for one of this phone's records, with its size: the engine counts the armed
+    /// session's files for iCloud (ADR 0114).
+    var onFirstHandMediaStored: (Event, Int64) -> Void = { _, _ in }
 
     /// Marks an event's upload as running: an incident's evidence, or a status entry's record
     /// (item 116, R5).
@@ -1543,8 +1503,9 @@ final class EventStore: ObservableObject {
         let dir = mediaDirectory
         let snapshot = events.map { (id: $0.id,
                                      isFlood: $0.sustainedCount != nil,
-                                     isSynced: $0.cloudSyncState == .synced,
+                                     isSynced: $0.cloudSyncState == .synced && $0.filesStayOnThisPhone != true,
                                      media: $0.storedMediaNames) }
+        let neverUploaded = Set(events.filter { $0.filesStayOnThisPhone == true }.map(\.id))   // ADR 0114
         var budget = Self.maxMediaBytes
         #if DEBUG
         if let mediaBudgetForTesting { budget = mediaBudgetForTesting }
@@ -1559,7 +1520,7 @@ final class EventStore: ObservableObject {
             }
             let sizes = snapshot.map { (id: $0.id, isFlood: $0.isFlood, isSynced: $0.isSynced,
                                         bytes: $0.media.reduce(Int64(0)) { $0 + size($1) }) }
-            let order = EventStore.mediaEvictionOrder(sizes: sizes, budget: budget, inFlight: inFlight)
+            let order = EventStore.mediaEvictionOrder(sizes: sizes, budget: budget, inFlight: inFlight, neverUploaded: neverUploaded)
             let waited = !inFlight.isEmpty && sizes.reduce(Int64(0)) { $0 + $1.bytes } > budget
             return (order.evict, order.discardedBeforeUpload, waited)
         }.value
@@ -1585,7 +1546,7 @@ final class EventStore: ObservableObject {
             let now = events[idx]
             guard let was = measured[now.id],
                   was.media == now.storedMediaNames,
-                  was.isSynced == (now.cloudSyncState == .synced),
+                  was.isSynced == (now.cloudSyncState == .synced && now.filesStayOnThisPhone != true),
                   was.isFlood == (now.sustainedCount != nil) else {
                 byteCapPruneRepeat = true
                 continue
@@ -1599,52 +1560,20 @@ final class EventStore: ObservableObject {
             // (item 166's codex-23: part of a capture there keeps its download) is marked lost
             // once iCloud, asked at the engine's sweep, holds none of them (codex-24).
             if discarded.contains(events[idx].id), (events[idx].uploadedMedia ?? []).isEmpty {
-                if discardNeedsCheck(events[idx]) {
+                if discardNeedsCheck(events[idx]), events[idx].filesStayOnThisPhone != true {
                     events[idx].mediaDiscardUnchecked = true
                 } else {
                     events[idx].mediaDiscarded = true   // it can never have gone up: lost, as before
+                    // A marked record already synced goes up again, so iCloud and the other devices learn the loss
+                    // (ADR 0114).
+                    if events[idx].filesStayOnThisPhone == true, events[idx].cloudSyncState == .synced {
+                        events[idx].cloudSyncState = .pending
+                    }
                 }
             }
         }
         persist()
         deleteMediaNames(names)   // after the checkpoint (34.H4): references drop before files
-    }
-
-    /// Pure (unit-tested): given events newest-first with their on-disk media sizes, which
-    /// events' media to free to get under `budget` — and, separately, which evicted genuine captures are not
-    /// currently synced. The caller reconciles receipts and cloud presence before deciding whether the capture
-    /// was lost, so a metadata-only retry cannot imply that missing evidence is backed up (34.H5).
-    ///
-    /// Order of loss: coalesced flood media first (synthetic noise), then synced media
-    /// oldest-first (locally it is a cache — the cloud holds it and it can be re-downloaded),
-    /// and only in a genuine storage emergency the oldest still-pending media.
-    /// Media whose upload is running is neither counted nor taken, so no newer pending media goes
-    /// in its place; the store prunes again when the upload ends (item 114, from item 108's F5).
-    nonisolated static func mediaEvictionOrder(
-        sizes allSizes: [(id: UUID, isFlood: Bool, isSynced: Bool, bytes: Int64)],
-        budget: Int64, inFlight: Set<UUID> = []
-    ) -> (evict: Set<UUID>, discardedBeforeUpload: Set<UUID>) {
-        let sizes = allSizes.filter { !inFlight.contains($0.id) }
-        var total = sizes.reduce(Int64(0)) { $0 + $1.bytes }
-        guard total > budget else { return ([], []) }
-        var evict: Set<UUID> = []
-        func pass(_ matches: ((id: UUID, isFlood: Bool, isSynced: Bool, bytes: Int64)) -> Bool) {
-            for entry in sizes.reversed() {   // newest-first input → oldest-first here
-                guard total > budget else { return }
-                if matches(entry), entry.bytes > 0, !evict.contains(entry.id) {
-                    evict.insert(entry.id)
-                    total -= entry.bytes
-                }
-            }
-        }
-        pass { $0.isFlood }
-        pass { $0.isSynced }
-        pass { _ in true }     // storage emergency: pending media, oldest first
-        // Flood media is deliberately expendable and synced media is treated as a cloud-backed cache.
-        // Unsynced genuine captures need the caller's receipt/presence decision before loss is recorded.
-        let discarded = Set(sizes.filter { evict.contains($0.id) && !$0.isSynced && !$0.isFlood }
-                                 .map { $0.id })
-        return (evict, discarded)
     }
 
     /// The size limit's budget for the photos and clips the log names: 2 GB, or a test's own.
@@ -2020,8 +1949,8 @@ final class EventStore: ObservableObject {
         var appended = false
         var sync: (synced: Bool, errno: Int32, elapsed: Duration)?
         #if DEBUG
-        let openFails = Self.journalOpenFailsForTesting
-        let tailLookFails = Self.journalTailLookFailsForTesting
+        let openFails = switchesForTesting.journalOpenFails
+        let tailLookFails = switchesForTesting.journalTailLookFails
         #else
         let openFails = false
         let tailLookFails = false
@@ -2376,7 +2305,7 @@ final class EventStore: ObservableObject {
                 let result = Self.fullSync(handle)
                 synced = result.synced
                 #if DEBUG
-                if Self.fullSyncFailsForTesting { synced = false }
+                if self?.switchesForTesting.fullSyncFails == true { synced = false }
                 #endif
                 let ms = result.elapsed / .milliseconds(1)
                 if synced {
@@ -2460,6 +2389,7 @@ final class EventStore: ObservableObject {
         var out = incoming
         if current.ownerAttributed == true { out.ownerAttributed = true }
         if current.keptLocal == true { out.keptLocal = true }
+        if current.filesStayOnThisPhone == true { out.filesStayOnThisPhone = true }   // set as it was built (ADR 0114)
         // The store's own, set at the add: a writer's copy, made before it, has no name unless it stated one (ADR 0095).
         out.armedSession = current.armedSession
         // A capture's loss, and a check of it still owed, are not taken back by a copy from before them (codex-24).
@@ -2481,6 +2411,8 @@ final class EventStore: ObservableObject {
         if current.visionReferenceFilename == nil { out.visionReferenceFilename = nil }
         // A thumbnail's camera, once not known, is not known again by a copy from before the note (item 237).
         if current.thumbnailCameraUnknown == true { out.thumbnailCameraUnknown = true }
+        // The device's identifier a mirror learned is not lost by a copy from before it (ADR 0113).
+        if out.sourceDeviceID == nil, let known = current.sourceDeviceID { out.sourceDeviceID = known }
         return out
     }
 
@@ -2717,7 +2649,8 @@ final class EventStore: ObservableObject {
     func saveVisionReference(_ jpeg: Data, for event: Event) {
         guard let name = event.visionReferenceFilename, Self.isStoredMediaName(name),
               events.contains(where: { $0.id == event.id && $0.visionReferenceFilename == name }) else { return }
-        ioQueue.async { [root] in
+        ioQueue.async { [weak self, root] in   // weak: queued work never keeps the store alive (item 84)
+            guard let self else { return }
             let media = Self.mediaDirectoryURL(in: root)
             guard Self.realDirectory(media) else { return }
             let file = media.appendingPathComponent(name)
@@ -2726,7 +2659,7 @@ final class EventStore: ObservableObject {
                 return
             }
             do {
-                try Self.writeSealed(jpeg, to: file)
+                try self.writeSealed(jpeg, to: file)
             } catch {
                 Log.store.error("The Vision reference still could not be saved: \(Log.ref(error), privacy: .public)")
             }
@@ -2882,14 +2815,17 @@ final class EventStore: ObservableObject {
         }
         var intent = AttachmentIntent(eventID: event.id, startDate: event.startDate, secondary: secondary,
                                       camera: camera, duration: duration, captureIssue: captureIssue, filename: UUID().uuidString + "." + ext)
-        if case .clip(let url) = source, Self.waits(url) { intent.source = url.lastPathComponent }
+        if case .clip(let url) = source, waits(url) { intent.source = url.lastPathComponent }
         guard Self.accepts(intent, for: current) else { return nil }
         let pending = intent
-        let stored: StoredMedia? = await withCheckedContinuation { continuation in
+        let saved: (StoredMedia, Int64)? = await withCheckedContinuation { continuation in
             ioQueue.async {
-                continuation.resume(returning: self.storeRecoverably(source, intent: pending))
+                let stored = self.storeRecoverably(source, intent: pending)
+                let file = stored.map { Self.mediaDirectoryURL(in: self.root).appendingPathComponent($0.filename) }
+                continuation.resume(returning: stored.map { ($0, file.flatMap(Self.regularSize) ?? 0) })
             }
         }
+        let stored = saved?.0
         #if DEBUG
         if let stored { attachmentPublishedForTesting?(event.id, stored.filename) }
         #endif
@@ -2901,6 +2837,7 @@ final class EventStore: ObservableObject {
         guard let stored, let latest = events.first(where: { $0.id == event.id }) else { return nil }
         let slot = intent.secondary ? latest.secondaryMediaFilename : latest.mediaFilename
         guard slot == stored.filename || Self.accepts(intent, for: latest) else { return nil }
+        onFirstHandMediaStored(latest, saved?.1 ?? 0)   // the armed session's allowance counts it (ADR 0114)
         return stored
     }
 
@@ -2977,12 +2914,12 @@ final class EventStore: ObservableObject {
 
     /// The file names of the clips the attachment intents name as waiting where the camera left them (1.8.2's step 63:
     /// a refused save leaves its clip there, and the next launch's `attachWaitingClips` saves it from its intent), read
-    /// without loading the store, for the camera's launch sweep (BACKLOG 180's A3). Nil when the intents cannot all be
+    /// without loading the store, in the store's folder `root`, which the launch hands the camera's sweep (BACKLOG 180's
+    /// A3; BACKLOG 265). Nil when the intents cannot all be
     /// read (they are sealed while the phone is locked, as every file of the store's is, or the folder is past its
     /// limit): the sweep must then remove nothing. A file that is not a valid intent names no clip, as the launch would
     /// not save from it either.
-    nonisolated static func waitingClipNamesClaimedByIntents() -> Set<String>? {
-        let root = resolvedRoot()
+    nonisolated static func waitingClipNamesClaimedByIntents(in root: URL) -> Set<String>? {
         // A link that cannot be reached is not "no folder" (item 224's point 11): `attachmentFiles` reads a real folder only.
         guard ProtectedFile.look(at: root.appendingPathComponent("MediaAttachments")) != .nothing else { return [] }
         guard let files = attachmentFiles(in: root) else { return nil }
@@ -2994,11 +2931,11 @@ final class EventStore: ObservableObject {
         return names
     }
 
-    nonisolated private static func syncFile(_ url: URL) throws {
+    nonisolated private func syncFile(_ url: URL) throws {
         #if DEBUG
-        if sealedForTesting { throw CocoaError(.fileWriteNoPermission) }   // reopened by path (step 63)
+        if switchesForTesting.sealed { throw CocoaError(.fileWriteNoPermission) }   // reopened by path (step 63)
         #endif
-        let result = fullSync(try FileHandle(forWritingTo: url))
+        let result = Self.fullSync(try FileHandle(forWritingTo: url))
         guard result.synced else { throw CocoaError(.fileWriteUnknown) }
     }
 
@@ -3048,10 +2985,10 @@ final class EventStore: ObservableObject {
             // Each file is written and flushed through the handle that wrote it, never reopened by its path: a phone
             // locked past its grace period refuses that reopen, and the save failed there (1.8.2's step 63; the audit's
             // lead 7, reproduced on the owner's iPhone Air).
-            try Self.writeSealed(JSONEncoder().encode(intent), to: manifest)
+            try writeSealed(JSONEncoder().encode(intent), to: manifest)
             switch source {
             case .still(let bytes):
-                try Self.writeSealed(bytes, to: staged)
+                try writeSealed(bytes, to: staged)
                 intent.thumbnail = CameraController.thumbnail(from: bytes)
             case .clip(let url):
                 // AVFoundation needs the movie's recognized suffix. The staging name is
@@ -3063,16 +3000,16 @@ final class EventStore: ObservableObject {
                 // protection a sealed phone still opens: a refusal leaves it there, whole, for the next launch, never
                 // deleted (step 63). The move keeps the file and its protection.
                 guard Self.fullSync(try FileHandle(forWritingTo: url)).synced else { throw CocoaError(.fileWriteUnknown) }
-                try Self.raiseClipProtection(url)
+                try raiseClipProtection(url)
                 try fm.moveItem(at: url, to: staged)
             }
             #if DEBUG
-            Self.stagedCopyForTesting?(staged)
+            switchesForTesting.stagedCopy?(staged)
             #endif
             guard Self.regularSize(staged) == intent.byteCount else { throw CocoaError(.fileReadCorruptFile) }
             let data = try JSONEncoder().encode(intent)
             guard data.count <= Self.intentByteLimit else { throw CocoaError(.fileWriteUnknown) }
-            try Self.writeSealed(data, to: manifest)
+            try writeSealed(data, to: manifest)
             try fm.moveItem(at: staged, to: destination)
             return StoredMedia(filename: intent.filename, thumbnail: intent.thumbnail)
         } catch {
@@ -3084,22 +3021,22 @@ final class EventStore: ObservableObject {
     }
 
     /// Where the camera leaves its recordings (`CameraController.pendingClipsFolder`).
-    nonisolated private static var waitingClipsFolder: URL {
+    nonisolated private var waitingClipsFolder: URL {
         #if DEBUG
-        if let pendingClipsFolderForTesting { return pendingClipsFolderForTesting }
+        if let folder = switchesForTesting.pendingClipsFolder { return folder }
         #endif
         return CameraController.pendingClipsFolder
     }
 
     /// Whether `url` is a recording waiting where the camera leaves it.
-    nonisolated private static func waits(_ url: URL) -> Bool {
+    nonisolated private func waits(_ url: URL) -> Bool {
         url.deletingLastPathComponent().standardizedFileURL.path == waitingClipsFolder.standardizedFileURL.path
-            && isRecordingName(url.lastPathComponent)
+            && Self.isRecordingName(url.lastPathComponent)
     }
 
     /// Whether an intent's clip still waits where the camera left it (BACKLOG 180's codex-1): a clip that cannot be looked
     /// at counts as waiting, so its intent is kept rather than aged out.
-    nonisolated private static func sourceStillWaits(_ intent: AttachmentIntent) -> Bool {
+    nonisolated private func sourceStillWaits(_ intent: AttachmentIntent) -> Bool {
         guard let name = intent.source else { return false }
         let clip = waitingClipsFolder.appendingPathComponent(name)
         guard waits(clip) else { return false }
@@ -3136,8 +3073,8 @@ final class EventStore: ObservableObject {
             for url in files {
                 guard let intent = self.readIntent(url), let name = intent.source,
                       Self.regularSize(media.appendingPathComponent(intent.filename)) != intent.byteCount else { continue }
-                let clip = Self.waitingClipsFolder.appendingPathComponent(name)
-                guard Self.waits(clip), FileManager.default.fileExists(atPath: clip.path) else { continue }
+                let clip = self.waitingClipsFolder.appendingPathComponent(name)
+                guard self.waits(clip), FileManager.default.fileExists(atPath: clip.path) else { continue }
                 var retry = intent
                 retry.thumbnail = nil
                 if self.storeRecoverably(.clip(clip), intent: retry) != nil { saved = true }
@@ -3209,7 +3146,7 @@ final class EventStore: ObservableObject {
     nonisolated private func checkpointAttachments(persistedSnapshot: [Event], cleanLoad: Bool, logURL: URL,
                                                    protectedReferences: Set<String> = []) {
         guard let files = attachmentFiles(), !files.isEmpty else { return }
-        do { try Self.syncFile(logURL) } catch { return }
+        do { try syncFile(logURL) } catch { return }
         let byID = Dictionary(persistedSnapshot.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         for url in files {
             let intent = readIntent(url)
@@ -3225,7 +3162,7 @@ final class EventStore: ObservableObject {
             let recoverable = intent.flatMap { item in
                 event.map { Self.accepts(item, for: $0)
                     && (Self.regularSize(root.appendingPathComponent("Media").appendingPathComponent(item.filename))
-                        == item.byteCount || Self.sourceStillWaits(item)) }
+                        == item.byteCount || sourceStillWaits(item)) }
             } ?? false
             // Journal-only recovery may not yet exist in the durable log. Memory can
             // veto aging, but can never authorize successful attachment retirement.
@@ -3295,7 +3232,7 @@ final class EventStore: ObservableObject {
     /// locked past its grace period lets such a file be created and written, but refuses to reopen one by its path, and
     /// refuses to change its class (`protects`, step 64). A leftover from a kill before the rename is a UUID-named file
     /// of the same kind, which the 30-day clean-up retires.
-    nonisolated private static func writeSealed(_ data: Data, to url: URL) throws {
+    nonisolated private func writeSealed(_ data: Data, to url: URL) throws {
         let temporary = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + "." + url.pathExtension)
         let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
         guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
@@ -3306,15 +3243,15 @@ final class EventStore: ObservableObject {
         // Mac's own volume seals with the Mac's screen lock, and the suite failed while the Mac was locked.
         let protected = true
         #else
-        let protected = protects(descriptor)
+        let protected = Self.protects(descriptor)
         #endif
         if protected, (try? handle.write(contentsOf: data)) != nil {
-            flushed = fullSync(handle).synced   // and closes it
+            flushed = Self.fullSync(handle).synced   // and closes it
         } else {
             try? handle.close()
         }
         #if DEBUG
-        if killBeforeReplacingForTesting, FileManager.default.fileExists(atPath: url.path) { throw CocoaError(.fileWriteUnknown) }
+        if switchesForTesting.killBeforeReplacing, FileManager.default.fileExists(atPath: url.path) { throw CocoaError(.fileWriteUnknown) }
         #endif
         guard flushed, rename(temporary.path, url.path) == 0 else {
             try? FileManager.default.removeItem(at: temporary)
@@ -3339,9 +3276,9 @@ final class EventStore: ObservableObject {
     }
 
     /// Raises a clip to the store's protection ("complete unless open"), in place.
-    nonisolated private static func raiseClipProtection(_ url: URL) throws {
+    nonisolated private func raiseClipProtection(_ url: URL) throws {
         #if DEBUG
-        if clipProtectionRefusedForTesting { throw CocoaError(.fileWriteNoPermission) }
+        if switchesForTesting.clipProtectionRefused { throw CocoaError(.fileWriteNoPermission) }
         #endif
         try FileManager.default.setAttributes([.protectionKey: FileProtectionType.completeUnlessOpen],
                                               ofItemAtPath: url.path)
@@ -3400,8 +3337,8 @@ final class EventStore: ObservableObject {
         let removalsURL = limitRemovalsURL
         let removalsFrozen = limitRemovalsFrozen
         #if DEBUG
-        let observer = Self.checkpointObserverForTesting   // read here, on the main actor (item 155's T1)
-        let delay = Self.writeDelayForTesting
+        let observer = switchesForTesting.checkpointObserver   // read here, on the main actor (item 155's T1)
+        let delay = switchesForTesting.writeDelay
         #endif
         ioQueue.async { [weak self] in
             #if DEBUG
@@ -3422,7 +3359,7 @@ final class EventStore: ObservableObject {
                     }
                 }
                 #if DEBUG
-                if Self.logSaveFailsForTesting { throw CocoaError(.fileWriteUnknown) }
+                if self.switchesForTesting.logSaveFails { throw CocoaError(.fileWriteUnknown) }   // read as the write runs
                 #endif
                 let data = try JSONEncoder().encode(snapshot)
                 try data.write(to: url, options: options)
@@ -3635,7 +3572,7 @@ final class EventStore: ObservableObject {
     /// without a word.
     nonisolated private func deleteSetAsideLogOnQueue(_ file: URL, root: URL, inMemory: Set<String>) -> SetAsideLogDeletionReport {
         #if DEBUG
-        Self.setAsideDeleteBeginsForTesting?(root)
+        switchesForTesting.setAsideDeleteBegins?(root)
         #endif
         let manager = FileManager.default
         // What the Delete's status entry says (item 234's A1), as far as this call got.
@@ -3847,7 +3784,7 @@ final class EventStore: ObservableObject {
             }
         }
         #if DEBUG
-        Self.afterTheLogIsReadForTesting?()
+        switchesForTesting.afterTheLogIsRead?()
         #endif
         refreshSetAsideLogs()   // item 122: the one this load set aside among them
         let onDisk = events, writesAtLoad = writesQueued   // the log as read, for the signer (item 182, codex-3)
@@ -3886,6 +3823,35 @@ final class EventStore: ObservableObject {
         deleteMediaNames(removedMedia)   // after the checkpoint (34.H4)
         scheduleByteCapPrune()
         Log.store.info("Reconciled \(kept.count, privacy: .public) queued event(s) with the log on unlock")
+    }
+}
+
+// MARK: - Opening the log as the store is built
+
+extension EventStore {
+    /// What the store does as it is built, in this order: the log read, the files read with it, the journal's recovery,
+    /// the limits and the attachments' recovery, and the signer told what was read.
+    private func openTheLog() {
+        load()
+        #if DEBUG
+        switchesForTesting.afterTheLogIsRead?()
+        #endif
+        refreshSetAsideLogs()   // item 122: the one this load set aside among them
+        let onDisk = events, writesAtLoad = writesQueued   // the log as read, for the signer (item 182, codex-3)
+        noteTheLogRead(onDisk)
+        loadReportsOwed()   // item 166's A1: before the journal's recovery and the launch trims add their own (codex-22)
+        loadLimitRemovals()   // item 182: before the journal's recovery too, whose log write writes them (codex-3)
+        recoverFromJournal()
+        dropReportsOwedForEventsHeld()   // the journal may have brought one back
+        dropLimitRemovalsHeld()          // or a removal's record
+        loadSetAsideDeletesOwed()        // item 235's A11: the Deletes' notes, once their entries could be back
+        enforceCountCapsAfterLoad()
+        recoverMediaAttachments()
+        attachWaitingClips()   // a clip a sealed phone kept waiting before the app ended (step 63)
+        writeBackBoundedCopies()
+        sweepOrphanedMedia()
+        establishSeenMark()   // item 81
+        handTheSignerTheLogRead(onDisk, writesAtLoad: writesAtLoad)
     }
 }
 
@@ -4072,6 +4038,140 @@ extension EventStore {
             ($0.isStateChange || $0.interrupted == true) && $0.isMirrored
         }.count
         return (room, copiesBefore - copiesAfter)
+    }
+}
+#endif
+
+#if DEBUG
+// MARK: - A store's test switches (BACKLOG 265; docs/design/event-store-split.md)
+
+/// The fields of a store's test switches (`EventStore.SwitchesForTesting`), all off at first.
+private struct SwitchesForTestingState {
+    var logSaveFails = false
+    var fullSyncFails = false
+    var sealed = false
+    var killBeforeReplacing = false
+    var clipProtectionRefused = false
+    var stagedCopy: ((URL) -> Void)?
+    var pendingClipsFolder: URL?
+    var setAsideDeleteBegins: ((URL) -> Void)?
+    var limitRemovalsKey: (@Sendable (Bool) -> SymmetricKey?)?
+    var journalOpenFails = false
+    var journalTailLookFails = false
+    var reportsOwedSetAsideFails = false
+    var afterTheLogIsRead: (@MainActor () -> Void)?
+    var checkpointObserver: (@Sendable (URL, [Event], Data) -> Void)?
+    var writeDelay: TimeInterval = 0
+}
+
+extension EventStore {
+    /// The switches a test sets for one store (BACKLOG 265, the owner's ruling "1"): given to the store when it is built
+    /// and held by it for its life, so that no test's switch reaches another test's store and no test leaves a static
+    /// behind to reset (a teardown resetting a static while a store's queued write still read it stopped 1.8.2's, 1.10's
+    /// and 1.14's candidates under ThreadSanitizer). The store's queued work reads them on its file queue while a test
+    /// changes them on the main thread, so every field is read and set under one lock; a callback is copied under the
+    /// lock and called once it is let go, so one that waits, or one that reads another switch, cannot hold it. Every
+    /// switch is off until a test sets it. Compiled out of Release, so no shipped path can consult it. Unchecked for the
+    /// compiler in this one place: the lock is what makes its uses one at a time.
+    final class SwitchesForTesting: @unchecked Sendable {
+        private let lock = NSLock()
+        private var state = SwitchesForTestingState()
+
+        private func read<Value>(_ field: KeyPath<SwitchesForTestingState, Value>) -> Value {
+            lock.withLock { state[keyPath: field] }
+        }
+
+        private func write<Value>(_ field: WritableKeyPath<SwitchesForTestingState, Value>, _ value: Value) {
+            lock.withLock { state[keyPath: field] = value }
+        }
+
+        /// Every save of the log fails, as a disk refusing it would (item 243's round s, gpt6-astra-1). Read on the file
+        /// queue as each write runs.
+        var logSaveFails: Bool {
+            get { read(\.logSaveFails) }
+            set { write(\.logSaveFails, newValue) }
+        }
+        /// The log's full sync before a journal checkpoint fails, as a disk refusing it would (item 182, codex-2 on
+        /// 995f7d98).
+        var fullSyncFails: Bool {
+            get { read(\.fullSyncFails) }
+            set { write(\.fullSyncFails, newValue) }
+        }
+        /// Stands in for a phone locked past its grace period (1.8.2's step 63, the audit's lead 7), which the Simulator
+        /// does not enforce: a file of the store's under "complete unless open" cannot be reopened by its path.
+        var sealed: Bool {
+            get { read(\.sealed) }
+            set { write(\.sealed, newValue) }
+        }
+        /// The writer stops before renaming a file that replaces one, leaving its temporary file, as a kill there would
+        /// (BACKLOG 176's codex-3).
+        var killBeforeReplacing: Bool {
+            get { read(\.killBeforeReplacing) }
+            set { write(\.killBeforeReplacing, newValue) }
+        }
+        /// Step 63: iOS refuses to raise a waiting clip to the store's protection.
+        var clipProtectionRefused: Bool {
+            get { read(\.clipProtectionRefused) }
+            set { write(\.clipProtectionRefused, newValue) }
+        }
+        /// Called on the file queue with the staged copy, before its size is checked against the record: a test shortens
+        /// it there, as a short write would.
+        var stagedCopy: ((URL) -> Void)? {
+            get { read(\.stagedCopy) }
+            set { write(\.stagedCopy, newValue) }
+        }
+        /// Step 63: where the camera's clips wait, in place of `CameraController.pendingClipsFolder`.
+        var pendingClipsFolder: URL? {
+            get { read(\.pendingClipsFolder) }
+            set { write(\.pendingClipsFolder, newValue) }
+        }
+        /// Called on the file queue with the store's folder as a set-aside log's delete begins there (item 235's A11): a
+        /// test reads the Deletes' notes as they are on disk then.
+        var setAsideDeleteBegins: ((URL) -> Void)? {
+            get { read(\.setAsideDeleteBegins) }
+            set { write(\.setAsideDeleteBegins, newValue) }
+        }
+        /// A test's key for the limit's removals' check, in place of the keychain's (item 182's codex-1); its nil answer
+        /// means no key, as the keychain's does.
+        var limitRemovalsKey: (@Sendable (Bool) -> SymmetricKey?)? {
+            get { read(\.limitRemovalsKey) }
+            set { write(\.limitRemovalsKey, newValue) }
+        }
+        /// The journal's open for an append fails, as a refused open would (item 187's round B, qwen-5).
+        var journalOpenFails: Bool {
+            get { read(\.journalOpenFails) }
+            set { write(\.journalOpenFails, newValue) }
+        }
+        /// The append's look at the journal's last byte fails, as a read that fails would (item 252's round g, f.8).
+        var journalTailLookFails: Bool {
+            get { read(\.journalTailLookFails) }
+            set { write(\.journalTailLookFails, newValue) }
+        }
+        /// An unreadable file of reports owed cannot be set aside either, so it is frozen (round j2; the second documents
+        /// sweep's K3).
+        var reportsOwedSetAsideFails: Bool {
+            get { read(\.reportsOwedSetAsideFails) }
+            set { write(\.reportsOwedSetAsideFails, newValue) }
+        }
+        /// Called in the moment after the reading has read the log, at the launch and at the unlock's reload: a test seals
+        /// a file read with the log there, as the keys going in that moment would (round c2).
+        var afterTheLogIsRead: (@MainActor () -> Void)? {
+            get { read(\.afterTheLogIsRead) }
+            set { write(\.afterTheLogIsRead, newValue) }
+        }
+        /// Observes every snapshot the store writes, on the file queue, after the write and its attachment checkpoint
+        /// (item 155's S1): the store's folder, the snapshot and the bytes on disk. Read on the main actor when a write is
+        /// queued and handed to that write (item 155's T1), so a write calls the observer set when it was queued.
+        var checkpointObserver: (@Sendable (URL, [Event], Data) -> Void)? {
+            get { read(\.checkpointObserver) }
+            set { write(\.checkpointObserver, newValue) }
+        }
+        /// Each queued log write first waits this long on the file queue, as a slow disk would (item 170's codex-2). Read
+        /// when the write is queued, as the observer is.
+        var writeDelay: TimeInterval {
+            get { read(\.writeDelay) }
+            set { write(\.writeDelay, newValue) }
+        }
     }
 }
 #endif

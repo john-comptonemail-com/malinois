@@ -167,6 +167,6 @@ final class Item76AlertRewriteTests: XCTestCase {
     // CloudExfiltratorTests.testEnsureFillsOnlyTheGapsAndRemoveNamesEveryIDEverCreated.
 
     // The extension's version and build number must match the app's (App Store validation rejects
-    // an upload where they differ): Item57WatchAlertsTests.testEveryAppTargetSharesOneVersion checks
-    // every app target, the extension included.
+    // an upload where they differ): the release gate's static rules check every app target, the
+    // extension included (tools/release/lib/static_rules.py, one-version; since 1.15).
 }

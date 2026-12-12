@@ -196,7 +196,8 @@ final class Item49WrongPINTests: XCTestCase {
     }
 
     /// Armed sessions only: with nothing armed an attempt records nothing and takes no photo
-    /// (the Home gate and the other PIN pads stay lockout-only, and the engine refuses too).
+    /// (a wrong PIN on any other pad is a status entry with no photo, ADR 0109; and the engine
+    /// refuses too).
     func testAWrongPINOutsideAnArmedSessionRecordsNothing() {
         let rig = makeRig()
         let before = rig.store.events.count

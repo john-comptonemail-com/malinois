@@ -21,13 +21,15 @@ import XCTest
 
 @MainActor
 final class Item250RoundDTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem250D")
     }
 
     override func tearDown() {
-        EventStore.logSaveFailsForTesting = false
+        switches.logSaveFails = false
         Self.unsealTheStoresFiles()
         TestIsolation.tearDown()
         super.tearDown()
@@ -77,11 +79,11 @@ final class Item250RoundDTests: XCTestCase {
     /// write failed): the journal is written again with that line, and the rewrite reaches the medium before it takes the
     /// journal's place, as each append does.
     func testTheJournalsRewriteIsFullySyncedBeforeItTakesTheJournalsPlace() throws {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let saved = motionEvent(), unsaved = motionEvent()
         store.add(saved)
         store.drainIOForTesting()   // its write landed; the checkpoint that retires its line comes later
-        EventStore.logSaveFailsForTesting = true
+        switches.logSaveFails = true
         store.add(unsaved)          // its line is in the journal, and its write fails
         store.drainIOForTesting()
         XCTAssertTrue(pump(until: { (try? self.journalIDs()) == [unsaved.id] }, timeout: 3),
@@ -111,9 +113,9 @@ final class Item250RoundDTests: XCTestCase {
         let policy = CloudEnrollment(file: try enrollmentFile(), authenticate: { _ in true })
         let cloud = CloudExfiltrator(enrollment: policy)
         cloud.accountIdentityForTesting = { "account-A" }
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         try XCTSkipUnless(enrolled, "the enrollment could not be written")
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: EventStore(), cloud: cloud,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: EventStore(switchesForTesting: switches), cloud: cloud,
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.requiresCloudLeaseForTesting = true
@@ -147,7 +149,7 @@ final class Item250RoundDTests: XCTestCase {
     /// Delete of a set-aside log finds the photos only it names with one search of its bytes.
     func testDeleteSearchesASetAsideLogOnce() async throws {
         let planted = try plantASetAsideLogNamingThreePhotos()
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         SetAsideLog.searchesForTesting = 0
         _ = await store.deleteSetAsideLog(SetAsideLog(url: planted.log))
         for name in planted.names {
@@ -167,7 +169,7 @@ final class Item250RoundDTests: XCTestCase {
         try plantLog([uploaded])
         Self.seal(try file("events.json"))
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         store.add(motionEvent())
         store.requeueAllForReupload()
         unlock(phone)
@@ -193,7 +195,7 @@ final class Item250RoundDTests: XCTestCase {
         try JSONEncoder().encode([history.id]).write(to: file(EventStore.seenFileName))
         Self.seal(try file("events.json"))
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         store.add(motionEvent())
         store.markAllSeen()
         let mark = try JSONDecoder().decode([UUID].self, from: Data(contentsOf: file(EventStore.seenFileName)))
@@ -263,7 +265,7 @@ final class Item250RoundDTests: XCTestCase {
         try plantLog([incident(secondsAgo: 60), incident(secondsAgo: 30)])
         Self.seal(try file("events.json"))
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         store.add(motionEvent())
         var heard: [Int] = []
         store.onRequeuedAfterTheReading = { heard.append($0) }
@@ -275,7 +277,7 @@ final class Item250RoundDTests: XCTestCase {
 
     /// The reset's notice counts what the store re-queued once its reading had read the log, in its own words.
     func testTheResetsNoticeCountsWhatTheStoreRequeuedOnceItReadTheLog() {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
                                                           timing: EngineCharacterizationTests.fastTiming))
@@ -309,7 +311,7 @@ final class Item250RoundDTests: XCTestCase {
         try plantLog([incident(secondsAgo: 60)])
         Self.seal(try file("events.json"))
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         let meanwhile = motionEvent()
         store.add(meanwhile)
         store.requeueAllForReupload()
@@ -335,7 +337,7 @@ final class Item250RoundDTests: XCTestCase {
         let folder = try XCTUnwrap(try SetAsideLogShare.folder(of: SetAsideLog(url: log), mediaDirectory: media, in: destination))
         let shared = try FileManager.default.contentsOfDirectory(atPath: folder.appendingPathComponent("Media").path)
         XCTAssertEqual(Set(shared), [escaped.name, embedded], "Share finds both")
-        _ = await EventStore().deleteSetAsideLog(SetAsideLog(url: log))
+        _ = await EventStore(switchesForTesting: switches).deleteSetAsideLog(SetAsideLog(url: log))
         XCTAssertFalse(FileManager.default.fileExists(atPath: media.appendingPathComponent(escaped.name).path), "deleted")
         XCTAssertFalse(FileManager.default.fileExists(atPath: media.appendingPathComponent(embedded).path), "deleted")
     }

@@ -153,6 +153,8 @@ attachment name, never through a link, within size limits, an attachment a megab
 
 - A recipient learns, beyond the shared record, when that watch was armed and disarmed and its lapses, how many
   signatures the phone has made, and from iOS 27 the app's version and build channel at each.
+- Since 1.15 (ADR 0115, BACKLOG item 265's group 6): the verifier prints the shared record's own signed facts, a fact
+  the revision lacks as lacking, never filled in.
 - A bundle accounts for every file: a photo or anything else added to a ZIP on its way ends its check in problems. A
   reader who opens the unzipped folder in Finder can still check it; a copy through a FAT-formatted drive or a ZIP made
   again with Finder adds files of macOS's (`._` names, `__MACOSX`) that the check reports, so the ZIP as received is the

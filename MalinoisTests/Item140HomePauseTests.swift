@@ -64,7 +64,7 @@ final class Item140HomePauseTests: XCTestCase {
         let path = Self.file()
         let rig = await makeRig(file: path, prompts: Prompts())
         rig.cloud.accountIdentityForTesting = { "account-a" }
-        let enrolled = await rig.cloud.enrollCloudAccess()
+        let enrolled = await rig.cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         rig.cloud.accountIdentityForTesting = { "account-b" }
         let lease = await rig.cloud.acquireCloudLease()
@@ -88,7 +88,7 @@ final class Item140HomePauseTests: XCTestCase {
         let prompts = Prompts()
         let rig = await makeRig(file: Self.file(), prompts: prompts)
         rig.cloud.accountIdentityForTesting = { "account-a" }
-        let enrolled = await rig.cloud.enrollCloudAccess()
+        let enrolled = await rig.cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         XCTAssertEqual(prompts.count, 1)
         rig.cloud.accountIdentityForTesting = { nil }   // fetching the account fails, as it does offline
@@ -157,7 +157,7 @@ final class Item140HomePauseTests: XCTestCase {
     func testAVerifiedInstallationOnlineShowsICloudReadyAndNoLine() async throws {
         let rig = await makeRig(file: Self.file(), prompts: Prompts())
         rig.cloud.accountIdentityForTesting = { "account-a" }
-        let enrolled = await rig.cloud.enrollCloudAccess()
+        let enrolled = await rig.cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         let shown = try await home(rig, expecting: "iCloud ready")
         XCTAssertTrue(shown.contains("iCloud ready"), "\(shown)")
@@ -169,7 +169,7 @@ final class Item140HomePauseTests: XCTestCase {
     func testBackupOffHomeShowsNoPauseLine() async throws {
         let rig = await makeRig(file: Self.file(), prompts: Prompts())
         rig.cloud.accountIdentityForTesting = { "account-a" }
-        let enrolled = await rig.cloud.enrollCloudAccess()
+        let enrolled = await rig.cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         XCTAssertTrue(rig.engine.setCloudBackup(false), "turned off the Settings way, while disarmed")
         rig.cloud.accountIdentityForTesting = { nil }

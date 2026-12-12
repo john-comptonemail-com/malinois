@@ -35,6 +35,16 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
     var videoAccessAnswer: AVAuthorizationStatus = .authorized
     /// Run while the camera question is open, before its answer: a test reads the engine there.
     var duringVideoAccessRequest: (@MainActor () -> Void)?
+    /// The microphone permission the engine reads (BACKLOG 265's group 6, part 1 (f)): granted unless a test says
+    /// otherwise, so today's tests see what a granted microphone gives.
+    var microphonePermission: CameraController.MicrophonePermission = .granted
+    /// The answer to the microphone question: the permission once asked.
+    var microphoneAccessAnswer: CameraController.MicrophonePermission = .granted
+    /// Run while the microphone question is open, before its answer.
+    var duringMicrophoneAccessRequest: (@MainActor () -> Void)?
+    /// How many times the microphone question was asked.
+    var microphoneAccessRequests: Int { lock.withLock { _microphoneAccessRequests } }
+    private var _microphoneAccessRequests = 0
     var omittedBothCameras: Set<String> = []
     var invalidBothClipFiles: Set<String> = []
     var multiCamWarmUpError: Error?
@@ -92,6 +102,78 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
     /// The numbers Vision asked the tap for stills by, in order (item 239).
     var visionStillRequests: [Int] { lock.withLock { _visionStillRequests } }
     private var _visionStillRequests: [Int] = []
+
+    // MARK: BACKLOG 265's group 2: the camera's owner, its lens, and its starts
+
+    /// The lens a photo or a clip reports, where not the lens last warmed: a capture that ran on another lens than the
+    /// one asked for.
+    var lensOverride: CameraChoice?
+    /// A single clip's start refused (the guard, a stopped camera): `beginClip` answers nil, and the clip's end then
+    /// fails, as the camera's does with nothing started.
+    var clipStartRefused = false
+    /// Both's clip starts refused for these lenses; the clips' end returns none for them, as the camera's end visits only
+    /// the outputs it started.
+    var refusedBothClipLenses: Set<CameraChoice> = []
+    /// The lenses whose warm-up leaves the camera not running (Apple's failed start, reported by a notification): `.both`
+    /// for the two-camera setup.
+    var notRunningAfterStart: Set<CameraChoice> {
+        get { lock.withLock { _notRunningAfterStart } }
+        set { lock.withLock { _notRunningAfterStart = newValue } }
+    }
+    private var _notRunningAfterStart: Set<CameraChoice> = []
+    /// The lenses whose warm-up leaves the camera interrupted (iOS has it for now: another app, a call, the system), as
+    /// the camera answers such a start: `.both` for the two-camera setup (the end look's -3).
+    var interruptedAfterStart: Set<CameraChoice> {
+        get { lock.withLock { _interruptedAfterStart } }
+        set { lock.withLock { _interruptedAfterStart = newValue } }
+    }
+    private var _interruptedAfterStart: Set<CameraChoice> = []
+    /// While true, the next warm-up of any kind waits, before the camera's queue would admit it, until
+    /// `releaseHeldWarmUp()`: a warm-up decided, and not yet submitted.
+    var holdNextWarmUp: Bool {
+        get { lock.withLock { _holdNextWarmUp } }
+        set { lock.withLock { _holdNextWarmUp = newValue } }
+    }
+    private var _holdNextWarmUp = false
+    private var heldWarmUpWaiters: [CheckedContinuation<Void, Never>] = []
+    /// How many warm-ups wait for `releaseHeldWarmUp()`.
+    var heldWarmUps: Int { lock.withLock { heldWarmUpWaiters.count } }
+    func releaseHeldWarmUp() {
+        let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            let pending = heldWarmUpWaiters
+            heldWarmUpWaiters = []
+            return pending
+        }
+        waiting.forEach { $0.resume() }
+    }
+    private var _admissionCount = 0
+    private var _droppedWarmUps = 0
+    private var _running = false
+    private var _lens: CameraChoice?
+    private var _visionLens: CameraChoice?
+    /// Whether the camera runs: a warm-up admitted and started it, and no stop has come since.
+    var running: Bool { lock.withLock { _running } }
+    /// The engine's warm-ups the camera's queue dropped, their count having moved.
+    var droppedWarmUps: Int { lock.withLock { _droppedWarmUps } }
+    /// Every engine warm-up asked of the camera, admitted or dropped: the engine's decisions that reached it (the end
+    /// look's -11).
+    var engineWarmUpCalls: Int { lock.withLock { _engineWarmUpCalls } }
+    private var _engineWarmUpCalls = 0
+    /// The count's value now.
+    var admissionCount: Int { lock.withLock { _admissionCount } }
+    /// The count's value as each stop reached the camera, in order (the end look's -8).
+    var countsAtShutDown: [Int] { lock.withLock { _countsAtShutDown } }
+    private var _countsAtShutDown: [Int] = []
+    /// The lens each engine warm-up admitted at its submission asked for, in order (`.both` for the two-camera setup).
+    var engineWarmUpAsks: [CameraChoice] { lock.withLock { _engineWarmUpAsks } }
+    private var _engineWarmUpAsks: [CameraChoice] = []
+    /// The engine's warm-ups past the camera's last check of the count, in their start (`startRunning`, as long as
+    /// `warmUpDelay`): a stop or a newer decision from then on leaves a late start, not a drop.
+    var engineWarmUpStarts: Int { lock.withLock { _engineWarmUpStarts } }
+    private var _engineWarmUpStarts = 0
+    /// Run once an engine warm-up has started the camera, before it answers: a test moves the count there, as a stop or a
+    /// newer decision landing then would.
+    var afterEngineWarmUpStartForTesting: (@MainActor (CameraChoice) -> Void)?
 
     // MARK: The recording indicator
 
@@ -248,25 +330,95 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
         return videoAccessAnswer == .authorized
     }
 
+    func requestMicrophoneAccess() async -> Bool {
+        lock.withLock { _microphoneAccessRequests += 1 }
+        await duringMicrophoneAccessRequest?()
+        if microphonePermission == .undetermined { microphonePermission = microphoneAccessAnswer }
+        return microphonePermission == .granted
+    }
+
     func setVisionTapEnabled(_ enabled: Bool) { lock.withLock { _visionTapRequests.append(enabled) } }
     func requestVisionStill(generation: Int) { lock.withLock { _visionStillRequests.append(generation) } }
 
     func warmUp(forClips: Bool, camera: CameraChoice) async throws -> Bool {
+        await waitIfHeld()
         await onWarmUpForTesting?()
         let delay = warmUpDelay
         if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
         if let warmUpError { throw warmUpError }
         lock.withLock { _warmUps.append(WarmUp(forClips: forClips, camera: camera)) }
+        _ = started(camera)
         return true   // "reconfigured" — a cold camera pointed at a lens, like the real one
     }
 
-    func warmUpMultiCam(forClips: Bool) async throws -> Bool {
+    func warmUpMultiCam(forClips: Bool) async throws -> CameraWarmUp {
+        await waitIfHeld()
         if let multiCamWarmUpError { throw multiCamWarmUpError }
         let delay = warmUpDelay
         if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
         if let warmUpError { throw warmUpError }
         lock.withLock { _multiCamWarmUps += 1 }
-        return true
+        return CameraWarmUp(settle: true, state: started(.both))
+    }
+
+    func moveAdmissionCount() -> Int { lock.withLock { _admissionCount += 1; return _admissionCount } }
+    func admissionIsCurrent(_ admission: Int) -> Bool { lock.withLock { _admissionCount == admission } }
+    var visionLens: CameraChoice? { lock.withLock { _visionLens } }
+
+    /// As the camera's queue does: a warm-up whose count has moved is dropped, at its submission and again before its
+    /// start, and counts as no warm-up; an admitted one is recorded as a capture's warm-up is.
+    func warmUpForEngine(forClips: Bool, camera: CameraChoice, admission: Int) async throws -> CameraWarmState {
+        lock.withLock { _engineWarmUpCalls += 1 }
+        await waitIfHeld()
+        try admit(admission)
+        lock.withLock { _engineWarmUpAsks.append(camera) }
+        if camera == .both, let multiCamWarmUpError { throw multiCamWarmUpError }
+        if camera != .both { await onWarmUpForTesting?() }
+        try admit(admission)
+        lock.withLock { _engineWarmUpStarts += 1 }
+        // The start itself, which can outlast the deadline: the camera's slow step (`startRunning`) comes after its last
+        // check of the count, so a stop or a newer decision landing during it leaves a late start, which the engine
+        // ignores, not a drop (the late warm-up tests in EngineCharacterizationTests).
+        let delay = warmUpDelay
+        if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+        if let warmUpError { throw warmUpError }
+        lock.withLock {
+            if camera == .both { _multiCamWarmUps += 1 } else { _warmUps.append(WarmUp(forClips: forClips, camera: camera)) }
+        }
+        let state = started(camera)
+        await afterEngineWarmUpStartForTesting?(camera)
+        return state
+    }
+
+    private func admit(_ admission: Int) throws {
+        guard !admissionIsCurrent(admission) else { return }
+        lock.withLock { _droppedWarmUps += 1 }
+        throw CameraController.CameraError.superseded
+    }
+
+    /// A warm-up's start on `lens`: the camera runs, on that lens, unless its start fails or iOS interrupts it (its lens
+    /// noted, as the camera notes it, and not running).
+    private func started(_ lens: CameraChoice) -> CameraWarmState {
+        lock.withLock {
+            guard !_notRunningAfterStart.contains(lens) else { _running = false; return .notRunning }
+            _lens = lens == .both ? nil : lens
+            _visionLens = lens == .both ? .front : lens
+            guard !_interruptedAfterStart.contains(lens) else { _running = false; return .interrupted }
+            _running = true
+            return .running
+        }
+    }
+
+    private func waitIfHeld() async {
+        let held = lock.withLock { () -> Bool in
+            guard _holdNextWarmUp else { return false }
+            _holdNextWarmUp = false
+            return true
+        }
+        guard held else { return }
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            lock.withLock { heldWarmUpWaiters.append(cont) }
+        }
     }
 
     func hasRoomForClips(outputs: Int) async -> Bool {
@@ -285,7 +437,13 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
         }
         return !clipStorageFull
     }
-    func shutDown() { lock.withLock { _shutDowns += 1 } }
+    func shutDown() {
+        lock.withLock {
+            _shutDowns += 1
+            _countsAtShutDown.append(_admissionCount)
+            _running = false
+        }
+    }
     func warmUpForAudioHandoff(camera: CameraChoice, deadline: Date) async throws -> Bool {
         if shutDownDelay > 0 { try? await Task.sleep(nanoseconds: UInt64(shutDownDelay * 1_000_000_000)) }
         shutDown()
@@ -309,7 +467,7 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
     func isLowLightFront() async -> Bool { lowLight }
     func isLowLightRear() async -> Bool { lowLight }
 
-    func captureStill(hardwareFlash: Bool) async throws -> Data {
+    func captureStill(hardwareFlash: Bool) async throws -> (data: Data, lens: CameraChoice) {
         lock.withLock { _stills.append(hardwareFlash) }
         if let stillError { throw stillError }
         if stillFailuresRemaining > 0 {
@@ -326,13 +484,17 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
         }
         if let stillError { throw stillError }   // a failure injected while the still was held (a disarm stopping the camera)
         await onStillCapturedForTesting?()
-        return stillData
+        return (stillData, lensOverride ?? lock.withLock { _lens } ?? .front)
     }
 
-    func beginClip(torch: Bool) { lock.withLock { _clips.append(torch) } }
+    func beginClip(torch: Bool) async -> CameraChoice? {
+        lock.withLock { _clips.append(torch) }
+        return clipStartRefused ? nil : (lensOverride ?? lock.withLock { _lens } ?? .front)
+    }
     func endClip() async throws -> URL {
         lock.withLock { _clipEnds += 1 }
         if let endClipProbeForTesting { await endClipProbeForTesting() }
+        if clipStartRefused { throw CameraController.CameraError.captureFailed }   // nothing was started
         if let clipEndError { throw clipEndError }
         if let finalizedClipForTesting { return finalizedClipForTesting }
         return try Self.placeholderClipFile()
@@ -358,13 +520,18 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
                 omittedBothCameras.contains("rear") ? nil : stillData)
     }
 
-    func beginBothClips(rearTorch: Bool) { lock.withLock { _bothClips += 1 } }
+    func beginBothClips(rearTorch: Bool) async -> Set<CameraChoice> {
+        lock.withLock { _bothClips += 1 }
+        return Set<CameraChoice>([.front, .rear]).subtracting(refusedBothClipLenses)
+    }
     func endBothClips() async throws -> (front: URL?, rear: URL?) {
         lock.withLock { _bothClipEnds += 1 }
         await onBothCaptureEnd?()
         if let finalizedBothForTesting { return finalizedBothForTesting }
         func file(_ lens: String) throws -> URL? {
-            guard !omittedBothCameras.contains(lens) else { return nil }
+            guard !omittedBothCameras.contains(lens), !refusedBothClipLenses.contains(where: { $0.rawValue == lens }) else {
+                return nil
+            }
             if invalidBothClipFiles.contains(lens) {
                 return FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".mov")
             }
@@ -432,6 +599,7 @@ enum TestIsolation {
                                                    "com.malinois.retention.",   // item 116's marker limit
                                                    "com.malinois.rating.",   // item 137: the calm disarms
                                                    "com.malinois.testAlert.",   // ADR 0102's keys (GPT-6-m2.14)
+                                                   "com.malinois.cloud.owedDisarmAlerts",   // BACKLOG 265's group 3, part 2
                                                    "com.malinois.settings.resetPending"]   // codex-10's residual: owed
 
     @MainActor private static var engines: [MonitoringEngine] = []
@@ -483,12 +651,10 @@ enum TestIsolation {
         MonitoringEngine.recoveryPendingForTesting = nil
         if let dir = EventStore.rootOverrideForTesting { try? FileManager.default.removeItem(at: dir) }
         EventStore.rootOverrideForTesting = nil
-        // item 182's codex-1: the keychain's key again, written only to undo a test's own: a store's queued write may
-        // still read it, and a plain reset raced that read (1.14's ThreadSanitizer pass, Item90SignerTests).
-        if EventStore.limitRemovalsKeyForTesting != nil { EventStore.limitRemovalsKeyForTesting = nil }
+        // The store's other test switches are each store's own (BACKLOG 265): nothing of them is left here to reset, which
+        // a store's queued write could still be reading (1.14's ThreadSanitizer pass, Item90SignerTests).
         EvidenceSigning.keyListForTesting = nil   // item 190: the Keychain's list again
         MainActor.assumeIsolated {
-            EventStore.checkpointObserverForTesting = nil   // item 155's S1: no test's observer outlives it
             CloudEnrollment.sharedForTesting = nil
             BackgroundAssertion.providerForTesting = nil   // item 153's MAL-01: UIKit's assertions again
         }
@@ -614,9 +780,10 @@ func shownOnScreen<V: View>(_ view: V, in size: CGSize = CGSize(width: 402, heig
 
 /// What Settings shows, laid out with a test's own services in a window tall enough for every row
 /// (the test-suite audit's P4: these checks read the screen's source before). `configure` sets the
-/// settings first; the Pro check answers `status` (Pro by default: the iCloud rows show only with it).
+/// settings first; the Pro check answers `status` (Pro by default: the iCloud rows show only with it);
+/// the engine's camera is `camera` (one camera, by default).
 @MainActor
-func settingsShownOnScreen(status: ProEntitlements.Status = .trial,
+func settingsShownOnScreen(status: ProEntitlements.Status = .trial, camera: FakeCamera = FakeCamera(),
                            _ configure: (AppSettings) -> Void = { _ in }) throws -> [String] {
     let settings = AppSettings()
     configure(settings)
@@ -624,7 +791,7 @@ func settingsShownOnScreen(status: ProEntitlements.Status = .trial,
     let cloud = CloudExfiltrator()
     let store = EventStore()
     let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                      camera: FakeCamera(), entitlements: entitlements,
+                                                      camera: camera, entitlements: entitlements,
                                                       timing: EngineCharacterizationTests.fastTiming))
     let screen = SettingsView()
         .environmentObject(settings).environmentObject(cloud)

@@ -10,8 +10,9 @@ extension MonitoringTripResponder {
     /// this never touches. While a capture is running the attempt joins that record, like any
     /// trip during a capture (the typing is its Touch); otherwise it mints its own record through
     /// the trigger response — the fact first, pushed like any trip, then one front still.
-    /// Armed sessions only (the calibration review included, like `handleTrip`): the Home gate
-    /// and the other PIN pads stay lockout-only. The alarm and the flash keep their rule —
+    /// Armed sessions only (the calibration review included, like `handleTrip`): a wrong PIN on
+    /// any other pad is a status entry naming it, with no photo (`MonitoringEngine.noteWrongPIN(on:)`,
+    /// ADR 0109). The alarm and the flash keep their rule —
     /// no fresh alarm or flash while the owner is typing (A-02); a running alarm is kept up.
     func noteWrongDisarmPIN() {
         guard !dryRunActive else { return }

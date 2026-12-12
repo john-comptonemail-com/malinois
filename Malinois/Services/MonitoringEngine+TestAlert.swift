@@ -88,6 +88,8 @@ extension MonitoringEngine {
                 testAlertSending = false
                 testAlertLine = nil
             }
+            // This iPhone's earlier test records go as at the ordinary end, where iCloud's part ran (ADR 0113).
+            if iCloudReason == nil { await cloud.removeEarlierTestRecords(forTest: id) }
             return
         }
         // The watch's part is decided now, by the link as it is (gpt-6.2-astra-m.16), and before this iPhone's earlier
@@ -113,14 +115,14 @@ extension MonitoringEngine {
     }
 
     /// A test refused for a full iCloud sets the arm check's and Home's full-iCloud line, as an upload's refusal does
-    /// (the owner's (3), 2026-11-20), and saves it across a launch (gpt-6.2-astra-m.19); a test that goes through clears
+    /// (the owner's (3), 2026-11-20), for this run of the app: since 1.15 it is not saved across a launch, where the next
+    /// ARM tap's check finds a full iCloud again (BACKLOG 265's group 3, part 3(c)). A test that goes through clears
     /// a full iCloud's refusal, and only that one, if none was noted since the test began (`begun`, the count then:
     /// GPT-6-m3.6): another refusal stays for the upload it is about (the second path inventory's D11). ADR 0103.
     private func noteTestAlertRefusal(_ outcome: TestAlert.ICloudOutcome, begun: Int) {
         switch outcome {
         case .full:
             cloudCoordinator.noteRefusal(quota: true)
-            UserDefaults.standard.set(true, forKey: TestAlert.fullICloudRefusalKey)
         case .sent:
             cloudCoordinator.clearFullICloudRefusal(ifNoneSince: begun)
         default:

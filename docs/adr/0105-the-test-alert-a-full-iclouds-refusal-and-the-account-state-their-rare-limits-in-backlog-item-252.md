@@ -51,6 +51,9 @@ overwritten by an older one, or dropped because a lookup had given the same answ
    with the others, in the same operation, without counting it. The owner deployed the record type to CloudKit's
    Production schema on 2026-11-23 (`store/CLOUDKIT_SCHEMA_1_1.md`, Part 7); a deployed type, and its field, cannot be
    removed.
+   Since 1.15 (ADR 0113, BACKLOG item 265's group 4): a test saves its own subscription again when it is missing, gives
+   the extension no turn, fires on other records or on none, alerts with a test sentence this build knows to be retired,
+   or has no words at all; a later build's test sentence is left alone.
 3. **As a real alert.** Both alert extensions, the iPhone's and the watch's, show a test Time Sensitive and never count
    it in the burst nor word it as one. It wakes the other devices' apps as a real alert does, so the watch clears
    iCloud's copy beside the relay's and keeps one entry. A tapped test opens Malinois as it was, not the Event Log (a
@@ -58,6 +61,7 @@ overwritten by an older one, or dropped because a lookup had given the same answ
    record type. The iPhone that sends it saves its last test's time, its last test record's name and the names of up to
    20 earlier ones not yet removed, and whether a test last found iCloud full; the watch saves the test's ID among the
    alerts it showed, to pair its two copies.
+   Since 1.15 (ADR 0112, BACKLOG item 265's group 3) whether a test last found iCloud full is no longer saved.
 4. **Each part where a real alert's would go** (the owner's (2)). The watch's part, through the relay, whenever a real
    alert would reach the watch: Pro, the switch on, a paired watch running Malinois; sent after iCloud's answer, by the
    link as it is then. iCloud's part when Pro, the switch on, backup on, iCloud available, the installation verified (or
@@ -70,6 +74,9 @@ overwritten by an older one, or dropped because a lookup had given the same answ
    watch shows the test's sentence with no time, never holds a test as owed, never sums one up, and drops one that is
    ten minutes stale.
 5. **A full iCloud's refusal.**
+   Since 1.15 (ADR 0112, BACKLOG item 265's group 3) no refusal is saved across a launch, so the saved refusal below and
+   its forgetting are gone and "the verified account's" applies to the line in memory; the ARM tap's check, a status
+   entry's, a disarm alert's and a beat's refusals note a full iCloud too, and the check clears one as a test does.
    - *Noted* when an evidence upload is refused for a full iCloud (named plainly on Home and in the arm check's list,
      ADR 0101) and when a test is; a test's is saved across a launch, since nothing else would find it again (an
      upload's is found again by the pending sweep).
@@ -131,7 +138,9 @@ overwritten by an older one, or dropped because a lookup had given the same answ
   signed out, it is named nowhere, and signed back in to the same account the saved one is named again at once; once a
   lookup has named another account while the app could read which account it is verified for, a full iCloud that only a
   test met is named again only at the next test or upload that meets it; a name seen while that file could not be read
-  leaves the warning, named again at once on signing back in to the first account.
+  leaves the warning, named again at once on signing back in to the first account. Since 1.15 (ADR 0112) nothing of
+  it outlasts a launch: after one, a full iCloud is named again once an upload, a test, a status entry, a beat or the
+  next ARM tap meets it.
 - **Limits, stated in README.md and SECURITY.md:** the device that sends never shows its own test; a device with a
   version before 1.14 shows it at the ordinary level; the switch turned off from such a device leaves the test
   subscription, so a test from 1.14 still arrives; like an arm, a test restores the alerts another device turned off

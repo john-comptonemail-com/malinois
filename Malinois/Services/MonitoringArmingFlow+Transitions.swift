@@ -5,7 +5,11 @@ import LocalAuthentication
 
 extension MonitoringArmingFlow {
 
-    func beginArming() {
+    /// Who began an arm (BACKLOG 265's group 3, part 3): the owner's ARM tap, or the automatic re-arm after a relaunch,
+    /// which runs no check of iCloud.
+    enum ArmOrigin: Equatable, Sendable { case ownerTap, automaticReArm }
+
+    func beginArming(origin: ArmOrigin = .ownerTap) {
         guard state == .disarmed else { return }
         // Never snapshot `armedPro` from an unresolved entitlement — that arms a session
         // permanently degraded for no reason the owner can see. The UI disables the control
@@ -30,7 +34,7 @@ extension MonitoringArmingFlow {
                                                      guidedAccessOn: guidedAccessEnabled) {
             liftGuidedAccessRequirementForThisArm()
         }
-        host?.armingPresentGuidedAccessCheck()
+        host?.armingPresentGuidedAccessCheck(origin: origin)
     }
 
     /// Pure (unit-tested). Arming is blocked only when the owner asked for the requirement

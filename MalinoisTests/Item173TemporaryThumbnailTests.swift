@@ -56,7 +56,7 @@ final class Item173TemporaryThumbnailTests: XCTestCase {
                                      authenticate: { _ in true })
         let cloud = CloudExfiltrator(enrollment: policy)
         cloud.accountIdentityForTesting = { "account-A" }
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         var event = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch])
         event.thumbnailData = bytes

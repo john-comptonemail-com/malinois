@@ -161,7 +161,7 @@ final class CloudExfiltratorTests: XCTestCase {
             },
             delete: { ids in
                 probe.deleted.append(contentsOf: ids)
-                return (ids.count, false)
+                return .deletedAll(ids)
             })
         return (cloud, probe)
     }
@@ -941,6 +941,19 @@ final class CloudExfiltratorTests: XCTestCase {
         XCTAssertEqual(toSave(disarmBody: nil), [], "no sentence read: left alone")
     }
 
+    /// BACKLOG 267's R4, ruled into 1.15 (ADR 0113): a subscription under the tamper alert's ID, with this build's sentence
+    /// and mutable flag but on another record type, would fire on other records; it is saved again under its own ID.
+    /// Red: nothing saved, only the words and the mutable flag being read.
+    func testASameIDTamperSubscriptionOfAnotherShapeIsSavedAgain() {
+        let tamper = CloudExfiltrator.makeTamperSubscription()
+        let disarm = CloudExfiltrator.makeDisarmSubscription()
+        let elsewhere = CKQuerySubscription(recordType: CloudExfiltrator.stateRecordTypeV2, predicate: NSPredicate(value: true),
+                                            subscriptionID: tamper.subscriptionID, options: [.firesOnRecordCreation])
+        elsewhere.notificationInfo = tamper.notificationInfo
+        let stored = CloudExfiltrator.storedSubscriptions([elsewhere, disarm])
+        XCTAssertEqual(CloudExfiltrator.subscriptionsToSave(existing: stored).map(\.subscriptionID), [tamper.subscriptionID])
+    }
+
     func testAPhotoRecordEncryptsItsMetadataButNotTheMedia() throws {
         let record = CloudExfiltrator.makePhotoRecord(sampleEvent(),
                                                       mediaURL: try tempFile("full.jpg"),
@@ -1522,7 +1535,7 @@ final class CloudExfiltratorTests: XCTestCase {
     func testCloudBoundaryResolvesEveryLeaseAndKeepsDurableGrantAfterIdentityFailure() async throws {
         let (policy, cloud, directory) = enrollmentRig()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         let firstResult = await cloud.acquireCloudLease()
         let first = try XCTUnwrap(firstResult)
@@ -1545,7 +1558,7 @@ final class CloudExfiltratorTests: XCTestCase {
     func testCloudBoundaryAccountChangeRejectsOldAndUnenrolledAccount() async throws {
         let (policy, cloud, directory) = enrollmentRig()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         let initial = await cloud.acquireCloudLease()
         let lease = try XCTUnwrap(initial)
@@ -1571,7 +1584,7 @@ final class CloudExfiltratorTests: XCTestCase {
     func testCloudBoundaryRejectsQueuedWorkAfterAccountSwitch() async throws {
         let (_, cloud, directory) = enrollmentRig()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         let initial = await cloud.acquireCloudLease()
         let lease = try XCTUnwrap(initial)
@@ -1603,7 +1616,7 @@ final class CloudExfiltratorTests: XCTestCase {
     func testCloudBoundaryCancellationBeforeQueueEntrySkipsWorkAndPreservesPredecessor() async throws {
         let (_, cloud, directory) = enrollmentRig()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         let initial = await cloud.acquireCloudLease()
         let lease = try XCTUnwrap(initial)
@@ -1650,7 +1663,7 @@ final class CloudExfiltratorTests: XCTestCase {
     func testCloudBoundaryCancellationDuringSuspendedOperationDiscardsResultAndDrains() async throws {
         let (_, cloud, directory) = enrollmentRig()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         let initial = await cloud.acquireCloudLease()
         let lease = try XCTUnwrap(initial)
@@ -1688,7 +1701,7 @@ final class CloudExfiltratorTests: XCTestCase {
     func testCloudBoundaryDiscardsInFlightResultAfterAccountSwitch() async throws {
         let (_, cloud, directory) = enrollmentRig()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         let initial = await cloud.acquireCloudLease()
         let lease = try XCTUnwrap(initial)
@@ -1704,7 +1717,7 @@ final class CloudExfiltratorTests: XCTestCase {
         var prompts = 0
         let (_, cloud, directory) = enrollmentRig { _ in prompts += 1; return prompts == 1 }
         defer { try? FileManager.default.removeItem(at: directory) }
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         let removed = await cloud.setCrossDeviceAlerts(false)
         XCTAssertFalse(removed)
@@ -1716,7 +1729,7 @@ final class CloudExfiltratorTests: XCTestCase {
     func testCloudBoundaryHoldsUnboundEvidenceEvenAfterEnrollment() async {
         let (_, cloud, directory) = enrollmentRig()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         let old = Event(startDate: .distantPast, endDate: .distantPast, triggeredSensors: [.touch])
         let fact = await cloud.pushFact(old)

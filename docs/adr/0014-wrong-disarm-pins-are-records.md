@@ -7,6 +7,10 @@
   PIN leaves the cancelled countdown's record ("Arming cancelled before going live"), pushed on Pro
   as one: no watch went live, so no "disarmed" record says when it stopped. Wrong PINs there stay
   lockout-only (decision 5).
+- **Superseded in part by ADR 0109** (1.15, BACKLOG items 242 and 265): decision 5's "the other pads stay
+  lockout-only" and the 2026-10-27 amendment's last sentence ("Wrong PINs there stay lockout-only"): a wrong PIN
+  on any pad but the armed screen's, the re-arm's stop pad among them, is a status entry naming the pad, at once,
+  with no photo and no alert. Decision 5's reason stands: the camera is for armed sessions.
 
 ## Context
 

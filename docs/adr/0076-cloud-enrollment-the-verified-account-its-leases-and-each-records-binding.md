@@ -185,6 +185,9 @@ ADR 0075 states.
   that account; under another account it reports and uploads nothing, and with either account unknown it only
   reports. An answer that is not conclusive changes nothing. Nothing is checked before the first verification:
   nothing has gone up from such an installation (item 152's lead 13).
+- Since 1.15 (ADR 0114, BACKLOG item 265's group 5): the check looks for the 10 newest synced records and 10 spread over
+  the older ones, also at a return to the screen at most hourly, one check at a time, and puts back only the records
+  iCloud no longer has.
 
 ### 8. The screens
 
@@ -197,6 +200,9 @@ ADR 0075 states.
   record says why it is held: no verified account, a different account, verification needed, the grant's file
   unreadable, or recorded while backup was off or its switch could not be read (`UploadHoldReason`). The screens
   read the state already known: they never prompt, look up the account or grant anything.
+- Since 1.15 (ADR 0113, BACKLOG item 265's group 4): a grant's file read and damaged, or written by a newer version, has
+  its own notice in Settings, and Verify iCloud access is greyed out while it lasts; the Event Log, Home's orange line,
+  the arm check and the Test alert row point there. The way back without a reinstall is 1.16's.
 
 ## Consequences
 

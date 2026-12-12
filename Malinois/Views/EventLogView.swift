@@ -348,7 +348,10 @@ struct EventRow: View {
         if isAlarm(event) { return nil }
         if event.stateChange.flatMap(Event.setAsideDeleted(kind:)) != nil { return nil }   // item 234
         if event.stateChange.flatMap(Event.iCloudMediaPurged(kind:)) != nil { return nil }   // item 235's A10
+        if let kind = event.stateChange, Event.iCloudMediaAutoPurged(kind: kind) != nil || kind == Event.sessionRecordsRemovedKind
+            || kind == Event.uploadAllowanceReachedKind { return nil }   // ADR 0114's entries, every word shown
         if Event.isStopRecordWithItsTimes(event) { return nil }   // its times end its sentence (ADR 0100)
+        if event.motionBarRaised { return nil }   // W7, every word shown (BACKLOG 265's group 6, part 2 (c))
         return 1
     }
 
@@ -402,15 +405,46 @@ struct EventRow: View {
         case "settingsReset":     return "arrow.counterclockwise"   // codex-10
         case "backupOff":         return "icloud.slash"   // item 115
         case "backupOn":          return "icloud"
-        case let kind? where Event.isProtectionChangeKind(kind): return "slider.horizontal.3"   // item 91; step 22's seven
-        case let kind? where Event.clockChangeSeconds(kind: kind) != nil: return "clock.badge.exclamationmark"   // item 113
-        case let kind? where Event.resumedSeconds(kind: kind) != nil: return "eye"   // item 153's MAL-06
-        case let kind? where Event.sirenElsewhereDevice(kind: kind) != nil: return "headphones"   // 1.8.2's step 26
-        case let kind? where Event.setAsideDeleted(kind: kind) != nil || Event.iCloudMediaPurged(kind: kind) != nil:
-            return "trash"   // item 234; "Free up iCloud space...", item 235's A10
-        case let kind? where Event.signedRecordsGone(kind: kind) != nil || kind == Event.signaturesMissingKind:
+        case let kind?:           return familyIcon(for: kind) ?? "camera.metering.none"
+        case nil:                 return "camera.metering.none"
+        }
+    }
+
+    /// The icon for a status kind of a family, whose kinds carry a value or name a pad; nil for a kind of no family.
+    /// `placeholderIcon`'s own cases, in their order, apart since 1.15 so that neither function grows past the lint's
+    /// complexity limit.
+    private static func familyIcon(for kind: String) -> String? {
+        if Event.isProtectionChangeKind(kind) { return "slider.horizontal.3" }   // item 91; step 22's seven
+        if Event.clockChangeSeconds(kind: kind) != nil { return "clock.badge.exclamationmark" }   // item 113
+        if Event.resumedSeconds(kind: kind) != nil { return "eye" }   // item 153's MAL-06
+        if Event.sirenElsewhereDevice(kind: kind) != nil { return "headphones" }   // 1.8.2's step 26
+        if Event.setAsideDeleted(kind: kind) != nil || Event.iCloudMediaPurged(kind: kind) != nil
+            || Event.iCloudMediaAutoPurged(kind: kind) != nil {
+            return "trash"   // a set-aside log deleted, "Free up iCloud space...", the automatic clean-up (ADR 0114)
+        }
+        if kind == Event.sessionRecordsRemovedKind { return "tray.full" }   // as the log's other removals (ADR 0114)
+        if kind == Event.uploadAllowanceReachedKind { return "exclamationmark.icloud" }   // ADR 0114
+        if Event.signedRecordsGone(kind: kind) != nil || kind == Event.signaturesMissingKind {
             return "exclamationmark.triangle.fill"   // items 182 and 190, in red
-        default:         return "camera.metering.none"
+        }
+        if WrongPINPad(kind: kind) != nil { return "exclamationmark.lock" }   // a wrong PIN on a pad (ADR 0109)
+        return outageIcon(for: kind)
+    }
+
+    /// The icon for an outage's opening or end, of a tripwire, of iCloud or of signal losses' records (BACKLOG 265's group
+    /// 3, parts 4 to 6); nil for any other kind.
+    private static func outageIcon(for kind: String) -> String? {
+        switch kind {
+        case Event.visionStoodDownKind, Event.visionInterruptedKind: return "eye.slash"
+        case Event.iCloudUnreachableKind: return "icloud.slash"
+        case Event.signalLossCappedKind: return "antenna.radiowaves.left.and.right.slash"
+        default: break
+        }
+        switch Event.outageEnd(kind: kind)?.end {
+        case .motion?: return SensorType.motion.iconName
+        case .vision?: return SensorType.vision.iconName
+        case .iCloud?: return "icloud"
+        case nil: return nil
         }
     }
 

@@ -66,7 +66,9 @@ that write late.
    session, and the limit's entry for a removal made in the session. A session that the app's end cut short (a forced
    restart, a kill) is named once more when the next launch writes a record of the interruption for it: the session's
    ID is saved beside the armed marker when the session goes live, and read back there. (A kill after the session was
-   sent to the background has the lapse's record, written in the session, in its place.)
+   sent to the background has the lapse's record, written in the session, in its place. Since 1.15, ADR 0115, that is
+   true of an armed session's first five lapses: past the fifth no lapse's record is written, and the next launch
+   records the kill.)
 3. **The writers that write later than what they record state the name:**
    - an incident (a trip, a flood's still, a wrong PIN), whose record is written a step after its trip: the session live
      at the trip, so that a disarm in that step does not leave the record outside its session;

@@ -23,6 +23,17 @@ extension View {
         #endif
     }
 
+    /// Tells a test that lays out this screen a fact about it that is not drawn, under `fact`, read as a shown text is
+    /// (BACKLOG item 253's T4: whether a PIN pad's caller lets it offer Face ID or Touch ID, which a simulator cannot
+    /// show). Nothing in Release.
+    func reportedFact(_ fact: String) -> some View {
+        #if DEBUG
+        modifier(OnScreenReport(text: fact))
+        #else
+        self
+        #endif
+    }
+
     /// Lets a test that lays out this screen press the button `label` names, with `action`, the button's own (item
     /// 90, phase 4): a unit test has no accessibility elements to activate. Nothing in Release.
     func reportedAction(_ label: String, _ action: @escaping @MainActor () -> Void) -> some View {
@@ -35,8 +46,9 @@ extension View {
 
     /// As `reportedAction(_:_:)`, for a button whose action changes while it stays on screen (item 232: a PIN pad's
     /// keys submit by themselves or wait for ✓ as the pad's state has it). A test presses the action as the screen last
-    /// drew it, as a finger would, where `reportedAction` keeps the one the button first appeared with. Nothing in
-    /// Release.
+    /// drew it, as a finger would, where `reportedAction` keeps the one the button first appeared with. The button also
+    /// tells where it was last laid out, under `label` (the end look's finding 1 on 1.15's PIN screens: a test checks
+    /// that the keys do not move while the owner types). Nothing in Release.
     func reportedActionAsDrawn(_ label: String, _ action: @escaping @MainActor () -> Void) -> some View {
         #if DEBUG
         modifier(OnScreenActionAsDrawn(label: label, action: action))
@@ -63,7 +75,8 @@ extension View {
 /// The text of every reporting notice and badge on screen, in the order they appeared, and where each
 /// was last laid out (in the window's coordinates), since appearing is not the same as being visible
 /// (Codex's W1: a badge pushed above the top of the screen still appears). Also the buttons a test may
-/// press, and what each share sheet the screen opened was handed (item 90, phase 4).
+/// press, and what each share sheet the screen opened was handed (item 90, phase 4). A PIN pad's keys are
+/// placed too, under their labels, though they are not shown texts.
 @MainActor
 final class OnScreenRecorder {
     private(set) var shown: [String] = []
@@ -126,6 +139,9 @@ private struct OnScreenActionAsDrawn: ViewModifier {
         return content
             .onAppear { [drawn] in recorder?.offered(label) { drawn.action?() } }
             .onDisappear { recorder?.withdrew(label) }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+                recorder?.placed(label, at: frame)
+            }
     }
 }
 

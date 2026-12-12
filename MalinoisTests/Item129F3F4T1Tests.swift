@@ -224,11 +224,11 @@ final class Item129F3F4T1Tests: XCTestCase {
 
     /// The engine reads the camera permission from its camera, so a test's fake decides it,
     /// whatever the simulator has been granted (seven tests failed on a fresh simulator, never
-    /// asked). Never asked: the ARM tap warms nothing and says how to allow the camera. Denied: it
-    /// says so. Allowed: the camera warms and nothing is said.
+    /// asked). Never asked: the ARM tap warms nothing, and the arming list's own line says how to
+    /// allow the camera (W5). Denied: the notice says so. Allowed: the camera warms and nothing is said.
     func testTheArmTapReadsTheCameraPermissionFromItsCamera() async {
         let cases: [(permission: AVAuthorizationStatus, notice: String?, warms: Bool)] = [
-            (.notDetermined, "The camera hasn't been allowed yet", false),
+            (.notDetermined, nil, false),
             (.denied, "Camera access is denied", true),
             (.authorized, nil, true),
         ]
@@ -254,6 +254,8 @@ final class Item129F3F4T1Tests: XCTestCase {
             } else {
                 XCTAssertNil(engine.cameraNotice, "camera \(permission.rawValue)")
             }
+            let unanswered = ArmCheck.lines(engine.armCheckInput).contains { $0.text == ArmCheck.unansweredCameraLine(on: .ownArm) }
+            XCTAssertEqual(unanswered, permission == .notDetermined, "the never-asked camera's line, camera \(permission.rawValue)")
             engine.cancelArming()
         }
     }

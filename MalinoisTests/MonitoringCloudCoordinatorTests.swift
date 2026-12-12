@@ -59,6 +59,7 @@ final class MonitoringCloudCoordinatorTests: XCTestCase {
         var cloudHostLiveArmedSessionName: String?   // item 258's mythos-7: these tests' records name no session
         func cloudRefreshNotificationHealth() async { notificationRefreshes += 1 }
         func cloudRecordBackupChange(_ kind: String) { backupRecords.append(kind) }
+        func cloudLogStatusEntry(_ kind: String, id: UUID, armedSession: String) { backupRecords.append(kind) }
         var armedChecks = 0
         func cloudHostArmedCheck() { armedChecks += 1 }
         func cloudWriteOwedReinstallRecord() { reinstallWrites += 1 }

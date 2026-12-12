@@ -151,7 +151,9 @@ enum TestAlert {
         if input.cloudUnavailable || (input.accountUnavailable && !input.accountStatusError) {   // gpt-6.2-astra-m.4
             return ArmCheck.staysOnThisPhone(input) ? ArmCheck.iCloudUnavailableUnverifiedLine : ArmCheck.iCloudUnavailableLine
         }
-        if ArmCheck.staysOnThisPhone(input) { return ArmCheck.iCloudNotVerifiedLine }
+        if ArmCheck.staysOnThisPhone(input) {
+            return input.enrollmentDamaged ? CloudEnrollment.damagedRecordLine : ArmCheck.iCloudNotVerifiedLine
+        }
         if !input.online {
             return input.uploadRefused && input.refusedForQuota ? ArmCheck.iCloudFullLine : ArmCheck.noNetworkUploadsLine
         }
@@ -164,9 +166,6 @@ enum TestAlert {
     static let interval: TimeInterval = 60
     /// Where this iPhone keeps when its last test began, on the wall clock, across launches.
     static let lastStartKey = "com.malinois.testAlert.lastStart"
-    /// Where this iPhone keeps a test's refusal for a full iCloud, so the full-iCloud line outlasts a launch until an
-    /// upload or a test goes through (gpt-6.2-astra-m.19).
-    static let fullICloudRefusalKey = "com.malinois.testAlert.fullICloudRefusal"
 
     /// Pure (unit-tested): whether another test must wait. In this run of the app, by the clock no setting moves
     /// (`sinceInThisRun`: the seconds since the last began, nil when none began in this run); across launches, by the wall

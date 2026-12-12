@@ -32,6 +32,8 @@ enum CaptureFailureReason: String, Sendable, CaseIterable {
     case interruptedByAnotherApp
     case interruptedByAudioClient
     case interruptedBySystemPressure
+    /// iPadOS made the camera unavailable while other apps share the screen (BACKLOG 265's group 6, part 9).
+    case interruptedBySharedScreen
     /// Interrupted for a reason this build does not know.
     case interrupted
     /// The media could not be written to the store.
@@ -48,7 +50,7 @@ enum CaptureFailureReason: String, Sendable, CaseIterable {
     var isInterruption: Bool {
         switch self {
         case .interruptedInBackground, .interruptedByAnotherApp, .interruptedByAudioClient,
-             .interruptedBySystemPressure, .interrupted:
+             .interruptedBySystemPressure, .interruptedBySharedScreen, .interrupted:
             return true
         case .unauthorized, .cameraUnavailable, .warmUpTimedOut, .captureFailed, .storageFailed, .storageFull,
              .captureTimedOut, .cameraBusy, .clipPartial, .clipUnverified,
@@ -72,6 +74,9 @@ enum CaptureFailureReason: String, Sendable, CaseIterable {
         case .interruptedByAnotherApp:     return "another app was using the camera"
         case .interruptedByAudioClient:    return "another app was using the microphone"
         case .interruptedBySystemPressure: return "iOS shed the camera under system pressure (heat or load)"
+        case .interruptedBySharedScreen:
+            return "iPadOS made the camera unavailable to Malinois while other apps share the screen: choose Full Screen "
+                + "Apps under Multitasking & Gestures in the iPad's Settings"
         case .interrupted:                 return "the camera session was interrupted"
         case .storageFailed:               return "the capture could not be written to storage"
         case .storageFull:                 return "there was no room left to record the clip (clip storage is full)"

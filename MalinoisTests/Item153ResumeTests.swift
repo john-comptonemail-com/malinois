@@ -160,7 +160,7 @@ final class Item153ResumeTests: XCTestCase {
     func testALapseIsNotReportedAsAStalledTripwire() {
         let motion = MotionMonitor()
         var stalls = 0
-        motion.onStall = { _ in stalls += 1 }
+        motion.onStall = { _, _ in stalls += 1 }
         let start = Date().addingTimeInterval(-60)
         motion.startWatchingForTesting(at: start, restingGravity: (0, 0, -1))
         motion.sampleForTesting(gravity: (0, 0, -1), at: start.addingTimeInterval(1))   // then the phone locks

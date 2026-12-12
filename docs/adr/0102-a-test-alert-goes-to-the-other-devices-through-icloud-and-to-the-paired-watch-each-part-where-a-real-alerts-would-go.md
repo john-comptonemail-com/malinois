@@ -38,6 +38,9 @@ device's notification settings (item 253's N3), and nothing checked for room in 
    the setup's; the switch's off removes it with the others, in the same operation, without counting it. The owner
    deploys the record type to CloudKit's Production schema before the release (`store/CLOUDKIT_SCHEMA_1_1.md`, Part 7);
    a deployed type cannot be removed.
+   Since 1.15 (ADR 0113, BACKLOG item 265's group 4): a test saves its own subscription again when it is missing, gives
+   the extension no turn, fires on other records or on none, alerts with a test sentence this build knows to be retired,
+   or has no words at all; a later build's test sentence is left alone.
 3. **As a real alert.** Both alert extensions, the iPhone's and the watch's, show a test Time Sensitive and never count
    it in the burst nor word it as one. It wakes the other devices' apps as a real alert does, so the watch clears
    iCloud's copy beside the relay's and keeps one entry. A tapped test opens Malinois as it was, not the Event Log (a

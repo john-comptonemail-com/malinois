@@ -73,6 +73,8 @@ start deleting the owner's iCloud media.
    setting the owner never chose. Home's reset notice is unchanged. Since 1.13 a retention value that alone cannot be
    read (a later build's choice, read by this one) falls back to Keep forever too, the other settings as saved; a store
    from before the setting existed keeps its default of 12 months (`AppSettings.init(from:)`).
+   Since 1.15 (ADR 0114, BACKLOG item 265's group 5): a new install's own default is Keep forever, and an install with
+   no settings stored and a readable protection baseline takes the baseline's period.
 
 ## Path inventory
 

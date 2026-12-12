@@ -33,6 +33,9 @@ were the biggest remaining friction on a fresh install. Two facts bounded the ch
    adds sound. Installs from before the setting keep what they had — the migration
    `migratedClipAudio(stored:micGranted:)` starts it on wherever the microphone was already
    allowed, so no upgrade silently drops audio from evidence.
+   Since 1.15 (ADR 0115, BACKLOG item 265's group 6): the ARM tap also asks for the microphone, after the camera's
+   question, when the armed session it starts needs it (Sound, or clips with sound) and iOS has never asked, with Guided
+   Access off; the switches ask only with Guided Access off.
 4. **The microphone is never attached or opened without the grant.** The camera controller
    attaches the mic only when the engine's arm-time decision (`clipAudioAllowed(setting:
    micGranted:)`, pure) says so, and tracks the mic as its own reconfiguration dimension; the

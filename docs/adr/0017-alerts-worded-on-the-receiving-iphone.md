@@ -28,6 +28,8 @@ second iPhone on the account has run one real trip of each kind.
    account's existing subscriptions are saved again under the same IDs, which replaces them. A new
    ID would make a device still on 1.3.x, which creates only missing IDs, add the old one back, and
    a mixed account would get two alerts per event.
+   Since 1.15 (ADR 0113, BACKLOG item 265's group 4): a subscription under a known ID that would fire on other records,
+   or on none, is saved again under its own ID too; its words, sound, wake-up and mutable flag still follow this rule.
 2. **The extension fetches the record the push names** from the private database; CloudKit
    decrypts it for the signed-in owner, so no key is handled in our code. It reads the small meta or
    disarm record, never a photo, and composes the alert on the phone: nothing new leaves either

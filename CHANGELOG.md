@@ -2,6 +2,14 @@
 
 What each App Store release of Malinois changed, newest first. The current release is under What's new in the [README](README.md).
 
+**Shipped in 1.14**
+
+- Before an armed session starts, the arming screen now lists anything that won't work in it, such as alerts or iCloud backup turned off, no network, a full iCloud, little storage or a low volume. If the Event Log can't be saved, it asks you to confirm before arming.
+- With Pro, send a test alert from Settings or the arming screen to check that alerts reach your other devices and your Apple Watch.
+- With Pro, Home lists your other devices that are armed, with when each was last heard from and its battery.
+- While armed, Malinois now tries again every five minutes to upload evidence that is waiting and to set up alerts that failed.
+- Also: after a restart, Malinois now waits for your iPhone's unlock before reading any of the Event Log's files; Home now says when part of the Event Log's journal can't be read; for events recorded from now on, a shared evidence ZIP includes only the status entries of the event's own armed session; the record of a restart or a forced quit now says when monitoring last ran; and the low-volume warning now shows in every mode where the siren can sound.
+
 **Shipped in 1.13**
 
 - Fixes a crash on some iPhones that could close Malinois while you set up your PIN, so a new install couldn't get past setup.

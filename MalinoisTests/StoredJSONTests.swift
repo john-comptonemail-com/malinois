@@ -252,7 +252,8 @@ final class StoredJSONPathTests: XCTestCase {
         XCTAssertNil(restored.authorize(account: "account-a"), "unreadable grants issue no upload lease")
         let event = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch])
         restored.registerLocalEvent(event)
-        XCTAssertEqual(restored.uploadHoldReason(for: event), .unavailable)
+        // Since 1.15 a grant read and not decoded has a reason of its own, pointing to Settings' notice (ADR 0113).
+        XCTAssertEqual(restored.uploadHoldReason(for: event), .damaged)
         let retried = await restored.enroll(account: "account-a", resolve: { "account-a" })
         XCTAssertFalse(retried, "verification must not replace an unreadable existing grant")
         XCTAssertEqual(prompts, 0)

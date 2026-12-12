@@ -23,12 +23,25 @@ final class WatchNotificationService: UNNotificationServiceExtension {
         nonisolated(unsafe) let content = request.content
         UNUserNotificationCenter.current().getDeliveredNotifications { notifications in
             let listed = Set(notifications.map(\.request.identifier))
-            let now = Date()
-            let earlier = WatchAlertPairing.isICloudTamperAlert(userInfo: content.userInfo)
-                ? AlertBurst.recordArrival(at: now, defaults: .standard, key: AlertBurst.arrivalsKey)
-                : AlertBurst.Record(arrivals: [], burstLast: nil)
-            deliver(WatchAlertPairing.iCloudContent(content, deliveredIdentifiers: listed, earlierTamperArrivals: earlier.arrivals,
-                                                    burstLast: earlier.burstLast, now: now))
+            deliver(Self.deliver(content, deliveredIdentifiers: listed, now: Date(), defaults: .standard,
+                                 key: AlertBurst.arrivalsKey))
         }
+    }
+
+    /// An iCloud alert as this extension shows it, given the identifiers in the watch's list, and the path's record kept
+    /// under `key` in `defaults` after it. Its pairing is decided first, so a copy of an alert the relay already showed,
+    /// shown quietly, counts toward the burst without taking a reminder's slot; then one decision goes to the record and
+    /// the delivery (ADR 0113).
+    static func deliver(_ content: UNNotificationContent, deliveredIdentifiers listed: Set<String>, now: Date,
+                        defaults: UserDefaults, key: String) -> UNNotificationContent {
+        guard WatchAlertPairing.isICloudTamperAlert(userInfo: content.userInfo) else {
+            return WatchAlertPairing.iCloudContent(content, deliveredIdentifiers: listed, now: now)
+        }
+        let paired = WatchAlertPairing.iCloudAlert(userInfo: content.userInfo)
+            .map { listed.contains($0.relayIdentifier) } ?? false
+        let arrival = AlertBurst.arrive(now, after: AlertBurst.record(defaults: defaults, key: key),
+                                        sounds: !paired && content.sound != nil)
+        AlertBurst.commit(arrival.record, defaults: defaults, key: key)
+        return WatchAlertPairing.iCloudContent(content, deliveredIdentifiers: listed, quiet: arrival.quiet)
     }
 }

@@ -8,6 +8,8 @@ import XCTest
 /// The first test is gpt6-astra's probe, adapted.
 @MainActor
 final class Item140CleanupRaceTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem140")
@@ -68,7 +70,7 @@ final class Item140CleanupRaceTests: XCTestCase {
     /// measured. The limit still takes it (a storage emergency), but on the record: evidence that never uploaded is
     /// never deleted unmarked.
     func testALateCaptureTheLimitTakesIsMarkedLost() async throws {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.mediaBudgetForTesting = 10
         let event = try syncedEvent(in: store, secondsAgo: 0)
         let measured = TestFlag()
@@ -97,7 +99,7 @@ final class Item140CleanupRaceTests: XCTestCase {
     /// measured, gains a late rear capture. It is judged again as it is now, a pending event, so the next pass
     /// frees the two newer synced events instead, and the changed event keeps both its files.
     func testALateCaptureOnAnEventChosenForCleanupIsKept() async throws {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.mediaBudgetForTesting = 250
         let oldest = try syncedEvent(in: store, secondsAgo: 30)
         let middle = try syncedEvent(in: store, secondsAgo: 20)
@@ -128,7 +130,7 @@ final class Item140CleanupRaceTests: XCTestCase {
     /// An event that did not change while the files were measured is freed by the same pass, as before: the check
     /// defers only what changed.
     func testAnUnchangedEventIsFreedByTheSamePass() async throws {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.mediaBudgetForTesting = 150
         let oldest = try syncedEvent(in: store, secondsAgo: 20)
         let newest = try syncedEvent(in: store, secondsAgo: 10)
@@ -146,22 +148,23 @@ final class Item140CleanupRaceTests: XCTestCase {
 
     // MARK: - Item 155's T1: the checkpoint observer hook across threads (BACKLOG 163, step 12)
 
-    /// Tests set and clear `EventStore.checkpointObserverForTesting` on the main thread, and every snapshot write
+    /// Tests set and clear `switches.checkpointObserver` on the main thread, and every snapshot write
     /// calls it on the store's I/O queue. Read there, it was a data race: 1.8.2's step 1 gate caught it twice
     /// (`tsan-79-8e2810f.log`), when a tearDown cleared the hook while a store was still writing; the store now reads it
-    /// on the main actor, when it queues the write. This drives the real path, snapshot writes in flight while the hook
-    /// changes. Under ThreadSanitizer (the gate runs this class with it) it fails while the queue reads the hook;
-    /// without ThreadSanitizer it passes either way.
+    /// on the main actor, when it queues the write. Since 1.15 every switch is also read under its value's own lock (ADR
+    /// 0108), so a read on the queue would no longer be a race ThreadSanitizer reports (gpt6.2-astra-8 on aca31bf). This
+    /// drives the real path, snapshot writes in flight while the hook changes; the counts at its end check the timing:
+    /// each observer sees exactly the writes queued while it was set.
     func testTheCheckpointObserverCanChangeWhileTheStoreWrites() {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let observer: @Sendable (URL, [Event], Data) -> Void = { _, _, _ in }
         for i in 0..<200 {
             store.flush()
-            EventStore.checkpointObserverForTesting = i.isMultiple(of: 2) ? observer : nil
+            switches.checkpointObserver = i.isMultiple(of: 2) ? observer : nil
         }
         store.drainIOForTesting()
-        EventStore.checkpointObserverForTesting = nil
-        XCTAssertNil(EventStore.checkpointObserverForTesting)
+        switches.checkpointObserver = nil
+        XCTAssertNil(switches.checkpointObserver)
     }
 
     /// A write calls the observer that was set when the write was queued, never one set while it waited:
@@ -169,22 +172,22 @@ final class Item140CleanupRaceTests: XCTestCase {
     /// only its own. The first observer holds the I/O queue inside the first write while a second write is queued
     /// under it, then the second observer is set and a third write queued.
     func testTheCheckpointObserverSeesOnlyWritesQueuedAfterItWasSet() {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let entered = DispatchSemaphore(value: 0)
         let release = DispatchSemaphore(value: 0)
         let first = CallCount()
         let second = CallCount()
-        EventStore.checkpointObserverForTesting = { _, _, _ in
+        switches.checkpointObserver = { _, _, _ in
             if first.record() == 1 { entered.signal(); release.wait() }
         }
         store.flush()
         XCTAssertEqual(entered.wait(timeout: .now() + 3), .success, "the first write reached its observer")
         store.flush()
-        EventStore.checkpointObserverForTesting = { _, _, _ in second.record() }
+        switches.checkpointObserver = { _, _, _ in second.record() }
         store.flush()
         release.signal()
         store.drainIOForTesting()
-        EventStore.checkpointObserverForTesting = nil
+        switches.checkpointObserver = nil
         XCTAssertEqual(first.count, 2, "the first observer saw the two writes queued while it was set")
         XCTAssertEqual(second.count, 1, "the second saw only the write queued after it was set")
     }

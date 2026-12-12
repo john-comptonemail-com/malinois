@@ -62,7 +62,7 @@ final class Item248RoundM2Tests: XCTestCase {
     nonisolated private func clearTheTestsKeys() {
         let defaults = UserDefaults.standard
         for key in [TestAlert.lastStartKey, CloudExfiltrator.lastTestRecordKey, CloudExfiltrator.testRecordsToRemoveKey,
-                    TestAlert.fullICloudRefusalKey] {
+                    MonitoringEngine.retiredFullICloudRefusalKey] {
             defaults.removeObject(forKey: key)
         }
     }
@@ -71,8 +71,10 @@ final class Item248RoundM2Tests: XCTestCase {
 
     /// Guard: the new line for no account and no verification is the owner's, as approved.
     func testTheNewArmCheckLineIsTheOwners() {
+        // Since 1.15 it says "through iCloud": the paired watch is alerted without it (the owner, 2026-12-04; ADR 0113).
         XCTAssertEqual(ArmCheck.iCloudUnavailableUnverifiedLine, "iCloud isn't available on this iPhone and its access "
-                       + "isn't verified, so nothing from this armed session will upload or alert your other devices.")
+                       + "isn't verified, so nothing from this armed session will upload or alert your other devices "
+                       + "through iCloud.")
     }
 
     /// The Time Sensitive line says what it keeps back, as the owner approved (gpt-6.2-astra-m.13): a Focus can allow
@@ -396,21 +398,21 @@ final class Item248RoundM2Tests: XCTestCase {
         XCTAssertEqual(rig.engine.testAlertLine, TestAlert.noAnswerLine)   // no claim of iCloud's part (GPT-6-m4.3)
     }
 
-    // MARK: - m.19: a test's full-iCloud refusal across a launch
+    // MARK: - m.19: a test's full-iCloud refusal across a launch, retired by 1.15
 
-    /// A test refused for a full iCloud keeps the full-iCloud line across a launch, until an upload or a test goes
-    /// through (gpt-6.2-astra-m.19). Red: noted in memory only, so a launch cleared it.
-    func testATestsFullICloudRefusalIsKeptAcrossALaunch() async throws {
+    /// A test refused for a full iCloud names it for this run of the app only: since 1.15 a launch forgets it, and the
+    /// next ARM tap's check of iCloud finds a full iCloud again (BACKLOG 265's group 3, part 3(c); RULED: removed). It
+    /// was kept across a launch from gpt-6.2-astra-m.19 until then. A test that goes through still clears it.
+    func testATestsFullICloudRefusalIsNotKeptAcrossALaunch() async throws {
         let (rig, _, calls) = try await makeTestRig(watch: false)
         calls.recordError = CKError(.quotaExceeded)
         await rig.engine.sendTestAlert()
         XCTAssertTrue(rig.engine.cloudPushRefusedForQuota, "full")
-        XCTAssertTrue(relaunch().cloudPushRefusedForQuota, "kept across a launch")
+        XCTAssertFalse(relaunch().cloudPushRefusedForQuota, "not kept across a launch (part 3(c))")
         allowAnotherTest(rig)
         calls.recordError = nil
         await rig.engine.sendTestAlert()
         XCTAssertFalse(rig.engine.cloudPushRefusedForQuota, "a test went through")
-        XCTAssertFalse(relaunch().cloudPushRefusedForQuota, "and the next launch knows it")
     }
 
     // MARK: - Rigs and waits
@@ -437,6 +439,24 @@ final class Item248RoundM2Tests: XCTestCase {
 
     /// Round m's rig: an installation verified for "account-a", Pro, alerts and backup on, online, with iCloud's and the
     /// watch's answers stood in.
+    /// The arm's setup fails and answers first; a returning connection's setup, begun after that answer, goes through. Each
+    /// answer is noted: the arm's failure owes the setup, and the newer success settles it (gpt-6.2-astra-m.15: each setup
+    /// begins a generation of its own, the reconnect's included). Item 248's test gaps 248m2-21 and -22, written with
+    /// BACKLOG 265's group 4.
+    func testANewerAlertSetupsAnswerIsNotedOverAnOlderOnesFailure() async throws {
+        let (rig, _, gate) = try await makeSetupRaceRig()
+        rig.engine.beginArming()   // the arm's setup: its first save is held, then fails
+        let held = await waitUntil(timeout: 3) { gate.waiting }
+        XCTAssertTrue(held, "the arm's setup waits at its first save")
+        gate.open()
+        let owed = await waitUntil(timeout: 5) { rig.engine.alertSetupOwed }
+        XCTAssertTrue(owed, "the arm's failure is noted: a setup is owed")
+        rig.engine.refreshAlertSetup()   // a returning connection's, begun after the arm's answer
+        let settled = await waitUntil(timeout: 5) { !rig.engine.alertSetupOwed }
+        XCTAssertTrue(settled, "the newer setup's answer is noted")
+        rig.engine.cancelArming()
+    }
+
     private func makeTestRig(watch: Bool) async throws -> (Rig, CloudExfiltrator, Calls) {
         let enrollment = try await verifiedEnrollment()
         let calls = Calls()

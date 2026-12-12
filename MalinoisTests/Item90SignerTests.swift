@@ -26,6 +26,8 @@ import XCTest
 
 @MainActor
 final class Item90SignerTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
 
     nonisolated private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Item90Signer-\(UUID().uuidString)")
     nonisolated private var media: URL { folder.appendingPathComponent("Media", isDirectory: true) }
@@ -581,7 +583,7 @@ final class Item90SignerTests: XCTestCase {
     func testTheEventLogTellsOfEachWriteOnDiskInOrder() throws {
         TestIsolation.setUp(folderPrefix: "Item90DurableWrite")
         defer { TestIsolation.tearDown() }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         var heard: [(Int, [UUID])] = []
         store.onDurableWrite = { generation, events in heard.append((generation, events.map(\.id))) }
         let first = event(1), second = event(2)
@@ -598,7 +600,7 @@ final class Item90SignerTests: XCTestCase {
     func testTheAppsSigningCertifiesAtLaunchAndSignsWhatTheLogWrites() throws {
         TestIsolation.setUp(folderPrefix: "Item90Signing")
         defer { TestIsolation.tearDown() }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let keys = FakeKeyService(chain: try TestAttestationChain())
         let signing = EvidenceSigning(store: store, keys: keys, center: NotificationCenter())
         let appFile = EvidenceSignatureFile(url: store.evidenceSignaturesURL)
@@ -611,7 +613,7 @@ final class Item90SignerTests: XCTestCase {
     func testComingForwardAsksForTheCertificationAgain() throws {
         TestIsolation.setUp(folderPrefix: "Item90SigningForward")
         defer { TestIsolation.tearDown() }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let keys = FakeKeyService(chain: try TestAttestationChain(), attestFailures: [DCError(.serverUnavailable)])
         let center = NotificationCenter()
         let signing = EvidenceSigning(store: store, keys: keys, center: center, retryAfter: 0)
@@ -638,7 +640,7 @@ final class Item90SignerTests: XCTestCase {
         TestIsolation.setUp(folderPrefix: "Item90SigningLoad")
         defer { TestIsolation.tearDown() }
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
-        XCTAssertTrue(EventStore().acceptsWrites, "a first launch: no log yet, and the records in memory are the log's")
+        XCTAssertTrue(EventStore(switchesForTesting: switches).acceptsWrites, "a first launch: no log yet, and the records in memory are the log's")
         // A log that cannot be read while UIKit says the phone is locked: its load waits for the unlock. A plain file with
         // its read permission removed stands in for a sealed one (since ADR 0090 a folder in the log's place is set aside
         // at once, whatever the lock state).
@@ -647,12 +649,12 @@ final class Item90SignerTests: XCTestCase {
         try Data("[]".utf8).write(to: log)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
-        XCTAssertFalse(EventStore(protectedDataAvailable: { false }).acceptsWrites, "waiting for the unlock")
+        XCTAssertFalse(EventStore(protectedDataAvailable: { false }, switchesForTesting: switches).acceptsWrites, "waiting for the unlock")
         // Unreadable with the phone unlocked, in a folder that will not take the backup: the load failed (R-05).
         let permissions = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: root.path)[.posixPermissions])
         defer { try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: root.path) }
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
-        let failed = EventStore(protectedDataAvailable: { true })
+        let failed = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         XCTAssertTrue(failed.loadFailed)
         XCTAssertFalse(failed.acceptsWrites, "the load failed")
     }
@@ -667,7 +669,7 @@ final class Item90SignerTests: XCTestCase {
         try JSONEncoder().encode([earlier]).write(to: log)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
-        let store = EventStore(protectedDataAvailable: { false })
+        let store = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         let center = NotificationCenter()
         let signing = EvidenceSigning(store: store, keys: FakeKeyService(chain: try TestAttestationChain()), center: center)
         // The phone unlocks, and the log, holding a record from before, is read.
@@ -692,7 +694,7 @@ final class Item90SignerTests: XCTestCase {
         let signed = try launchSigningOneRecord(keys)
         // The next launch finds the log damaged and sets it aside, the signed record in it; a write follows.
         try Data("damaged".utf8).write(to: logURL())
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         XCTAssertTrue(relaunched.logWasQuarantined)
         let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
         relaunched.add(event(2))
@@ -710,11 +712,11 @@ final class Item90SignerTests: XCTestCase {
         let keys = FakeKeyService(chain: chain)
         let signed = try launchSigningOneRecord(keys)
         try Data("damaged".utf8).write(to: logURL())
-        let settingAside = EventStore()
+        let settingAside = EventStore(switchesForTesting: switches)
         XCTAssertTrue(settingAside.logWasQuarantined)
         settingAside.drainIOForTesting()
         XCTAssertFalse(FileManager.default.fileExists(atPath: try logURL().path), "the app ended before writing a log")
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         XCTAssertFalse(relaunched.logWasQuarantined, "nothing to set aside at this launch")
         let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
         relaunched.add(event(2))
@@ -934,15 +936,15 @@ final class Item90SignerTests: XCTestCase {
         let removals = try removalsURL()
         let oldest = statusEvent(0)
         let seen = RemovalsSeenAtLogWrites()
-        EventStore.checkpointObserverForTesting = { _, snapshot, _ in
+        switches.checkpointObserver = { _, snapshot, _ in
             guard !snapshot.contains(where: { $0.id == oldest.id }) else { return }
             let listed = (try? Data(contentsOf: removals)).flatMap { data in
-                EventStore.limitRemovalsKey(create: false).flatMap { EventStore.limitRemovals(in: data, key: $0) }
+                KeychainService.limitRemovalsKey(create: false).flatMap { EventStore.limitRemovals(in: data, key: $0) }
             } ?? [:]
             seen.note(listed[oldest.id] != nil)
         }
-        defer { EventStore.checkpointObserverForTesting = nil }
-        let store = EventStore()
+        defer { switches.checkpointObserver = nil }
+        let store = EventStore(switchesForTesting: switches)
         store.add(oldest)
         for minute in 1...EventStore.maxAuditEvents { store.add(statusEvent(minute)) }
         store.drainIOForTesting()
@@ -959,7 +961,7 @@ final class Item90SignerTests: XCTestCase {
         copy.sourceDevice = "iPhone Air"
         try writeRemovals([held.id, removed.id, copied.id])
         try JSONEncoder().encode([copy, held]).write(to: try logURL())
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         XCTAssertEqual(store.limitRemovals, [removed.id, copied.id],
                        "a record the log holds was not removed (a kill before the log's write); an iCloud copy is not this phone's own")
         store.drainIOForTesting()
@@ -971,7 +973,7 @@ final class Item90SignerTests: XCTestCase {
         defer { TestIsolation.tearDown() }
         let x = UUID(), y = UUID()
         try writeRemovals([x, y])
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         XCTAssertEqual(store.limitRemovals, [x, y], "read back at launch")
         store.forgetLimitRemovals([x])
         store.drainIOForTesting()
@@ -988,7 +990,7 @@ final class Item90SignerTests: XCTestCase {
         defer { TestIsolation.tearDown() }
         try Data("damaged".utf8).write(to: try removalsURL())
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         XCTAssertEqual(store.limitRemovals, [])
         store.drainIOForTesting()
         let aside = try FileManager.default.contentsOfDirectory(atPath: root.path)
@@ -1003,7 +1005,7 @@ final class Item90SignerTests: XCTestCase {
         TestIsolation.setUp(folderPrefix: "Item182Signing")
         defer { TestIsolation.tearDown() }
         let chain = try TestAttestationChain()
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let signing = EvidenceSigning(store: store, keys: FakeKeyService(chain: chain), center: NotificationCenter())
         let lines = LoggedLines()
         signing.writeLines { kind, _, _, _ in
@@ -1167,7 +1169,7 @@ final class Item90SignerTests: XCTestCase {
     func testTheLimitRemovingAnICloudCopyListsNothing() throws {
         TestIsolation.setUp(folderPrefix: "Item182RemovalsCopy")
         defer { TestIsolation.tearDown() }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let copies = (0...EventStore.maxMirroredAuditEvents).map { minute in
             var copy = statusEvent(minute)
             copy.sourceDevice = "iPhone Air"
@@ -1193,7 +1195,7 @@ final class Item90SignerTests: XCTestCase {
         try JSONEncoder().encode([Event]()).write(to: log)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
-        let store = EventStore(protectedDataAvailable: { false })
+        let store = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "waiting for the unlock")
         XCTAssertTrue(FileManager.default.fileExists(atPath: removals.path), "not set aside while the phone is sealed")
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: removals.path)
@@ -1389,7 +1391,7 @@ final class Item90SignerTests: XCTestCase {
         let signed = try launchSigningOneRecord(keys)
         try JSONEncoder().encode([Event]()).write(to: try logURL())
         try JSONEncoder().encode([signed.id]).write(to: try removalsURL())   // the edit
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
         relaunched.add(event(2))
         let appFile = EvidenceSignatureFile(url: relaunched.evidenceSignaturesURL)
@@ -1411,11 +1413,11 @@ final class Item90SignerTests: XCTestCase {
         let removed = try removeOneByTheLimitAndSettle()
         let later = event(1)
         try journal(later)
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         relaunched.drainIOForTesting()
         XCTAssertTrue(relaunched.events.contains { $0.id == later.id }, "recovered from the journal")
         XCTAssertEqual(relaunched.limitRemovals, [removed])
-        XCTAssertEqual(EventStore().limitRemovals, [removed], "still on disk for the launch after")
+        XCTAssertEqual(EventStore(switchesForTesting: switches).limitRemovals, [removed], "still on disk for the launch after")
     }
 
     /// codex-3, at the unlock: a launch before the first unlock, then the unlock's reload, whose recovery writes the log.
@@ -1428,7 +1430,7 @@ final class Item90SignerTests: XCTestCase {
         let log = try logURL()
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
-        let store = EventStore(protectedDataAvailable: { false })
+        let store = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "waiting for the unlock")
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)   // the keys arrive
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
@@ -1436,7 +1438,7 @@ final class Item90SignerTests: XCTestCase {
         store.drainIOForTesting()
         XCTAssertTrue(store.events.contains { $0.id == later.id }, "recovered from the journal")
         XCTAssertEqual(store.limitRemovals, [removed])
-        XCTAssertEqual(EventStore().limitRemovals, [removed], "still on disk for the launch after")
+        XCTAssertEqual(EventStore(switchesForTesting: switches).limitRemovals, [removed], "still on disk for the launch after")
     }
 
     /// codex-4: a retention statement kept while the file could not be written again without the retired signatures (a
@@ -1488,7 +1490,7 @@ final class Item90SignerTests: XCTestCase {
         let keys = FakeKeyService(chain: chain)
         _ = try launchSigningOneRecord(keys)
         try JSONEncoder().encode([Event]()).write(to: try logURL())
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
         let asked = LoggedLines()
         signing.writeLines { kind, id, at, _ in
@@ -1504,7 +1506,7 @@ final class Item90SignerTests: XCTestCase {
         XCTAssertTrue(pump(until: { appFile.read()?.contains { $0.kind == .absenceLogged } == true }, timeout: 5), "noted")
         XCTAssertEqual(relaunched.events.filter { Event.signedRecordsGone(kind: $0.stateChange ?? "") != nil }.count, 1)
         relaunched.drainIOForTesting()
-        let third = EventStore()
+        let third = EventStore(switchesForTesting: switches)
         let again = EvidenceSigning(store: third, keys: keys, center: NotificationCenter())
         let more = LoggedLines()
         again.writeLines { kind, _, _, _ in
@@ -1534,7 +1536,7 @@ final class Item90SignerTests: XCTestCase {
         for file in [Data(edited.utf8), otherKey] {
             for name in try asideRemovals(in: root) { try FileManager.default.removeItem(at: root.appendingPathComponent(name)) }
             try file.write(to: try removalsURL())
-            XCTAssertEqual(EventStore().limitRemovals, [], "not read as removals")
+            XCTAssertEqual(EventStore(switchesForTesting: switches).limitRemovals, [], "not read as removals")
             XCTAssertFalse(FileManager.default.fileExists(atPath: try removalsURL().path), "set aside")
             XCTAssertEqual(try asideRemovals(in: root).count, 1, "kept aside under another name")
         }
@@ -1546,7 +1548,7 @@ final class Item90SignerTests: XCTestCase {
         TestIsolation.setUp(folderPrefix: "Item182RemovalsIdentityChecked")
         defer { TestIsolation.tearDown() }
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
-        let key = try XCTUnwrap(EventStore.limitRemovalsKey(create: true))
+        let key = try XCTUnwrap(KeychainService.limitRemovalsKey(create: true))
         let written = try XCTUnwrap(String(data: try EventStore.limitRemovalsData(
             [UUID(): RecordIdentity(start: 1_793_000_000_000, kind: "settingsReset", interrupted: true)], key: key),
                                            encoding: .utf8))
@@ -1556,7 +1558,7 @@ final class Item90SignerTests: XCTestCase {
             XCTAssertNotEqual(edited, written, "\(edit.0) changed")
             try Data(edited.utf8).write(to: try removalsURL())
             for name in try asideRemovals(in: root) { try FileManager.default.removeItem(at: root.appendingPathComponent(name)) }
-            XCTAssertEqual(EventStore().limitRemovals, [], "\(edit.0) changed: not read as removals")
+            XCTAssertEqual(EventStore(switchesForTesting: switches).limitRemovals, [], "\(edit.0) changed: not read as removals")
             XCTAssertEqual(try asideRemovals(in: root).count, 1, "\(edit.0) changed: set aside")
         }
     }
@@ -1567,7 +1569,7 @@ final class Item90SignerTests: XCTestCase {
     func testANewRowIsKeptWhateverItsTime() throws {
         TestIsolation.setUp(folderPrefix: "Item182ClockSetBack")
         defer { TestIsolation.tearDown() }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let entries = (1...EventStore.maxAuditEvents).map { statusEvent($0) }
         for entry in entries { store.add(entry) }
         let early = TestApp.date(2026, 10, 30, 23, 0)   // the clock set back before every entry above
@@ -1591,7 +1593,7 @@ final class Item90SignerTests: XCTestCase {
             return Event(startDate: start, endDate: start.addingTimeInterval(5), triggeredSensors: [.motion])
         }
         try JSONEncoder().encode(incidents.reversed()).write(to: try logURL())
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         XCTAssertEqual(store.events.count, EventStore.maxIncidentEvents, "at the limit: nothing removed at launch")
         let early = TestApp.date(2026, 10, 30, 23, 0)   // the clock set back before every incident above
         let incident = Event(startDate: early, endDate: early.addingTimeInterval(5), triggeredSensors: [.motion])
@@ -1613,7 +1615,7 @@ final class Item90SignerTests: XCTestCase {
         try JSONEncoder().encode(entries.reversed()).write(to: try logURL())
         let journal = root.appendingPathComponent("events.journal")
         try XCTUnwrap(EventStore.journalLine(for: entries[0])).write(to: journal)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.add(statusEvent(EventStore.maxAuditEvents + 1))
         XCTAssertEqual(store.limitRemovals, [entries[0].id], "the limit took the oldest")
         store.drainIOForTesting()
@@ -1629,7 +1631,7 @@ final class Item90SignerTests: XCTestCase {
     func testTheRowAnAddPutsInIsNeverTheOneItsLimitTakes() throws {
         TestIsolation.setUp(folderPrefix: "Item182AddSpares")
         defer { TestIsolation.tearDown() }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let entries = (1...EventStore.maxAuditEvents).map { statusEvent($0) }
         for entry in entries { store.add(entry) }
         let early = TestApp.date(2026, 10, 30, 23, 0)
@@ -1646,9 +1648,9 @@ final class Item90SignerTests: XCTestCase {
         TestIsolation.setUp(folderPrefix: "Item182RemovalsNoKey")
         defer { TestIsolation.tearDown() }
         try writeRemovals([UUID()])
-        EventStore.limitRemovalsKeyForTesting = { _ in nil }
-        defer { EventStore.limitRemovalsKeyForTesting = nil }
-        XCTAssertEqual(EventStore().limitRemovals, [])
+        switches.limitRemovalsKey = { _ in nil }
+        defer { switches.limitRemovalsKey = nil }
+        XCTAssertEqual(EventStore(switchesForTesting: switches).limitRemovals, [])
         XCTAssertFalse(FileManager.default.fileExists(atPath: try removalsURL().path), "set aside")
     }
 
@@ -1658,13 +1660,13 @@ final class Item90SignerTests: XCTestCase {
         TestIsolation.setUp(folderPrefix: "Item182RemovalsKey")
         defer { TestIsolation.tearDown() }
         KeychainService.deleteLimitRemovalsKeyForTesting()   // made afresh by the store's first write
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let oldest = statusEvent(0)
         store.add(oldest)
         for minute in 1...EventStore.maxAuditEvents { store.add(statusEvent(minute)) }
         store.drainIOForTesting()
         XCTAssertEqual(try readRemovals(), [oldest.id], "checked with the phone's key")
-        XCTAssertEqual(EventStore().limitRemovals, [oldest.id], "read back")
+        XCTAssertEqual(EventStore(switchesForTesting: switches).limitRemovals, [oldest.id], "read back")
         let kept = try XCTUnwrap(KeychainService.limitRemovalsKeyKeptForTesting())
         XCTAssertEqual(kept.accessible, kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as String)
         XCTAssertFalse(kept.synchronizable)
@@ -1682,7 +1684,7 @@ final class Item90SignerTests: XCTestCase {
         try JSONEncoder().encode([held]).write(to: log)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
-        let store = EventStore(protectedDataAvailable: { false })
+        let store = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "waiting for the unlock")
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)   // the keys arrive
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
@@ -1697,9 +1699,9 @@ final class Item90SignerTests: XCTestCase {
     func testWithoutAKeyTheRemovalsAreNotWrittenAndTheLogIs() throws {
         TestIsolation.setUp(folderPrefix: "Item182RemovalsNoKeyWrite")
         defer { TestIsolation.tearDown() }
-        EventStore.limitRemovalsKeyForTesting = { _ in nil }
-        defer { EventStore.limitRemovalsKeyForTesting = nil }
-        let store = EventStore()
+        switches.limitRemovalsKey = { _ in nil }
+        defer { switches.limitRemovalsKey = nil }
+        let store = EventStore(switchesForTesting: switches)
         let oldest = statusEvent(0)
         store.add(oldest)
         for minute in 1...EventStore.maxAuditEvents { store.add(statusEvent(minute)) }
@@ -1786,7 +1788,7 @@ final class Item90SignerTests: XCTestCase {
     func testALineWrittenAgainTakesThePlaceOfItsICloudCopy() throws {
         TestIsolation.setUp(folderPrefix: "Item182LineCopy")
         defer { TestIsolation.tearDown() }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }   // no account: nothing waits on CloudKit
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: cloud,
@@ -1913,7 +1915,7 @@ final class Item90SignerTests: XCTestCase {
     func testTheLimitTakesNoLineTheSignerStillOwes() throws {
         TestIsolation.setUp(folderPrefix: "Item182LineHeld")
         defer { TestIsolation.tearDown() }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let early = TestApp.date(2026, 10, 30, 23, 0)   // older than every status entry below
         let line = Event(id: UUID(), startDate: early, endDate: early, triggeredSensors: [], cloudSyncState: .pending,
                          stateChange: Event.signedRecordsGoneKind(count: 1, first: nil, last: nil))
@@ -1932,7 +1934,7 @@ final class Item90SignerTests: XCTestCase {
     func testALateLineTakesNoNewerStatusEntrysPlace() throws {
         TestIsolation.setUp(folderPrefix: "Item182LateLine")
         defer { TestIsolation.tearDown() }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let entries = (1...EventStore.maxAuditEvents).map { statusEvent($0) }
         for entry in entries { store.add(entry) }
         let early = TestApp.date(2026, 10, 30, 23, 0)   // older than every status entry above
@@ -1953,7 +1955,7 @@ final class Item90SignerTests: XCTestCase {
     func testANewRowGoesFirstAndOnlyTheSignersLineTakesItsPlaceByItsTime() throws {
         TestIsolation.setUp(folderPrefix: "Item182RowFirst")
         defer { TestIsolation.tearDown() }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let entries = (1...3).map { statusEvent($0) }
         for entry in entries { store.add(entry) }
         let earlier = entries[0].startDate.addingTimeInterval(20)
@@ -2000,7 +2002,7 @@ final class Item90SignerTests: XCTestCase {
         let keys = FakeKeyService(chain: chain)
         _ = try launchSigningOneRecord(keys)
         try JSONEncoder().encode([Event]()).write(to: try logURL())
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
         signing.writeLines { _, _, _, _ in false }   // an engine that cannot take the line: it stays owed
         relaunched.add(event(2))
@@ -2216,7 +2218,7 @@ final class Item90SignerTests: XCTestCase {
         let keys = FakeKeyService(chain: chain)
         let x = try launchSigningOneRecord(keys)
         try JSONEncoder().encode([Event]()).write(to: try logURL())   // x taken out of the log
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
         let appFile = EvidenceSignatureFile(url: relaunched.evidenceSignaturesURL)
         XCTAssertTrue(pump(until: { namesGone([x.id], in: appFile, chain) }, timeout: 5), "named gone at launch")
@@ -2235,7 +2237,7 @@ final class Item90SignerTests: XCTestCase {
         try JSONEncoder().encode([Event]()).write(to: log)   // at the unlock, the log without x
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
-        let store = EventStore(protectedDataAvailable: { false })
+        let store = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "waiting for the unlock")
         let signing = EvidenceSigning(store: store, keys: keys, center: NotificationCenter())
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)   // the keys arrive
@@ -2256,7 +2258,7 @@ final class Item90SignerTests: XCTestCase {
         let x = try launchSigningOneRecord(keys)
         try JSONEncoder().encode([Event]()).write(to: try logURL())   // the log without it
         try journal(x)   // the journal with it: a write the app did not finish
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         XCTAssertTrue(relaunched.events.contains { $0.id == x.id }, "the journal brought it back")
         let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
         let appFile = EvidenceSignatureFile(url: relaunched.evidenceSignaturesURL)
@@ -2278,7 +2280,7 @@ final class Item90SignerTests: XCTestCase {
         let log = try logURL()   // the log as it was, x in it
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
-        let store = EventStore(protectedDataAvailable: { false })
+        let store = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "waiting for the unlock")
         let signing = EvidenceSigning(store: store, keys: keys, center: NotificationCenter())
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)   // the keys arrive
@@ -2301,7 +2303,7 @@ final class Item90SignerTests: XCTestCase {
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         // A launch that certifies the key and signs b, its write and the journal's checkpoint settled (an async test
         // waits by suspending: `launchSigningOneRecord` runs the run loop, which an async test cannot).
-        let launch = EventStore()
+        let launch = EventStore(switchesForTesting: switches)
         let launchSigning = EvidenceSigning(store: launch, keys: keys, center: NotificationCenter())
         let launchFile = EvidenceSignatureFile(url: launch.evidenceSignaturesURL)
         try await waitUntil { launchFile.read()?.contains { $0.kind == .keyCertified } == true }
@@ -2319,7 +2321,7 @@ final class Item90SignerTests: XCTestCase {
         let permissions = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: root.path)[.posixPermissions])
         defer { try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: root.path) }
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)   // no backup can be made
-        let failed = EventStore(protectedDataAvailable: { true })
+        let failed = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         XCTAssertTrue(failed.loadFailed)
         XCTAssertTrue(failed.events.contains { $0.id == b.id }, "the journal brought it back")
         let signing = EvidenceSigning(store: failed, keys: keys, center: NotificationCenter())
@@ -2614,7 +2616,7 @@ final class Item90SignerTests: XCTestCase {
 
     /// The removals' file holding `removals`, checked with this phone's key, as the store writes it.
     private func writeRemovals(_ removals: Set<UUID>) throws {
-        let key = try XCTUnwrap(EventStore.limitRemovalsKey(create: true))
+        let key = try XCTUnwrap(KeychainService.limitRemovalsKey(create: true))
         let unknown = Dictionary(uniqueKeysWithValues: removals.map { ($0, RecordIdentity(start: nil, kind: nil)) })
         try EventStore.limitRemovalsData(unknown, key: key).write(to: try removalsURL())
     }
@@ -2626,7 +2628,7 @@ final class Item90SignerTests: XCTestCase {
 
     /// The removals the file holds, its check holding with this phone's key.
     private func readRemovals() throws -> Set<UUID> {
-        let key = try XCTUnwrap(EventStore.limitRemovalsKey(create: false))
+        let key = try XCTUnwrap(KeychainService.limitRemovalsKey(create: false))
         return Set(try XCTUnwrap(EventStore.limitRemovals(in: try Data(contentsOf: try removalsURL()), key: key), "checked").keys)
     }
 
@@ -2666,7 +2668,7 @@ final class Item90SignerTests: XCTestCase {
     /// A launch whose limit removes its oldest status entry, with no signer to account for it, its writes and the
     /// journal's checkpoint settled: the removal, owed on disk.
     private func removeOneByTheLimitAndSettle() throws -> UUID {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let oldest = statusEvent(0)
         store.add(oldest)
         for minute in 1...EventStore.maxAuditEvents { store.add(statusEvent(minute)) }
@@ -2713,7 +2715,7 @@ final class Item90SignerTests: XCTestCase {
     /// A launch of the app's signing that certifies the key and signs one record, its write and the journal's checkpoint
     /// settled: the record.
     private func launchSigningOneRecord(_ keys: FakeKeyService) throws -> Event {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let signing = EvidenceSigning(store: store, keys: keys, center: NotificationCenter())
         let appFile = EvidenceSignatureFile(url: store.evidenceSignaturesURL)
         XCTAssertTrue(pump(until: { appFile.read()?.contains { $0.kind == .keyCertified } == true }, timeout: 5), "certified")
@@ -2790,7 +2792,7 @@ extension Item90SignerTests {
         let keys = FakeKeyService(chain: chain)
         let signed = try launchSigningOneRecord(keys)
         try JSONEncoder().encode([Event]()).write(to: try logURL())
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         XCTAssertTrue(relaunched.hasReadTheLog)
         let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
         let lines = LoggedLines()
@@ -3254,13 +3256,13 @@ extension Item90SignerTests {
         defer { TestIsolation.tearDown() }
         let mine = event(1)
         try writeLog(mine: mine)
-        let launched = EventStore()
+        let launched = EventStore(switchesForTesting: switches)
         XCTAssertEqual(launched.logReadAtLaunch, [mine.id], "this phone's own records, at launch")
         launched.drainIOForTesting()
         let log = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent("events.json")
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed: a locked launch
         let phone = LockState()
-        let locked = EventStore(protectedDataAvailable: { phone.unlocked })
+        let locked = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertNil(locked.logReadAtLaunch, "none while the log waits for the unlock")
         let told = HandedLog()
         locked.onLogRead = { told.ids = $0 }
@@ -3297,7 +3299,7 @@ extension Item90SignerTests {
         let log = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent("events.json")
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed: a locked launch
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         let signing = EvidenceSigning(store: store, keys: FakeKeyService(chain: try TestAttestationChain()),
                                       center: NotificationCenter())
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
@@ -3312,7 +3314,7 @@ extension Item90SignerTests {
 
     /// The test's log on disk: `mine`, a record of this phone's, and another device's copy beside it.
     private func writeLog(mine: Event) throws {
-        let writer = EventStore()
+        let writer = EventStore(switchesForTesting: switches)
         var theirs = event(2)
         theirs.sourceDevice = "Owner's iPad"
         writer.add(mine)
@@ -3510,6 +3512,39 @@ extension Item90SignerTests {
     }
 
     /// A launch after an edited backup lost the signature file, its one record signed and its key named on the list.
+    /// BACKLOG 265's group 4, part 4 (ADR 0113): a link in the file's place after the file was lost (an edited backup) is
+    /// read as cannot read now until the launch has answered whether an earlier install's evidence is there; then it is
+    /// removed, never followed, and the signer goes on as after a lost file, with the line saying signatures are missing.
+    /// Red: read and written through the link.
+    func testALinkWhereTheFileWasIsRemovedOnceTheLaunchHasAnswered() async throws {
+        EvidenceSignatureFile.resetLaunchQuestionForTesting()
+        defer { EvidenceSignatureFile.resetLaunchQuestionForTesting() }
+        let list = TestKeyList()
+        let (signer, keys, _) = try makeSigner(keyList: list)
+        await signer.certifyIfNeeded(records: [])
+        let a = event(1)
+        await signer.logWritten(generation: 1, events: [a])
+        let first = try XCTUnwrap(file.read()?.first { $0.kind == .keyCertified }?.key)
+        await keys.lose(first.base64EncodedString())
+        let saved = try Data(contentsOf: file.url)
+        let target = folder.appendingPathComponent("elsewhere")
+        try saved.write(to: target)
+        try FileManager.default.removeItem(at: file.url)
+        try FileManager.default.createSymbolicLink(at: file.url, withDestinationURL: target)
+        let restored = relaunch(keys, keyList: list)
+        let lines = LineWriter()
+        await restored.writeLines(with: lines.write)
+        await restored.heardTheLogRead([a.id])
+        await restored.logWritten(generation: 1, events: [a])
+        XCTAssertEqual(lines.written, [], "nothing before the launch's answer")
+        XCTAssertEqual(try Data(contentsOf: target), saved, "nothing read or written through the link")
+        EvidenceSignatureFile.noteLaunchQuestionAnswered()
+        await restored.logWritten(generation: 2, events: [a])
+        XCTAssertEqual(lines.written, [Event.signaturesMissingKind])
+        XCTAssertNil(try? FileManager.default.destinationOfSymbolicLink(atPath: file.url.path), "the link removed")
+        XCTAssertEqual(try Data(contentsOf: target), saved, "its target untouched")
+    }
+
     private func relaunchAfterTheFileWasLost(_ list: TestKeyList) async throws -> (EvidenceSigner, Event) {
         let (signer, keys, _) = try makeSigner(keyList: list)
         await signer.certifyIfNeeded(records: [])
@@ -3616,7 +3651,7 @@ extension Item90SignerTests {
                         stateChange: "settingsReset")
         let pool = (2...(EventStore.maxAuditEvents + 1)).map { statusEvent($0) }   // each newer than x: its row the oldest
         try JSONEncoder().encode(pool.reversed() + [row]).write(to: try logURL())
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         XCTAssertFalse(relaunched.events.contains { $0.id == x.id }, "the limit removed the row")
         let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
         let appFile = EvidenceSignatureFile(url: relaunched.evidenceSignaturesURL)
@@ -3631,13 +3666,13 @@ extension Item90SignerTests {
     func testTheLimitsRemovalsKeepWhatEachRemovedRowWas() throws {
         TestIsolation.setUp(folderPrefix: "Item182RemovalIdentity")
         defer { TestIsolation.tearDown() }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let oldest = statusEvent(0)
         store.add(oldest)
         for minute in 1...EventStore.maxAuditEvents { store.add(statusEvent(minute)) }
         store.drainIOForTesting()
         XCTAssertEqual(store.limitRemovalsAsRemoved, [oldest.id: oldest.evidenceIdentity])
-        XCTAssertEqual(EventStore().limitRemovalsAsRemoved, [oldest.id: oldest.evidenceIdentity], "read back at launch")
+        XCTAssertEqual(EventStore(switchesForTesting: switches).limitRemovalsAsRemoved, [oldest.id: oldest.evidenceIdentity], "read back at launch")
     }
 
     /// codex-1 (the owner's "a"): a launch reads back from the removals' file what each removed row was, with neither the
@@ -3645,12 +3680,12 @@ extension Item90SignerTests {
     func testTheRemovalsFileReadsBackWhatEachRemovedRowWas() throws {
         TestIsolation.setUp(folderPrefix: "Item182RemovalsReadBack")
         defer { TestIsolation.tearDown() }
-        let key = try XCTUnwrap(EventStore.limitRemovalsKey(create: true))
+        let key = try XCTUnwrap(KeychainService.limitRemovalsKey(create: true))
         let removed = [UUID(): RecordIdentity(start: 1_793_000_000_000, kind: "settingsReset"),
                        UUID(): RecordIdentity(start: 1_793_000_060_000, kind: nil),
                        UUID(): RecordIdentity(start: 1_793_000_120_000, kind: nil, interrupted: true)]
         try EventStore.limitRemovalsData(removed, key: key).write(to: try removalsURL())
-        XCTAssertEqual(EventStore().limitRemovalsAsRemoved, removed)
+        XCTAssertEqual(EventStore(switchesForTesting: switches).limitRemovalsAsRemoved, removed)
     }
 
     /// codex-2 (the owner's "a"): the line is written at its absence statement's time, so a line written again after an
@@ -3750,7 +3785,7 @@ extension Item90SignerTests {
         row.interrupted = true
         let pool = (2...(EventStore.maxAuditEvents + 1)).map { statusEvent($0) }   // each newer than x: its row the oldest
         try JSONEncoder().encode(pool.reversed() + [row]).write(to: try logURL())
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         XCTAssertFalse(relaunched.events.contains { $0.id == x.id }, "the limit removed the row")
         let signing = EvidenceSigning(store: relaunched, keys: keys, center: NotificationCenter())
         let appFile = EvidenceSignatureFile(url: relaunched.evidenceSignaturesURL)
@@ -3781,7 +3816,7 @@ extension Item90SignerTests {
     func testTheEngineWritesTheSignersLineAtTheTimeGiven() throws {
         TestIsolation.setUp(folderPrefix: "Item182LineTime")
         defer { TestIsolation.tearDown() }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }   // no account: nothing waits on CloudKit
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: cloud,
@@ -3810,7 +3845,7 @@ extension Item90SignerTests {
         let disarm = Event(startDate: early, endDate: early, triggeredSensors: [], cloudSyncState: .pending,
                            stateChange: "settingsReset")
         try XCTUnwrap(EventStore.journalLine(for: disarm)).write(to: root.appendingPathComponent("events.journal"))
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         XCTAssertEqual(store.events.first?.id, disarm.id, "brought back first")
         XCTAssertEqual(store.limitRemovals, [entries[0].id], "the log's last entry taken")
         store.drainIOForTesting()
@@ -3830,7 +3865,7 @@ extension Item90SignerTests {
         try writeRemovals([removed.id])                                                                 // before it, its removal
         let journal = root.appendingPathComponent("events.journal")
         try XCTUnwrap(EventStore.journalLine(for: removed)).write(to: journal)                          // its line not yet retired
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         XCTAssertFalse(store.events.contains { $0.id == removed.id }, "not brought back")
         XCTAssertEqual(store.limitRemovals, [removed.id], "its removal kept for the signer")
         store.drainIOForTesting()
@@ -3852,7 +3887,7 @@ extension Item90SignerTests {
         try JSONEncoder().encode(entries.reversed()).write(to: try logURL())
         let journal = root.appendingPathComponent("events.journal")
         try XCTUnwrap(EventStore.journalLine(for: entries[0])).write(to: journal)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.add(statusEvent(EventStore.maxAuditEvents + 1))   // the limit removes entries[0], its line owed retirement
         store.forgetLimitRemovals([entries[0].id])               // the signer's account, before the checkpoint
         XCTAssertEqual(store.limitRemovals, [entries[0].id], "kept while its line is owed")
@@ -3877,7 +3912,7 @@ extension Item90SignerTests {
         var journal = Data()
         for event in [first, second] { journal.append(try XCTUnwrap(EventStore.journalLine(for: event))) }
         try journal.write(to: root.appendingPathComponent("events.journal"))
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         XCTAssertEqual(store.events.prefix(2).map(\.id), [second.id, first.id], "the last to come in first")
         store.drainIOForTesting()
     }
@@ -3887,7 +3922,7 @@ extension Item90SignerTests {
     func testAMergeThatChangesNothingLeavesTheLogsOrder() throws {
         TestIsolation.setUp(folderPrefix: "Item182MergeKeepsOrder")
         defer { TestIsolation.tearDown() }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let entries = (1...EventStore.maxAuditEvents).map { statusEvent($0) }
         for entry in entries { store.add(entry) }
         let early = TestApp.date(2026, 10, 30, 23, 0)
@@ -3937,7 +3972,7 @@ extension Item90SignerTests {
         try JSONEncoder().encode(entries.reversed()).write(to: try logURL())
         let journal = root.appendingPathComponent("events.journal")
         try XCTUnwrap(EventStore.journalLine(for: entries[0])).write(to: journal)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let permissions = try XCTUnwrap(FileManager.default.attributesOfItem(atPath: root.path)[.posixPermissions])
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)   // the log cannot be replaced
         defer { try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: root.path) }
@@ -3965,9 +4000,9 @@ extension Item90SignerTests {
         try JSONEncoder().encode(entries.reversed()).write(to: try logURL())
         let journal = root.appendingPathComponent("events.journal")
         try XCTUnwrap(EventStore.journalLine(for: entries[0])).write(to: journal)
-        let store = EventStore()
-        EventStore.fullSyncFailsForTesting = true
-        defer { EventStore.fullSyncFailsForTesting = false }
+        let store = EventStore(switchesForTesting: switches)
+        switches.fullSyncFails = true
+        defer { switches.fullSyncFails = false }
         store.add(statusEvent(EventStore.maxAuditEvents + 1))
         store.drainIOForTesting()
         func lineKept() -> Bool {
@@ -3978,7 +4013,7 @@ extension Item90SignerTests {
         wait(for: [synced], timeout: 5)
         store.drainIOForTesting()
         XCTAssertTrue(lineKept(), "kept while the sync failed")
-        EventStore.fullSyncFailsForTesting = false
+        switches.fullSyncFails = false
         store.flush()
         store.drainIOForTesting()
         XCTAssertTrue(pump(until: { !lineKept() }, timeout: 5), "retired once a checkpoint's sync lands")
@@ -3998,7 +4033,7 @@ extension Item90SignerTests {
         let line = Event(id: UUID(), startDate: early, endDate: early, triggeredSensors: [], cloudSyncState: .pending,
                          stateChange: Event.signedRecordsGoneKind(count: 1, first: nil, last: nil))
         try XCTUnwrap(EventStore.journalLine(for: line)).write(to: root.appendingPathComponent("events.journal"))
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         XCTAssertTrue(store.limitRemovals.isDisjoint(with: entries.map(\.id)), "no newer entry taken in its place")
         XCTAssertNotEqual(store.events.first?.id, line.id, "not first")
         store.drainIOForTesting()
@@ -4028,13 +4063,13 @@ extension Item90SignerTests {
         try JSONEncoder().encode(entries.reversed()).write(to: try logURL())
         let journal = root.appendingPathComponent("events.journal")
         try XCTUnwrap(EventStore.journalLine(for: x)).write(to: journal)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         func lineKept() -> Bool {
             (try? Data(contentsOf: journal)).map { EventStore.journaledEvents(in: $0).contains { $0.id == x.id } } ?? false
         }
         store.beginUpload(x.id)
-        EventStore.fullSyncFailsForTesting = true
-        defer { EventStore.fullSyncFailsForTesting = false }
+        switches.fullSyncFails = true
+        defer { switches.fullSyncFails = false }
         store.add(statusEvent(EventStore.maxAuditEvents + 1))   // over by one, x's upload running: nothing taken
         XCTAssertEqual(store.limitRemovals, [], "nothing taken while x uploads")
         store.drainIOForTesting()
@@ -4043,7 +4078,7 @@ extension Item90SignerTests {
         wait(for: [checkpointed], timeout: 5)
         store.drainIOForTesting()
         XCTAssertTrue(lineKept(), "kept while the sync failed")
-        EventStore.fullSyncFailsForTesting = false
+        switches.fullSyncFails = false
         store.endUpload(x.id)   // the limit applies again: x goes
         XCTAssertEqual(store.limitRemovals, [x.id], "the waiting pass took x")
         store.forgetLimitRemovals([x.id])   // the signer's account, before the checkpoint
@@ -4052,7 +4087,7 @@ extension Item90SignerTests {
         XCTAssertTrue(pump(until: { !lineKept() }, timeout: 5), "its line retired")
         XCTAssertEqual(store.limitRemovals, [], "forgotten once its line is retired")
         store.drainIOForTesting()
-        let next = EventStore()
+        let next = EventStore(switchesForTesting: switches)
         XCTAssertFalse(next.events.contains { $0.id == x.id }, "the next launch does not bring it back")
         next.drainIOForTesting()
     }

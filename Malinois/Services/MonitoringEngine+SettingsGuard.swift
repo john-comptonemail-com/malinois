@@ -22,15 +22,40 @@ extension MonitoringEngine {
     /// answer allows, the "backup turned off" entry with backup off among it (GPT-6-d3.1), by the condition the end of
     /// the event log's wait asks with, so that whichever of the two comes last asks.
     func settingsDidResolve(afterWaiting waited: Bool) {
-        if settings.wasResetAtLoad { recordSettingsReset() } else { adoptProtectionSettingsIfNeeded() }
+        if settings.wasResetAtLoad {
+            recordSettingsReset()
+        } else {
+            takeTheBaselinesPeriodIfNoneStored()
+            adoptProtectionSettingsIfNeeded()
+        }
         refreshDeviceName()
+        // What the settings store keeps for the owner is read once it holds the owner's values (BACKLOG 265's group 3):
+        // the owed "disarmed" alerts, before the sweep below asks whether anything waits (part 2; -18), and Home's notice
+        // of a skipped re-arm (part 7).
+        cloudCoordinator.loadOwedDisarmAlerts()
+        showSavedReArmSkippedNotice()
         if waited { sweepIfSomethingWaits() }
     }
 
     // MARK: - The protection-settings baseline (item 91)
 
     /// The protection settings as the log last recorded them (item 91), kept on this device.
-    private static let recordedProtectionKey = "com.malinois.protection.recorded"
+    nonisolated private static let recordedProtectionKey = "com.malinois.protection.recorded"
+
+    /// The protection settings as the log last recorded them; nil when none can be read. The automatic clean-up acts on
+    /// their period, never on the picker's live value (ADR 0114).
+    nonisolated static func recordedProtection() -> ProtectionSettings? {
+        UserDefaults.standard.data(forKey: recordedProtectionKey).flatMap { try? StoredJSON.decode(ProtectionSettings.self, from: $0) }
+    }
+
+    /// An install that never had its settings stored, with a baseline the log recorded, is an update from an earlier
+    /// version, not a new install (ADR 0114): it goes on with the baseline's period, or 12 months, every earlier version's
+    /// default, where the baseline has none. No change entry; the settings are stored with it.
+    private func takeTheBaselinesPeriodIfNoneStored() {
+        guard settings.noneStoredAtLoad, let recorded = Self.recordedProtection() else { return }
+        settings.cloudRetention = recorded.cloudRetention ?? .months12
+        settings.save()
+    }
 
     /// Adopts the settings present at launch only when there is no readable recorded baseline.
     /// Writes no audit row: existing configuration is history, not an edit. A valid baseline

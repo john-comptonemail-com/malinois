@@ -5,8 +5,12 @@ extension MonitoringEngine {
     typealias ArmTapOutcome = MonitoringArmingFlow.ArmTapOutcome
     var calibrationDuration: TimeInterval { armingFlow.calibrationDuration }
 
-    func beginArming() {
-        armingFlow.beginArming()
+    typealias ArmOrigin = MonitoringArmingFlow.ArmOrigin
+
+    /// `origin`: the owner's ARM tap (the default, as Home's tap and the PIN gate reach it), or the automatic re-arm after
+    /// a relaunch (BACKLOG 265's group 3, part 3).
+    func beginArming(origin: ArmOrigin = .ownerTap) {
+        armingFlow.beginArming(origin: origin)
     }
 
     /// Pure (unit-tested). Arming is blocked only when the owner asked for the requirement

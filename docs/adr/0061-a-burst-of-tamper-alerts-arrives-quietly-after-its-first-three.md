@@ -53,6 +53,9 @@ two devices first, then a schema deploy to Production). Ruled: (1), in 1.8.2, wi
    Once a burst runs, its last arrival is kept with the record, so the record's bounds cannot end it; an arrival dated
    before any the record holds (the clock moved back) starts the record afresh, and taps (`arrive`; the second and
    third amendments).
+   Since 1.15 (ADR 0113, BACKLOG item 265's group 4): during a running burst, the first tamper alert at least ten
+   minutes after the last one that sounded is Time Sensitive with its sound again; a fourth change, so in a record of
+   its own.
 2. **A quiet alert** is passive, without sound, and its words say why: "Tamper detected on your device - one of many
    alerts arriving at once. The Event Log has each one." It is still delivered to Notification Center with the others,
    and the record still comes into the log.

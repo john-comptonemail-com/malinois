@@ -15,6 +15,7 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
+import os
 
 extension CameraController {
     /// A sampled frame of a finished clip, and when in the clip it is.
@@ -39,8 +40,14 @@ extension CameraController {
     }
 
     #if DEBUG
-    /// Test-only (codex-14 on 1.8.2): AVFoundation never answers, neither the clip's length nor its frames.
-    nonisolated(unsafe) static var thumbnailStallsForTesting = false
+    /// Test-only (codex-14 on 1.8.2): AVFoundation never answers, neither the clip's length nor its frames. Kept under a
+    /// lock (BACKLOG 265): the event store's file queue reads it as it stores a clip while a test sets it on the main
+    /// thread. A static still, since the tests also call the thumbnail's code with no store.
+    static var thumbnailStallsForTesting: Bool {
+        get { thumbnailStalls.withLock { $0 } }
+        set { thumbnailStalls.withLock { $0 = newValue } }
+    }
+    private static let thumbnailStalls = OSAllocatedUnfairLock(initialState: false)
     #endif
 
     /// Two samples a second, from the clip's start (the owner's refinement).

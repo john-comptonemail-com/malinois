@@ -589,11 +589,12 @@ final class AppSettingsTests: XCTestCase {
 
     // MARK: - Cloud retention policy (32.R2)
 
-    /// Settings saved before the policy existed decode to the default (auto, 12 months). An unknown future case degrades
-    /// to Keep forever instead of resetting everything (item 224's point 3, Item224FailureNoticeTests).
+    /// A new install starts at Keep forever (ADR 0114); settings saved before the policy existed decode to that version's
+    /// default, 12 months. An unknown future case degrades to Keep forever instead of resetting everything (item 224's
+    /// point 3, Item224FailureNoticeTests).
     func testCloudRetentionDefaultsAndRoundTrip() throws {
         let fresh = AppSettings()
-        XCTAssertEqual(fresh.cloudRetention, .months12, "the default is the least destructive auto value")
+        XCTAssertEqual(fresh.cloudRetention, .forever, "a new install deletes nothing until a period is chosen")
 
         // Round trip preserves an explicit choice.
         fresh.cloudRetention = .manual

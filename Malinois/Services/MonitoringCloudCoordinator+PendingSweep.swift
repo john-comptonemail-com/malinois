@@ -42,7 +42,7 @@ extension MonitoringCloudCoordinator {
 
     /// The transient failure this pass has met, if any: the cloud sender's own report — or,
     /// under the test seam, the closure's.
-    private var sweepTransient: CloudExfiltrator.TransientFailure? {
+    var sweepTransient: CloudExfiltrator.TransientFailure? {
         #if DEBUG
         if sweepUploadForTesting != nil { return sweepTransientForTesting }
         #endif
@@ -84,6 +84,18 @@ extension MonitoringCloudCoordinator {
         return transient.retryAfter != nil || failuresInARow >= sweepMaxFailuresInARow
     }
 
+    /// The owed "disarmed" alerts' list in the settings store (BACKLOG 265's group 3, part 2): event IDs, oldest first.
+    nonisolated static let owedDisarmAlertsKey = "com.malinois.cloud.owedDisarmAlerts"
+    /// At most this many alerts are owed; the oldest goes first.
+    nonisolated static let owedDisarmAlertsLimit = 20
+
+    /// Pure (unit-tested; BACKLOG 265's group 3, part 2): the owed list with `id` added, once, at its end, the oldest
+    /// dropped past `owedDisarmAlertsLimit`.
+    nonisolated static func addingOwedDisarmAlert(_ id: UUID, to list: [UUID]) -> [UUID] {
+        guard !list.contains(id) else { return list }
+        return Array((list + [id]).suffix(owedDisarmAlertsLimit))
+    }
+
     /// A disarm record sent later than this after it happened is "late" (item 74 line 9).
     nonisolated static let lateDisarmSignalAge: TimeInterval = 600
 
@@ -110,7 +122,8 @@ extension MonitoringCloudCoordinator {
 
     /// Pure (unit-tested; item 162's ds4f1-1017-6, item 187's deepseek-5): the late disarm that carries a pass's one
     /// "disarmed" alert when the newest, which was to carry it, sent none: the newest of the pass's late disarms whose
-    /// record reached iCloud (`uploaded`), the newest itself when its record landed and only its alert failed. Nil when
+    /// record reached iCloud (`uploaded`: in the pass, or before it for an owed alert, BACKLOG 265's group 3, part 2), the
+    /// newest itself when its record landed and only its alert failed. Nil when
     /// the newest's alert went out (`alerted`), or no late disarm's record landed. Before, that pass sent no alert when
     /// the newest did not land, and later (until 1.11) none when its record landed and its alert did not.
     nonisolated static func lateDisarmAlertStandIn(late: [Event], uploaded: Set<UUID>, alerted: Set<UUID>) -> Event? {
@@ -118,14 +131,30 @@ extension MonitoringCloudCoordinator {
         return late.filter { uploaded.contains($0.id) }.max(by: { $0.startDate < $1.startDate })
     }
 
-    /// The late disarms' one alert, sent for `event`, a late disarm whose record landed in this pass, when the newest
-    /// did not (`lateDisarmAlertStandIn`). Its failure is logged, as any disarm signal's is.
-    private func sendLateDisarmAlert(for event: Event) async {
+    /// The late disarms' one alert, sent for `event`, a late disarm whose record landed, in this pass or before it (an
+    /// owed alert's), when the newest did not send one (`lateDisarmAlertStandIn`). Answers as the alert sender does; the
+    /// sweep's seam counts it as sent.
+    private func sendLateDisarmAlert(for event: Event) async -> CloudExfiltrator.AlertAnswer {
         #if DEBUG
         sweepStandInAlertsForTesting.append(event.id)
-        if sweepUploadForTesting != nil { return }
+        if sweepUploadForTesting != nil { return .sent }
         #endif
-        await cloud.pushDisarmSignal(event)
+        return await cloud.pushDisarmSignal(event)
+    }
+
+    /// One piece of a pass's work: a record's upload, with the alert behind it when it carries one, or an owed
+    /// "disarmed" alert sent alone (BACKLOG 265's group 3, part 2).
+    enum SweepWork: Sendable {
+        case upload(Event)
+        case alert(Event)
+    }
+
+    /// A piece of a pass's work done: `muted` names the late disarms whose alert the pass skips (item 74 line 9).
+    func sweepWork(_ work: SweepWork, muted: Set<UUID>) async -> SweepUploadOutcome {
+        switch work {
+        case .upload(let event): return await sweepUpload(event, disarmSignal: !muted.contains(event.id))
+        case .alert(let event): return await sweepOwedAlert(event)
+        }
     }
 
     /// One record's upload inside the sweep.
@@ -180,12 +209,13 @@ extension MonitoringCloudCoordinator {
     }
 
     /// Whether a sweep would have anything to do: a record of this phone's not yet sent that the backup rules allow and
-    /// that is not held on this phone for good (GPT-6-d3.3), or a capture owing iCloud's answer before it is marked
-    /// lost. What the end of a wait, the settings read after one and a launch's recovery ask by, and what an owed sweep
-    /// runs only with (round d4): no identity lookup for nothing.
+    /// that is not held on this phone for good (GPT-6-d3.3), a capture owing iCloud's answer before it is marked lost,
+    /// or an owed "disarmed" alert that may go alone (`owedAlertRows`; BACKLOG 265's group 3, part 2). What the end of a
+    /// wait, the settings read after one, a launch's recovery and the armed check ask by, and what an owed sweep runs
+    /// only with (round d4): no identity lookup for nothing.
     var somethingWaitsForASweep: Bool {
         eventStore.events.contains { $0.cloudSyncState != .synced && backupAllows($0) && !cloud.enrollment.holdsForGood($0) }
-            || discardChecksOwed > 0
+            || discardChecksOwed > 0 || !owedAlertRows().isEmpty
     }
 
     /// Asks for a sweep that must not be lost when something waits for one (`somethingWaitsForASweep`), and for none
@@ -207,6 +237,8 @@ extension MonitoringCloudCoordinator {
         pruneCloudBindingsIfReadable()
         guard cloudCopiesCheckOwedAfterTheReading else { return }
         cloudCopiesCheckOwedAfterTheReading = false
+        // After a check running now, not dropped as a second check would be (ADR 0114).
+        if cloudCopiesCheckRunning { cloudCopiesCheckOwedAfterTheRunningOne = true; return }
         let lifetime = retainHostForFiniteWork()
         Task { defer { lifetime.keepAlive() }; await checkCloudCopies() }
     }
@@ -246,26 +278,40 @@ extension MonitoringCloudCoordinator {
         // pull-to-refresh). Run a few at a time so badges clear quickly without
         // flooding CloudKit.
         var pending = Self.sweepOrder(eventStore.events.filter { $0.cloudSyncState != .synced && backupAllows($0) })   // items 115, 148
+        // The owed "disarmed" alerts whose rows are synced go alone, one entry per event (BACKLOG 265's group 3, part 2),
+        // through a row's filters and before the late rule is taken, so an ineligible one mutes none.
+        var owed = owedAlertRows()
         if needsLease {
             if let lease, !doorClosedBeforeUploads {
                 pending = pending.filter { cloud.enrollment.authorizeUpload(event: $0, lease: lease) }
+                owed = owed.filter { cloud.enrollment.authorizeUpload(event: $0, lease: lease) }
             } else {
                 // The lookup failed for want of a network (item 152's lead 1) or met a throttle (item 155's S3), or the
                 // check met a named wait (codex-28): nothing handed out; the follow-up below keeps its wait.
                 pending = []
+                owed = []
             }
         }
-        // One "disarmed" alert for a backlog of late disarms, not one per record (item 74 line 9).
+        #if DEBUG
+        if sweepUploadForTesting != nil { owed = [] }   // the sweep's seam sends no alert alone
+        #endif
+        // One "disarmed" alert for a backlog of late disarms, not one per record (item 74 line 9), owed ones included.
         let passStart = Date()
-        let muted = Self.mutedLateDisarmSignals(in: pending, now: passStart, lateAfter: Self.lateDisarmSignalAge)
-        let late = Self.lateDisarms(in: pending, now: passStart, lateAfter: Self.lateDisarmSignalAge)
+        let muted = Self.mutedLateDisarmSignals(in: pending + owed, now: passStart, lateAfter: Self.lateDisarmSignalAge)
+        let late = Self.lateDisarms(in: pending + owed, now: passStart, lateAfter: Self.lateDisarmSignalAge)
+        let work = pending.map(SweepWork.upload) + owed.filter { !muted.contains($0.id) }.map(SweepWork.alert)
         let maxConcurrent = 3
-        var uploadedIDs = Set<UUID>()   // what each upload did, for the late disarms' alert (item 170's codex-3)
-        var alertedIDs = Set<UUID>()    // whose "disarmed" alert went out behind its record (item 187's deepseek-5)
+        // What each upload did, for the late disarms' alert (item 170's codex-3); an owed alert's record landed before it
+        // (part 2; -6).
+        var uploadedIDs = Set(owed.map(\.id))
+        var alertedIDs = Set<UUID>()    // whose "disarmed" alert went out, behind its record or alone (item 187's deepseek-5)
+        // The pass's own work, what its progress counts (-35): a row it handed out synced by that upload, an owed alert
+        // that went. A row already synced, an owed one's, is none.
+        var progressed = 0
         await withTaskGroup(of: SweepUploadOutcome.self) { group in
-            var next = pending.makeIterator()
+            var next = work.makeIterator()
             for _ in 0..<maxConcurrent {
-                if let event = next.next() { group.addTask { await self.sweepUpload(event, disarmSignal: !muted.contains(event.id)) } }
+                if let item = next.next() { group.addTask { await self.sweepWork(item, muted: muted) } }
             }
             // A throttle or an outage closes the door for this pass (item 79; the rule is
             // `sweepDoorClosed`): what is in flight finishes, and the rest waits for the
@@ -277,10 +323,11 @@ extension MonitoringCloudCoordinator {
             while let outcome = await group.next() {
                 if outcome.uploaded { uploadedIDs.insert(outcome.id) }
                 if outcome.alerted { alertedIDs.insert(outcome.id) }
+                if outcome.uploaded && outcome.landed { progressed += 1 }
                 failuresInARow = outcome.landed ? 0 : failuresInARow + 1
                 doorClosed = doorClosed || Self.sweepDoorClosed(transient: outcome.transient,
                                                                 failuresInARow: failuresInARow)
-                if !doorClosed, let event = next.next() { group.addTask { await self.sweepUpload(event, disarmSignal: !muted.contains(event.id)) } }
+                if !doorClosed, let item = next.next() { group.addTask { await self.sweepWork(item, muted: muted) } }
             }
         }
         // R3-2 backstop: a sweep whose only traffic was state records (their branch consumes
@@ -288,16 +335,35 @@ extension MonitoringCloudCoordinator {
         // the tail of every pass, so no process ends holding a detected-but-ignored reset.
         handleEncryptedDataResetIfNeeded()
 
-        let handedOut = Set(pending.map(\.id))
-        let landedIDs = Set(eventStore.events.filter { handedOut.contains($0.id) && $0.cloudSyncState == .synced }.map(\.id))
-        let landed = landedIDs.count
+        let landed = progressed
         // The late disarms' alert, if the newest, which was to carry it, sent none (item 162's ds4f1-1017-6): by what
         // each upload did, not by the rows, which a later cancel of a run can leave unsynced (item 170's codex-3), and by
-        // its alert, not its record, which can land with the alert failing behind it (item 187's deepseek-5).
+        // its alert, not its record, which can land with the alert failing behind it (item 187's deepseek-5). After a
+        // wait iCloud named in this pass none is sent: it is owed instead, for a later pass, and one that fails is owed
+        // too (BACKLOG 265's group 3, part 2; -29, -35).
+        var lateAlertWent = late.max(by: { $0.startDate < $1.startDate }).map { alertedIDs.contains($0.id) } ?? false
         if let standIn = Self.lateDisarmAlertStandIn(late: late, uploaded: uploadedIDs, alerted: alertedIDs) {
-            await sendLateDisarmAlert(for: standIn)
+            if sweepTransient?.retryAfter != nil {
+                noteOwedDisarmAlert(standIn.id)
+            } else {
+                let refusalsBefore = refusalsNoted
+                let answer = await sendLateDisarmAlert(for: standIn)
+                noteAlertAnswer(answer, refusalsBefore: refusalsBefore)
+                switch answer {
+                case .sent:
+                    lateAlertWent = true
+                    alertedIDs.insert(standIn.id)
+                case .failed:
+                    noteOwedDisarmAlert(standIn.id)
+                case .notAsked:
+                    break
+                }
+                handleEncryptedDataResetIfNeeded()   // a reset the stand-in met, acted on before a later pass (-34)
+            }
         }
-        let remaining = EventStore.unsyncedCount(in: eventStore.events) + discardChecksOwed   // an owed check comes back too (codex-28)
+        settleOwedDisarmAlerts(sent: alertedIDs, muted: muted, lateAlertWent: lateAlertWent, lease: lease)
+        // An owed check comes back too (codex-28), and an owed alert that may go alone (part 2; -35).
+        let remaining = EventStore.unsyncedCount(in: eventStore.events) + discardChecksOwed + owedAlertRows().count
         let idle = landed > 0 ? 0 : idlePasses + 1
         guard let wait = Self.sweepFollowUpDelay(remaining: remaining, transient: sweepTransient,
                                                  online: connectivity.isOnline, pass: pass, idlePasses: idle,

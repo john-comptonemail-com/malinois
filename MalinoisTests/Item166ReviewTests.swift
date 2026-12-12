@@ -25,6 +25,8 @@ import XCTest
 
 @MainActor
 final class Item166ReviewTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
 
     override func setUp() {
         super.setUp()
@@ -55,7 +57,7 @@ final class Item166ReviewTests: XCTestCase {
     /// An unsent capture whose full photo the byte limit discards, as the capturing phone records it (`thumbnail`: whether
     /// the capture has one). Returns the copy another phone fetched before the discard, and the one a retry then uploads.
     private func copiesAcrossADiscard(thumbnail: Bool) async throws -> (before: Event, after: Event) {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         defer { store.drainIOForTesting() }
         store.mediaBudgetForTesting = 1_000
         let at = Date().addingTimeInterval(-60)
@@ -183,7 +185,7 @@ final class Item166ReviewTests: XCTestCase {
         let now = Date()
 
         // A launch whose engine hears the limit's removals; an incident is recorded.
-        let first = EventStore()
+        let first = EventStore(switchesForTesting: switches)
         let firstPro = ProEntitlements(resolvedAs: .trial)
         engine(over: first, enrollment: enrollment, pro: firstPro).watchCountEvictions()
         let incident = Event(startDate: now, endDate: now, triggeredSensors: [.touch], cloudSyncState: .pending)
@@ -195,7 +197,7 @@ final class Item166ReviewTests: XCTestCase {
         firstPro.resolveForTesting(as: .free)   // the app is killed here: that launch's engine reports nothing more
 
         // The next launch reads the files.
-        let next = EventStore()
+        let next = EventStore(switchesForTesting: switches)
         next.drainIOForTesting()
         XCTAssertFalse(next.events.contains { $0.id == oldest.id }, "the incident is gone")
         XCTAssertTrue(next.removalsAwaitingReport.contains(oldest.id), "its report is still owed")
@@ -213,13 +215,13 @@ final class Item166ReviewTests: XCTestCase {
     func testAReportOwedBeforeTheEngineListensIsMadeOnceAndThenRetired() async throws {
         let (enrollment, oldest, _) = try await logAtTheIncidentLimit()
         do {
-            let first = EventStore()   // the Pro check has not answered: no engine listens
+            let first = EventStore(switchesForTesting: switches)   // the Pro check has not answered: no engine listens
             let now = Date()
             first.add(Event(startDate: now, endDate: now, triggeredSensors: [.touch], cloudSyncState: .pending))
             first.drainIOForTesting()
             XCTAssertTrue(first.removalsAwaitingReport.contains(oldest.id), "kept for the report")
         }   // the app ends before it answers
-        let next = EventStore()
+        let next = EventStore(switchesForTesting: switches)
         XCTAssertTrue(next.removalsAwaitingReport.contains(oldest.id), "the report is owed at the next launch")
         engine(over: next, enrollment: enrollment, pro: ProEntitlements(resolvedAs: .trial)).watchCountEvictions()
         let reported = await eventually {
@@ -232,7 +234,7 @@ final class Item166ReviewTests: XCTestCase {
             return !FileManager.default.fileExists(atPath: reports.path)
         }
         XCTAssertTrue(retired, "retired once a saved log has its entry")
-        XCTAssertTrue(EventStore().removalsAwaitingReport.isEmpty, "a report that has run is not owed again")
+        XCTAssertTrue(EventStore(switchesForTesting: switches).removalsAwaitingReport.isEmpty, "a report that has run is not owed again")
     }
 
     // MARK: - codex-23 on ae720ca: a capture is marked lost only when none of it reached iCloud
@@ -246,7 +248,7 @@ final class Item166ReviewTests: XCTestCase {
         let enrollment = CloudEnrollment(file: root.appendingPathComponent("grant/state.json"), authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "account-a", resolve: { "account-a" })
         XCTAssertTrue(verified, "a verified installation")
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let settings = AppSettings()
         settings.requireGuidedAccess = false
         let cloud = CloudExfiltrator(enrollment: enrollment)
@@ -294,7 +296,7 @@ final class Item166ReviewTests: XCTestCase {
         held[held.count - 1].secondaryMediaFilename = "../../\(root.lastPathComponent)/\(EvidenceSignatureFile.name)"
         let oldest = held[held.count - 1]
         try JSONEncoder().encode(held).write(to: root.appendingPathComponent("events.json"))
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.add(Event(startDate: now, endDate: now, triggeredSensors: [.touch], cloudSyncState: .pending))
         store.drainIOForTesting()
         XCTAssertFalse(store.events.contains { $0.id == oldest.id }, "the limit removed the row")
@@ -306,7 +308,7 @@ final class Item166ReviewTests: XCTestCase {
     func testANameThatIsNotAPlainFileNameHasNoURLAndCountsNoBytes() async throws {
         let fm = FileManager.default
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         defer { store.drainIOForTesting() }
         try fm.createDirectory(at: store.mediaDirectory, withIntermediateDirectories: true)
         let at = Date().addingTimeInterval(-60)
@@ -350,7 +352,7 @@ final class Item166ReviewTests: XCTestCase {
     func testALinkOrAFolderUnderAPlainNameNamesNoFile() throws {
         let fm = FileManager.default
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         defer { store.drainIOForTesting() }
         try fm.createDirectory(at: store.mediaDirectory, withIntermediateDirectories: true)
         let theLog = root.appendingPathComponent("the-log.json")
@@ -393,9 +395,9 @@ final class Item166ReviewTests: XCTestCase {
     /// cannot make leaves the journal as it was.
     func testAnAppendThatCannotOpenTheJournalNeverWritesOverIt() throws {
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         defer {
-            EventStore.journalOpenFailsForTesting = false
+            switches.journalOpenFails = false
             store.drainIOForTesting()
         }
         let now = Date()
@@ -404,7 +406,7 @@ final class Item166ReviewTests: XCTestCase {
         let journal = root.appendingPathComponent("events.journal")
         func journalText() throws -> String { String(bytes: try Data(contentsOf: journal), encoding: .utf8) ?? "" }
         XCTAssertTrue(try journalText().contains(first.id.uuidString))
-        EventStore.journalOpenFailsForTesting = true
+        switches.journalOpenFails = true
         let second = Event(startDate: now.addingTimeInterval(1), endDate: now.addingTimeInterval(1), triggeredSensors: [.touch],
                            cloudSyncState: .pending)
         store.add(second)
@@ -439,7 +441,8 @@ final class Item166ReviewTests: XCTestCase {
         defer { cloud.saveAttemptForTesting = nil }
         await engine.uploadSnapshotForTesting(capture, throughSweep: false)
         let uploaded = try XCTUnwrap(store.events.first { $0.id == capture.id })
-        XCTAssertEqual(uploaded.cloudSyncState, .pending, "the rear photo did not land")
+        XCTAssertEqual(uploaded.cloudSyncState, .localOnly,
+                       "the rear photo was refused: Local only (BACKLOG 265's group 3, part 1)")
         // The copy the other phone holds: the record as it went up, naming both cameras.
         let held = try XCTUnwrap(CloudExfiltrator.event(from:
             CloudExfiltrator.makeMetaRecord(uploaded, deviceName: "Desk phone", thumbnailURL: nil)))
@@ -594,7 +597,7 @@ final class Item166ReviewTests: XCTestCase {
                        "no record, as an older version saved it")
         try log.write(to: root.appendingPathComponent("events.json"))
 
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let settings = AppSettings()
         settings.requireGuidedAccess = false
         let cloud = CloudExfiltrator(enrollment: enrollment)
@@ -1201,7 +1204,7 @@ final class Item166ReviewTests: XCTestCase {
         let restored = try twoCameraCapture(minutesAgo: 60, withFilesIn: root.appendingPathComponent("Media", isDirectory: true))
         try JSONEncoder().encode([restored]).write(to: root.appendingPathComponent("events.json"))
         let enrollment = CloudEnrollment(file: root.appendingPathComponent("grant/state.json"), authenticate: { _ in true })
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         XCTAssertTrue(store.hasReadTheLog, "the restored log was read")
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
@@ -1234,7 +1237,7 @@ final class Item166ReviewTests: XCTestCase {
     func testACaptureRecordedBeforeVerificationIsStillMarkedAtOnce() async throws {
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         let enrollment = CloudEnrollment(file: root.appendingPathComponent("grant/state.json"), authenticate: { _ in true })
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
@@ -1284,7 +1287,7 @@ final class Item166ReviewTests: XCTestCase {
         try FileManager.default.copyItem(at: root, to: image)
         addTeardownBlock { try? FileManager.default.removeItem(at: image) }
         EventStore.rootOverrideForTesting = image
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         EventStore.rootOverrideForTesting = root
         XCTAssertTrue(store.hasReadTheLog, "the relaunch read the log")
         let enrollment = CloudEnrollment(file: image.appendingPathComponent("grant/state.json"), authenticate: { _ in true })
@@ -1327,7 +1330,7 @@ final class Item166ReviewTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)   // the log cannot be replaced
         defer { try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: root.path) }
         let enrollment = CloudEnrollment(file: grant.appendingPathComponent("state.json"), authenticate: { _ in true })
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         XCTAssertTrue(store.hasReadTheLog, "the restored log was read")
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
@@ -1367,7 +1370,7 @@ final class Item166ReviewTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: logURL.path)   // sealed
         UserDefaults.standard.set(0.5, forKey: MonitoringEngine.armedMarkerKey)   // an armed session the process died out of
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertFalse(store.hasReadTheLog, "the launch waits for the first unlock")
         store.mediaBudgetForTesting = 10
         let enrollment = CloudEnrollment(file: root.appendingPathComponent("grant/state.json"), authenticate: { _ in true })
@@ -1541,11 +1544,11 @@ final class Item166ReviewTests: XCTestCase {
     /// the log is sealed, and the next launch waits for the first unlock with a report already listening.
     private func anUnlockOwingTheOldest(restorable: Bool, removalRecorded: Bool = true) async throws
         -> (store: EventStore, oldest: Event, handed: HandedOver, phone: LockState) {
-        if !removalRecorded { EventStore.limitRemovalsKeyForTesting = { _ in nil } }
+        if !removalRecorded { switches.limitRemovalsKey = { _ in nil } }
         let (_, oldest, _) = try await logAtTheIncidentLimit()
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         do {
-            let first = EventStore()
+            let first = EventStore(switchesForTesting: switches)
             let now = Date()
             first.add(Event(startDate: now, endDate: now, triggeredSensors: [.touch], cloudSyncState: .pending))
             first.drainIOForTesting()
@@ -1564,7 +1567,7 @@ final class Item166ReviewTests: XCTestCase {
         }
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: logURL.path)   // sealed
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertFalse(store.hasReadTheLog, "the launch waits for the first unlock")
         let handed = HandedOver()
         store.onCountEviction = { removed, _ in handed.ids += removed.map(\.id) }   // a report already listening
@@ -1581,7 +1584,7 @@ final class Item166ReviewTests: XCTestCase {
     /// "not fully backed up" record spending that watch's or day's one record. The reports owed are handed over after the
     /// recovery, without the incidents it brought back.
     func testAnUnlockHandsOverNoReportForAnIncidentTheRecoveryBringsBack() async throws {
-        defer { EventStore.limitRemovalsKeyForTesting = nil }
+        defer { switches.limitRemovalsKey = nil }
         let (store, oldest, handed, _) = try await anUnlockOwingTheOldest(restorable: true, removalRecorded: false)
         XCTAssertTrue(store.events.contains { $0.id == oldest.id }, "the recovery brought the oldest back")
         let reported = await eventually(within: 0.5) { handed.ids.contains(oldest.id) }
@@ -1647,7 +1650,7 @@ final class Item166ReviewTests: XCTestCase {
         let (enrollment, oldest, _) = try await logAtTheIncidentLimit()
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         do {
-            let first = EventStore()   // no engine listens yet: the report for the oldest is owed
+            let first = EventStore(switchesForTesting: switches)   // no engine listens yet: the report for the oldest is owed
             let now = Date()
             first.add(Event(startDate: now, endDate: now, triggeredSensors: [.touch], cloudSyncState: .pending))
             first.drainIOForTesting()
@@ -1663,15 +1666,15 @@ final class Item166ReviewTests: XCTestCase {
 
         let crash = CrashImage(image: root.appendingPathComponent("after-a-crash", isDirectory: true),
                                beside: ["events.journal", EventStore.reportsOwedFileName])
-        EventStore.checkpointObserverForTesting = { storeRoot, _, log in crash.take(from: storeRoot, log: log) }
-        let next = EventStore()   // the recovery: the journaled incident back, the limit removes another
+        switches.checkpointObserver = { storeRoot, _, log in crash.take(from: storeRoot, log: log) }
+        let next = EventStore(switchesForTesting: switches)   // the recovery: the journaled incident back, the limit removes another
         next.drainIOForTesting()
-        EventStore.checkpointObserverForTesting = nil
+        switches.checkpointObserver = nil
         XCTAssertTrue(next.events.contains { $0.id == journaled.id }, "the journal brought it back")
 
         EventStore.rootOverrideForTesting = crash.image   // the launch after a crash at that log write
         defer { EventStore.rootOverrideForTesting = root }
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         XCTAssertTrue(relaunched.removalsAwaitingReport.contains(oldest.id), "the report a launch before owed is kept")
         engine(over: relaunched, enrollment: enrollment, pro: ProEntitlements(resolvedAs: .trial)).watchCountEvictions()
         let reported = await eventually { relaunched.events.contains { $0.stateChange == "unsyncedRemoved" } }
@@ -1686,7 +1689,7 @@ final class Item166ReviewTests: XCTestCase {
     func testALogWaitsForTheReportsOwedToReachTheDisk() async throws {
         let (_, oldest, photo) = try await logAtTheIncidentLimit()
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let blocker = root.appendingPathComponent(EventStore.reportsOwedFileName, isDirectory: true)
         try FileManager.default.createDirectory(at: blocker, withIntermediateDirectories: true)
         try Data("x".utf8).write(to: blocker.appendingPathComponent("keep"))
@@ -1707,7 +1710,7 @@ final class Item166ReviewTests: XCTestCase {
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         let garbage = Data("not a report".utf8)
         try garbage.write(to: root.appendingPathComponent(EventStore.reportsOwedFileName))
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let now = Date()
         store.add(Event(startDate: now, endDate: now, triggeredSensors: [.touch], cloudSyncState: .pending))
         store.drainIOForTesting()

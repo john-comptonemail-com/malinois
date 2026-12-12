@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import Synchronization
 
 struct EvidenceSignatureFile: Sendable {
     /// The file's name, in the event log's folder.
@@ -28,10 +29,40 @@ struct EvidenceSignatureFile: Sendable {
     /// (a link) or cannot be read (the phone locked, a fault), one past `launchReadLimit`, or a line that does not
     /// decode (a kind added later, or a line a kill cut short).
     static func showsRecords(at url: URL) -> Bool {
-        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-              values.isRegularFile == true, (values.fileSize ?? Int.max) <= launchReadLimit,
-              let data = try? Data(contentsOf: url) else { return true }
+        guard case .plain(let handle, let size) = opening(url, forWriting: false) else { return true }
+        defer { try? handle.close() }
+        guard size <= launchReadLimit, let data = try? handle.readToEnd() ?? Data() else { return true }
         return showsRecords(data)
+    }
+
+    /// What is in the file's place, opened without following a link (ADR 0113, as the journal is: ADR 0096).
+    private enum Opening {
+        /// Nothing at its name.
+        case missing
+        /// A plain file, open through this one descriptor, and its size when opened.
+        case plain(FileHandle, size: UInt64)
+        /// A link in its place, never followed.
+        case link
+        /// Something else (a folder), or a file that cannot be opened now (the phone locked, a fault).
+        case refused
+    }
+
+    /// Opens the file at `url` without following a link, and only as a plain file.
+    private static func opening(_ url: URL, forWriting: Bool) -> Opening {
+        let descriptor = open(url.path, (forWriting ? O_RDWR : O_RDONLY) | O_NOFOLLOW | O_CLOEXEC)
+        guard descriptor >= 0 else {
+            switch errno {
+            case ENOENT: return .missing
+            case ELOOP: return .link
+            default: return .refused
+            }
+        }
+        var opened = stat()
+        guard fstat(descriptor, &opened) == 0, (opened.st_mode & S_IFMT) == S_IFREG else {
+            close(descriptor)
+            return .refused
+        }
+        return .plain(FileHandle(fileDescriptor: descriptor, closeOnDealloc: true), size: UInt64(opened.st_size))
     }
 
     /// `showsRecords(at:)` for the file's bytes, line by line.
@@ -141,12 +172,48 @@ struct EvidenceSignatureFile: Sendable {
 
     let url: URL
 
+    /// Whether this launch's question whether an earlier install's evidence is there has had its answer: the PIN decision
+    /// has read the folder, and a recovery it called for has finished (ADR 0113). Until then a link in the file's place
+    /// stays, read as "cannot read now", so the next launch counts it again.
+    private static let launchQuestionAnswered = Mutex(false)
+
+    /// The launch's question has had its answer.
+    static func noteLaunchQuestionAnswered() { launchQuestionAnswered.withLock { $0 = true } }
+
+    /// Removes a link in the file's place, the link itself and never what it points to, once the launch's question has
+    /// had its answer; true when it removed one.
+    func removeLinkIfAnswered() -> Bool {
+        guard Self.launchQuestionAnswered.withLock({ $0 }) else { return false }
+        var inPlace = stat()
+        guard lstat(url.path, &inPlace) == 0, (inPlace.st_mode & S_IFMT) == S_IFLNK, unlink(url.path) == 0 else {
+            return false
+        }
+        Log.store.error("Evidence signatures: a link stood in the file's place: removed, the file begins again")
+        return true
+    }
+
+    #if DEBUG
+    /// A new launch, for tests: the question not answered yet.
+    static func resetLaunchQuestionForTesting() { launchQuestionAnswered.withLock { $0 = false } }
+    /// Run between finding no file and making one, for tests that put something in its place there.
+    nonisolated(unsafe) static var beforeCreateForTesting: (() -> Void)?
+    /// Stands in for setting a new or empty file's protection, for tests; nil uses the store's (`EventStore.protects`).
+    nonisolated(unsafe) static var protectionForTesting: ((Int32) -> Bool)?
+    #endif
+
     /// The entries, in order; nil when the file exists and cannot be read now (the phone locked, or a fault): nothing may
     /// be written then. A missing file reads as no entries. A line that does not decode (a write a kill cut short, or a
     /// kind no longer written, such as an earlier development build's note of records set aside) is skipped.
     func read() -> [Entry]? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        guard let data = try? Data(contentsOf: url) else { return nil }
+        let data: Data
+        switch Self.opening(url, forWriting: false) {
+        case .missing: return []
+        case .link, .refused: return nil
+        case .plain(let handle, _):
+            defer { try? handle.close() }
+            guard let read = try? handle.readToEnd() ?? Data() else { return nil }   // an empty file: no entries
+            data = read
+        }
         var entries: [Entry] = []
         for line in data.split(separator: Self.newline, omittingEmptySubsequences: true) {
             if let entry = try? StoredJSON.decode(Entry.self, from: Data(line)) {
@@ -163,22 +230,21 @@ struct EvidenceSignatureFile: Sendable {
     /// checks the lock, not the space: a line a full disk refuses once App Attest has made its signature, the signer holds
     /// and writes first at its next turn (item 188, ADR 0073).
     func canAppend() -> Bool {
-        guard FileManager.default.fileExists(atPath: url.path) else { return true }
-        guard let handle = try? FileHandle(forUpdating: url) else { return false }
-        try? handle.close()
-        return true
+        switch Self.opening(url, forWriting: true) {
+        case .missing: return true
+        case .link, .refused: return false
+        case .plain(let handle, _):
+            try? handle.close()
+            return true
+        }
     }
 
     /// Appends `entry` as one line and syncs it to disk; false when it could not.
     func append(_ entry: Entry) -> Bool {
-        guard let line = try? Self.encoded(entry) else { return false }
-        let manager = FileManager.default
-        if !manager.fileExists(atPath: url.path) {
-            guard manager.createFile(atPath: url.path, contents: nil,
-                                     attributes: [.protectionKey: FileProtectionType.completeUnlessOpen]) else { return false }
-        }
-        guard let handle = try? FileHandle(forUpdating: url) else { return false }
+        guard let line = try? Self.encoded(entry), let (handle, size) = openForAppending() else { return false }
         defer { try? handle.close() }
+        // A new file, or an empty one a create left behind, takes the store's protection before its first line.
+        if size == 0 && !Self.protects(handle.fileDescriptor) { return false }
         do {
             var bytes = line
             bytes.append(Self.newline)
@@ -196,6 +262,28 @@ struct EvidenceSignatureFile: Sendable {
             Log.store.error("Evidence signatures: an append failed: \(Log.ref(error), privacy: .public)")
             return false
         }
+    }
+
+    /// The file opened for an append: the plain file there, or one made where there is nothing, exclusively, so anything
+    /// put at its name meanwhile makes the create fail and is opened by the same rules. Nil for a link or anything else.
+    private func openForAppending() -> (FileHandle, UInt64)? {
+        if case .plain(let handle, let size) = Self.opening(url, forWriting: true) { return (handle, size) }
+        guard case .missing = Self.opening(url, forWriting: false) else { return nil }
+        #if DEBUG
+        Self.beforeCreateForTesting?()
+        #endif
+        let descriptor = open(url.path, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        if descriptor >= 0 { return (FileHandle(fileDescriptor: descriptor, closeOnDealloc: true), 0) }
+        guard errno == EEXIST, case .plain(let handle, let size) = Self.opening(url, forWriting: true) else { return nil }
+        return (handle, size)
+    }
+
+    /// Whether the file open at `descriptor` has the store's protection, "complete unless open", given it now if not.
+    private static func protects(_ descriptor: Int32) -> Bool {
+        #if DEBUG
+        if let protectionForTesting { return protectionForTesting(descriptor) }
+        #endif
+        return EventStore.protects(descriptor)
     }
 
     /// Rewrites the file without the signatures `drop` picks, at once and whole; false when it could not.

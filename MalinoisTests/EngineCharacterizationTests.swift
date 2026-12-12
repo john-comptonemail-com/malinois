@@ -451,7 +451,11 @@ final class EngineCharacterizationTests: XCTestCase {
         rig.camera.warmUpDelay = 1.5   // outlasts the deadline
         rig.camera.visionTapActive = false   // and its tap not up when the deadline passes
         let warmed = rig.camera.warmUps.count
+        let starting = rig.camera.engineWarmUpStarts
         rig.engine.handleBatteryStateChange(charging: true)
+        // Closed once the warm-up is in its start, past the camera's last check of the count (a close before then drops it)
+        XCTAssertTrue(pump(until: { rig.camera.engineWarmUpStarts > starting }, timeout: 2), "the warm-up is in its start")
+        XCTAssertNil(rig.engine.cameraNotice, "its deadline still to come")
         rig.engine.stopDryRun()   // closed before the deadline
         rig.settings.cameraReadiness = .batterySaver
         rig.engine.startDryRun()   // reopened cold

@@ -24,6 +24,8 @@ import XCTest
 
 @MainActor
 final class Item243RoundSTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
 
     private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     private static let setAsideAt = Date(timeIntervalSince1970: 1_762_520_000)   // the log's name says so
@@ -34,8 +36,8 @@ final class Item243RoundSTests: XCTestCase {
     }
 
     override func tearDown() {
-        EventStore.journalOpenFailsForTesting = false
-        EventStore.logSaveFailsForTesting = false
+        switches.journalOpenFails = false
+        switches.logSaveFails = false
         SirenPlayer.recheckIntervalForTesting = nil
         TestIsolation.tearDown()
         super.tearDown()
@@ -62,19 +64,19 @@ final class Item243RoundSTests: XCTestCase {
     func testADeletesNoteStaysUntilASavedLogHoldsItsEntry() async throws {
         let (store, log) = try storeWithASetAsideLog()
         let engine = engine(on: store)
-        EventStore.logSaveFailsForTesting = true
+        switches.logSaveFails = true
         engine.notePINChanged()   // an earlier entry, whose line stays in the journal while no save of the log succeeds
         try await settle(store)
-        EventStore.journalOpenFailsForTesting = true
+        switches.journalOpenFails = true
         let outcome = await engine.deleteSetAsideLog(SetAsideLog(url: log))
         XCTAssertEqual(outcome, .deleted)
         let entry = try XCTUnwrap(deletionEntries(in: store).first, "the entry, in memory")
         try await settle(store)
         XCTAssertEqual(Self.notes(in: try root())?.map(\.id), [entry.id], "the note stays while no saved log holds its entry")
 
-        EventStore.journalOpenFailsForTesting = false
-        EventStore.logSaveFailsForTesting = false
-        let relaunched = EventStore()   // Malinois stopped; the next launch
+        switches.journalOpenFails = false
+        switches.logSaveFails = false
+        let relaunched = EventStore(switchesForTesting: switches)   // Malinois stopped; the next launch
         _ = self.engine(on: relaunched)
         try await waitUntil("the owed entry") { !self.deletionEntries(in: relaunched).isEmpty }
         XCTAssertEqual(deletionEntries(in: relaunched).map(\.id), [entry.id], "written once, under the note's ID")
@@ -274,7 +276,7 @@ final class Item243RoundSTests: XCTestCase {
 
     /// A store whose folder holds a set-aside log of one record, listed.
     private func storeWithASetAsideLog() throws -> (store: EventStore, log: URL) {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.drainIOForTesting()
         let url = try root().appendingPathComponent("events.corrupt-1762520000.json")
         let start = Date(timeIntervalSince1970: 1_762_510_000)

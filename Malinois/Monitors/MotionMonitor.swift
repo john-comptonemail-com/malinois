@@ -32,7 +32,15 @@ final class MotionMonitor: SensorMonitor {
     /// The pose learned at calibration. Unlike `restingGravity` this is NEVER moved by
     /// a re-baseline, so cumulative drift from it can be checked (anti-ratcheting).
     private var sessionRestingGravity: (x: Double, y: Double, z: Double) = (0, 0, -1)
-    private var noiseFloor: Double = 0.02      // g; std of user-accel at rest
+    private var noiseFloor: Double = MotionMonitor.defaultNoiseFloor   // g; std of user-accel at rest
+    /// The noise before a calibration learns one, and after one that learns none (BACKLOG 265's group 6, part 2).
+    nonisolated static let defaultNoiseFloor: Double = 0.02
+    /// The bar the last calibration learned, in whole micro-g, with its sensitivity; nil when it learned none.
+    private var learnedBar: (microG: Int, sensitivity: Sensitivity)?
+    #if DEBUG
+    /// The calibration's readings with their times, for the development build's measurements (part 2 (e)).
+    private var measuredCalibration: [MotionReadingsRecorder.Reading] = []
+    #endif
     private var lastGravity: (x: Double, y: Double, z: Double)?   // most recent sample
 
     // Calibration accumulation.
@@ -62,9 +70,15 @@ final class MotionMonitor: SensorMonitor {
     private let watchdogInterval: TimeInterval = 1.5
     /// Stalls detected this watch, counted afresh at each `start()`.
     private(set) var stallCount = 0
-    /// Called on the main actor after a stall is detected and the restart issued, with this watch's count. The engine
-    /// writes every stall to the system log and the first of a live watch to the owner's log (item 144 (g)).
-    var onStall: ((Int) -> Void)?
+    /// Whether a stall was reported and no real reading has come since: the next one ends the outage.
+    private var awaitingReadingAfterStall = false
+    /// Called on the main actor after a stall is detected and the restart issued, with this watch's count and how long the
+    /// stream had been quiet: since its last real reading, or the start of monitoring or of the resume when there was none
+    /// (BACKLOG 265's group 3, part 4). The engine writes every stall to the system log, and the first of an outage to the
+    /// owner's log (item 144 (g)).
+    var onStall: ((Int, TimeInterval) -> Void)?
+    /// Called on the main actor at the first real reading after a stall (BACKLOG 265's group 3, part 4): the outage ends.
+    var onReadingsBack: (() -> Void)?
 
     /// Pure (unit-tested): has the stream gone quiet past the threshold? Measured from the last
     /// sample, or from when the watch started if nothing has arrived yet — a stream that never
@@ -86,13 +100,25 @@ final class MotionMonitor: SensorMonitor {
         let now = given ?? uptime()
         guard let startedAt = watchStartedAt,
               Self.isStalled(lastSample: lastSampleAt, startedAt: startedAt, now: now) else { return }
+        // How long the stream has been quiet, read before the clocks reset (BACKLOG 265's group 3, part 4).
+        let quietFor = now - (lastSampleAt ?? startedAt)
         stallCount += 1
+        awaitingReadingAfterStall = true
         manager.stopDeviceMotionUpdates()
         startUpdates()
         // Reset the stall clock so a recovering stream isn't re-reported every tick.
         watchStartedAt = now
         lastSampleAt = nil
-        onStall?(stallCount)
+        onStall?(stallCount, quietFor)
+    }
+
+    /// A real reading at `time`, on the uptime clock: the stall clock's sample, and the end of an outage when a stall was
+    /// reported since the last one (BACKLOG 265's group 3, part 4).
+    private func noteSample(at time: TimeInterval) {
+        lastSampleAt = time
+        guard awaitingReadingAfterStall else { return }
+        awaitingReadingAfterStall = false
+        onReadingsBack?()
     }
 
     /// Back from a suspension it could not watch through (review 3's R3.3; item 153's MAL-06). The stall clock restarts:
@@ -120,11 +146,33 @@ final class MotionMonitor: SensorMonitor {
         watchStartedAt = uptime(at: start)
         lastSampleAt = nil
         stallCount = 0
+        awaitingReadingAfterStall = false
+    }
+
+    /// A calibration from its start to its end with these readings as CoreMotion would deliver them, each with a resting
+    /// pose (BACKLOG 265's group 6, part 2): its start is the real one (the Simulator has no motion to start).
+    func calibrateForTesting(readings: [Double]) {
+        beginCalibration()
+        useReadingsForTesting(readings)
+        calibrating = false
+        learnFromCalibration()
+    }
+
+    /// The readings each calibration gets in place of CoreMotion's, which the Simulator lacks (part 2).
+    var calibrationReadingsForTesting: [Double]?
+
+    private func useReadingsForTesting(_ readings: [Double]) {
+        gravitySamples = readings.map { _ in (0, 0, -1) }
+        accelSamples = readings
+        let start = Date()
+        measuredCalibration = readings.enumerated().map {
+            .init(uptime: Double($0.offset) * 0.05, wall: start.addingTimeInterval(Double($0.offset) * 0.05), g: $0.element)
+        }
     }
 
     /// One sample as CoreMotion would deliver it, at `time`.
     func sampleForTesting(gravity: (x: Double, y: Double, z: Double), accel: Double = 0, at time: Date) {
-        lastSampleAt = uptime(at: time)
+        noteSample(at: uptime(at: time))
         evaluate(gravity: CMAcceleration(x: gravity.x, y: gravity.y, z: gravity.z), accelMagnitude: accel)
     }
 
@@ -145,7 +193,7 @@ final class MotionMonitor: SensorMonitor {
             let a = motion.userAcceleration
             let mag = sqrt(a.x*a.x + a.y*a.y + a.z*a.z)
             Task { @MainActor in
-                self.lastSampleAt = self.uptime()
+                self.noteSample(at: self.uptime())
                 self.evaluate(gravity: g, accelMagnitude: mag)
             }
         }
@@ -159,31 +207,13 @@ final class MotionMonitor: SensorMonitor {
     // MARK: - Thresholds (internal so they can be unit-tested against the README)
 
     /// Max gravity-tilt (degrees) tolerated before tripping.
-    var tiltThresholdDegrees: Double {
-        switch sensitivity {
-        case .high:   return 1.5
-        case .medium: return 3.0
-        case .low:    return 6.0
-        }
-    }
+    var tiltThresholdDegrees: Double { Self.tiltThreshold(sensitivity) }
 
     /// Spike multiplier over the noise floor.
-    var spikeMultiplier: Double {
-        switch sensitivity {
-        case .high:   return 3.0
-        case .medium: return 5.0
-        case .low:    return 9.0
-        }
-    }
+    var spikeMultiplier: Double { Self.spikeMultiplier(sensitivity) }
 
     /// Absolute floor so a dead-quiet calibration can't set an impossibly low bar.
-    var minimumSpike: Double {
-        switch sensitivity {
-        case .high:   return 0.03
-        case .medium: return 0.06
-        case .low:    return 0.12
-        }
-    }
+    var minimumSpike: Double { Self.minimumSpike(sensitivity) }
 
     /// Ceiling on the learned noise floor (F-06). Without it, calibrating on a
     /// vibrating surface (deliberately or not) sets a bar the sensor can never reach —
@@ -199,11 +229,18 @@ final class MotionMonitor: SensorMonitor {
     // MARK: - Calibration
 
     func beginCalibration() {
+        // Each calibration starts from the default, so no earlier arm's noise carries over (part 2).
+        noiseFloor = Self.defaultNoiseFloor
+        learnedBar = nil
+        // An earlier calibration's readings go too, so one that gets none learns nothing from them.
+        gravitySamples.removeAll()
+        accelSamples.removeAll()
+        #if DEBUG
+        measuredCalibration = []
+        #endif
         guard manager.isDeviceMotionAvailable else { return }
         calibrating = true
         hasTripped = false
-        gravitySamples.removeAll()
-        accelSamples.removeAll()
         // @Sendable: CoreMotion calls this on `queue`, never the main actor; unmarked, Swift 6 would
         // take it for main-actor code and stop the app at its first call (item 97).
         manager.startDeviceMotionUpdates(to: queue) { @Sendable [weak self] motion, _ in
@@ -215,6 +252,9 @@ final class MotionMonitor: SensorMonitor {
                 guard self.calibrating else { return }
                 self.gravitySamples.append((g.x, g.y, g.z))
                 self.accelSamples.append(mag)
+                #if DEBUG
+                self.measuredCalibration.append(.init(uptime: self.uptime(), wall: Date(), g: mag))
+                #endif
             }
         }
     }
@@ -222,7 +262,14 @@ final class MotionMonitor: SensorMonitor {
     func endCalibration() {
         calibrating = false
         manager.stopDeviceMotionUpdates()
+        #if DEBUG
+        if let readings = calibrationReadingsForTesting { useReadingsForTesting(readings) }
+        #endif
+        learnFromCalibration()
+    }
 
+    /// What the calibration's readings teach: the resting pose and the noise.
+    private func learnFromCalibration() {
         if !gravitySamples.isEmpty {
             let n = Double(gravitySamples.count)
             let sum = gravitySamples.reduce((0.0, 0.0, 0.0)) {
@@ -231,19 +278,72 @@ final class MotionMonitor: SensorMonitor {
             restingGravity = (sum.0 / n, sum.1 / n, sum.2 / n)
             sessionRestingGravity = restingGravity   // the immovable anchor for this watch
         }
-        if accelSamples.count > 1 {
-            let mean = accelSamples.reduce(0, +) / Double(accelSamples.count)
-            let variance = accelSamples.reduce(0) { $0 + ($1 - mean) * ($1 - mean) }
-                / Double(accelSamples.count - 1)
-            // Clamped at BOTH ends: a dead-quiet calibration can't set an impossibly low
-            // bar, and a vibrating one can't set an unreachable bar (F-06).
-            noiseFloor = Self.clampedNoiseFloor(sqrt(variance))
+        // Clamped at BOTH ends: a dead-quiet calibration can't set an impossibly low bar, and a vibrating one can't set an
+        // unreachable bar (F-06). Fewer than two readings learn nothing, and the default stands (part 2).
+        if let estimate = Self.noiseEstimate(accelSamples) {
+            noiseFloor = estimate
+            learnedBar = (Self.joltBarMicroG(noise: estimate, sensitivity: sensitivity), sensitivity)
         }
+        #if DEBUG
+        MotionReadingsRecorder.saveCalibration(measuredCalibration)
+        #endif
     }
 
     /// Pure (unit-tested): the learned noise floor, bounded at both ends.
     nonisolated static func clampedNoiseFloor(_ measured: Double) -> Double {
         min(max(measured, 0.005), maxNoiseFloor)
+    }
+
+    /// Pure (unit-tested; BACKLOG 265's group 6, part 2): the sample standard deviation of a calibration's readings,
+    /// bounded; nil for fewer than two.
+    nonisolated static func noiseEstimate(_ readings: [Double]) -> Double? {
+        guard readings.count > 1 else { return nil }
+        let mean = readings.reduce(0, +) / Double(readings.count)
+        let variance = readings.reduce(0) { $0 + ($1 - mean) * ($1 - mean) } / Double(readings.count - 1)
+        return clampedNoiseFloor(sqrt(variance))
+    }
+
+    /// Pure (unit-tested; part 2): the bar a noise sets at a sensitivity, in whole millionths of a g, the nearest.
+    nonisolated static func joltBarMicroG(noise: Double, sensitivity: Sensitivity) -> Int {
+        let bar = max(noise * spikeMultiplier(sensitivity), minimumSpike(sensitivity))
+        return Int((bar * 1_000_000).rounded())
+    }
+
+    nonisolated static func spikeMultiplier(_ sensitivity: Sensitivity) -> Double {
+        switch sensitivity {
+        case .high:   return 3.0
+        case .medium: return 5.0
+        case .low:    return 9.0
+        }
+    }
+
+    nonisolated static func minimumSpike(_ sensitivity: Sensitivity) -> Double {
+        switch sensitivity {
+        case .high:   return 0.03
+        case .medium: return 0.06
+        case .low:    return 0.12
+        }
+    }
+
+    /// The bar a jolt is compared with now, in g.
+    var joltBar: Double { max(noiseFloor * spikeMultiplier, minimumSpike) }
+
+    /// The bar the last calibration learned, in whole micro-g, with its sensitivity (part 2); nil when it learned none
+    /// (0 or 1 reading), the default's bar then standing.
+    var calibratedBar: (microG: Int, sensitivity: Sensitivity)? { learnedBar }
+
+    /// Pure (unit-tested; part 2): whether a recorded bar is raised, above its sensitivity's floor.
+    nonisolated static func isRaised(microG: Int, sensitivity: Sensitivity) -> Bool {
+        microG > Int((minimumSpike(sensitivity) * 1_000_000).rounded())
+    }
+
+    /// The tilt a sensitivity trips at, in degrees.
+    nonisolated static func tiltThreshold(_ sensitivity: Sensitivity) -> Double {
+        switch sensitivity {
+        case .high:   return 1.5
+        case .medium: return 3.0
+        case .low:    return 6.0
+        }
     }
 
     /// Pure (unit-tested): angle in degrees between two gravity vectors.
@@ -277,6 +377,7 @@ final class MotionMonitor: SensorMonitor {
         watchStartedAt = uptime()
         lastSampleAt = nil
         stallCount = 0
+        awaitingReadingAfterStall = false
         startUpdates()
         watchdog?.invalidate()
         watchdog = Timer.commonMode(interval: watchdogInterval, repeats: true) { [weak self] _ in
@@ -287,8 +388,12 @@ final class MotionMonitor: SensorMonitor {
     func stop() {
         watchdog?.invalidate(); watchdog = nil
         watchStartedAt = nil
+        awaitingReadingAfterStall = false
         manager.stopDeviceMotionUpdates()
         hasTripped = false
+        #if DEBUG
+        MotionReadingsRecorder.flush()
+        #endif
     }
 
     /// Latch-only re-arm (the refractory sweep). Keeps the
@@ -320,6 +425,9 @@ final class MotionMonitor: SensorMonitor {
         // Maintain trace ring buffer regardless of trip state.
         traceBuffer.append(mag)
         if traceBuffer.count > traceCapacity { traceBuffer.removeFirst() }
+        #if DEBUG
+        MotionReadingsRecorder.noteArmed(.init(uptime: uptime(), wall: Date(), g: mag), bar: hasTripped ? nil : joltBar)
+        #endif
 
         guard !hasTripped else { return }
 

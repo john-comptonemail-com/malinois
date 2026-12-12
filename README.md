@@ -1,6 +1,6 @@
 # Malinois
 
-A covert unattended-device tamper detector for iPhone.
+An unattended-device tamper detector for iPhone.
 
 **[Download on the App Store](https://apps.apple.com/us/app/malinois-device-anti-tampering/id6797636246)**
 
@@ -21,7 +21,7 @@ Malinois' singular objective is that you either:
 
 It is designed for that to hold even when the person who handles your phone knows your iPhone passcode. Malinois is a detector, not a lock: knowing is the goal, and the photo or clip it takes is best-effort evidence on top. It watches only while it's open on the screen.
 
-Once armed, if the phone is moved, tilted, unplugged, handled, touched, or approached, Malinois logs a tripwire event, tries to capture a photo or clip, and writes it to a PIN-gated Event Log. Arms, disarms and tripwire events are logged with no way to delete a single entry, not even with your PIN.
+Once armed, if the phone is moved, tilted, unplugged, handled or touched, or something comes within a few centimetres of the top of its screen, Malinois logs a tripwire event, tries to capture a photo or clip, and writes it to a PIN-gated Event Log. Arms, disarms and tripwire events are logged with no way to delete a single entry, not even with your PIN.
 
 > ⚠️ Use this only on **your own device**. It is a personal anti-tampering / anti-snoop tool, not a surveillance tool for other people.
 
@@ -33,13 +33,13 @@ Once armed, if the phone is moved, tilted, unplugged, handled, touched, or appro
 |---|---|
 | picks up, moves, touches, unplugs or covers the phone | An event in the Event Log: the time, the sensors that fired, and a photo or clip when the camera could take one. With Pro, verified iCloud access and a connection, the event's record reaches your iCloud before the photo, and your other devices get an alert. |
 | keeps jostling or tapping it to bury the real event | One "sustained activity" record instead of a flooded log, with photos still taken on a timer. |
-| tries wrong PINs | Wrong disarm PINs leave their own event, with a front-camera photo when available. |
+| tries wrong PINs | Wrong disarm PINs leave their own event, with a front-camera photo when available. Since 1.15 a wrong PIN on any other PIN screen leaves a status entry naming the screen. |
 | disarms it with your PIN | A disarm record. With Pro, your other devices get a disarm alert. |
 | knows your iPhone passcode and forces a restart to get in | The phone is normally at its lock screen when you return, not Malinois's dark screen. The handling before the restart is normally recorded, and the next time Malinois runs it records "Monitoring interrupted" and that the phone restarted. |
 | knows your Guided Access passcode and closes Malinois | The next time Malinois runs, it records "Monitoring interrupted". |
 | deletes Malinois | The app and its log are gone, which is itself the sign. With Guided Access on, getting to the Home Screen to delete it takes one of your passcodes. With Pro, events already uploaded can survive in your iCloud; SECURITY.md says when they can't. |
 | switches the phone off or destroys it straight away | With Pro and a connection, the event's record goes up before the photo, so it can reach your iCloud first. Without a connection, nothing leaves the phone. |
-| blocks its signal | If the phone had a connection when you armed it and hasn't moved, losing every connection for about 30 seconds sounds the siren and leaves a signal-loss entry. |
+| blocks its signal | If the phone had a connection when you armed it and hasn't moved, losing every connection for about 30 seconds sounds the siren and leaves a signal-loss entry; so does a tripwire set off while the connection is gone. If a trip's evidence can't upload because the Wi-Fi stays connected while its internet is gone, the siren sounds until you enter the PIN, even after the internet comes back. |
 
 **When you come back:** before typing your PIN, look at "Armed for" above the pad: it should match how long ago you armed. After disarming, Home's "Last armed" line should start at the time you armed; if it starts later, your armed session ended and another began. Then open the Event Log and read every entry since you armed, not just the newest: a disarm you didn't make, "Monitoring interrupted" or a wrong PIN means someone tried, even if the phone looks untouched.
 
@@ -59,7 +59,7 @@ Anything the app itself sends goes through one of five Apple frameworks; this li
 grep -rlE '^import (CloudKit|StoreKit|WatchConnectivity|DeviceCheck|Network)$' --include='*.swift' Malinois MalinoisWatch MalinoisNotificationService MalinoisWatchNotificationService
 ```
 
-CloudKit carries Pro's iCloud copies and alerts (the alert extension and the watch use it only to read which alert a push is, and the watch to check the account and its alert subscription); StoreKit, the Pro purchase and Apple's rating request; WatchConnectivity, the iPhone's link to its own watch; DeviceCheck, App Attest, which certifies the key the phone signs its records with; Network only watches whether a connection is up. What you send yourself is separate: Share hands a copy to iOS's share sheet.
+CloudKit carries Pro's iCloud copies and alerts (the alert extension and the watch use it only to read which alert a push is, and the watch to check the account and its alert subscription); StoreKit, the Pro purchase and Apple's rating request; WatchConnectivity, the iPhone's link to its own watch; DeviceCheck, App Attest, which certifies the key the phone signs its records with; Network only watches whether a connection is up. When iCloud Keychain is on, iOS also syncs one Malinois item through it, the Early-Access membership, as the privacy policy says. What you send yourself is separate: Share hands a copy to iOS's share sheet.
 
 ## Try it out
 
@@ -83,10 +83,10 @@ This is ultimately a personal project, but it's a project I think others might f
 
 ## How this is engineered
 
-- About 44,000 lines of Swift across the app, its watch app and two extensions, and no third-party code: what you see is everything that runs.
-- 3,092 unit tests in 208 files, 81,507 lines of tests. Most rules in SECURITY.md are pinned by one.
-- The decisions that matter are pure functions, 308 of them, each tested on its own.
-- 98 design decisions are written up as records in `docs/adr`, which the code cites ("ADR 0039").
+- About 49,000 lines of Swift across the app, its watch app, two extensions and the Mac verifier, and no third-party code: what you see is everything that runs.
+- 3,653 unit tests in 246 files, 95,655 lines of tests. Most rules in SECURITY.md are pinned by one.
+- The decisions that matter are pure functions, 333 of them, most tested on their own.
+- 106 design decisions are written up as records in `docs/adr`, which the code cites ("ADR 0039").
 - Fixes cite a numbered findings ledger by item number, which stays private.
 
 ## Pro
@@ -97,13 +97,14 @@ A Pro in-app purchase is available, but **Pro is not required to meet Malinois' 
 
 With Pro, turn on iCloud's Advanced Data Protection if you want your iCloud copies readable only on your own devices.
 
-## What's new in 1.14
+## What's new in 1.15
 
-- Before an armed session starts, the arming screen now lists anything that won't work in it, such as alerts or iCloud backup turned off, no network, a full iCloud, little storage or a low volume. If the Event Log can't be saved, it asks you to confirm before arming.
-- With Pro, send a test alert from Settings or the arming screen to check that alerts reach your other devices and your Apple Watch.
-- With Pro, Home lists your other devices that are armed, with when each was last heard from and its battery.
-- While armed, Malinois now tries again every five minutes to upload evidence that is waiting and to set up alerts that failed.
-- Also: after a restart, Malinois now waits for your iPhone's unlock before reading any of the Event Log's files; Home now says when part of the Event Log's journal can't be read; for events recorded from now on, a shared evidence ZIP includes only the status entries of the event's own armed session; the record of a restart or a forced quit now says when monitoring last ran; and the low-volume warning now shows in every mode where the siren can sound.
+- Malinois now asks for the microphone when you tap ARM, if clips with sound or the Sound tripwire need it.
+- While your screen is recorded or mirrored, the PIN keys no longer light up. A wrong PIN shows "Incorrect PIN".
+- With Pro, Home tells apart devices that share a name. In a long run of tamper alerts, one sounds about every ten minutes.
+- The Event Log notes a low volume, new headphones and a low battery while armed.
+- iCloud Photo & Video Storage starts at Keep forever on new installs, and while armed, a full Event Log no longer drops the session's first records.
+- Also: the alarm comes sooner on a Wi-Fi with no internet, a failed disarm alert is sent again, clearer messages about iCloud and the camera, and a simpler app icon.
 
 Earlier releases are listed in [CHANGELOG.md](CHANGELOG.md).
 
@@ -118,8 +119,9 @@ Solo project, no dates. If something here matters to you, or something missing d
 This is the **source of each release since 1.2**, published so the app's privacy
 and security claims can be checked against the code rather than taken on
 trust. Each commit here corresponds to one App Store release (1.3 has a second commit, which corrects its build number). This repository starts at 1.2; 1.0 and 1.1 shipped before it was set up and are not here. 1.0 could not have been published as shipped anyway: it was archived from a working copy with changes that were never committed, so its tag in the private repository does not have the exact source of the build (a comment in `Malinois/Support/Info.plist` says so). The app source
-is byte-identical to what was submitted, with exactly one change: the developer
-team ID is removed from the project file. (This README, CHANGELOG.md and the licence files
+is byte-identical to what was submitted, with two changes: the developer
+team ID is removed from the project file, and the lint settings drop the exclusion of a local folder this mirror
+doesn't have. (This README, CHANGELOG.md, the licence files, .gitignore and the decision records' index
 exist only in this mirror. SECURITY.md is published as written from 1.6 on;
 earlier releases carried light adaptations to it.)
 
@@ -135,10 +137,10 @@ against this source.
 
 ## Where to look
 
-- **[SECURITY.md](SECURITY.md)** — a full threat model and technical reference, about 2,200
+- **[SECURITY.md](SECURITY.md)** — a full threat model and technical reference, about 2,400
   lines: every defense mechanism, the attacks the app explicitly does *not* defend against, and how to
   report a vulnerability. If you read one file, read this one: its first part, from
-  [Start here](SECURITY.md#start-here), is a practical guide of about 550 lines, and the technical reference after it is for reviewers.
+  [Start here](SECURITY.md#start-here), is a practical guide of about 570 lines, and the technical reference after it is for reviewers.
 - **`Malinois/`** — the app. No third-party dependencies, by design: what you
   see is everything that runs.
 - **`MalinoisTests/`** — the unit tests. Most security rules in SECURITY.md

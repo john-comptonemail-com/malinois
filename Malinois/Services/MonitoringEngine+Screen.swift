@@ -15,6 +15,9 @@ import AVFoundation
 import UserNotifications
 
 extension MonitoringEngine {
+    /// The most lapses an armed session records, each with its alert and its "resumed" entry; the next writes one
+    /// entry saying later ones are not (BACKLOG 265's group 6, part 7; RULED A).
+    nonisolated static let maxLapseRecords = 5
 
     /// Sets the display brightness from the current state — highest priority first:
     /// capture flash → disarm PIN entry → tamper alert → recording → covert black.
@@ -93,19 +96,29 @@ extension MonitoringEngine {
             // owner happened to enter the arming flow, which is the one place that re-sampled.
             // A security app showing a stale security indicator is the wrong kind of wrong.
             refreshGuidedAccess()
+            // An answer given in iOS Settings, or a setting switched off, while away: Home's unanswered lines (astra-2).
+            refreshUnansweredPermissions()
             // Back on the arming screen from Settings: a passcode set there takes its line away (1.8.2's step 34).
             if state == .guidedAccessCheck { refreshDevicePasscode() }
             // Back on screen disarmed under Guided Access (woken after a sleep, or launched into a
             // session): the screen hold starts afresh (item 92).
             if state == .disarmed, guidedAccessEnabled { resetGuidedAccessScreenHold() }
+            // Whether this return ends a recorded lapse: the app sent to the background with the sensors running. Control
+            // Centre, the notification shade and a call banner make the app inactive, never background: no lapse (the
+            // end look's -5).
+            let endsALapse = backgroundLapseStartedAt != nil
             // A live watch back from a lapse says how long nothing was watched (item 153's MAL-06), before the
             // tripwires' own checks below, so the log reads in order: interrupted, resumed, and any trip.
             if let started = backgroundLapseStartedAt {
                 backgroundLapseStartedAt = nil
-                if sessionPhase.sensorsRunning {
+                // Past the fifth lapse the return writes nothing; the tripwires below still hear of it (part 7).
+                if sessionPhase.sensorsRunning, lapsesThisSession <= Self.maxLapseRecords {
                     logStateChange(Event.resumedKind(seconds: Int((lapseNow - started) / .seconds(1))))
                 }
             }
+            // Open outages run again, and a threshold not yet run starts again from now (BACKLOG 265's group 3, part 4),
+            // before the charger is read below, which may stand the camera down.
+            noteOutagesAppReturned()
             // A plug-in or unplug made while the process was suspended reaches the camera-readiness setting too: iOS
             // replays no battery notification (R3.3, below), so the charger is read now, as the notification would have
             // reported it, before the tripwires' own checks (BACKLOG item 247's fable-b2). Test Sensors follows it as
@@ -116,21 +129,32 @@ extension MonitoringEngine {
                 UIDevice.current.isBatteryMonitoringEnabled = true
                 handleBatteryStateChange(charging: chargingNow)
             }
+            if sessionPhase.sensorsRunning {   // the volume and the battery at each return (BACKLOG 265's group 6, part 8)
+                noteVolumeWhileArmed()
+                noteBatteryWhileArmed()
+            }
             // The tripwires missed whatever happened while the process was suspended — a
             // Guided Access lock, an answered call — and iOS replays none of it. Let each
             // running monitor compare the live state with its baseline (review 3, R3.3): the
             // power monitor trips on a plug or unplug that spanned the lapse; the motion monitor's
-            // next sample is compared with its calibrated pose, and its stall clock restarts.
+            // next sample is compared with its calibrated pose, and its stall clock restarts. Sound's only step, the 30 s
+            // of an outage not yet reported starting again, follows a recorded lapse alone (-37; the end look's -5): after
+            // Control Centre it would put an unreported outage off by up to 30 s at every look.
             if state.isActive {
-                for (_, m) in monitors where m.isEnabled { m.resumeAfterSuspension() }
+                for (type, m) in monitors where m.isEnabled && (type != .audio || endsALapse) { m.resumeAfterSuspension() }
             }
             // Enforce the automatic cloud-retention policy, at most daily (32.R2).
             Task { await enforceCloudRetentionIfDue() }
+            // Whether iCloud still has this phone's copies, at most hourly (ADR 0114).
+            Task { await checkCloudCopiesAtAReturn() }
             // Notification permission may have changed in iOS Settings while suspended (34.H7).
             Task { await refreshNotificationHealth() }
             // Back in the foreground: any logged lapse has ended, so a kill from here is a
             // separate interruption and must be recorded as one.
             UserDefaults.standard.removeObject(forKey: Self.backgroundLapseLoggedKey)
+            // A deadline of the open disarm pad's that passed while the app was away is acted on once now, before a key
+            // can move it: a warning owed shows (BACKLOG 265's group 6, part 6 (c)). It repaints the screen as below.
+            if disarmEntryActive { disarmPresentationChanged() }
             refreshBrightness()                       // re-apply covert/alert
         } else if state.isActive {
             UIScreen.main.brightness = Self.restoredBrightness(previous: previousBrightness)   // don't leave system dimmed

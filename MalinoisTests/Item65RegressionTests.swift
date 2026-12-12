@@ -149,6 +149,46 @@ final class Item65RegressionTests: XCTestCase {
         rig.engine.disarm()
     }
 
+    // MARK: - BACKLOG 265's group 6, part 9: the iPad's shared screen
+
+    /// iPadOS takes the camera while other apps share the screen: the capture fails as an interruption and is tried once
+    /// more when the interruption ends, as another app's taking is today (a control).
+    func testASharedScreensInterruptionIsTriedOnceMore() {
+        let rig = makeRig { $0.captureMode = .photo; $0.cameraPosition = .front }
+        rig.camera.warmUpDelay = 0.4
+        rig.camera.stillFailuresRemaining = 1
+        arm(rig)
+        rig.engine.handleTrip(.motion)
+        XCTAssertTrue(pump(until: { rig.engine.state == .triggered }, timeout: 2), "the response is in flight")
+        pump(until: { false }, timeout: 0.1)
+        rig.camera.onSessionEvent?(.interrupted(.sharedScreen))
+        rig.camera.onSessionEvent?(.interruptionEnded)
+        XCTAssertTrue(pump(until: { rig.engine.state == .armed && rig.camera.stills.count >= 1 }, timeout: 5))
+        guard let id = rig.store.events.first(where: { !$0.isStateChange })?.id else { return XCTFail("no event") }
+        XCTAssertTrue(pump(until: { rig.store.events.first { $0.id == id }?.mediaFilename != nil }, timeout: 4),
+                      "the retry ran and attached a still")
+        XCTAssertEqual(rig.camera.stills.count, 2, "one failed shot, one retry")
+        rig.engine.disarm()
+    }
+
+    /// The same capture's record names the shared screen, not another app. Red at its red commit:
+    /// "interruptedByAnotherApp".
+    func testASharedScreensInterruptionIsNamedInTheRecord() {
+        let rig = makeRig { $0.captureMode = .photo; $0.cameraPosition = .front }
+        rig.camera.warmUpDelay = 0.4
+        rig.camera.stillFailuresRemaining = 1
+        arm(rig)
+        rig.engine.handleTrip(.motion)
+        XCTAssertTrue(pump(until: { rig.engine.state == .triggered }, timeout: 2))
+        pump(until: { false }, timeout: 0.1)
+        rig.camera.onSessionEvent?(.interrupted(.sharedScreen))
+        rig.camera.onSessionEvent?(.interruptionEnded)
+        XCTAssertTrue(pump(until: { rig.engine.state == .armed && rig.camera.stills.count >= 1 }, timeout: 5))
+        let event = rig.store.events.first { !$0.isStateChange }
+        XCTAssertEqual(event?.captureFailure, "interruptedBySharedScreen", "the record names what iPadOS did")
+        rig.engine.disarm()
+    }
+
     // MARK: - Finding 4: the capture-failure notice outlives the interruption
 
     /// A capture-failure notice raised while an interruption is showing must outlive the

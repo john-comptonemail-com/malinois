@@ -46,6 +46,10 @@ Facts the design rests on:
      Copies with no account noted stay in.
    The list is shown on Pro only, as a section below Home's status lines. There is no section when no device is
    listed.
+   Since 1.15 (ADR 0113, BACKLOG item 265's group 4): devices are told apart by an identifier each makes for itself,
+   records with none by name; every interruption, and a "reinstalled" record with the identifier, end a row too, "at or
+   after" its arm; at most ten are listed. This limits "One name is one row" and the rows renamed or reinstalled devices
+   left, below.
 2. **What a row says, in the owner's words:**
    - the device's name;
    - "Last heard 4 min. ago, at 14:05": iOS's words for the time gone by, then the time, with the date before it when it
@@ -89,6 +93,8 @@ One of Home's pulls runs at a time. A pull asked for meanwhile is owed and made 
    status entries, and takes the next oldest entry in its place (ADR 0088, as amended). A merge that this budget hands
    back unchanged, every copy taken in being removed again, writes nothing to the event log and reports no new record;
    a merge reports only the copies the log keeps.
+   Since 1.15 (ADR 0113, BACKLOG item 265's group 4): the arms it spares are those of the devices Home lists, at most
+   ten.
 
 ## Consequences
 
@@ -153,7 +159,8 @@ One of Home's pulls runs at a time. A pull asked for meanwhile is owed and made 
   - the list in the Event Log, behind the PIN: Claude's recommendation for round n, and option (b) after the look at
     round o;
   - a pull on a timer, for what each pull downloads;
-  - an alert after a silence: ADR 0020's decision 5, and 1.15's open decision;
+  - an alert after a silence: ADR 0020's decision 5. Its measurement for 1.15 failed (2026-12-02), so it goes to
+    1.16, redesigned (BACKLOG item 265);
   - the watch: ADR 0042;
   - ending a row on "reinstalled" (above);
   - a device told apart by an identifier of its own: records carry only a name, and a new field is a schema step.

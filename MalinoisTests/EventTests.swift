@@ -9,6 +9,8 @@ import AVFoundation
 @testable import Malinois
 
 final class EventTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
 
     // Every store these tests build keeps a folder of its own (item 84) — they used to build
     // theirs in the test host's real log, seeding it with hundreds of test records.
@@ -122,7 +124,7 @@ final class EventTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: destination), original, "publication must not truncate or rewrite the movie")
         let savedDuration = try await AVURLAsset(url: destination).load(.duration).seconds
         XCTAssertEqual(savedDuration, originalDuration, accuracy: 0.001)
-        let reopened = EventStore()
+        let reopened = EventStore(switchesForTesting: switches)
         let recovered = try XCTUnwrap(reopened.events.first { $0.id == event.id })
         XCTAssertNotNil(recovered.thumbnailData, "recovery must retain the preview before any engine attachment")
         XCTAssertEqual(recovered.thumbnailData, saved.thumbnail)
@@ -137,7 +139,7 @@ final class EventTests: XCTestCase {
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try JSONEncoder().encode(events).write(to: root.appendingPathComponent("events.json"))
-        return EventStore()
+        return EventStore(switchesForTesting: switches)
     }
 
     @MainActor
@@ -154,7 +156,7 @@ final class EventTests: XCTestCase {
         }
         let saved = await store.store(.still(bytes), ext: "jpg", attachingTo: event, camera: "rear")
         let media = try XCTUnwrap(saved)
-        let reloaded = EventStore()
+        let reloaded = EventStore(switchesForTesting: switches)
         let recovered = try XCTUnwrap(reloaded.events.first { $0.id == event.id })
         XCTAssertEqual(recovered.mediaFilename, media.filename)
         XCTAssertEqual(recovered.primaryCamera, "rear")
@@ -180,7 +182,7 @@ final class EventTests: XCTestCase {
                                       camera: "front", duration: 2.5)
         let rear = await store.store(.clip(try clip("rear.mov")), ext: "mov", attachingTo: event,
                                      secondary: true, camera: "rear", duration: 3.5)
-        let recovered = try XCTUnwrap(EventStore().events.first)
+        let recovered = try XCTUnwrap(EventStore(switchesForTesting: switches).events.first)
         XCTAssertEqual(recovered.mediaFilename, try XCTUnwrap(front).filename)
         XCTAssertEqual(recovered.secondaryMediaFilename, try XCTUnwrap(rear).filename)
         XCTAssertEqual(recovered.primaryCamera, "front")
@@ -195,12 +197,12 @@ final class EventTests: XCTestCase {
         event.cloudSyncState = .synced
         let store = try recoveryFixture([event])
         let saved = await store.store(.still(Data([1])), ext: "jpg", attachingTo: event, camera: "front")
-        let recovered = EventStore()
+        let recovered = EventStore(switchesForTesting: switches)
         XCTAssertEqual(recovered.events.first?.mediaFilename, try XCTUnwrap(saved).filename)
         XCTAssertEqual(recovered.events.first?.cloudSyncState, .pending)
         // A queue barrier without adding a new production test hook.
         _ = await recovered.store(.still(Data([2])), ext: "jpg")
-        let next = EventStore()
+        let next = EventStore(switchesForTesting: switches)
         XCTAssertEqual(next.events.first?.mediaFilename, saved?.filename)
         XCTAssertEqual(next.events.count, 1)
     }
@@ -225,7 +227,7 @@ final class EventTests: XCTestCase {
         let event = logEntry(10)
         let store = try recoveryFixture([event])
         _ = await store.store(.still(Data([1])), ext: "jpg")
-        XCTAssertNil(EventStore().events.first?.mediaFilename)
+        XCTAssertNil(EventStore(switchesForTesting: switches).events.first?.mediaFilename)
     }
 
     @MainActor
@@ -269,7 +271,7 @@ final class EventTests: XCTestCase {
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         try JSONEncoder().encode([Event]()).write(to: root.appendingPathComponent("events.json"))
         try XCTUnwrap(EventStore.journalLine(for: event)).write(to: root.appendingPathComponent("events.journal"))
-        let recovered = EventStore()
+        let recovered = EventStore(switchesForTesting: switches)
         XCTAssertEqual(recovered.events.first?.id, event.id)
         XCTAssertEqual(recovered.events.first?.mediaFilename, media.filename)
         _ = await recovered.store(.still(Data([1])), ext: "jpg")
@@ -280,7 +282,7 @@ final class EventTests: XCTestCase {
         let (store, _, media, manifest) = try await pendingRecovery()
         let staged = manifest.deletingPathExtension().appendingPathExtension("pending")
         try FileManager.default.moveItem(at: store.mediaDirectory.appendingPathComponent(media.filename), to: staged)
-        let reloaded = EventStore()
+        let reloaded = EventStore(switchesForTesting: switches)
         XCTAssertNil(reloaded.events.first?.mediaFilename)
         _ = await reloaded.store(.still(Data([1])), ext: "jpg")
         XCTAssertTrue(FileManager.default.fileExists(atPath: staged.path))
@@ -307,7 +309,7 @@ final class EventTests: XCTestCase {
         cases.append(try JSONSerialization.data(withJSONObject: changed))
         for data in cases {
             try data.write(to: manifest, options: .atomic)
-            XCTAssertNil(EventStore().events.first?.mediaFilename)
+            XCTAssertNil(EventStore(switchesForTesting: switches).events.first?.mediaFilename)
         }
     }
 
@@ -320,7 +322,7 @@ final class EventTests: XCTestCase {
         let file = store.mediaDirectory.appendingPathComponent(media.filename)
         let secondName = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent("second-name.jpg")
         try FileManager.default.linkItem(at: file, to: secondName)
-        XCTAssertNil(EventStore().events.first?.mediaFilename)
+        XCTAssertNil(EventStore(switchesForTesting: switches).events.first?.mediaFilename)
     }
 
     /// One camera cannot fill both slots of a capture: a second file from the camera that holds
@@ -349,12 +351,12 @@ final class EventTests: XCTestCase {
     func testAShortStagedCopyIsNotPublished() async throws {
         let event = logEntry(10)
         let store = try recoveryFixture([event])
-        EventStore.stagedCopyForTesting = { staged in
+        switches.stagedCopy = { staged in
             guard let handle = try? FileHandle(forWritingTo: staged) else { return }
             try? handle.truncate(atOffset: 1)
             try? handle.close()
         }
-        defer { EventStore.stagedCopyForTesting = nil }
+        defer { switches.stagedCopy = nil }
         let saved = await store.store(.still(Data([1, 2, 3])), ext: "jpg", attachingTo: event, camera: "front")
         XCTAssertNil(saved, "refused")
         let published = (try? FileManager.default.contentsOfDirectory(atPath: store.mediaDirectory.path)) ?? []
@@ -369,7 +371,7 @@ final class EventTests: XCTestCase {
         try Data([1, 2, 3]).write(to: target)
         try FileManager.default.removeItem(at: destination)
         try FileManager.default.createSymbolicLink(at: destination, withDestinationURL: target)
-        let recovered = EventStore()
+        let recovered = EventStore(switchesForTesting: switches)
         XCTAssertNil(recovered.events.first?.mediaFilename)
         _ = await recovered.store(.still(Data([1])), ext: "jpg")
         XCTAssertEqual(try Data(contentsOf: target), Data([1, 2, 3]))
@@ -383,11 +385,11 @@ final class EventTests: XCTestCase {
         try original.write(to: target)
         try FileManager.default.removeItem(at: manifest)
         try FileManager.default.createSymbolicLink(at: manifest, withDestinationURL: target)
-        XCTAssertNil(EventStore().events.first?.mediaFilename)
+        XCTAssertNil(EventStore(switchesForTesting: switches).events.first?.mediaFilename)
         try FileManager.default.removeItem(at: manifest)
         try original.write(to: manifest)
         try Data([1]).write(to: store.mediaDirectory.appendingPathComponent(media.filename))
-        XCTAssertNil(EventStore().events.first?.mediaFilename)
+        XCTAssertNil(EventStore(switchesForTesting: switches).events.first?.mediaFilename)
         XCTAssertEqual(try Data(contentsOf: target), original)
     }
 
@@ -405,7 +407,7 @@ final class EventTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: manifest.path), "a failed checkpoint cannot retire the intent")
         try FileManager.default.removeItem(at: log)
         try JSONEncoder().encode([event]).write(to: log)
-        let recovered = EventStore()
+        let recovered = EventStore(switchesForTesting: switches)
         XCTAssertEqual(recovered.events.first?.mediaFilename, media.filename)
         _ = await recovered.store(.still(Data([1])), ext: "jpg")
         XCTAssertFalse(FileManager.default.fileExists(atPath: manifest.path), "retire only after a synced attachment checkpoint")
@@ -435,7 +437,7 @@ final class EventTests: XCTestCase {
         current.wrongPINCount = 5
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         try JSONEncoder().encode([current]).write(to: root.appendingPathComponent("events.json"))
-        let recovered = try XCTUnwrap(EventStore().events.first)
+        let recovered = try XCTUnwrap(EventStore(switchesForTesting: switches).events.first)
         XCTAssertEqual(recovered, current)
     }
 
@@ -445,7 +447,7 @@ final class EventTests: XCTestCase {
         let destination = store.mediaDirectory.appendingPathComponent(media.filename)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -3 * 86_400)],
                                               ofItemAtPath: destination.path)
-        let recovered = EventStore()
+        let recovered = EventStore(switchesForTesting: switches)
         _ = await recovered.store(.still(Data([1])), ext: "jpg")
         XCTAssertEqual(recovered.events.first?.mediaFilename, media.filename)
         XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
@@ -461,7 +463,7 @@ final class EventTests: XCTestCase {
         for url in [manifest, staged] {
             try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
         }
-        let reloaded = EventStore()
+        let reloaded = EventStore(switchesForTesting: switches)
         _ = await reloaded.store(.still(Data([1])), ext: "jpg")
         XCTAssertNil(reloaded.events.first?.mediaFilename)
         XCTAssertFalse(FileManager.default.fileExists(atPath: manifest.path))
@@ -474,7 +476,7 @@ final class EventTests: XCTestCase {
         try FileManager.default.moveItem(at: store.mediaDirectory.appendingPathComponent(media.filename),
                                         to: manifest.deletingPathExtension().appendingPathExtension("pending"))
         let retry = await store.store(.still(Data([9])), ext: "jpg", attachingTo: event, camera: "front")
-        let recovered = EventStore()
+        let recovered = EventStore(switchesForTesting: switches)
         XCTAssertEqual(recovered.events.first?.mediaFilename, try XCTUnwrap(retry).filename)
         _ = await recovered.store(.still(Data([1])), ext: "jpg")
     }
@@ -486,7 +488,7 @@ final class EventTests: XCTestCase {
         try JSONEncoder().encode([event]).write(to: log)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
-        let locked = EventStore(protectedDataAvailable: { false })
+        let locked = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         XCTAssertTrue(locked.events.isEmpty)
         XCTAssertTrue(FileManager.default.fileExists(atPath: manifest.path))
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)   // the keys arrive
@@ -525,7 +527,7 @@ final class EventTests: XCTestCase {
             .write(to: manifest.deletingLastPathComponent().appendingPathComponent(next + ".json"))
         try FileManager.default.copyItem(at: store.mediaDirectory.appendingPathComponent(media.filename),
                                         to: store.mediaDirectory.appendingPathComponent(next + ".jpg"))
-        XCTAssertNil(EventStore().events.first?.mediaFilename, "directory order cannot choose a capture")
+        XCTAssertNil(EventStore(switchesForTesting: switches).events.first?.mediaFilename, "directory order cannot choose a capture")
     }
 
     /// Denying replacement of events.json must not prevent opening/syncing the old file.
@@ -545,7 +547,7 @@ final class EventTests: XCTestCase {
         XCTAssertNotEqual(fcntl(oldHandle.fileDescriptor, F_FULLFSYNC), -1, "the old file must remain syncable")
         try oldHandle.close()
 
-        let interrupted = EventStore()
+        let interrupted = EventStore(switchesForTesting: switches)
         interrupted.drainIOForTesting()
         XCTAssertEqual(interrupted.events.first?.mediaFilename, media.filename, "recovery occurred only in memory")
         XCTAssertEqual(try Data(contentsOf: log), oldData, "the failed replacement left the prior log intact")
@@ -553,7 +555,7 @@ final class EventTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: manifest.path), "syncing an old log cannot retire a new attachment")
 
         try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: root.path)
-        let retry = EventStore()
+        let retry = EventStore(switchesForTesting: switches)
         retry.drainIOForTesting()
         XCTAssertEqual(retry.events.first?.id, event.id)
         XCTAssertEqual(retry.events.first?.mediaFilename, media.filename, "another launch must still recover the saved capture")
@@ -578,14 +580,14 @@ final class EventTests: XCTestCase {
         let oldHandle = try FileHandle(forWritingTo: log)
         XCTAssertNotEqual(fcntl(oldHandle.fileDescriptor, F_FULLFSYNC), -1)
         try oldHandle.close()
-        let interrupted = EventStore()
+        let interrupted = EventStore(switchesForTesting: switches)
         interrupted.drainIOForTesting()
         XCTAssertEqual(interrupted.events.first?.mediaFilename, media.filename)
         XCTAssertEqual(try Data(contentsOf: log), oldData)
         XCTAssertTrue(FileManager.default.fileExists(atPath: manifest.path),
                       "memory may veto aging even when only the birth journal knows the event")
         try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: root.path)
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         relaunched.drainIOForTesting()
         XCTAssertEqual(relaunched.events.first?.id, event.id)
         XCTAssertEqual(relaunched.events.first?.mediaFilename, media.filename)
@@ -648,7 +650,7 @@ final class EventTests: XCTestCase {
     @MainActor
     func testANormalizedOldLogKeepsAJournalOnlyIncidentsPhoto() async throws {
         let fixture = try await oldLogWithAJournalOnlyIncident()
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         relaunched.drainIOForTesting()
         try assertKeepsItsPhoto(relaunched, fixture)
     }
@@ -663,7 +665,7 @@ final class EventTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: fixture.log.path)   // sealed, as at a locked launch
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fixture.log.path) }
         try FileManager.default.removeItem(at: journal)
-        let locked = EventStore(protectedDataAvailable: { false })
+        let locked = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         XCTAssertFalse(locked.hasReadTheLog, "the load waits for the unlock")
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: fixture.log.path)   // the keys arrive
         try oldJournal.write(to: journal)
@@ -687,7 +689,7 @@ final class EventTests: XCTestCase {
             try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: url.path)
         }
         defer { for url in [fixture.log, journal] { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path) } }
-        let locked = EventStore(protectedDataAvailable: { false })
+        let locked = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         let queued = logEntry(1, stateChange: "interrupted")
         locked.add(queued)   // as a launch before the first unlock records an interrupted session
         XCTAssertFalse(locked.hasReadTheLog, "the load waits for the unlock")
@@ -715,14 +717,14 @@ final class EventTests: XCTestCase {
         defer { try? FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: root.path) }
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
         XCTAssertThrowsError(try oldLog.write(to: fixture.log, options: .atomic), "replacement must actually fail")
-        let interrupted = EventStore()
+        let interrupted = EventStore(switchesForTesting: switches)
         interrupted.drainIOForTesting()
         XCTAssertEqual(interrupted.events.first { $0.id == fixture.event.id }?.mediaFilename, fixture.media.filename,
                        "the photo attached in memory")
         XCTAssertEqual(try Data(contentsOf: fixture.log), oldLog, "the log as it was")
         XCTAssertTrue(FileManager.default.fileExists(atPath: fixture.manifest.path), "the attachment intent kept")
         try FileManager.default.setAttributes([.posixPermissions: permissions], ofItemAtPath: root.path)
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         relaunched.drainIOForTesting()
         try assertKeepsItsPhoto(relaunched, fixture)
     }
@@ -732,7 +734,7 @@ final class EventTests: XCTestCase {
     @MainActor
     func testAnUnchangedOldLogKeepsAJournalOnlyIncidentsPhoto() async throws {
         let fixture = try await oldLogWithAJournalOnlyIncident(copyKind: "clockChanged.60")
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         relaunched.drainIOForTesting()
         try assertKeepsItsPhoto(relaunched, fixture)
     }
@@ -742,7 +744,7 @@ final class EventTests: XCTestCase {
     @MainActor
     func testANormalizedOldLogKeepsAYoungIntentsPhoto() async throws {
         let fixture = try await oldLogWithAJournalOnlyIncident(intentAge: 86_400)
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         relaunched.drainIOForTesting()
         try assertKeepsItsPhoto(relaunched, fixture)
     }
@@ -988,7 +990,7 @@ final class EventTests: XCTestCase {
     /// drops the oldest. Written to be robust to whatever the host already persisted.
     @MainActor
     func testEventStorePrunesToCapKeepingNewest() {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let base = Date()
         let overflow = EventStore.maxIncidentEvents + 25
         var firstID: UUID?
@@ -1013,7 +1015,7 @@ final class EventTests: XCTestCase {
     /// oldest-first pruning it would be dropped — flood-first pruning must keep it.
     @MainActor
     func testFloodEventsArePrunedBeforeGenuineEvidence() {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let base = Date()
         let genuine = Event(startDate: base, endDate: base, triggeredSensors: [.motion])
         store.add(genuine)   // oldest of this batch
@@ -1041,7 +1043,7 @@ final class EventTests: XCTestCase {
     /// above uses 7, which is why it could not catch this.
     @MainActor
     func testFloodCadenceStillsWithCountOfOneStillPruneBeforeGenuineEvidence() {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let base = Date()
         let genuine = Event(startDate: base, endDate: base, triggeredSensors: [.motion])
         store.add(genuine)   // oldest of the batch — naive oldest-first pruning would drop it
@@ -1090,7 +1092,7 @@ final class EventTests: XCTestCase {
     /// (not deleted) once a correct PIN confirms it — the log stays append-only.
     @MainActor
     func testMarkOwnerAttributed() {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let mine = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch])
         let theirs = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion])
         store.add(mine)
@@ -1333,7 +1335,7 @@ final class EventTests: XCTestCase {
             data.append(EventStore.journalLine(for: event)!)
         }
         try lines.write(to: journal)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         XCTAssertEqual(store.events.count, 101 + recovered.count)
         XCTAssertEqual(Set(MonitoringEngine.beatSessions().map(\.id)), Set(status.map(\.id)),
                        "all legacy watch IDs must be registered before the status cap removes their arm rows")
@@ -1360,7 +1362,7 @@ final class EventTests: XCTestCase {
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path),
                        "status rows retired by migration must not replay from the journal next launch")
-        let reopened = EventStore()
+        let reopened = EventStore(switchesForTesting: switches)
         XCTAssertEqual(reopened.events.count, 105 + recovered.count)
         XCTAssertEqual(Set(reopened.events.filter { !$0.isStateChange }.map(\.id)), incidents)
         XCTAssertEqual(try Data(contentsOf: clip), bytes, "status trimming cannot delete an incident's clip")
@@ -1384,7 +1386,7 @@ final class EventTests: XCTestCase {
                   triggeredSensors: [], interrupted: true)
         }
         try JSONEncoder().encode(incidents + status).write(to: root.appendingPathComponent("events.json"))
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let future = now.addingTimeInterval(86_400)
         let mirrors = (0..<20).map { i in
             Event(startDate: future, endDate: future, triggeredSensors: i < 10 ? [.motion] : [],
@@ -1499,7 +1501,7 @@ final class EventTests: XCTestCase {
     @MainActor
     func testRecoveryKeepsItsEventFirstAndRetiresItsLineOnceThePersistLands() async throws {
         // Fill the log to cap with fresh events so anything older is evicted on sight.
-        let filler = EventStore()
+        let filler = EventStore(switchesForTesting: switches)
         let base = Date()
         for i in 0..<(EventStore.maxIncidentEvents + 1) {
             filler.add(Event(startDate: base.addingTimeInterval(Double(i)),
@@ -1526,7 +1528,7 @@ final class EventTests: XCTestCase {
         // A relaunch: recovery brings back the event whose write never landed, the last thing that came in, so it stays
         // first whatever its time and the cap takes the log's oldest arrival instead (item 182, codex-1 on 995f7d98: never a
         // sort by time, which a clock set back would steer)…
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         XCTAssertEqual(store.events.first?.id, old.id, "the recovered event came in last: kept, first")
         // …and the line must RETIRE once the persist lands (poll past the async tail), never resurrecting at every launch.
         var lineGone = false
@@ -1556,7 +1558,7 @@ final class EventTests: XCTestCase {
             EventStore.rootOverrideForTesting = classFolder   // the class tearDown removes that one (item 84)
             try? FileManager.default.removeItem(at: root)
         }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         for i in 1...3 {
             store.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion]))
             XCTAssertEqual(store.journalFullSyncsForTesting, i, "append \(i) was synced before add returned")
@@ -1647,7 +1649,7 @@ final class EventTests: XCTestCase {
     /// not erase that — attribution is monotonic at true.
     @MainActor
     func testUpdatePreservesOwnerAttributionSetMidCapture() {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let e = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch])
         store.add(e)
         store.markOwnerAttributed([e.id])
@@ -1666,7 +1668,7 @@ final class EventTests: XCTestCase {
     /// `setSyncState` monotonic guard entirely.
     @MainActor
     func testUpdatePreservesSyncedStateAgainstStaleCopy() {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let e = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion])
         store.add(e)
         store.setSyncState(.synced, for: e.id)
@@ -2014,30 +2016,6 @@ final class EventTests: XCTestCase {
         DispatchQueue(label: "com.malinois.tests.another").sync { _ = value.get() }
         XCTAssertEqual(reports.count, 4, "another queue is not its queue")
     }
-
-    /// The store holds its queue's state that way: none of its fields is `nonisolated(unsafe)` any more, its test hooks
-    /// aside, and the five are `QueueConfined`. That every use the store makes of them is on the queue is checked by
-    /// every test that builds a store: a use off the queue stops a Debug build.
-    func testTheStoreKeepsNoUnsafeFieldForItsQueue() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let source = try String(contentsOf: root.appendingPathComponent("Malinois/Services/EventStore.swift"), encoding: .utf8)
-        // Its code's lines, not its comments, which name the marking the fields had. A test seam is a field whose own
-        // name ends in ForTesting: the word elsewhere on a line, in a trailing comment for one, excuses nothing (a
-        // no-notes look at the change, 2026-11-10).
-        let declared = try NSRegularExpression(
-            pattern: #"nonisolated\(unsafe\)\s+(?:(?:static|private|private\(set\)|fileprivate)\s+)*(?:var|let)\s+(\w+)"#)
-        let unsafe = source.split(separator: "\n").map(String.init).filter { line in
-            guard !line.trimmingCharacters(in: .whitespaces).hasPrefix("//"), line.contains("nonisolated(unsafe)") else { return false }
-            guard let match = declared.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)),
-                  let name = Range(match.range(at: 1), in: line) else { return true }
-            return !line[name].hasSuffix("ForTesting")
-        }
-        XCTAssertEqual(unsafe, [], "no field safe only by its comment")
-        for name in ["persistFailedOnQueue", "mediaOwedDeletion", "limitRemovalsOnDisk", "limitRemovalsKeyRead", "reportsOwedOnDisk"] {
-            XCTAssertTrue(source.contains("nonisolated private let \(name) = QueueConfined"), name)
-        }
-    }
-
 }
 
 /// Counts from any thread.

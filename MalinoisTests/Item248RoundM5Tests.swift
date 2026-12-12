@@ -80,7 +80,7 @@ final class Item248RoundM5Tests: XCTestCase {
     nonisolated private func clearTheTestsKeys() {
         let defaults = UserDefaults.standard
         for key in [TestAlert.lastStartKey, CloudExfiltrator.lastTestRecordKey, CloudExfiltrator.testRecordsToRemoveKey,
-                    TestAlert.fullICloudRefusalKey] {
+                    MonitoringEngine.retiredFullICloudRefusalKey] {
             defaults.removeObject(forKey: key)
         }
     }
@@ -151,14 +151,14 @@ final class Item248RoundM5Tests: XCTestCase {
         calls.recordError = CKError(.quotaExceeded)
         await rig.engine.sendTestAlert()
         XCTAssertTrue(rig.engine.cloudPushRefusedForQuota, "a test met a full iCloud")
-        XCTAssertNotNil(savedRefusal(), "saved")
+        XCTAssertNil(savedRefusal(), "none saved (since 1.15)")
         cloud.accountIdentityForTesting = { throw CKError(.requestRateLimited) }
         let event = pendingEvent(rig)
         let uploaded = await rig.engine.exfiltrate(event)
         XCTAssertFalse(uploaded, "no lease, no save")
         XCTAssertTrue(rig.engine.cloudPushRefused, "Home says an upload was refused")
         XCTAssertTrue(rig.engine.cloudPushRefusedForQuota, "a full iCloud, still named")
-        XCTAssertNotNil(savedRefusal(), "and still saved")
+        XCTAssertNil(savedRefusal(), "and none saved")
     }
 
     /// An evidence upload refused for another reason, whose answer comes after a test's newer full-iCloud refusal,
@@ -180,7 +180,7 @@ final class Item248RoundM5Tests: XCTestCase {
         gate.open()
         _ = await pushing.value
         XCTAssertTrue(rig.engine.cloudPushRefusedForQuota, "the newer full iCloud stays named")
-        XCTAssertNotNil(savedRefusal(), "and saved")
+        XCTAssertNil(savedRefusal(), "and none saved")
     }
 
     // MARK: - The test's line and the refusal it names (GPT-6-m4.4)
@@ -218,7 +218,7 @@ final class Item248RoundM5Tests: XCTestCase {
             .environmentObject(rig.engine).environmentObject(rig.settings).environmentObject(cloud)
             .environmentObject(rig.store).environmentObject(rig.entitlements)).shown
         XCTAssertFalse(home.contains(ArmCheck.iCloudFullLine), "Home: \(home)")
-        XCTAssertNotNil(savedRefusal(), "saved for the account's return")
+        XCTAssertNil(savedRefusal(), "none saved (since 1.15)")
     }
 
     // MARK: - A test record's save that got no answer (GPT-6-m4.3)
@@ -388,6 +388,29 @@ final class Item248RoundM5Tests: XCTestCase {
     }
 
     /// The alert subscriptions saved, by identifier, in order.
+    /// With the alerts off in the stored settings, not by a change that landed through the engine (the settings read after
+    /// a wait can turn them off so), the five-minute check notes nothing owed for a setup the arm left owed, and sets
+    /// nothing up against the off (GPT-6-m4.1). Item 248's test gap 248m5-2, written with BACKLOG 265's group 4.
+    func testTheCheckWithTheAlertsOffNotesNothingOwed() async throws {
+        let (rig, cloud, _) = try await makeTestRig(watch: false)
+        cloud.subscriptionSaveForTesting = { _ in false }   // the arm's setup fails
+        let arm = try await beginArmingAndItsSetup(rig)
+        let answered = await waitUntil(timeout: 3) { rig.engine.alertSetupAnsweredGeneration == arm }
+        XCTAssertTrue(answered, "the arm's setup answered")
+        XCTAssertTrue(rig.engine.alertSetupOwed, "owed")
+        let subscriptions = SubscriptionCalls()
+        cloud.subscriptionSaveForTesting = { subscription in
+            subscriptions.saved.append(subscription.subscriptionID)
+            return true
+        }
+        rig.settings.notifyOtherDevices = false   // off in the stored settings, with no change through the engine
+        rig.engine.refreshAlertSetup()   // the five-minute check's step while a setup is owed
+        XCTAssertFalse(rig.engine.alertSetupOwed, "nothing owed with the alerts off")
+        try await Task.sleep(nanoseconds: 300_000_000)   // time for anything the step began to save
+        XCTAssertEqual(subscriptions.saved, [], "and nothing set up against the off")
+        rig.engine.cancelArming()
+    }
+
     private final class SubscriptionCalls { var saved: [String] = [] }
     private final class Counter { var count = 0 }
     private final class Names { var list: [String] = [] }
@@ -431,6 +454,10 @@ final class Item248RoundM5Tests: XCTestCase {
         cloud.existingSubscriptionsForTesting = { [] }
         cloud.subscriptionSaveForTesting = { _ in true }
         cloud.readSubmitForTesting = { _ in }
+        // The ARM tap's check of iCloud (BACKLOG 265's group 3, part 3), answered here as the rig answers the arm's other
+        // iCloud calls: its real save would mark iCloud unavailable on the simulator, and the test alert with it.
+        cloud.armCheckSaveForTesting = { _, _ in }
+        cloud.armCheckDeleteForTesting = { _ in true }
         cloud.readDeadlineForTesting = 0.2
         cloud.testRecordSaveForTesting = { record in
             if let error = calls.recordError { throw error }
@@ -515,7 +542,7 @@ final class Item248RoundM5Tests: XCTestCase {
         UserDefaults.standard.set(Date().addingTimeInterval(-3600), forKey: TestAlert.lastStartKey)
     }
 
-    private func savedRefusal() -> Any? { UserDefaults.standard.object(forKey: TestAlert.fullICloudRefusalKey) }
+    private func savedRefusal() -> Any? { UserDefaults.standard.object(forKey: MonitoringEngine.retiredFullICloudRefusalKey) }
 
     private func settingsScreen(_ rig: Rig, _ cloud: CloudExfiltrator) -> some View {
         SettingsView()

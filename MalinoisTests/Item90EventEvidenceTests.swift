@@ -80,9 +80,15 @@ final class Item90EventEvidenceTests: XCTestCase {
 
     func testEveryStoredFieldIsAFactOrNamedAsNotEvidence() {
         let stored = Set(Mirror(reflecting: capture).children.compactMap(\.label))
-        let facts = Set(capture.evidenceFacts.map(\.key))
+        // Motion's bar is a fact of an "armed" record alone (ADR 0115): one that carries it.
+        var armed = status
+        armed.motionJoltBarMicroG = 94_243
+        armed.motionSensitivity = "medium"
+        let captureFacts = capture.evidenceFacts.map(\.key), armedFacts = armed.evidenceFacts.map(\.key)
+        let facts = Set(captureFacts).union(armedFacts)
         let notEvidence = Set(Event.notEvidenceFields.keys)
-        XCTAssertEqual(capture.evidenceFacts.count, facts.count, "a fact named twice")
+        XCTAssertEqual(captureFacts.count, Set(captureFacts).count, "a fact named twice")
+        XCTAssertEqual(armedFacts.count, Set(armedFacts).count, "a fact named twice on the armed record")
         XCTAssertEqual(facts.intersection(notEvidence), [], "a field both a fact and not evidence")
         XCTAssertEqual(stored.subtracting(facts.union(notEvidence)).sorted(), [], "a stored field nobody decided on")
         XCTAssertEqual(facts.union(notEvidence).subtracting(stored).sorted(), [], "a name that is not a stored field")

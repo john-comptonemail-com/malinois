@@ -7,7 +7,9 @@
 //  is now well-formed only in the two shapes the app writes, the remaining wait is bounded by the longest lockout, and
 //  the live read replaces a damaged value with a fresh deadline from the failure count. (b) The lockout's comment no
 //  longer claims an offline defence: it slows guessing on the phone itself. Also item 162's A12 (1.8.2): a damaged
-//  failure count at its limit no longer crashes the next wrong PIN.
+//  failure count at its limit no longer crashes the next wrong PIN. The comment's words and the lockout's state on the
+//  main actor, which have no run-time form, are the release gate's static rules since 1.15
+//  (`tools/release/lib/static_rules.py`, lockout-comment and lockout-main-actor; BACKLOG item 265).
 //
 
 import XCTest
@@ -82,39 +84,6 @@ final class Item144LockoutValueTests: XCTestCase {
         KeychainService.writeLockoutValueForTesting("inf|0")
         XCTAssertEqual(KeychainService.lockoutRemaining(), 0, accuracy: 0.001)
         XCTAssertNil(KeychainService.lockoutValueForTesting, "the damaged value is gone")
-    }
-
-    // MARK: - (a) The lockout's state on the main actor
-
-    /// The in-process mirrors of the failure count and the deadline, and the functions that read or write them, are
-    /// main-actor isolated, so the compiler holds what used to be a promise in a comment (the reader's point 5). The
-    /// isolation has no run-time form, so this test reads the source; the build is the real check. The two Debug-only
-    /// test switches the Keychain primitives read keep their `nonisolated(unsafe)`, and nothing else does.
-    func testTheLockoutsStateIsMainActorIsolated() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let source = try String(contentsOf: root.appendingPathComponent("Malinois/Services/KeychainService.swift"),
-                                encoding: .utf8)
-        XCTAssertTrue(source.contains("@MainActor private static var mirroredFailures"), "the failure count's mirror")
-        XCTAssertTrue(source.contains("@MainActor private static var mirroredLockout"), "the deadline's mirror")
-        for function in ["static func verify(", "static func recordFailure(", "static func resetAttempts(",
-                         "static func lockoutRemaining() ->", "static func setPIN("] {
-            XCTAssertTrue(source.contains("@MainActor\n    " + function), "\(function) is main-actor isolated")
-        }
-        XCTAssertEqual(source.components(separatedBy: "nonisolated(unsafe)").count - 1, 2,
-                       "only the two Debug-only test switches keep nonisolated(unsafe)")
-        XCTAssertFalse(source.contains("nonisolated(unsafe) private static var mirrored"))
-    }
-
-    // MARK: - (b) The comment
-
-    /// The lockout slows guessing on the phone itself; it is no offline defence (the reader's point 8), and the comment
-    /// on `lockoutDelay` says so. A comment has no run-time form, so this test reads the source.
-    func testTheLockoutsCommentClaimsNoOfflineDefence() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let source = try String(contentsOf: root.appendingPathComponent("Malinois/Services/KeychainService.swift"),
-                                encoding: .utf8)
-        XCTAssertFalse(source.contains("offline brute-force"), "the comment on lockoutDelay still claims an offline defence")
-        XCTAssertTrue(source.contains("guessing on the phone itself stays impractical"))
     }
 
     // MARK: - Item 155's A4 (step 22): a legacy deadline far in the future is damage too

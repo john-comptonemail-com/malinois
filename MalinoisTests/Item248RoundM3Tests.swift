@@ -80,7 +80,7 @@ final class Item248RoundM3Tests: XCTestCase {
     }
 
     nonisolated private static let testAlertKeys = [TestAlert.lastStartKey, CloudExfiltrator.lastTestRecordKey,
-                                                    CloudExfiltrator.testRecordsToRemoveKey, TestAlert.fullICloudRefusalKey]
+                                                    CloudExfiltrator.testRecordsToRemoveKey, MonitoringEngine.retiredFullICloudRefusalKey]
 
     // MARK: - The words (the owner's, 2026-11-20)
 
@@ -129,8 +129,9 @@ final class Item248RoundM3Tests: XCTestCase {
         XCTAssertEqual(calls.recordsDeleted, [first, first], "the record owed is removed all the same")
     }
 
-    /// A test that a countdown stopped leaves no removal behind for a later test: with backup off, a test of the watch
-    /// alone removes nothing from iCloud. Red: the stopped test's lease was used by the later one.
+    /// A test that a countdown stopped removes this iPhone's earlier record itself (since 1.15) and leaves no removal
+    /// behind for a later test: with backup off, a test of the watch alone removes nothing more from iCloud. Red: the
+    /// stopped test's lease was used by the later one.
     func testATestThatACountdownStoppedLeavesNoRemovalForALaterTest() async throws {
         let (rig, cloud, calls) = try await makeTestRig(watch: true)
         await rig.engine.sendTestAlert()   // the first record is this iPhone's last
@@ -142,11 +143,14 @@ final class Item248RoundM3Tests: XCTestCase {
         }
         await rig.engine.sendTestAlert()
         XCTAssertEqual(rig.engine.state, .arming, "the countdown")
+        // Since 1.15 the stopped test removes this iPhone's earlier record itself, as the ordinary end does (ADR 0113).
+        let removedByTheStoppedTest = calls.recordsDeleted
+        XCTAssertEqual(removedByTheStoppedTest, Array(calls.recordsSaved.prefix(1)), "the first record, by the stopped test")
         rig.engine.cancelArming()
         rig.settings.cloudBackup = false
         allowAnotherTest(rig)
         await rig.engine.sendTestAlert()   // the watch's part alone
-        XCTAssertEqual(calls.recordsDeleted, [], "nothing is removed from iCloud with backup off")
+        XCTAssertEqual(calls.recordsDeleted, removedByTheStoppedTest, "nothing more is removed from iCloud with backup off")
     }
 
     /// The removals stop at the first that fails, so one test's removals take one deadline at most; the rest wait for the
@@ -311,7 +315,8 @@ final class Item248RoundM3Tests: XCTestCase {
         rig.store.add(armed)
         await rig.engine.exfiltrate(armed)
         XCTAssertFalse(rig.engine.cloudPushRefusedForQuota, "an arm record went through")
-        XCTAssertNil(UserDefaults.standard.object(forKey: TestAlert.fullICloudRefusalKey), "and the kept one is gone")
+        XCTAssertNil(UserDefaults.standard.object(forKey: MonitoringEngine.retiredFullICloudRefusalKey),
+                     "and none saved (since 1.15, BACKLOG 265's group 3, part 3(c))")
     }
 
     /// An evidence upload refused for another reason forgets the test's kept full-iCloud refusal, so the next launch does
@@ -329,15 +334,16 @@ final class Item248RoundM3Tests: XCTestCase {
         XCTAssertFalse(relaunch().cloudPushRefusedForQuota, "the next launch names no full iCloud")
     }
 
-    /// Another iCloud account named by iCloud forgets the test's kept full-iCloud refusal. Red: it stayed.
+    /// Another iCloud account named by iCloud forgets the test's full-iCloud refusal. Red: it stayed. Since 1.15 none is
+    /// saved, and the line in memory is what goes (BACKLOG 265's group 3, part 3(c)).
     func testAnAccountChangeForgetsTheKeptRefusal() async throws {
         let (rig, cloud, calls) = try await makeTestRig(watch: false)
         calls.recordError = CKError(.quotaExceeded)
         await rig.engine.sendTestAlert()
-        XCTAssertNotNil(UserDefaults.standard.object(forKey: TestAlert.fullICloudRefusalKey), "kept")
+        XCTAssertTrue(rig.engine.cloudPushRefusedForQuota, "named")
         cloud.accountIdentityForTesting = { "account-b" }
         _ = await cloud.userRecordName()
-        XCTAssertNil(UserDefaults.standard.object(forKey: TestAlert.fullICloudRefusalKey), "another account: forgotten")
+        XCTAssertFalse(rig.engine.cloudPushRefusedForQuota, "another account: forgotten")
     }
 
     // MARK: - Home's notifications (GPT-6-m2.13; gemini-4-neon-m2.4)
@@ -502,6 +508,10 @@ final class Item248RoundM3Tests: XCTestCase {
             return true
         }
         cloud.readSubmitForTesting = { _ in }
+        // The ARM tap's check of iCloud (BACKLOG 265's group 3, part 3), answered here as the rig answers the arm's other
+        // iCloud calls: its real save would mark iCloud unavailable on the simulator, and the test alert with it.
+        cloud.armCheckSaveForTesting = { _, _ in }
+        cloud.armCheckDeleteForTesting = { _ in true }
         cloud.readDeadlineForTesting = 0.2
         cloud.testRecordSaveForTesting = { record in
             if let error = calls.recordError { throw error }

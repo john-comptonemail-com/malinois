@@ -25,10 +25,30 @@ final class NotificationService: UNNotificationServiceExtension {
         }
         // Counted from the extension's own record of tamper arrivals, which the owner clearing the list does not empty
         // (item 169's codex-3), and answered at once.
-        let now = Date()
-        let before = AlertBurst.recordArrival(at: now, defaults: .standard, key: AlertBurst.arrivalsKey)
-        contentHandler(Self.leveled(request.content, earlierTamperArrivals: before.arrivals, burstLast: before.burstLast,
-                                    now: now))
+        contentHandler(Self.deliver(request.content, now: Date(), defaults: .standard, key: AlertBurst.arrivalsKey))
+    }
+
+    /// A tamper alert as this extension shows it, and the path's record kept under `key` in `defaults` after it: one
+    /// decision, the same for the record and the delivery (ADR 0113).
+    static func deliver(_ content: UNNotificationContent, now: Date, defaults: UserDefaults,
+                        key: String) -> UNNotificationContent {
+        let before = AlertBurst.record(defaults: defaults, key: key)
+        let arrival = AlertBurst.arrive(now, after: before, sounds: content.sound != nil)
+        AlertBurst.commit(arrival.record, defaults: defaults, key: key)
+        return leveled(content, quiet: arrival.quiet)
+    }
+
+    /// A tamper alert as decided: quietly, in words that say so, or Time Sensitive in the words and sound as sent.
+    static func leveled(_ content: UNNotificationContent, quiet: Bool) -> UNNotificationContent {
+        guard let mutable = content.mutableCopy() as? UNMutableNotificationContent else { return content }
+        if quiet {
+            mutable.interruptionLevel = .passive
+            mutable.sound = nil
+            mutable.body = AlertBurst.quietBody
+        } else {
+            mutable.interruptionLevel = .timeSensitive
+        }
+        return mutable
     }
 
     /// The alert as sent, Time Sensitive when the tamper subscription sent it, or quietly, in words that say so, when

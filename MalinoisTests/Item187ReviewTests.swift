@@ -111,6 +111,56 @@ final class Item187ReviewTests: XCTestCase {
         XCTAssertEqual(phone.engine.sweepStandInAlertsForTesting, [newer.id], "its alert did not: it is sent again")
     }
 
+    /// Item 267's P6 (BACKLOG 265's group 3, part 2): a live disarm whose record lands and whose alert fails, refused
+    /// (`.serverRejectedRequest`, as `pass(over:failing:)` throws) or with every retry exhausted, through
+    /// `saveAttemptForTesting` (the sweep's own seam counts every alert asked for as sent), has its alert sent at the next
+    /// sweep pass: one failed alert before the sweep, the same ID confirmed in it, the audit record created once, and
+    /// nothing sent on the following pass. Red: the alert was never sent again.
+    func testALiveDisarmWhoseAlertFailsHasItSentAtTheNextPass() async throws {
+        for failure in [CKError(.serverRejectedRequest), CKError(.networkFailure)] {
+            UserDefaults.standard.removeObject(forKey: MonitoringCloudCoordinator.owedDisarmAlertsKey)
+            let phone = try await offlinePhone()
+            // The launch's own sweep (the Pro answer's, heard through the run loop) ends before the event exists: one
+            // still to start would pick the row up behind the live upload and send its record a second time.
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            _ = await until { !phone.engine.pendingSweepActive }
+            let event = disarm(minutesAgo: 1)
+            phone.enrollment.registerLocalEvent(event)
+            phone.store.add(event)
+            let alert = "disarm-v2-" + event.id.uuidString, record = "state-v2-" + event.id.uuidString
+            let saves = AlertSaves()
+            phone.engine.cloud.accountIdentityForTesting = { "owner" }
+            phone.engine.cloud.saveAttemptForTesting = { records in
+                let names = records.map(\.recordID.recordName)
+                saves.sent += names
+                if saves.failAlerts, names.contains(alert) { throw failure }
+                saves.landed += names
+            }
+            await phone.engine.exfiltrate(event)   // the live upload at the disarm
+            XCTAssertEqual(phone.store.events.first { $0.id == event.id }?.cloudSyncState, .synced, "\(failure.code)")
+            XCTAssertTrue(saves.sent.contains(alert) && !saves.landed.contains(alert), "one failed alert before the sweep")
+            saves.failAlerts = false
+            await phone.engine.retryPendingSync()
+            _ = await until { !phone.engine.pendingSweepActive }
+            XCTAssertEqual(saves.landed.filter { $0 == alert }.count, 1,
+                           "\(failure.code): the same ID confirmed in the sweep")
+            XCTAssertEqual(saves.sent.filter { $0 == record }.count, 1, "\(failure.code): the audit record created once")
+            saves.sent = []
+            await phone.engine.retryPendingSync()
+            _ = await until { !phone.engine.pendingSweepActive }
+            XCTAssertFalse(saves.sent.contains(alert), "\(failure.code): the list is empty on the following pass")
+        }
+    }
+
+    /// What the live upload and the sweep sent and landed, and whether a disarm's alert still fails: a class, since the
+    /// save stand-in captures it and the test changes it afterwards.
+    @MainActor
+    private final class AlertSaves {
+        var sent: [String] = []
+        var landed: [String] = []
+        var failAlerts = true
+    }
+
     /// The control: nothing fails, the newest carries the alert itself, and none stands in.
     func testNoStandInWhenTheNewestsAlertGoesOut() async throws {
         let older = disarm(minutesAgo: 50), newer = disarm(minutesAgo: 30)

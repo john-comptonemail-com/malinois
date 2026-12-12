@@ -6,8 +6,10 @@
 //  embedded in the iPhone app, registers for the existing cross-device alert pushes so a tamper
 //  alert reaches the wrist even when the armed iPhone is the watch's own (an armed phone never
 //  forwards its notifications to its watch). It reads no iCloud records: 1.5.1's enrollment
-//  boundary (ADR 0039). These tests read the project file and the watch's own files from the
-//  source tree, as built. Written before the watch target, red at that commit (against a
+//  boundary (ADR 0039). These tests read the watch's own files from the source tree, as built.
+//  Since 1.15 the checks of the project file and the entitlements (one version, the embedding,
+//  the container, no CloudKit record call) are the release gate's static rules
+//  (`tools/release/lib/static_rules.py`; BACKLOG item 265). Written before the watch target, red at that commit (against a
 //  compile-only stub for the screen's wording).
 //
 
@@ -27,83 +29,6 @@ final class Item57WatchAlertsTests: XCTestCase {
         haystack.components(separatedBy: needle).count - 1
     }
 
-    /// The watch app is its own target, embedded in the iPhone app's Watch folder, with the
-    /// iPhone app as its companion; since 1.8 (75) it embeds its own alert extension (ADR 0052).
-    func testTheWatchAppIsEmbeddedWithTheIPhoneAppsIdentity() throws {
-        let project = try text("Malinois.xcodeproj/project.pbxproj")
-        XCTAssertEqual(count("PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp;", in: project), 2)
-        XCTAssertEqual(count("PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp.NotificationService;",
-                             in: project), 2)
-        XCTAssertEqual(count("INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.johncompton.Malinois;", in: project), 2)
-        XCTAssertEqual(count("SDKROOT = watchos;", in: project), 4, "the watch app and its alert extension")
-        XCTAssertTrue(project.contains("/* MalinoisWatchNotificationService.appex in Embed Foundation Extensions */,"))
-        XCTAssertTrue(project.contains("dstPath = \"$(CONTENTS_FOLDER_PATH)/Watch\";"), "embedded in the iPhone app")
-        XCTAssertTrue(project.contains("/* MalinoisWatch.app in Embed Watch Content */,"))
-    }
-
-    /// The watch app ships with the iPhone app's version and build number: one version for
-    /// every app target (the test bundle keeps build 1).
-    func testEveryAppTargetSharesOneVersion() throws {
-        let project = try text("Malinois.xcodeproj/project.pbxproj")
-        func values(_ key: String) -> [String] {
-            project.components(separatedBy: "\n")
-                .compactMap { line -> String? in
-                    let trimmed = line.trimmingCharacters(in: .whitespaces)
-                    guard trimmed.hasPrefix("\(key) = ") else { return nil }
-                    return String(trimmed.dropFirst(key.count + 3).dropLast())
-                }
-        }
-        let marketing = values("MARKETING_VERSION")
-        XCTAssertEqual(marketing.count, 10, "app, extension, watch, watch extension and tests, Debug and Release")
-        XCTAssertEqual(Set(marketing).count, 1, "one marketing version: \(marketing)")
-        let builds = values("CURRENT_PROJECT_VERSION").filter { $0 != "1" }
-        XCTAssertEqual(builds.count, 8, "app, extension, watch and watch extension, Debug and Release")
-        XCTAssertEqual(Set(builds).count, 1, "one build number: \(builds)")
-    }
-
-    /// The watch names the iPhone app's container literally (deriving it from its own bundle
-    /// identifier would name an empty container), with a production push environment for
-    /// TestFlight and App Store builds: a development token never receives the alert.
-    func testTheWatchNamesTheIPhoneAppsCloudContainerLiterally() throws {
-        let debug = try text("MalinoisWatch/MalinoisWatch.entitlements")
-        let release = try text("MalinoisWatch/MalinoisWatch-Release.entitlements")
-        for entitlements in [debug, release] {
-            // The files' comments explain the derived name they avoid; check the values only.
-            let values = entitlements.replacingOccurrences(of: "<!--[\\s\\S]*?-->", with: "",
-                                                           options: .regularExpression)
-            XCTAssertTrue(values.contains("<string>iCloud.com.johncompton.Malinois</string>"))
-            XCTAssertTrue(values.contains("<string>CloudKit</string>"))
-            XCTAssertFalse(values.contains("$(PRODUCT_BUNDLE_IDENTIFIER)"))
-        }
-        XCTAssertTrue(debug.contains("<key>aps-environment</key>\n\t<string>development</string>"))
-        XCTAssertTrue(release.contains("<key>aps-environment</key>\n\t<string>production</string>"))
-        let project = try text("Malinois.xcodeproj/project.pbxproj")
-        XCTAssertTrue(project.contains("CODE_SIGN_ENTITLEMENTS = MalinoisWatch/MalinoisWatch.entitlements;"))
-        XCTAssertTrue(project.contains("CODE_SIGN_ENTITLEMENTS = \"MalinoisWatch/MalinoisWatch-Release.entitlements\";"))
-    }
-
-    /// Alerts only: the watch and its alert extension compile none of the iPhone app's cloud code and
-    /// call no CloudKit record API, so they read and write no event records (ADR 0042); listing the
-    /// account's subscriptions is the watch's one server call. Reading a push's own fields, the
-    /// record's name included (`CKQueryNotification`, ADR 0052), reads no record.
-    func testTheWatchReadsNoCloudRecords() throws {
-        let project = try text("Malinois.xcodeproj/project.pbxproj")
-        XCTAssertEqual(count("/* CloudExfiltrator.swift in Sources */", in: project), 2, "the iPhone app's target only")
-        let sources = try ["MalinoisWatch", "MalinoisWatchNotificationService"].flatMap { name in
-            try FileManager.default.contentsOfDirectory(at: Self.root.appendingPathComponent(name),
-                                                        includingPropertiesForKeys: nil)
-                .filter { $0.pathExtension == "swift" }
-        }
-        XCTAssertTrue(sources.contains { $0.lastPathComponent == "WatchNotificationService.swift" })
-        for url in sources {
-            let code = try String(contentsOf: url, encoding: .utf8)
-            for api in ["CKQuery(", "CKQueryOperation", "CKFetch", "CKModify", "record(for", "records(matching",
-                        "fetch(withRecordID", ".save("] {
-                XCTAssertFalse(code.contains(api), "\(url.lastPathComponent) uses \(api)")
-            }
-        }
-    }
-
     private typealias Checks = WatchAlertStatus.Checks
 
     /// Everything known good, the tamper subscription included.
@@ -120,12 +45,30 @@ final class Item57WatchAlertsTests: XCTestCase {
             return WatchAlertStatus.describe(checks).headline
         }
         XCTAssertEqual(headline { _ in }, "Ready for alerts")
-        XCTAssertEqual(WatchAlertStatus.describe(Self.ready).detail,
-                       "When Malinois detects tampering on one of your devices, the alert arrives here.")
         XCTAssertEqual(headline { $0.subscriptions = .unknown }, "Checking…", "not ready before the subscription is seen")
         XCTAssertEqual(headline { $0.registration = .pending }, "Checking…")
         XCTAssertEqual(headline { $0.registration = .failed }, "Can't receive alerts")
         XCTAssertEqual(headline { $0.account = .unavailable }, "iCloud unavailable")
+    }
+
+    /// The ready headline's detail names the two routes an alert takes, the link to this watch's iPhone and iCloud, and
+    /// promises no more than that (W24, BACKLOG 265's group 6, part 10). Red at its red commit: "the alert arrives here".
+    func testTheReadyDetailNamesTheTwoRoutes() {
+        XCTAssertEqual(WatchAlertStatus.describe(Self.ready).detail,
+                       "When Malinois detects tampering on one of your devices, the alert can come here. Alerts from "
+                       + "this watch's iPhone can come over the link between them; any device's can come through iCloud, "
+                       + "sent when that device can reach iCloud and received when this watch has a connection, through "
+                       + "its iPhone's internet or its own Wi-Fi or cellular. watchOS decides when it shows.")
+    }
+
+    /// With iCloud unavailable, the detail bounds iCloud to the other devices' alerts and names the link (W31, part
+    /// 10). Red at its red commit: "Alerts come through iCloud."
+    func testTheICloudUnavailableDetailNamesTheLink() {
+        var checks = Self.ready
+        checks.account = .unavailable
+        XCTAssertEqual(WatchAlertStatus.describe(checks).detail,
+                       "Alerts from your other devices come through iCloud; this watch's iPhone can also send its own "
+                       + "over the link between them. Sign in to iCloud on the iPhone this watch is paired with.")
     }
 
     /// The watch asks for permission to show alerts itself: a one-iPhone owner's armed iPhone never

@@ -34,6 +34,9 @@ evidence; sustained floods and pending captures retain their existing priorities
 2. Each pool first discards mirrored copies. Incidents then discard flood records,
    synced incidents and finally pending incidents, oldest first within each class.
    Status entries discard oldest owned entries after mirrors, regardless of sync.
+   Since 1.15 (ADR 0114, BACKLOG item 265's group 5; a new record, as this one has three amendments): the owner's own
+   disarm records go first among the incidents, and the live armed session's first rows are passed over while it is
+   live.
 3. Protect the newest first-hand row in each pool, including an in-flight incident.
    A newest mirror is expendable. Production limits are positive; the pure policy
    retains one owned row even if a caller supplies a zero cap.

@@ -6,6 +6,7 @@
 //  mode, Guided Access enforcement, PIN change, and iCloud status.
 //
 
+import AVFoundation
 import SwiftUI
 import UserNotifications
 
@@ -20,6 +21,14 @@ struct SettingsView: View {
     static let backupCaption = "Uploads this iPhone's events, photos and clips to your private iCloud. Off: nothing new uploads (a file already being sent finishes), and events recorded while it is off are never uploaded, even after you turn it back on. Turning it off needs Face ID, Touch ID or your passcode and leaves an entry in your log, also sent to iCloud. While it is off, your other devices get no alerts from this iPhone through iCloud; your paired Apple Watch still gets them directly. This switch does not change your iPhone's own backups (iCloud Backup, or a backup made with a computer), which include Malinois's evidence when they are on."
     /// The alerts switch's name, which a test that lays out Settings presses it by (GPT-6-m4.9).
     static let alertsSwitchAction = "Cross-device alerts"
+    /// The Verify iCloud access button's label, under which a test that hosts the screen presses it.
+    static let verifyAction = "Verify iCloud access"
+    /// The Done button, under which a test that opens Settings from Home closes it.
+    static let doneAction = "Settings: Done"
+    /// Under the capture Mode picker while the response is Siren and the mode is a clip (W35): Siren's captures are
+    /// photos, so the clip settings below it wait for Alert or Stealth.
+    static let sirenClipNote = "Siren mode photographs each trigger instead of filming it, so the clip settings apply "
+        + "when the response is Alert or Stealth."
     /// The notifications row's button and its answer, as a test that lays out Settings reads them (GPT-6-m4.9).
     static let notificationsAllow = "Allow"
     static let notificationsAllowed = "Allowed"
@@ -65,6 +74,8 @@ struct SettingsView: View {
     @State private var gaActive = UIAccessibility.isGuidedAccessEnabled
     /// The microphone permission, re-read after every prompt this screen raises (item 69).
     @State private var micPermission = CameraController.microphonePermission
+    /// The camera's answer, for W25 (BACKLOG 265's group 6, part 1 (e)).
+    @State private var videoPermission = AVCaptureDevice.authorizationStatus(for: .video)
     /// The notifications permission, for the iCloud section's row (item 69); nil until read.
     @State private var notificationStatus: UNAuthorizationStatus?
     /// The signer, for the signing key's row (item 199); nil where the app sets none (a test's screen).
@@ -100,11 +111,17 @@ struct SettingsView: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { settings.save(); dismiss() }
+                        .reportedAction(Self.doneAction) { settings.save(); dismiss() }
                 }
             }
             .sheet(isPresented: $showChangePIN) { ChangePINView().environmentObject(settings) }
             .sheet(isPresented: $showPaywall) { PaywallView() }
-            .task { micPermission = CameraController.microphonePermission; notificationStatus = await NotificationPermission.status(); await cloud.refreshAccountState() }
+            .task {
+                micPermission = CameraController.microphonePermission
+                videoPermission = AVCaptureDevice.authorizationStatus(for: .video)
+                notificationStatus = await NotificationPermission.status()
+                await cloud.refreshAccountState()
+            }
             .task { signingKey = await exporter?.signer.signingKey() }
         }
         // Persist even if the sheet is swiped down instead of tapping Done.
@@ -198,6 +215,11 @@ struct SettingsView: View {
                                   systemImage: "mic.slash")
                                 .font(.caption2)
                                 .foregroundStyle(.orange)
+                        } else if sensor == .audio, settings.isEnabled(.audio), let words = Self.soundCaption(mic: micPermission) {
+                            Label(words, systemImage: "mic.slash")   // W2 (BACKLOG 265's group 6, part 1 (e))
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                                .reportedOnScreen(words)
                         }
                         if sensor == .vision, settings.isEnabled(.vision) {
                             Text(CameraChoice.faceDownVisionHint)
@@ -340,18 +362,80 @@ struct SettingsView: View {
     }
 
     private var clipAudioCaption: String {
-        if settings.cameraPosition == .both && CameraController.supportsMultiCam {
-            return "With the camera on Both, clips are video only: recording both cameras at once leaves no room for the microphone."
+        Self.clipAudioCaption(clipAudio: settings.clipAudio, mic: micPermission,
+                              bothShown: Self.bothCaptionShown(saved: settings.cameraPosition, pro: entitlements.proActive,
+                                                               multiCam: multiCam))
+    }
+
+    /// Whether this iPhone records both cameras at once, as the engine's camera answers it for the arm: the hardware's
+    /// answer on a phone, a test's own camera in a test.
+    private var multiCam: Bool { engine.camera.supportsMultiCam }
+
+    /// Pure (unit-tested; BACKLOG 265's group 6, part 1 (e)): the caption under Record audio in clips: W29 with the
+    /// camera the armed session would use on Both, each of its pieces made of words only it has, which the release checks
+    /// look for; while off, W30 with the microphone never asked, W32 or W33 once it is answered; W1 with it on and the
+    /// microphone never asked.
+    static func clipAudioCaption(clipAudio: Bool, mic: CameraController.MicrophonePermission, bothShown: Bool) -> String {
+        if bothShown {
+            return "With the camera on Both, clips of both cameras are video only: recording both cameras at once leaves no "
+                + "room for the microphone. If the iPhone can't run the two cameras at once, the front camera records alone, "
+                + "and its clip can have sound if this is on and the microphone is allowed. If one camera's recording fails or "
+                + "stops while both run, the other's clip is saved, without sound."
         }
-        switch (settings.clipAudio, micPermission) {
-        case (false, _):
-            return "Clips are video only. Turn this on to add sound from the microphone; iOS asks for microphone access the first time."
+        switch (clipAudio, mic) {
+        case (false, .undetermined):
+            return "Clips are video only. Turn this on to add sound from the microphone; iOS asks for microphone access the "
+                + "first time you turn it on with Guided Access off."
+        case (false, .granted):
+            return "Clips are video only. Turn this on to add sound from the microphone."
+        case (false, .denied):
+            return "Clips are video only. Microphone access is off for Malinois in iOS Settings, so turning this on adds no "
+                + "sound until you allow it under iOS Settings → Apps → Malinois."
         case (true, .denied):
             return "Microphone access is off for Malinois in iOS Settings, so clips stay video only until you allow it under iOS Settings → Apps → Malinois."
-        case (true, _):
+        case (true, .undetermined):
+            return "Microphone access hasn't been allowed yet, so clips have no sound. Malinois asks for it at an ARM tap "
+                + "that needs it, with Guided Access off."
+        case (true, .granted):
             return "Clips include sound from the microphone."
         }
     }
+
+    /// Pure (unit-tested; part 1 (g)): whether the Both caption shows: the camera the armed session would use is Both (Pro's,
+    /// so a free phone uses the front camera) on a phone that records both cameras at once, not the saved choice alone.
+    static func bothCaptionShown(saved: CameraChoice, pro: Bool, multiCam: Bool) -> Bool {
+        AppSettings.effectiveCamera(saved, pro: pro) == .both && multiCam
+    }
+
+    /// Pure (unit-tested): the caption under the Camera picker with Both saved: on a phone that records both cameras at
+    /// once, the two cameras' sentence only when the armed session would use Both (Pro's: a free phone uses the front
+    /// camera, as Settings' footer says; the end look's astra-4); on one that cannot, that Both captures the front camera
+    /// only; nil otherwise.
+    static func bothPickerCaption(saved: CameraChoice, pro: Bool, multiCam: Bool, clip: Bool) -> String? {
+        guard saved == .both else { return nil }
+        guard multiCam else { return "This device doesn't support multi-cam - “Both” will capture the front camera only." }
+        guard AppSettings.effectiveCamera(saved, pro: pro) == .both else { return nil }
+        return clip ? "Captures the front and rear cameras simultaneously. Video only; clips of both cameras will not contain audio."
+                    : "Captures the front and rear cameras simultaneously."
+    }
+
+    /// Pure (unit-tested; part 1 (e)): W2 under the Sound tripwire, the microphone never asked; nil otherwise.
+    static func soundCaption(mic: CameraController.MicrophonePermission) -> String? {
+        guard mic == .undetermined else { return nil }
+        return "Microphone access hasn't been allowed yet, so the Sound tripwire can't listen. Malinois asks for it at an "
+            + "ARM tap that needs it, with Guided Access off."
+    }
+
+    /// Pure (unit-tested; part 1 (e)): W25 under Camera, the camera never asked; nil otherwise.
+    static func cameraCaption(video: AVAuthorizationStatus) -> String? {
+        guard video == .notDetermined else { return nil }
+        return "Camera access hasn't been allowed yet, so no photo or clip can be captured. Malinois asks for it at an ARM "
+            + "tap that needs it, with Guided Access off."
+    }
+
+    /// Pure (unit-tested; part 1 (b)): whether switching a setting on asks iOS for the microphone: never under Guided
+    /// Access, where a blocked question could be taken for a refusal.
+    static func asksForMicrophone(switchedOn: Bool, guidedAccessOn: Bool) -> Bool { switchedOn && !guidedAccessOn }
 
     /// Asks iOS for the microphone if it has never been asked, then re-reads the answer for
     /// the captions that depend on it (item 69).
@@ -382,6 +466,11 @@ struct SettingsView: View {
                     Label(SensorType.camera.displayName, systemImage: SensorType.camera.iconName)
                     Text(SensorType.camera.summary)
                         .font(.caption).foregroundStyle(.secondary)
+                    if settings.isEnabled(.camera), let words = Self.cameraCaption(video: videoPermission) {
+                        Text(words)   // W25 (BACKLOG 265's group 6, part 1 (e))
+                            .font(.caption).foregroundStyle(.orange)
+                            .reportedOnScreen(words)
+                    }
                 }
             }
             Picker(selection: Binding(
@@ -395,6 +484,11 @@ struct SettingsView: View {
                 Text("Mode")
             }
             .accessibilityLabel("Capture mode")
+            if settings.responseMode == .siren, settings.captureMode.isClip {
+                Text(Self.sirenClipNote)   // W35: the clip settings below do not apply in Siren mode
+                    .font(.caption).foregroundStyle(.orange)
+                    .reportedOnScreen(Self.sirenClipNote)
+            }
             if settings.captureMode.isClip {
                 // Off by default (owner ruling, 2026-09-05): clips are video only until the
                 // owner adds sound, and that is the moment iOS asks for the microphone.
@@ -402,7 +496,9 @@ struct SettingsView: View {
                     get: { settings.clipAudio },
                     set: { on in
                         settings.clipAudio = on
-                        if on { requestMicrophone() }
+                        if Self.asksForMicrophone(switchedOn: on, guidedAccessOn: UIAccessibility.isGuidedAccessEnabled) {
+                            requestMicrophone()
+                        }
                     })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Record audio in clips")
@@ -432,14 +528,12 @@ struct SettingsView: View {
                 Text(caption)
                     .font(.caption).foregroundStyle(.secondary)
             }
-            if settings.cameraPosition == .both {
-                Text(CameraController.supportsMultiCam
-                     ? (settings.captureMode.isClip
-                        ? "Captures the front and rear cameras simultaneously. Video only; clips will not contain audio."
-                        : "Captures the front and rear cameras simultaneously.")
-                     : "This device doesn't support multi-cam - “Both” will capture the front camera only.")
+            if let caption = Self.bothPickerCaption(saved: settings.cameraPosition, pro: entitlements.proActive,
+                                                    multiCam: multiCam, clip: settings.captureMode.isClip) {
+                Text(caption)
                     .font(.caption)
-                    .foregroundStyle(CameraController.supportsMultiCam ? Color.secondary : Color.orange)
+                    .foregroundStyle(multiCam ? Color.secondary : Color.orange)
+                    .reportedOnScreen(caption)
             }
             Picker("Battery mode", selection: Binding(
                 get: { settings.cameraReadiness },
@@ -511,23 +605,20 @@ struct SettingsView: View {
                         .font(.headline)
                     Text(enrollment.notice).font(.caption).foregroundStyle(.secondary)
                     if !enrollment.verified {
-                        Button(enrollmentBusy ? "Verifying…" : "Verify iCloud access") {
-                            enrollmentBusy = true
-                            Task {
-                                // Verified: run what a relaunch would (item 143), so the log fills from iCloud and
-                                // Home's notifications line can show at once.
-                                if await cloud.enrollCloudAccess() {
-                                    await engine.cloudAccessVerified()
-                                }
-                                enrollmentBusy = false
-                            }
-                        }
+                        Button(enrollmentBusy ? "Verifying…" : Self.verifyAction) { verifyTapped() }
+                        .reportedAction(Self.verifyAction) { verifyTapped() }
                         .disabled(!Self.verifyAvailable(guidedAccess: gaActive, busy: enrollmentBusy,
-                                                        disarmed: engine.state == .disarmed))
+                                                        disarmed: engine.state == .disarmed,
+                                                        enrollmentDamaged: enrollment.isDamaged))
                         Text(Self.verifyCaption(guidedAccess: gaActive))
                             .font(.caption).foregroundStyle(.secondary)
+                        if let verifyNote {   // no account named before the device check (ADR 0113)
+                            Text(verifyNote).font(.caption).foregroundStyle(.orange)
+                                .reportedOnScreen(verifyNote)
+                        }
                     }
                 }
+                .onChange(of: cloud.accountState) { verifyNote = nil }   // said of the account as it was
             }
             HStack {
                 Text("Account")
@@ -654,12 +745,25 @@ struct SettingsView: View {
     @State private var backupNote: String?
     @State private var cloudControlBusy = false
     @State private var enrollmentBusy = false
+    @State private var verifyNote: String?
+
+    /// Verify iCloud access: the engine's verification, as the first run's step runs it, and the no-account line when
+    /// iCloud named no account before the device check (ADR 0113).
+    private func verifyTapped() {
+        enrollmentBusy = true
+        Task {
+            let outcome = await engine.verifyCloudAccess()
+            verifyNote = outcome == .unavailable ? FirstRunVerification.noAccountLine : nil
+            enrollmentBusy = false
+        }
+    }
 
     /// Whether Verify iCloud access can be tapped (item 135): only while disarmed, not already verifying, and with
     /// Guided Access off. Under Guided Access iOS holds the Face ID / passcode sheet until it ends (BACKLOG 44) and
     /// `CloudEnrollment.deviceAuthentication` refuses at once, so a tap would do nothing visible.
-    nonisolated static func verifyAvailable(guidedAccess: Bool, busy: Bool, disarmed: Bool) -> Bool {
-        !busy && disarmed && !guidedAccess
+    nonisolated static func verifyAvailable(guidedAccess: Bool, busy: Bool, disarmed: Bool,
+                                            enrollmentDamaged: Bool = false) -> Bool {
+        !busy && disarmed && !guidedAccess && !enrollmentDamaged   // a damaged record: it cannot succeed (ADR 0113)
     }
 
     /// The line under Verify iCloud access (item 135): while Guided Access is on, why the button is greyed out.
@@ -848,7 +952,10 @@ struct SettingsView: View {
                 else { settings.enabledSensors.remove(sensor) }
                 // The microphone is asked for here, when the Sound tripwire is switched on,
                 // not at launch (item 69); the monitor never records without the grant.
-                if on && sensor == .audio { requestMicrophone() }
+                if sensor == .audio,
+                   Self.asksForMicrophone(switchedOn: on, guidedAccessOn: UIAccessibility.isGuidedAccessEnabled) {
+                    requestMicrophone()
+                }
                 // Rear and Auto serve Vision only (ADR 0012): switching it off returns the
                 // camera to Front, which is what the picker will offer from now on.
                 if !on && sensor == .vision {
@@ -881,7 +988,11 @@ struct ChangePINView: View {
             case .verify:
                 PINEntryView(title: "Enter current PIN") {
                     stage = .setNew
-                } onCancel: { dismiss() }
+                } onCancel: {
+                    dismiss()
+                } onFailure: {
+                    engine.noteWrongPIN(on: .changePIN)   // a status entry naming the pad (ADR 0109)
+                }
             case .setNew:
                 // The save and its record are one engine step (item 153's MAL-03; item 162's G1): a failed save
                 // records nothing, and a saved one is on the record before the view goes.

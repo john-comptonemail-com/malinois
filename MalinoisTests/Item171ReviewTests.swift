@@ -21,6 +21,8 @@ import XCTest
 
 @MainActor
 final class Item171ReviewTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     nonisolated private static let keys = [MonitoringEngine.cancelRunKey, AlertBurst.arrivalsKey,
                                            AlertBurst.burstKey(AlertBurst.arrivalsKey)]
     private let base = Date(timeIntervalSince1970: 1_800_000_000)
@@ -32,7 +34,6 @@ final class Item171ReviewTests: XCTestCase {
     }
 
     override func tearDown() {
-        MainActor.assumeIsolated { EventStore.writeDelayForTesting = 0 }   // XCTest's main thread (item 181's point 2)
         for key in Self.keys { UserDefaults.standard.removeObject(forKey: key) }
         TestIsolation.tearDown()
         super.tearDown()
@@ -58,7 +59,8 @@ final class Item171ReviewTests: XCTestCase {
                                        burstLast: base.addingTimeInterval(30))
         let arrival = AlertBurst.arrive(base.addingTimeInterval(25), after: before)
         XCTAssertFalse(arrival.quiet, "a lone alert after the clock moved back taps")
-        XCTAssertEqual(arrival.record, AlertBurst.Record(arrivals: [base.addingTimeInterval(25)], burstLast: nil))
+        XCTAssertEqual(arrival.record, AlertBurst.Record(arrivals: [base.addingTimeInterval(25)], burstLast: nil,
+                                                         lastSounded: base.addingTimeInterval(25)))
     }
 
     /// After it, a new burst's first three tap and its fourth comes quietly: the old triple is not found again. Red at
@@ -135,7 +137,8 @@ final class Item171ReviewTests: XCTestCase {
         XCTAssertNil(defaults.object(forKey: AlertBurst.burstKey("burst")), "no separate key")
         XCTAssertEqual(AlertBurst.record(defaults: defaults, key: "burst"),
                        AlertBurst.Record(arrivals: [0.0, 10, 20, 30].map { base.addingTimeInterval($0) },
-                                         burstLast: base.addingTimeInterval(30)), "and it reads back")
+                                         burstLast: base.addingTimeInterval(30), lastSounded: base.addingTimeInterval(20)),
+                       "and it reads back, with the last that sounded (since 1.15)")
     }
 
     /// A record in the earlier form (a list of arrivals, the burst's last under its own key) reads the same, and the
@@ -149,7 +152,8 @@ final class Item171ReviewTests: XCTestCase {
         let before = AlertBurst.recordArrival(at: base.addingTimeInterval(40), defaults: defaults, key: "burst")
         XCTAssertEqual(before, AlertBurst.Record(arrivals: [0.0, 10, 20, 30].map { base.addingTimeInterval($0) },
                                                  burstLast: base.addingTimeInterval(30)), "read as it was")
-        XCTAssertTrue(AlertBurst.arrive(base.addingTimeInterval(40), after: before).quiet, "the burst goes on")
+        XCTAssertFalse(AlertBurst.arrive(base.addingTimeInterval(40), after: before).quiet,
+                       "since 1.15 a record of the earlier form, with no last-sounded time, lets the next arrival sound")
         XCTAssertNotNil(defaults.dictionary(forKey: "burst"), "rewritten as one value")
         XCTAssertNil(defaults.object(forKey: AlertBurst.burstKey("burst")), "the separate key gone")
     }
@@ -173,7 +177,7 @@ final class Item171ReviewTests: XCTestCase {
         cloud.saveAttemptForTesting = { _ in throw CKError(.networkUnavailable) }
         let settings = AppSettings()
         settings.gracePeriodSeconds = 60
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
@@ -194,11 +198,11 @@ final class Item171ReviewTests: XCTestCase {
         phone.engine.confirmGuidedAccessAndStartGrace()
         XCTAssertEqual(phone.engine.state, .arming)
         phone.store.drainIOForTesting()
-        EventStore.writeDelayForTesting = 5
+        switches.writeDelay = 5
         let started = Date()
         phone.engine.cancelArming()
         let waited = Date().timeIntervalSince(started)
-        EventStore.writeDelayForTesting = 0
+        switches.writeDelay = 0
         XCTAssertEqual(phone.engine.state, .disarmed)
         XCTAssertLessThan(waited, 3.5, "the cancel waited \(waited) s")
         XCTAssertGreaterThan(waited, 1.5, "it waited for the write a while")

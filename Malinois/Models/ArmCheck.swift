@@ -58,13 +58,17 @@ enum ArmCheck {
         var cloudUnavailable = false
         /// `CloudEnrollment.verified`.
         var verified = true
+        /// `CloudEnrollment.isDamaged`: the verification record cannot be read, so Verify iCloud access is greyed out.
+        var enrollmentDamaged = false
         /// `CloudEnrollment.newEventsBindToVerifiedAccount`: new events wait for the verified account.
         var newEventsBound = true
         /// iCloud's answer that there is no account to use, or an error (`accountUnavailable(_:)`).
         var accountUnavailable = false
-        /// iCloud refused an upload, and nothing has gone through since (`MonitoringEngine.cloudPushRefused`).
+        /// iCloud refused an upload, and nothing has gone through since, or a photo or clip of an event still waiting
+        /// (`MonitoringEngine.cloudRefusalShown`; BACKLOG 265's group 3, part 1).
         var uploadRefused = false
-        /// The refusal was for a full iCloud (`MonitoringEngine.cloudPushRefusedForQuota`).
+        /// The refusal shown names a full iCloud: the refusal slot's only, never a refused file's
+        /// (`MonitoringEngine.cloudRefusalNamesFullICloud`; RULED 7 C).
         var refusedForQuota = false
         /// The arm's alert setup did not finish (`MonitoringEngine.alertSetupOwed`, ADR 0100's decision 3).
         var alertSetupOwed = false
@@ -76,8 +80,19 @@ enum ArmCheck {
         var volumeLow = false
         var cameraNotice: String?
         var audioNotice: String?
-        /// iOS cannot show the camera permission while Guided Access is on (item 69).
+        /// iOS cannot show the camera permission while Guided Access is on (item 69): the owner's own ARM tap's question
+        /// was stopped (BACKLOG 265's group 6, part 1 (c)).
         var cameraAskBlocked = false
+        /// The same for the microphone, with what needs it (part 1 (c)).
+        var micAskBlocked: MicClause?
+        /// The camera the armed session needs, unanswered; the microphone, with what needs it (part 1 (d)).
+        var cameraUnanswered = false
+        var micUnanswered: MicClause?
+        /// Guided Access is on now: a box asks to end it only then; with it ended, the unanswered line with the screen's
+        /// step instead (the end look's astra-3).
+        var guidedAccessOn = true
+        /// The screen the list is drawn on, for the step its unanswered lines give (part 1 (d)).
+        var permissionScreen: PermissionScreen = .ownArm
         /// The Guided Access requirement was lifted for this arm, or the arm is the automatic re-arm after an
         /// interruption, and Guided Access is off.
         var unconfined = false
@@ -86,8 +101,10 @@ enum ArmCheck {
         /// iCloud's account status ended in an error, not a confirmed absence (`accountUnavailable` is true for it too).
         var accountStatusError = false
         /// Vision on and Pro's, as the arm would run it (`AppSettings.effectiveEnabledSensors`), and what decides whether
-        /// it monitors: the Camera switch, the camera's readiness, the charger, and whether its frames came up at the
-        /// arm's warm-up (`MonitoringEngine.visionTapUnavailable`). The defaults monitor (item 258's Codex-1, mythos-5).
+        /// it monitors: the Camera switch, the camera's readiness, the charger, and whether its frame tap came up at the
+        /// arm's warm-up (`MonitoringEngine.visionTapUnavailable`): the tap's connection, read as the camera's setup
+        /// commits, before any frame flows, so a tap that came up and gives Vision no frame is not seen here (BACKLOG
+        /// 265's group 3, RULED 36 a). The defaults monitor (item 258's Codex-1, mythos-5).
         var visionOn = false
         var cameraOn = true
         /// Malinois may use the camera (`AVAuthorizationStatus.authorized`): denied, restricted, or not yet asked because
@@ -108,20 +125,20 @@ enum ArmCheck {
     static let lowStorageLine = "Less than 1 GB of storage is free. If it fills up while armed, new events, photos and "
         + "clips can't be saved."
     static let iCloudNotVerifiedLine = "iCloud access isn't verified on this iPhone, so nothing from this armed session "
-        + "will upload or alert your other devices. Verify it in Settings before you leave."
-    static let backupOffNoAlertsLine = "Your other devices aren't alerted while backup is off."
+        + "will upload or alert your other devices through iCloud. Verify it in Settings before you leave."
+    static let backupOffNoAlertsLine = "Your other devices aren't alerted through iCloud while backup is off."
     static let iCloudUnavailableLine = "iCloud isn't available on this iPhone right now, so evidence stays here and your "
-        + "other devices aren't alerted until it is."
+        + "other devices aren't alerted through iCloud until it is."
     /// No iCloud account on an installation never verified: what it records stays on this iPhone for good, so no wait
     /// that ends (gpt-6.2-astra-m.4; the owner, 2026-11-20: "wording approved").
     static let iCloudUnavailableUnverifiedLine = "iCloud isn't available on this iPhone and its access isn't verified, "
-        + "so nothing from this armed session will upload or alert your other devices."
+        + "so nothing from this armed session will upload or alert your other devices through iCloud."
     static let iCloudFullLine = "Your iCloud storage is full, so new evidence stays on this iPhone and your other devices "
-        + "aren't alerted. Free up iCloud storage before you leave."
+        + "aren't alerted through iCloud. Free up iCloud storage before you leave."
     static let alertsOffLine = "Cross-device alerts are off, so your other devices won't be told of a tamper."
-    static let alertSetupOwedLine = "Alerts to your other devices aren't set up yet. Malinois tries again every five "
-        + "minutes while armed."
-    static let noNetworkUploadsLine = "No network right now: uploads and alerts wait until there is one."
+    static let alertSetupOwedLine = "Alerts to your other devices through iCloud aren't set up yet. Malinois tries again "
+        + "every five minutes while armed."
+    static let noNetworkUploadsLine = "No network right now: uploads and alerts through iCloud wait until there is one."
     /// N10 with Cross-device alerts off: no alert waits (GPT-6-m2.10; the owner, 2026-11-20: "wording approved").
     static let noNetworkUploadsOnlyLine = "No network right now: uploads wait until there is one."
     static let noNetworkAlarmLine = "The alarm on signal loss starts once this iPhone has had a network while armed."
@@ -148,9 +165,44 @@ enum ArmCheck {
     static let lowVolumeLine = "Media volume is low - turn it up now so the siren is audible (it can't override the "
         + "volume buttons)."
     static let cameraAskTitle = "Allow the camera first"
+
+    /// The screens a permission's line is drawn on, each with the step it allows (BACKLOG 265's group 6, part 1 (d)):
+    /// Home; the owner's own arm's first screen and countdown; an automatic re-arm's countdown; and "Calibrating
+    /// sensors…" with the Calibrated card. The armed screen draws none.
+    enum PermissionScreen: Equatable, Sendable { case home, ownArm, reArmCountdown, calibration }
+
+    /// The step `screen` allows for a permission iOS has not been asked about (W5's and W6's endings).
+    static func permissionStep(on screen: PermissionScreen) -> String {
+        switch screen {
+        case .home: return "To allow it, tap ARM with Guided Access off."
+        case .ownArm: return "To allow it, tap Cancel, end Guided Access if it's on, and tap ARM again."
+        case .reArmCountdown: return "To allow it, tap Cancel and enter your PIN, then tap ARM with Guided Access off."
+        case .calibration: return "To allow it, once armed, disarm, then tap ARM with Guided Access off."
+        }
+    }
+
+    /// W5, the camera unanswered, with `screen`'s step.
+    static func unansweredCameraLine(on screen: PermissionScreen) -> String {
+        "The camera hasn't been allowed yet, so no photo or clip can be captured. " + permissionStep(on: screen)
+    }
+
+    /// W6, the microphone unanswered, saying what needs it, with `screen`'s step.
+    static func unansweredMicLine(_ clause: MicClause, on screen: PermissionScreen) -> String {
+        "Microphone access hasn't been allowed yet, so \(clause.words). " + permissionStep(on: screen)
+    }
+
+    /// W4: the camera's box, which states only the camera's effect and names the Home button an iPhone SE triple-clicks
+    /// (part 1 (c)).
     static let cameraAskLine = "iOS can't show the camera permission while Guided Access is on, so no photo or clip can "
-        + "be captured yet. Tap Cancel, end Guided Access (triple-click the side button), tap ARM again and allow the "
-        + "camera, then start Guided Access. The other tripwires work either way."
+        + "be captured yet. Tap Cancel, end Guided Access (triple-click the side (or Home) button), tap ARM again and "
+        + "allow the camera, then start Guided Access."
+    /// W3: the microphone's box, with what needs it.
+    static let micAskTitle = "Allow the microphone first"
+    static func micAskLine(_ clause: MicClause) -> String {
+        "iOS can't show the microphone permission while Guided Access is on, so \(clause.words) yet. Tap Cancel, end "
+            + "Guided Access (triple-click the side (or Home) button), tap ARM again and allow the microphone, then start "
+            + "Guided Access."
+    }
 
     /// Under this many bytes free, as iOS counts storage (1 GB), the list warns (the owner's choice 2 (a)).
     static let lowStorageThreshold: Int64 = 1_000_000_000
@@ -208,7 +260,10 @@ enum ArmCheck {
             lines.append(Line(.orange, staysOnThisPhone(input) ? iCloudUnavailableUnverifiedLine : iCloudUnavailableLine,
                               systemImage: cloud))
         }
-        if unverified { lines.append(Line(.orange, iCloudNotVerifiedLine, systemImage: cloud)) }
+        if unverified {   // a damaged record greys out the button the unverified line points to (ADR 0113)
+            lines.append(Line(.orange, input.enrollmentDamaged ? CloudEnrollment.damagedRecordLine : iCloudNotVerifiedLine,
+                              systemImage: cloud))
+        }
         if iCloud && input.uploadRefused {
             lines.append(Line(.orange, input.refusedForQuota ? iCloudFullLine : HomeView.uploadRefusedNotice,
                               systemImage: cloud))
@@ -245,12 +300,19 @@ enum ArmCheck {
     private static func deviceLines(_ input: Input) -> [Line] {
         let warning = "exclamationmark.triangle.fill"
         var lines: [Line] = []
-        if input.cameraAskBlocked {
+        if input.cameraAskBlocked, input.guidedAccessOn {
             lines.append(Line(.orange, cameraAskLine, systemImage: "camera.badge.ellipsis", title: cameraAskTitle))
+        } else if input.cameraUnanswered {   // W5 (BACKLOG 265's group 6, part 1 (d))
+            lines.append(Line(.orange, unansweredCameraLine(on: input.permissionScreen), systemImage: "video.slash"))
         } else if let notice = input.cameraNotice {
             lines.append(Line(.orange, notice, systemImage: "video.slash"))
         }
         if let text = visionLine(input) { lines.append(Line(.orange, text, systemImage: "eye.slash")) }
+        if let clause = input.micAskBlocked, input.guidedAccessOn {   // W3 (part 1 (c))
+            lines.append(Line(.orange, micAskLine(clause), systemImage: "mic.slash", title: micAskTitle))
+        } else if let clause = input.micUnanswered {   // W6 (part 1 (d))
+            lines.append(Line(.orange, unansweredMicLine(clause, on: input.permissionScreen), systemImage: "mic.slash"))
+        }
         if let notice = input.audioNotice { lines.append(Line(.orange, notice, systemImage: "mic.slash")) }
         if input.unconfined { lines.append(Line(.orange, ArmingView.unconfinedWarning, systemImage: warning)) }
         if let text = input.noPasscodeWarning { lines.append(Line(.orange, text, systemImage: warning)) }
@@ -330,10 +392,11 @@ extension MonitoringEngine {
         input.cloudUnavailable = cloud.cloudUnavailable
         input.verified = cloud.enrollment.verified
         input.newEventsBound = cloud.enrollment.newEventsBindToVerifiedAccount
+        input.enrollmentDamaged = cloud.enrollment.isDamaged
         input.accountUnavailable = ArmCheck.accountUnavailable(cloud.accountState)
         if case .error = cloud.accountState { input.accountStatusError = true }   // no confirmed absence (GPT-6-m2.12)
         input.uploadRefused = cloudRefusalShown   // a full iCloud not named while signed out (GPT-6-m4.5)
-        input.refusedForQuota = cloudPushRefusedForQuota
+        input.refusedForQuota = cloudRefusalNamesFullICloud   // a refused file's is the general line (BACKLOG 265's group 3)
         input.alertSetupOwed = alertSetupOwed
         input.online = connectivity.isOnline
         input.alarmOn = settings.jammingResponse
@@ -342,6 +405,12 @@ extension MonitoringEngine {
         input.cameraNotice = cameraNotice
         input.audioNotice = audioNotice
         input.cameraAskBlocked = cameraAskBlockedByGuidedAccess
+        input.micAskBlocked = micAskBlockedByGuidedAccess
+        input.cameraUnanswered = cameraUnanswered
+        input.micUnanswered = micUnanswered
+        input.guidedAccessOn = guidedAccessEnabled
+        // The list is drawn on the first arming screen and the countdown: an automatic re-arm's has its own step.
+        input.permissionScreen = armWasAutoRecovered ? .reArmCountdown : .ownArm
         // The automatic re-arm skips the requirement on purpose (F-12), so it warns as a lifted arm does (GPT-6-c.2).
         input.unconfined = ArmingView.showsUnconfinedWarning(liftedThisArm: guidedAccessLiftedThisArm || armWasAutoRecovered,
                                                              guidedAccessOn: guidedAccessEnabled)

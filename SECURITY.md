@@ -2,7 +2,7 @@
 
 <a id="security-model--malinois"></a>
 
-This document describes **Malinois 1.14 (92)**. Start with the practical guide below.
+This document describes **Malinois 1.15 (94)**. Start with the practical guide below.
 The [technical reference](#technical-reference) contains the implementation details
 and design rationale for security reviewers and maintainers.
 
@@ -175,9 +175,9 @@ passcode, so one code learned over a shoulder does not open all three.
 From 1.8.1, when the PIN has not been entered correctly for 14 days, or no correct entry is
 on record, Home's ARM tap asks for it first, so a forgotten PIN is found before Guided Access
 locks the phone in Malinois rather than at the disarm pad. It is PIN only, under the same
-lockout; a wrong entry there is not logged, since the phone is disarmed and in the owner's
-hands. The automatic re-arm after a crash never asks. An install updating to 1.8.1 is asked
-once at its first ARM.
+lockout, and each PIN typed there and found wrong is on the record, as on every screen that
+checks the PIN (the [PIN reference](#pin-disarm--evidence-access) says how). The automatic
+re-arm after a crash never asks. An install updating to 1.8.1 is asked once at its first ARM.
 
 Reinstalling does not authorize clearing a surviving Malinois PIN. You can use that
 PIN to restore local access, or choose **Forgot PIN?** and complete device
@@ -263,7 +263,10 @@ additional copies of local app data.
 Each installation must verify access to its iCloud account using iOS device-owner
 authentication. Pro access, choosing a new Malinois PIN, or finding an old PIN in
 the Keychain does not grant this cloud permission. Until verification succeeds,
-local monitoring remains available and cloud operations stay paused.
+local monitoring remains available and cloud operations stay paused. If the file that records which iCloud account
+this installation is verified for is damaged, or was written by a newer version, Malinois says so in Settings and
+uploads nothing. There is no way back inside the app yet: if an update doesn't fix it, only deleting and reinstalling
+Malinois turns iCloud backup back on, and that deletes the evidence on this iPhone that is not in iCloud.
 
 Events have different upload states:
 
@@ -298,15 +301,19 @@ and the notification settings decide the actual sound and tap (details under the
 iPhone's tamper and disarm alerts name the event's time (since 1.14 a record of a restart or a forced quit, the time it
 was sent), and since 1.8 (73)
 those more than an hour old, for example after the watch was off, arrive as one summary: how many
-there were, and the latest one's kind and time. It reads no event records. On Pro, an armed iPhone with verified cloud
-access and a matching account binding attempts a heartbeat every five minutes.
+there were, and the latest one's kind and time. It reads no event records. On Pro, with iCloud backup on, an armed
+iPhone with verified cloud access and a matching account binding attempts a heartbeat every five minutes.
 Another device can show when that iPhone was last heard from: on the armed session's arm record, and since 1.14 on Home
 (Pro), which lists the owner's other armed devices with each one's last-heard time and battery (ADR 0107). Home opens
-without the PIN, so anyone who sees the unlocked device can see which of the owner's devices are armed. Devices are
-told apart by their Device label in Settings, or by the model's name when it is blank: two with the same name show as
-one row, and when the newer of them disarms, the row goes though the other is still armed; on either of the two, the
-other is not listed at all. Give each device its own label. Failed heartbeats are not uploaded later; a gap can
-reflect a connection problem and is not proof of tampering.
+without the PIN, so anyone who sees the unlocked device can see which of the owner's devices are armed.
+Since 1.15 a device's records carry an identifier it makes for itself, so two devices with the same name are two rows.
+A record made on an earlier version has none, and a 1.15 device sends some without it, for example before its first
+unlock after a restart, or after iCloud refused a status entry that carried it. Records without one are told apart by
+the Device label in Settings, or by the model's name when it is blank, so give each device its own label. A device
+leaves the list once its record of an interruption reaches iCloud: at once when Malinois is sent to the background or the
+phone locks, but after a restart or a forced quit only when Malinois next runs on that device. It comes back when it
+arms again. When more than ten are armed, Home lists the ten armed most recently.
+Failed heartbeats are not uploaded later; a gap can reflect a connection problem and is not proof of tampering.
 
 **The test alert (1.14).** *Send a test alert*, in Settings under Cross-device alerts (behind the PIN, as all of
 Settings is) and at the foot of the first arming screen's list (which the PIN does not guard), sends a test at most once
@@ -315,7 +322,8 @@ fixed sentence, Time Sensitive and outside the burst rule, and a message over th
 watch, each only where a real alert's would go. It adds nothing to any event log, on any device, and uploads no evidence
 (this iPhone keeps its last test's time, its last test record's name and those of up to 20 earlier ones not yet
 removed, past which the oldest name is dropped and its record stays in iCloud, as the last one does in an iCloud
-account this iPhone has left for another, and whether a test last found iCloud full; the paired watch keeps the
+account this iPhone has left for another; until 1.15 it also saved whether a test last found iCloud full; the paired
+watch keeps the
 test's ID among the alerts it has shown, to pair its two copies); its iCloud part
 needs verified iCloud access and backup on, as real alerts do. Like an arm, it restores the account's tamper
 and disarm subscriptions if another device turned alerts off while this iPhone's switch is on. A device with a version
@@ -346,7 +354,7 @@ phone's next key never follows it, and the check of every later ZIP reports it a
 problem. This holds as long as the list already has at least one of this iPhone's keys;
 the limits below cover the cases where it has none.
 
-The log removes its oldest records when it is full, and the phone signs a statement naming
+The log removes records when it is full (the storage section gives the order), and the phone signs a statement naming
 the signatures that went with them. Its list of what the limit removed is checked with a
 key only this iPhone can use, so an edited backup cannot add to it. If a record whose
 signatures the phone still has ever leaves the log any other way, the phone signs a
@@ -367,8 +375,8 @@ status entries of the armed session it belongs to: since 1.14 every entry Malino
 armed session, or none, and the ZIP shows the entries that name the same session as the event, from
 its arming to its disarming or, after a forced restart, to the next launch's record of the
 interruption; an entry that names none comes alone, and so does an entry for anything that happens
-while Malinois is not armed; the entries of a set-aside log's Delete, of freed iCloud space and of the
-evidence signer come alone whenever they are written. Entries made before 1.14
+while Malinois is not armed; the entries of a set-aside log's Delete, of iCloud space freed by hand or, since 1.15, by
+the automatic clean-up, and of the evidence signer come alone whenever they are written. Entries made before 1.14
 name nothing, and for those the ZIP goes by the log's order: from the arming before the entry to the
 disarming after it or, without one, to the next arming or the first entry Malinois writes only while
 disarmed, such as a PIN change, or else to the last entry made before 1.14; an entry made while
@@ -378,16 +386,23 @@ Apple's certification of the key; the phone's statements about records that left
 and about signatures it made and did not keep; and the rest of your log only as
 fingerprints of what was signed, so its content stays
 private (the fingerprints do show how many signatures the phone made and, from iOS 27, the
-app's version at each). Those statements carry the times they were made: once the log is
-full, one is made each time a new status entry, such as an arming or a disarming, pushes
-the oldest out, so the ZIP shows when those happened, back to when the log filled up.
+app's version at each). Since 1.15 each statement about records the limit removed also names the earlier ones, which
+then leave the phone's file, so a ZIP shows at most one such statement (more only if the phone could not rewrite that
+file, as on a full disk), and its time is when the phone signed it: at a removal or, the first time after the update, at
+the share itself. Statements about records that left the log in another way, and about signatures it made and did not
+keep, carry the times they were made.
 Making it adds one signature, of the moment it was exported, which
 also lists everything the ZIP shows in full (and, when that signature shows the phone made
 one it did not keep, a statement naming it and a second export signature; if that statement
-cannot be made then, Share leaves the ZIP out, and the next share names the gap first).
+cannot be made then, Share leaves the ZIP out, and the next share names the gap first). The first share after the update
+to 1.15 can add one more signature before it: the statement that replaces the earlier ones about records the limit
+removed.
 
-Anyone with a Mac can check it with Malinois's verifier, built from this repository
-(README, "Checking an evidence bundle"). A check that passes shows:
+Anyone with a Mac can check it with Malinois's verifier, built from this repository (README,
+"Checking an evidence bundle"). Since 1.15 the check also prints the shared record as a revision
+signed it: when it began and ended by the phone's clock, what tripped or what kind of entry it is,
+and whether it carries the You (disarm) mark (recorded while the phone was being disarmed, and the
+correct PIN followed); a fact the record lacks is printed as lacking. A check that passes shows:
 
 - that each signature was made by a key Apple certified for Malinois;
 - that the record, and each photo, clip and trace in the ZIP, is byte for byte what was
@@ -414,6 +429,10 @@ It cannot show:
 
 - that the phone's clock was right: every time in the bundle is the phone's;
 - what an event means: a recording shows what the camera saw, not who was there or why;
+- whether a record ever left the phone: nothing in a ZIP says whether it reached iCloud or
+  anywhere else;
+- that the status entries it includes are all of the armed session's: the phone picks them
+  from its log at the share, and the log's limit can have removed some;
 - which iPhone made the ZIP, or whose: any copy of Malinois on any iPhone signs the same
   way, so a check ties a ZIP to a key, not to a person or a phone;
 - that the phone was not compromised: App Attest is Apple's check against that, not a
@@ -498,8 +517,10 @@ checks against that file's root, not Apple's.
 - **Restart, power loss and iOS failures can end an armed session.** Later interruption records
   depend on the app running again. Automatic re-arming has its own countdown and guards.
 - **Some failures have no owner notice.** A Sound microphone that stays down for 30
-  seconds of an armed session leaves a status entry (1.6), and so does an armed session's first motion stall,
-  which Malinois restarts (1.8.1), but the source describes other sensor
+  seconds of an armed session leaves a status entry (1.6), and so does a motion stall, which Malinois restarts
+  (1.8.1), each with an entry when it works again (Motion's since 1.15); since 1.15 so does Vision stopping for 30
+  seconds when the phone goes on battery in Battery mode Auto or iOS takes the camera, and iCloud out of reach while the phone shows a network (Pro with backup on). At most three outages of
+  each are recorded per armed session, and not the third one's recovery. The source describes other sensor
   failures that produce neither an event nor a warning. Storage failure can also prevent saving an
   event, and a notification attempt does not guarantee delivery.
 - **Retention and deletion can remove evidence.** The local and cloud copies have
@@ -510,9 +531,13 @@ checks against that file's root, not Apple's.
     writes can lose a record's latest change, a notice that was due or an upload's report. The
     next launch recovers what it can, and records the interruption if an armed session was running.
   - *A full disk or a full iCloud.* A record or its photos may not be saved, or not uploaded.
-    Home and the arming screen say so where Malinois can tell: a full iCloud, once an upload or
-    a test alert has met it. Nothing limits how much an armed session uploads, so a long
-    handling or a noisy night can fill iCloud.
+    Home and the arming screen say so where Malinois can tell: a full iCloud, checked with
+    a tiny save when you tap ARM (1.15), or met by an upload's record, a test alert, a status entry or a
+    heartbeat; a photo or clip that iCloud refuses is reported as a refused upload (1.15).
+    Since 1.15 Malinois uploads an armed session's full photos and clips up to about 1 GB: an event already being
+    recorded when that is reached goes up whole. Past that, its events, thumbnails and alerts still go, but Malinois
+    does not upload those full files, then or later, and the Event Log says so; they remain on the iPhone, in its own
+    backups where those are on, and can be shared from the Event Log. Several armed sessions can still fill iCloud.
   - *Damaged or edited files.* A log or settings file that cannot be read is set aside or reset,
     and a journal that cannot be read is left as it is; either way Home says so. An edit that
     still reads correctly, such as a changed backup
@@ -644,8 +669,10 @@ trying to power it off before the evidence escapes.
    tripwire whose microphone worked and then stays down for 30 seconds of an armed session leaves a
    quiet status entry, and another when it works again (1.6; at most three outages per
    armed session). A motion stream that delivers nothing for more than 3 seconds is restarted, and
-   the first such restart in an armed session leaves a quiet status entry (1.8.1); later restarts in
-   the same armed session are not recorded. A device clock moved by a minute or more during an armed session leaves a quiet status
+   the first restart of an outage leaves a quiet status entry (1.8.1; until 1.15 only an armed session's first);
+   since 1.15 the first reading after it leaves another, with how long readings were missing (at most three outages
+   per armed session, the third one's end not recorded). Restarts within one outage are not recorded.
+   A device clock moved by a minute or more during an armed session leaves a quiet status
    entry naming the jump (1.7): event times and the log's order come from the device clock,
    and the entry explains a change without correcting them. The clock is compared while the
    app runs, so a change made while iOS had ended the app is not recorded. This does not cover every failure: other sensor restarts and persistent
@@ -718,12 +745,13 @@ something specific and leaves something behind (details in
   - **No passcode at all.** On an iPhone without one, a forced restart leaves the phone open, Guided Access gone, though the Malinois log still needs the PIN; the arming screen says so on such an iPhone (1.8.2). A restart there also clears the PIN pad's wait after wrong PINs (their count stays), so after the first five wrong PINs, each restart allows one more guess.
 - **iCloud credentials and authorized clients.**
   - **Adversary wins:** wholesale deletion of the app's iCloud data; an authorized client could also alter records or add made-up ones.
-  - **Owner sees:** at the next launch, a notice when most copies are gone, and the phone's own records can go back up; copies from iCloud never replace the phone's own records.
-  - **Residual risk:** until that launch the loss shows only in iCloud itself, and missing records show a loss, not who caused it.
+  - **Owner sees:** at the next launch, or since 1.15 when the app comes forward (at most once an hour), a notice when at least two, and most, of either group of copies it checks are gone, and the phone's own records that iCloud no longer has can go back up; copies from iCloud never replace the phone's own records.
+  - **Residual risk:** until that check the loss shows only in iCloud itself, a deletion of fewer than two, or half or fewer, of each group goes unseen, and missing records show a loss, not who caused it.
   - **What Apple's controls allow.** Ordinary iCloud.com and iOS storage controls do not provide an individual-record editor for Malinois. Account access can enable wholesale deletion, including an encrypted-data reset; on an unlocked device, the per-app **Delete Data from iCloud** control needs no further password (see the Guided Access passcode above). These limits of Apple's screens are not guarantees against selective alteration by an authorized client: Apple documents inspecting, editing and deleting one's own private records through its developer tools when the developer has access to the relevant app container. An unrelated developer account does not by itself grant that access or access to another person's private data. [Apple's container-data documentation](https://developer.apple.com/documentation/cloudkit/handling-an-icloud-container-s-data).
-  - **Deletion noticed.** An encrypted-data reset can trigger recovery when an authorized write reports the relevant error. The ordinary storage-settings deletion raises no corresponding zone-removal error (the app writes to the default zone, which such a deletion empties but does not remove), so at each launch the app asks iCloud for its newest records that went up, by name, and when most are gone it can requeue eligible local records for upload and say so on Home (1.4). Cloud verification and account checks apply; requeueing does not mean the upload that follows has succeeded. Each re-uploaded tamper record fires the alert subscription on the owner's other devices, whose alert extensions take such a burst quietly after its first three alerts (1.8.2; ADR 0061). The check also runs with iCloud backup off; the requeued records then wait until backup is turned back on, as Home's notice says. So an owner's own deletion in iOS Settings lasts only while this phone keeps iCloud backup off or no longer has the events. The requeue happens only while the device is signed into the account this installation is verified for, and only for the records bound to that account when they were recorded (1.8.2); under another account it declines that recovery requeue and says so. Until the next launch, and on a device that never held the rows, the loss shows only to someone who consults the cloud copy. Missing records indicate loss, not its cause.
+  - **Deletion noticed.** An encrypted-data reset can trigger recovery when an authorized write reports the relevant error. The ordinary storage-settings deletion raises no corresponding zone-removal error (the app writes to the default zone, which such a deletion empties but does not remove), so at each launch, and since 1.15 at most once an hour when the app comes forward, the app asks iCloud by name for its ten newest records that went up and ten spread over its older ones, and when at least two, and most, of either group are gone it can requeue for upload the eligible local records that iCloud no longer has (since 1.15 it asks iCloud about each first, and leaves those still there as they are) and say so on Home (1.4). Cloud verification and account checks apply; requeueing does not mean the upload that follows has succeeded. Each re-uploaded tamper record fires the alert subscription on the owner's other devices, whose alert extensions take such a burst quietly after its first three alerts, except the first one at least ten minutes after the last that sounded (1.8.2 and 1.15; ADR 0061). The check also runs with iCloud backup off; the requeued records then wait until backup is turned back on, as Home's notice says. So an owner's own deletion in iOS Settings lasts only while this phone keeps iCloud backup off or no longer has the events. The requeue happens only while the device is signed into the account this installation is verified for, and only for the records bound to that account when they were recorded (1.8.2); under another account it declines that recovery requeue and says so. Until the next check, and on a device that never held the rows, the loss shows only to someone who consults the cloud copy. Missing records indicate loss, not its cause.
   - **Uploads bound to their account.** Each event carries the account it was captured under, and evidence whose account is unknown or different stays on this device instead of uploading to the signed-in account (1.5.1; ADR 0039; *Installation enrollment* under Cloud).
-  - **Made-up records.** An authorized client capable of writing the account's records could also submit fabricated records. Malinois treats downloaded records as clamped, labeled mirrors: never superseding first-hand evidence, timestamps believed at most a day ahead of the record's own server stamp, and first against the retention cap. Each copy is also held to what a real record carries: each tripwire and each photo name once, a thumbnail of at most 64 KiB, a device name of at most 64 characters and 2,048 bytes, and a status entry's number only as the app writes it (1.8.2). Since 1.13 a copy whose start time is not a real date (not a number, or infinite) is not read. Insertion buys distraction in the log, not reach into the on-device record (fourth pass, R2-F3 + R3-4), with one exception: a photo saved in iCloud under the name of one of this iPhone's own photos is attached by a later download into that record when no signature of the phone's covers it (for example, a record from before 1.10); one the phone signed joins only as it signed it (1.11; *Evidence comes back*, below).
+  - **Made-up records.** An authorized client capable of writing the account's records could also submit fabricated records. Malinois treats downloaded records as clamped, labeled mirrors: never superseding first-hand evidence, timestamps believed at most a day ahead of the record's own server stamp, and first against the retention cap but for this phone's records marked You (disarm), which since 1.15 go before them, so made-up copies can push those out, a record wrongly marked as the owner's among them. Each copy is also held to what a real record carries: each tripwire and each photo name once, a thumbnail of at most 64 KiB, a device name of at most 64 characters and 2,048 bytes, and a status entry's number only as the app writes it (1.8.2). Since 1.13 a copy whose start time is not a real date (not a number, or infinite) is not read. Insertion buys distraction in the log, not reach into the on-device record (fourth pass, R2-F3 + R3-4), with two exceptions: since 1.15 made-up copies can push this phone's records marked You (disarm) out of the log, as above; and a photo saved in iCloud under the name of one of this iPhone's own photos is attached by a later download into that record when no signature of the phone's covers it (for example, a record from before 1.10); one the phone signed joins only as it signed it (1.11; *Evidence comes back*, below).
+  - **Made-up devices and changed subscriptions.** Someone using the owner's iCloud account can add made-up devices: Home lists at most ten, those armed most recently, so made-up ones can push the owner's real devices off the list. The 100-entry budget for other devices' status entries spares the newest arm of at most ten devices until that device's monitoring ends or it arms again, and removes older entries instead. Such a client can also add records that every pull downloads in full and reads past, costing data, battery and time, and can change the cross-device alerts' subscriptions so that they alert on nothing or on something else. The alert setup runs at an arm, a reconnection, a test alert and when Cross-device alerts is turned on. It saves the tamper and disarm subscriptions again when one is missing, alerts with words an earlier Malinois used and has since retired, lacks the setting that lets Malinois adjust its alerts as they arrive, or, since 1.15, would fire on other records or on none, and a test alert saves its own again in the same cases. When iCloud refuses the save at an arm, the arm check says the alerts aren't set up; a refused save of the test's own shows only on the test's line. A subscription changed only to other words, sound or wake-up is left as it is.
 
 **Tier 3 — professional adversaries (outside the guarantees, stated honestly).** The
 realistic top of this app's threat ladder is not a government — it is the private-sector
@@ -781,7 +809,8 @@ Two consequences matter for the threat model:
 
 1. **Malinois's CloudKit evidence uploads require Pro.** The "two-shot exfiltration races a
    power-off" design below applies only on Pro (or in trial), and delivery can fail. A **free** or
-   lapsed-trial device does not upload evidence through Malinois. If that device is
+   lapsed-trial device does not upload evidence through Malinois, except that an armed session that
+   began with Pro goes on uploading until its disarm if Pro ends during it. If that device is
    lost or wiped, Malinois has no new cloud copy of those events to restore. Device backups may contain
    separate copies, but their completion and contents are not assured by the app.
    The app and trial-end notification state the loss of Malinois cloud protection.
@@ -827,8 +856,16 @@ Two consequences matter for the threat model:
   which could never match, silently bricking the PIN (fourth pass, R1-M1).
 - **Brute-force lockout:** after 5 failed attempts the pad locks with escalating
   backoff (30s → 1m → 2m → … up to **1 hour**, doubling, and then every further wrong PIN waits
-  the full hour, so guessing on the phone itself stays impractical). The counter lives
-  in the Keychain, so **killing the app does not reset it**, and the remaining wait is
+  the full hour, so guessing on the phone itself stays impractical). Each correct PIN
+  starts the count again, so someone who reaches a pad between the owner's entries gets
+  five tries without a wait each time. Since 1.15 each try the lockout counts is on the
+  record: on the armed screen as a "Wrong PIN entered" record, or added to the capture
+  already under way when that capture ends, and on the other screens as a status entry.
+  If Malinois is closed or crashes, or the phone restarts, before that capture ends
+  (seconds, or up to about two minutes with Until clear), the lockout still counts the
+  try but the capture's record does not show it. The counter lives
+  in the Keychain, so **killing the app does not reset it** (while the Keychain accepts the write; if it
+  refuses one, the count lasts for that run of the app), and the remaining wait is
   measured against the **monotonic uptime clock, not the wall clock** — so moving the
   device's date forward can't skip it, and a reboot is a dead end rather than a bypass
   (the full argument is a few bullets down). That clock does not run while the phone is
@@ -846,10 +883,19 @@ Two consequences matter for the threat model:
   On the armed screen a wrong guess also attempts a **"Wrong PIN entered"**
   event with a front-camera still (whoever is typing faces it),
   eligible for authorized Pro upload and notification like any trip — the owner's own typos
-  included; an attempt typed while a capture is still running joins that capture's record.
+  included; an attempt typed while a capture is still running is added to that capture's record when the
+  capture ends (one typed while Malinois takes a flood's timed photo, a Signal loss entry's photo or the one retry
+  of an interrupted capture is a record of its own); if Malinois is closed or crashes, or the phone restarts, before
+  then, that record does not show it.
   The lockout itself is unchanged, the right PIN adds no record of its own (the "disarmed"
-  audit record already stands), and the Home gate and the other PIN pads stay
-  lockout-only (ADR 0014). An entry refused without a PIN being compared (the Keychain
+  audit record already stands), and a PIN found wrong on any other PIN screen (Home's
+  four, Change PIN, a set-aside log's Delete, the one that stops an automatic re-arm and
+  the one that resumes after a reinstall) writes a status entry naming the screen on the
+  phone, with no photo and no alert (since 1.15). On Pro with iCloud backup on, a phone
+  whose iCloud access is verified starts its upload at once, as for the other status
+  entries, and it is off the phone once iCloud accepts it; the resume screen's entries
+  come before a reinstalled app's first verification and stay on the phone, as everything
+  recorded then does. An entry refused without a PIN being compared (the Keychain
   unreadable, or a lockout already in force) is no guess and records nothing (since 1.8.2).
 - **Durable writes.** Keychain writes **update in place** rather than delete-then-add,
   so a failed write (e.g. one attempted while the device is locked) can't destroy the
@@ -916,10 +962,12 @@ Two consequences matter for the threat model:
   under stress, so it's the owner's choice. It composes with the pad's automatic submit
   (below). VoiceOver reads each key's digit,
   so scrambling doesn't harm assistive navigation.
-- **Screen recordings and Screen Mirroring show the PIN pad.** Malinois doesn't hide the
-  pad from them, so a recording or a mirrored screen shows which keys were tapped,
-  scrambled or not. Stop recording or mirroring before entering the PIN, or change the PIN
-  afterwards.
+- **While iOS says the screen is being recorded or mirrored, Malinois's PIN keys don't
+  light up when tapped.** Malinois then says so above the pad and on the arming screen, and
+  a recording or the mirrored screen shows the dots filling: the PIN's length, not which
+  keys were tapped. What it cannot hide: a key tapped in the instant a recording starts can
+  show lit in its first frame; with VoiceOver on, VoiceOver's cursor shows each key it
+  reads; a camera, or a person watching the hand, sees what the hand does.
 
 </details>
 
@@ -1130,17 +1178,22 @@ Two consequences matter for the threat model:
 - **Retention has separate budgets: 500 incidents, 100 recent status entries of this phone's own, and, since 1.13,
   100 of the owner's other devices' status entries**, with the existing shared ~2 GB media cap. Arm/disarm, settings and
   interruption history cannot displace incidents, and incident flooding cannot consume status
-  slots. Mirrored copies of incidents go first within the incident budget, and other devices' status entries keep to
-  their own budget, so cloud input cannot evict first-hand evidence. Incidents then discard coalesced flood records,
+  slots. Mirrored copies of incidents go first within the incident budget (since 1.15 after this phone's own disarm
+  records, below), and other devices' status entries keep to their own budget, so cloud input cannot evict first-hand
+  evidence other than those disarm records. Incidents then discard coalesced flood records,
   synced evidence and finally pending evidence, oldest first within each class. Each status budget discards its oldest
   entries first, except that since 1.14 other devices' budget passes over the arm record of each device Home lists as
-  armed (ADR 0088). Before 1.13 other devices' status entries shared this phone's status budget and went first, so
+  armed (ADR 0088). Since 1.15 the live armed session's first 50 incidents and first 10 status entries are not taken
+  while it is live; the owner's own disarm records ("You (disarm)") go first, before other devices' copies; and when the
+  limit takes any other record of the live armed session, the log says so, on every tier. Before 1.13 other devices'
+  status entries shared this phone's status budget and went first, so
   a phone whose status history was full dropped each as it arrived (ADR 0088). The **newest first-hand
   row in each budget stays**, including an in-flight flood anchor. An event or status entry
   whose upload is running is left alone by both limits (an event's media too), and no newer
   row or media goes in its place; the limits apply again when the upload ends, by when it is
-  usually synced (1.7). On Pro, when the incident limit removes events this phone was meant to
-  upload and had not fully uploaded (pending, or waiting for iCloud verification), the log
+  usually synced (1.7). On Pro, when the event limit removes records this phone was meant to
+  upload and had not fully uploaded (incidents, and since 1.8.2 status entries; pending, or waiting for iCloud
+  verification), the log
   keeps a status entry saying so, once per armed session or once a day while disarmed (kept across
   relaunches); it does not say how many. A trim made while the log loads at launch is reported
   too, once the Pro check has answered (normally within seconds). Since 1.8.2 the report a removal
@@ -1183,7 +1236,7 @@ Two consequences matter for the threat model:
 
 - Tripwires latch on firing and are re-armed after the trigger or by a half-second
   sweep. That addresses stale latches, not every cause of missing sensor data. And a trip that lands
-  **while a capture is already running is folded into that event's record** rather
+  **while a capture is already running is added to that event's record when the capture ends** rather
   than dropped: a grab-then-unplug lists both sensors even when the second step falls
   inside the 1–5 s capture window (34-review M1 — previously the one hole in
   "any enabled tripwire fires on its own").
@@ -1191,7 +1244,11 @@ Two consequences matter for the threat model:
   and interruption queries and finalization. Expiry logs the failure, requests
   shutdown, and quarantines the camera until its old worker and shutdown drain.
   It does not prove a blocked Apple camera API stopped; a permanent stall may need
-  relaunch. Later incidents can still be logged, but new evidence capture is refused
+  relaunch. An arm that finds the camera still reserved this way says so, on the arming
+  screen and in the arm check. From the expiry until the old work drains or the app is
+  relaunched, the Vision tripwire receives no frames, and Sound detection may not work if
+  the stalled capture was a clip recording sound; the other tripwires are unaffected.
+  Later incidents can still be logged, but new evidence capture is refused
   while that camera is recovering. Late media retains its original event destination
   and cannot be consumed by a replacement capture, and once stored it starts an upload pass
   of its own (after any pass already running), rather than waiting for the next launch,
@@ -1235,17 +1292,21 @@ Two consequences matter for the threat model:
   5-second hold that revealed the pad was already logged as one on press-down (32.R7).
   Suppression covers only the *presentation* — the capture flash and the start of a
   fresh on-screen alert, which would fight the raised pad brightness — and only while a
-  keypress landed in the last 20 s (A-02/H1); the 5-second hold that opens the pad counts as
-  the first keypress — one window per logged hold, not renewable without another. An idle
+  keypress landed in the last 20 s (A-02/H1); the 5-second hold that opens the pad counts as the
+  first keypress, and every key renews the 20 s, ⌫ included; since 1.15 a fresh on-screen alert
+  waits at most 30 s after the pad opened, whatever keys are pressed, while a front-camera capture
+  whose screen light would come on within 20 s of a key gets none, and none is made up later (the
+  rear camera's own light is not affected), and another 30 s needs another logged hold. An idle
   pad past that window (it stays up 30 s past the last keypress; keypresses restart that only
   during the first 120 s, so a pad can stand to about 150 s) and a
   mere touch on the glass do not qualify; owner
   *attribution* still uses the wider any-touch window, but presentation was deliberately
   narrowed to actual typing (F1). A warning held back this way is postponed, not dropped
-  (since 1.8.2): it appears when that 20 s window ends or as soon as the pad closes without a
-  correct PIN, whichever comes first, and only a correct PIN clears it. Residual, accepted:
-  someone tapping keys holds suppression for the pad's lifetime — while standing over an armed
-  device whose motion, sound and vision tripwires are live.
+  (since 1.8.2): it appears when that 20 s window ends, since 1.15 at the latest 30 s after the pad
+  opened, or as soon as the pad closes without a correct PIN, whichever comes first, and only a
+  correct PIN clears it. Since 1.15 someone tapping keys delays a fresh warning by at most 30 s from
+  the pad's opening, while standing over an armed device whose motion, sound and vision tripwires
+  are live.
   Detection and capture run underneath throughout (proximity excepted, as above); anything
   captured while the pad was open
   is flagged **owner-attributed** only if a correct PIN follows — a wrong PIN's own record
@@ -1258,8 +1319,9 @@ Two consequences matter for the threat model:
   touch can never silence a sounding siren.
 - **The siren ramps rather than suppressing.** In Siren mode a tamper alarm opens quiet,
   holds ~10 s, then rises to full over ~10 s. The owner's own disarm (a 5-second hold plus
-  a PIN) fits inside the quiet phase, so handling your own device isn't punished — while
-  anyone who doesn't disarm gets the full alarm. Escalations do **not** ramp: suspected
+  a PIN) fits inside the quiet phase, so handling your own device isn't punished — while anyone who
+  doesn't disarm gets the full alarm. Each new tamper alarm opens quiet, even one that starts soon
+  after the last one ended. Escalations do **not** ramp: suspected
   jamming and sensor floods go to full volume immediately, and an escalation arriving
   mid-ramp overtakes it, and the alert window is extended to cover the whole ramp **plus** a
   period at full volume — otherwise the alarm would be stopped before it was ever loud. The
@@ -1298,7 +1360,10 @@ Two consequences matter for the threat model:
   behavior should be checked on the target iOS/device rather than assumed.)
 
 Sensor thresholds and calibration reduce nuisance alarms; they also bound detection.
-Small or slow movement can stay below a threshold. Vision uses sampled pixel changes,
+Small or slow movement can stay below a threshold. Motion's jolt bar is learned in the 3 seconds of
+calibration: a knock, a bump or a surface that goes on moving can raise it for the armed session, up
+to 0.25 g at Medium; since 1.15 the log's arm entry records the bar it learned and, when it was
+raised, says Motion was less sensitive. Vision uses sampled pixel changes,
 not person recognition, and can miss low-contrast or small scene changes. Its capture
 suppression and re-anchoring can absorb a changed scene. On Auto battery operation,
 the cold camera means Vision has no continuous frames; unplugging can change that
@@ -1315,9 +1380,10 @@ A stationary armed device pushes the viable attacks into the non-contact categor
 where the tell is the *pattern* of triggers, not any single one:
 
 - **Sensor flooding** (a vibration motor on the table leg, a loop of noise to
-  overflow the 500-incident budget): a sustained high trip rate — set well above a plausible
-  *human* tamper rate (~6/min) so an ordinary burglary isn't misread — is treated as an
-  attack. This is checked **both per-sensor and in aggregate**: an attacker could
+  overflow the 500-incident budget): a sustained high trip rate — more than 10 trips of one tripwire,
+  or more than 15 triggers in all, within a minute: well above a plausible *human* tamper rate (~6/min),
+  though a phone carried without pause can reach it, since Motion trips again as each capture ends — is
+  treated as an attack. This is checked **both per-sensor and in aggregate**: an attacker could
   otherwise stay under the per-sensor bar by alternating two sources (say a motor and a
   speaker at ~8/min each), and every one of those trips would become an ordinary event,
   indistinguishable from real evidence at prune time and quietly pushing genuine events
@@ -1334,13 +1400,13 @@ where the tell is the *pattern* of triggers, not any single one:
   entries are kept), and **both** the media (byte) cap **and** the event (count) cap
   prefer dropping coalesced flood records before ordinary incidents. This reduces
   displacement; it does not prevent sustained below-threshold activity or ordinary
-  storage pressure from eventually evicting old evidence, including pending records. On a log
-  already at its 500 incidents, which daily disarms reach in about a year and a half, a long
-  handling's own flood records, its photo every 20 seconds, replace one another, so the log keeps
-  its first minute and its last photo, which the next record, such as the owner's disarm, can
-  remove too; and on a log that stays on the iPhone, about 500 ordinary trips, under an hour of
-  steady tapping, remove the visit's first records, with no "removed to make room" entry. With
-  Pro and iCloud working, iCloud keeps them. The
+  storage pressure from eventually evicting old evidence, including pending records. Since 1.15 an armed session's first
+  50 incidents stay while it is live, so on a full log the first ten minutes or so of a long handling at the start of an
+  armed session, and its latest photo, remain, and so do a visit's first records when they are among the armed
+  session's first 50 incidents, their photo files still under the 2 GB storage cap; past those, its later records go as
+  before, and the log says so on every tier. A long flood then takes this phone's older records marked You (disarm),
+  other devices' copies and older flood records first, all of them if it lasts, and at
+  most 51 other older incidents. The
   coalesced counter's *disk write* is itself throttled (~2 s cadence; the final count is
   written, and on Pro sent to iCloud, when the flood goes quiet or the owner disarms) so a
   flood can't be converted into a whole-log-rewrite storm (F2).
@@ -1404,10 +1470,16 @@ rather than jumpy:
   capture is not missed (1.3.2).
 - **Go loud.** On the gold trigger — or when a real tamper fires and can't be
   exfiltrated — Malinois **abandons covertness**: it sounds the siren (which no
-  jammer can block) and shows an on-screen interference warning. Every new escalation
-  first attempts to write a separate **Signal loss** entry, including when an offline capture or a
+  jammer can block) and shows an on-screen interference warning. Each of an armed session's first
+  three escalations first attempts to write a separate **Signal loss** entry (later ones sound the siren and show
+  the warning with no entry of their own, so neither the paired watch nor the account's other devices are alerted to
+  them, and the fourth leaves one quiet status entry saying so: 1.15), including when an offline capture or a
   terminal network-class upload failure starts the alarm. Repeated triggers during the
-  same escalation do not duplicate it. The timed canary also attempts a frame; paths
+  same escalation do not duplicate it. Since 1.15 an upload's failure is judged as soon as its small record fails,
+  before its photos are tried: on a network that takes requests and never answers, the alarm comes within about two
+  minutes of the tamper (about a minute after a clip ends, for a clip longer than a minute), and about 20 seconds after
+  it (about 10 seconds after a longer clip ends), as before, when even iCloud's account lookup goes unanswered.
+  For those first three, the timed canary also attempts a frame; paths
   attached to an existing capture keep that capture and add only the signal-loss record.
   The diagnostic's own upload failure cannot start another alarm, even if it completes
   after reconnect or in a later armed session; its record remains available for upload retries.
@@ -1522,8 +1594,8 @@ requires the Malinois PIN. See ADR 0076 for migration and notification-extension
   is (ADR 0074). It still joins where no signature of the phone's names that photo or
   clip (a record from before 1.10, for example, or one signed before the capture was
   stored), and the Mac verifier says when a signed photo's bytes changed between the
-  record's revisions. The app keeps no
-  device identity, so after a reinstall or an erase (a DFU restore included) the device's own
+  record's revisions. Malinois does not take its earlier records back as its own, so after a reinstall or an erase (a
+  DFU restore included) the device's own
   earlier records come back as copies, labelled with the name they were stamped with, as another
   device's records are. Images that come back are cloud input, so they decode within explicit
   bounds (1.6): the size a file declares is read before any pixel is decoded, a photo over 50
@@ -1531,7 +1603,10 @@ requires the Malinois PIN. See ADR 0076 for migration and notification-extension
   at display size. Thumbnails of new captures are made the same way.
 - **Full-media retention is the owner's policy, floored for safety (1.2).** A Settings
   picker keeps full-resolution cloud media forever, prunes it manually, or auto-deletes
-  it past 1, 3, 6 or 12 months (default 12). Only photo records (and old heartbeat trails, below) are
+  it past 1, 3, 6 or 12 months (since 1.15 Keep forever on a new install, a reinstall or a new device, until the owner
+  chooses, unless the device is restored from a backup, which brings back its setting; 12 months before, which an
+  updated install goes on with). Only photo records (and old heartbeat trails,
+  below) are
   deleted by this cleanup — it retains facts, thumbnails and audit records — and no EVENT newer than **30 days** can
   have media deleted by Malinois cleanup: the floor lives inside the purge entry point.
   Both the selected month policy and the floor use a lower bound from CloudKit system
@@ -1545,8 +1620,11 @@ requires the Malinois PIN. See ADR 0076 for migration and notification-extension
   automatic, walks every device's events on the account, not only this phone's, so with several
   devices the shortest setting among them applies to all. Since 1.13 the manual clean-up (Free up
   iCloud space) leaves a status entry in the Event Log when iCloud confirms at least one deletion: the
-  period chosen and how many events' full photos and clips iCloud was asked to delete. The automatic
-  clean-up leaves none. The auto modes also
+  period chosen and how many events' full photos and clips iCloud was asked to delete. Since 1.15 the automatic clean-up
+  acts only on the period recorded when Settings last closed or at an arm, or, on an install updated from an earlier
+  version, the one it had, never on one still being picked in Settings; it leaves one entry the first time it deletes a
+  full photo or clip under each period on each device, and none for its later daily deletions or for a period it has
+  reported before. The auto modes also
   delete the per-beat heartbeat records of this phone's past armed sessions, keeping each armed session's
   latest beat (ADR 0022). A trail goes only when its armed session's last beat, by the server's
   clock, is older than the setting. The trim independently obtains the same conservative
@@ -1575,7 +1653,8 @@ requires the Malinois PIN. See ADR 0076 for migration and notification-extension
   reading the record (ADR 0045), so a Vision-only trip is Time Sensitive too. Since 1.8.2, once
   three tamper alerts have arrived within a minute (counted from the extension's own record of
   tamper arrivals), the rest of that burst arrive passive, without sound, saying they are one of many, while
-  each follows the one before by less than two and a half minutes (ADR 0061): a re-upload after a
+  each follows the one before by less than two and a half minutes (ADR 0061); since 1.15, during such a burst, the first
+  alert at least ten minutes after the last one that sounded is Time Sensitive with its sound again: a re-upload after a
   deletion in iOS Settings raised one Time Sensitive alert per record. Routine arm records
   remain silent. This avoids an unenrolled background
   reader and introduces no shared authorization storage or new signing capability. Older
@@ -1635,15 +1714,21 @@ requires the Malinois PIN. See ADR 0076 for migration and notification-extension
   a summary's count, so the watch needs no Malinois PIN: its own passcode
   and wrist detection are its boundary. It names the iPhone app's container literally and uses
   the production push environment in release builds.
-- **Heartbeat records (1.4; ADR 0020).** While an armed session is live on Pro, online, and
-  authorized for its cloud account, the phone attempts to send a small encrypted record to the owner's private iCloud every five
+- **Heartbeat records (1.4; ADR 0020).** While an armed session that began with Pro is live, with iCloud backup on,
+  online, and authorized for its cloud account, the phone attempts to send a small encrypted record to the owner's private iCloud every five
   minutes, one created once for each beat and one per armed session that is saved over. Another of the
   owner's devices shows on that armed session's arm record when the phone was last heard from, by the
   server's clock, and since 1.14 lists the phone on its Home with the battery level the beat carried (ADR 0107).
   If a prior beat reached iCloud and remains available, it provides a
   last-heard time even if the phone never returns; it is not the exact time monitoring stopped. A beat that cannot be sent is
   dropped, never sent late: a gap is a gap, not a backlog. A gap is a fact with a time, not a
-  verdict (a lost connection makes one too), and it never sounds anything on the phone.
+  verdict (a lost connection makes one too), and it never sounds anything on the phone. Since 1.15, two beats in a
+  row that get no answer from iCloud (a lost connection or no reply in time, its account lookup included) while the
+  phone shows a network leave a quiet status entry, and the first beat that reaches iCloud after them another, with
+  how long (at most three such stretches per armed session, the third one's end not recorded); a beat refused for a
+  full iCloud names it on Home. When you tap ARM (not when Malinois re-arms itself after a relaunch), on Pro with
+  backup on and verified iCloud access, an empty record of this type is saved and then deleted, to check that iCloud
+  can take a save; the delete is best effort, so a lost connection can leave that empty record in iCloud.
   CloudKit can observe these records' existence and server timing. Their content follows
   the [encryption rules below](#encryption-and-backups), including the ADP distinction.
   The free tier has no heartbeat, because Malinois does not upload its evidence to CloudKit. In the retention setting's
@@ -1656,9 +1741,9 @@ requires the Malinois PIN. See ADR 0076 for migration and notification-extension
   notice saying the cloud copies were cleared. Uploads require verified cloud access
   and the original account binding; unknown or different-account evidence is not adopted.
   Requeueing is not confirmation that a new upload succeeded. The
-  recovery runs at whichever cloud write first sees the signal — evidence, fast fact, or
-  an arm/disarm record — so a reset can't sit detected-but-ignored through a session
-  with no tamper events (fourth pass, R3-2).
+  recovery runs at whichever cloud write first sees the signal — evidence, fast fact, an
+  arm/disarm record or, since 1.15, the check when you tap ARM — so a reset can't sit
+  detected-but-ignored through a session with no tamper events (fourth pass, R3-2).
   Mirrors are deliberately excluded (eighth review, M4): the capturing device owns its
   evidence's re-upload — re-publishing a mirror would stamp this device's name on another
   device's evidence and could race the capturing device's richer copy. This is the one
@@ -1730,7 +1815,8 @@ requires the Malinois PIN. See ADR 0076 for migration and notification-extension
   and Siri behavior has varied across owner tests; neither is an unconditional
   no-interruption guarantee. Guided Access remains the recommended configuration. Its Options should also disable the Side Button
   (Sleep/Wake Button on older phones): with it on (the default), one press locks the screen and suspends monitoring until
-  the owner unlocks — recorded, with how long nothing was watched (since 1.8.2), but nothing is watched meanwhile: on
+  the owner unlocks — recorded, with how long nothing was watched (since 1.8.2; since 1.15 the first five times in an
+  armed session, after which the log says later ones are not recorded or sent), but nothing is watched meanwhile: on
   resume the Power and Motion tripwires compare the live state with their baselines, which catches a changed power
   connection or a tilt beyond Motion's threshold, not a change undone during the lapse or a phone moved and set down
   the same way up (README, *Enable it*). With it off, a
@@ -1837,8 +1923,10 @@ These are out of scope by design — Malinois does not claim to defend against t
   without a tripwire firing. On a later launch, Malinois attempts a
   "Monitoring interrupted" record and, when authorized, a cross-device notification.
   Storage and delivery can still fail. The record distinguishes a **device restart** from the
-  app ending (a boot-time stamp planted at arm is compared at relaunch), so a
-  battery death or an OS panic reads differently from a force-quit. After a restart the
+  app ending (a boot-time stamp planted at arm is compared at relaunch), so a battery death or an OS
+  panic reads differently from a force-quit. Since 1.15 an armed session on battery also leaves an
+  entry when the battery is at or below 20% and at or below 10%, as far as iOS reports it while
+  Malinois runs, so the log can show a low battery before a restart, though not what caused it. After a restart the
   record appears once the phone is unlocked (normally when Malinois is next opened), not at
   the restart: the app cannot read its own log before the first unlock. Since 1.14 the record
   is placed at the time monitoring last ran, which Malinois notes every five minutes while
@@ -1847,7 +1935,8 @@ These are out of scope by design — Malinois does not claim to defend against t
   heated until iOS shuts it down: while an armed session is live, iOS's thermal state reaching
   "serious", and then "critical", each leaves a status entry in the event log when iOS supplies
   the notification in time (on Pro, uploaded like the others). Each capture's record
-  carries the thermal state it was made in. It never sounds the siren: ambient heat looks like
+  carries the thermal state it was made in, except the extra photos a flood takes on a timer,
+  whose records carry none. It never sounds the siren: ambient heat looks like
   induced heat (ADR 0001). Related, found on device (iOS 26.6): triggering the
   five-press Emergency SOS flow under Guided Access froze the phone until a force-restart —
   it can end monitoring like a force-restart. Handling may trip a sensor first, but
@@ -1925,8 +2014,10 @@ These are out of scope by design — Malinois does not claim to defend against t
   sound: Siren mode, or Alarm on suspected attack on, which sounds it on a signal loss in Alert
   and Stealth too), read as arming begins and then each
   second of the countdown, right after the coaching that says to turn it up, so the
-  warning goes once the volume is up. It is not read once monitoring starts: a volume
-  lowered after the countdown shows no warning.
+  warning goes once the volume is up. A volume lowered after the countdown shows no warning; since
+  1.15, while armed in such a mode, a volume iOS reports below half (read at the five-minute check,
+  at a return to the screen and as an alarm starts, as far as iOS reports it while no sound plays)
+  leaves one entry in the log per armed session.
 - **Siren route.** Until 1.8.2 the siren played wherever the iPhone's sound went: with headphones,
   AirPods, a Bluetooth speaker, AirPlay or a car connected it played there, not in the room (on the
   owner's iPhone with AirPods, 2026-10-20, and with AirPods connected during an armed session, 2026-10-27).
@@ -1940,8 +2031,8 @@ These are out of scope by design — Malinois does not claim to defend against t
   goes. The suspected-attack alarm in Alert and
   Stealth keeps the playback setting. An alarm that plays anywhere but the speaker without the
   speaker setting, or with its speaker request refused, is logged once, naming the output as iOS
-  names it; an output connected after an alarm on the playback setting started (the fallback, or
-  Alert and Stealth's) is not. AirPlay screen mirroring is an output of the recording setting too; the speaker request is to take the sound off it as well,
+  names it; an output connected after an alarm on the playback setting started (the fallback, or Alert and Stealth's) is not, though since 1.15 the first
+  audio output iOS reports connected in an armed session leaves an entry naming it as iOS does. AirPlay screen mirroring is an output of the recording setting too; the speaker request is to take the sound off it as well,
   which has not been tested. The countdown's low-volume warning reads the volume iOS reports for its
   current output, which with headphones connected may be theirs rather than the speaker's (ADR 0062).
 - **Power tripwire is bidirectional but connection-state only.** The Power / Cable
@@ -1953,8 +2044,9 @@ These are out of scope by design — Malinois does not claim to defend against t
   inferred purely from battery state. So a **hot-swap while powered** (already charging,
   cable swapped for a laptop with no loss of power — e.g. a passthrough hub) does **not**
   trip, since `batteryState` never leaves `.charging`; a normal physical swap has a
-  disconnected moment and trips twice (unplug, then re-plug). Wireless charging counts as
-  "connected," so lifting the phone off a Qi pad also trips.
+  disconnected moment: the unplug trips, and a re-plug that comes while Malinois is still
+  answering that trip does not trip again, so a quick swap can show as one trip. Wireless
+  charging counts as "connected," so lifting the phone off a Qi pad also trips.
   **Recommended mitigation for the hot-swap gap:** set iOS to **ask before new wired
   accessories** connect (Settings — search "Accessories"). A new wired device then
   cannot open a data connection silently — it needs an on-screen Allow, and a computer
@@ -2019,7 +2111,13 @@ These are out of scope by design — Malinois does not claim to defend against t
   while any of them cannot be read because the phone is locked, the whole reading waits for the
   unlock, even when there is no event log file yet. Before, with no log file, those files were
   taken for damaged, and set aside, removed or written over. A folder or a link in the log's
-  place is never read through: it is set aside, and Home says so (ADR 0090). Since 1.8.1 the
+  place is never read through: it is set aside, and Home says so (ADR 0090). Since 1.15 the evidence signer's file is
+  opened the same way, and a link in its place is never followed: it is removed once the launch has answered whether an
+  earlier install's evidence is there, and the phone then goes on as after a restore that lost the file. Where the
+  device supports it, the phone has Apple certify a new key once it has a network and, if that succeeds, signs what
+  comes next with it; the lost signatures are not made again. The first time it detects that a key this iPhone
+  certified is no longer in the file, if the log it read at launch held one of its own records, the event log says that
+  signatures this iPhone made earlier are missing. Since 1.8.1 the
   settings get the same care. The preferences store reads
   as empty before the first unlock, and that used to pass for a fresh install, so a launch
   before the unlock ran on the defaults (iCloud backup on, a 12-month media retention, fewer
@@ -2028,7 +2126,10 @@ These are out of scope by design — Malinois does not claim to defend against t
   from a fresh install: sealed, the settings wait in memory, flagged, and until the unlock
   nothing saves them, no retention pass runs, the launch's one-time flags and the
   protection-settings baseline wait, and uploads wait, with nothing sent on the strength of a
-  default; the unlock then loads the stored settings. Since 1.14 a record that Malinois itself
+  default; the unlock then loads the stored settings. If that file could never be written (storage full at
+  every earlier launch, or an install from before 1.8.1 not opened unlocked since), a start before the first
+  unlock after a restart reads as a fresh install and runs on the default settings until Malinois next starts
+  (ADR 0055). Since 1.14 a record that Malinois itself
   writes before the settings can be read stays on the iPhone for good, as one recorded with backup
   off does: it is marked to stay and registered to no iCloud account, and nothing of it is sent,
   whatever the switch then turns out to say. What was recorded before that launch is as it was:
@@ -2043,8 +2144,10 @@ These are out of scope by design — Malinois does not claim to defend against t
   retention at Keep forever, never 12 months (ADR 0055); since 1.13 a retention choice this
   version cannot read (a later version's) becomes Keep forever too, with the other settings as
   saved.
-- **A suspected-jamming blackout attempts a Signal loss record**, even with the camera
-  disabled. This records the observed loss, not proof of an attacker. Event storage and
+- **An armed session's first three suspected-jamming blackouts each attempt a Signal loss
+  record** (since 1.15; later ones sound the siren and show the warning with no record, so neither the paired watch
+  nor the other devices are alerted to them, and the fourth leaves one quiet status entry saying so), even with the
+  camera disabled. This records the observed loss, not proof of an attacker. Event storage and
   authorized Pro upload attempts do not depend on a successful frame; they can still fail.
   A device armed *offline to begin with* (a dead-zone arm) is not treated as jamming until it
   sees a network: a real tamper there attempts local storage and an eligible upload on
@@ -2070,7 +2173,7 @@ These are out of scope by design — Malinois does not claim to defend against t
   background is its own cause — named a lock when Guided Access was on, since the lock
   button is then the usual exit (not the only one: a call or Siri can interrupt, so since 1.8.2 the record says "or
   Malinois otherwise left the screen"); a live armed session's return is recorded with how long nothing was watched (since
-  1.8.2), and on resume the Power and Motion tripwires compare the live state with their baselines, so a power
+  1.8.2; since 1.15 the first five in an armed session), and on resume the Power and Motion tripwires compare the live state with their baselines, so a power
   connection that differs on return, or a tilt beyond Motion's threshold, trips, while a smaller tilt, a change undone
   during the lapse, or a phone moved and set down the same way up, goes unseen. Cancelling a countdown, and a
   kill during one, leave records too: the one needs no PIN and used to leave nothing. A marker from a build before the stamp stays a bare
@@ -2078,7 +2181,7 @@ These are out of scope by design — Malinois does not claim to defend against t
   clock change of more than 30 s between arm and relaunch, which Guided Access rules out
   while armed. A forced restart ends Guided Access, though: someone with the iPhone's
   passcode can then wait until the phone has been on for as long as it had been when it
-  was armed, set the clock back by the right amount to within 30 s, and only then open
+  was armed, set the clock back by the right amount or more, and only then open
   Malinois, and the record says the app was ended rather than that the device restarted.
   The interruption is recorded either way. After a restart the record appears once the
   phone is unlocked (normally when Malinois is next opened), since the app cannot read its
@@ -2170,7 +2273,8 @@ These are out of scope by design — Malinois does not claim to defend against t
   than silently dropping the re-arm (M4). The crash-loop guard is timed against actual
   re-arm *attempts*, so a re-arm that was only deferred never counts toward it. Two attempts
   within 90 seconds stop the automatic re-arm; since 1.8 (76) Home then says so ("Not re-armed
-  automatically ..."), until the owner's next arm, and since 1.8.2 the Event Log records the skip as a quiet status
+  automatically ..."), until the owner's next arm (across a relaunch since 1.15), and since 1.8.2 the Event Log
+  records the skip as a quiet status
   entry. Someone who can close the app twice within 90 seconds gets the same, and each close is still recorded.
   Stopping the re-arm's countdown takes the Malinois PIN; since 1.8.2 the stop is recorded as a cancelled countdown is
   ("Arming cancelled before going live"), and on Pro alerts the owner's other devices the same way.
@@ -2198,14 +2302,17 @@ These are out of scope by design — Malinois does not claim to defend against t
   encrypted-key reset — reached the server, so nothing is jammed; it is surfaced on Home
   instead of sounding a permanent false alarm in the owner's absence; since 1.14 the arm no longer
   clears it: it stays until an upload that began after it goes through in full, its record and its photos or
-  clips (a full quota's also until a test alert or any status entry that began after it goes through, and a
-  test's own outlasts a launch until then, unless an evidence upload is refused for another reason or iCloud
-  names an account other than the one this iPhone is verified for; a failed account lookup, an upload's
+  clips (a full quota's also until a test alert, the check when you tap ARM or any status entry that began after it
+  goes through, or until iCloud names an account other than the one this iPhone is verified for; since 1.15 none
+  outlasts a launch, and after one a full iCloud is named again once an upload, a test, a status entry, a heartbeat
+  or the next ARM tap meets it; a failed account lookup, an upload's
   included, changes nothing, nor does a refusal that began before a newer one; ADR 0105), shown while backup is
   on, on the arming screen's list too; a full quota is named plainly, except while iCloud says there is no
   account. That notice covers the
-  event's own record. A photo or clip that iCloud refuses after the record landed is not
-  reported: the event keeps showing "Syncing…".
+  event's own record. Since 1.15, a photo or clip that iCloud refuses after the record landed is reported
+  too, as a refused upload, never as a full iCloud (iCloud accepted the event's record; only its photo or clip was
+  refused). The notice stays until that event's own upload goes through in full, and its event shows "Local only"
+  until then (after a relaunch, "Syncing…" while a retry fails on the network); after a relaunch the notice returns once a retry of that upload is refused.
 
 </details>
 
@@ -2236,8 +2343,8 @@ These are out of scope by design — Malinois does not claim to defend against t
   since 1.5.1): it reads only which subscription sent the push. The Time Sensitive level it sets
   on tamper alerts works through the app's capability, as device tests in 1.4 and 1.6 showed
   (ADR 0045). Apple does not document that, so a signing change calls for that device test again,
-  and 1.8's TestFlight repeats it. The watch's alert extension (1.8 (75)) signs with its own empty
+  and 1.8's TestFlight repeated it. The watch's alert extension (1.8 (75)) signs with its own empty
   file as well; its Time Sensitive level relies on the watch app's capability, which TestFlight
-  1.8 (75) checks with a Focus on the wrist.
+  1.8 (75) checked with a Focus on the wrist.
 
 </details>

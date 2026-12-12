@@ -292,6 +292,11 @@ enum KeychainService {
     /// readable while the phone is unlocked, like the lockout's deadline.
     static var enrolledBiometricState: Data? { read(account: biometricStateAccount) }
 
+    /// The binding's raw read, status preserved (BACKLOG 265's group 6, part 4): sealed, not found and a failure apart.
+    static func enrolledBiometricStateRead() -> (status: OSStatus, data: Data?) {
+        readWithStatus(account: biometricStateAccount)
+    }
+
     /// Binds the unlock to `state` (ADR 0056): the state iOS reports when Settings turns the unlock on. False when the
     /// write is refused, in which case the unlock is unbound and the pad's first offer turns it off again.
     @discardableResult
@@ -837,6 +842,59 @@ enum KeychainService {
 
     /// Test-only: removes the removals' key, so the next write makes it afresh.
     static func deleteLimitRemovalsKeyForTesting() { delete(account: limitRemovalsKeyAccount) }
+    #endif
+
+    // MARK: - This device's identifier for its records (ADR 0113)
+
+    private static let deviceIdentifierAccount = "com.malinois.device.identifier"
+
+    /// This device's identifier for its records: a random UUID, for this device only and readable after the first
+    /// unlock, never synced. Made when `create` and there is none (an add only, never over an item that could not be
+    /// read); nil when there is none, or it cannot be read now.
+    static func deviceIdentifier(create: Bool) -> UUID? {
+        let item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: deviceIdentifierAccount
+        ]
+        var query = item
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecSuccess, let data = result as? Data, let text = String(data: data, encoding: .utf8) {
+            return UUID(uuidString: text)
+        }
+        guard create, status == errSecItemNotFound else { return nil }
+        let identifier = UUID()
+        var attrs = item
+        attrs[kSecValueData as String] = Data(identifier.uuidString.utf8)
+        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        let added = SecItemAdd(attrs as CFDictionary, nil)
+        if added == errSecSuccess { return identifier }
+        // Another caller added it first: read what is there, never over it.
+        return added == errSecDuplicateItem ? deviceIdentifier(create: false) : nil
+    }
+
+    #if DEBUG
+    /// Test-only: how the identifier is kept (its item's accessibility and whether it syncs), nil when there is none.
+    static func deviceIdentifierKeptForTesting() -> (accessible: String, synchronizable: Bool)? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: deviceIdentifierAccount,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let attributes = result as? [String: Any],
+              let accessible = attributes[kSecAttrAccessible as String] as? String else { return nil }
+        return (accessible, (attributes[kSecAttrSynchronizable as String] as? Bool) ?? false)
+    }
+
+    /// Test-only: removes the identifier, so the next read makes it afresh.
+    static func deleteDeviceIdentifierForTesting() { delete(account: deviceIdentifierAccount) }
     #endif
 
     // MARK: - The evidence signer's list of certified keys (item 190's A3, the owner's "a")

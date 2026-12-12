@@ -18,6 +18,8 @@ import XCTest
 
 @MainActor
 final class Item152IdentityFailureTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
 
     override func setUp() {
         super.setUp()
@@ -43,7 +45,7 @@ final class Item152IdentityFailureTests: XCTestCase {
         let policy = CloudEnrollment(file: directory.appendingPathComponent("enrollment.json"), authenticate: { _ in true })
         let cloud = CloudExfiltrator(enrollment: policy)
         cloud.accountIdentityForTesting = { "account-A" }
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         try XCTSkipUnless(enrolled, "the enrollment could not be written")
         return CloudRig(policy: policy, cloud: cloud, directory: directory)
     }
@@ -100,8 +102,10 @@ final class Item152IdentityFailureTests: XCTestCase {
         let throttled = CKError(.requestRateLimited, userInfo: [CKErrorRetryAfterKey: 120.0])
         XCTAssertEqual(CloudExfiltrator.identityLookup(.failure(throttled)),
                        .transient(interference: false, retryAfter: 120), "the server's wait is kept")
+        // Since 1.15 a case of its own, apart from a throttle's, which a beat's outage counts as iCloud's answer and this
+        // as nothing (BACKLOG 265's group 3, part 5(b): gpt6.2-astra-30).
         XCTAssertEqual(CloudExfiltrator.identityLookup(.failure(CKError(.accountTemporarilyUnavailable))),
-                       .transient(interference: false, retryAfter: nil),
+                       .notReady,
                        "the account is there but not ready (item 155's S2): an answer to wait out, not a missing account")
         XCTAssertEqual(CloudExfiltrator.identityLookup(.failure(URLError(.timedOut))),
                        .transient(interference: true, retryAfter: nil), "a bare transport error")
@@ -201,7 +205,7 @@ final class Item152IdentityFailureTests: XCTestCase {
         timing.sweepWaitCeiling = 0.2
         func makeEngine() async throws -> (engine: MonitoringEngine, cloud: CloudExfiltrator, store: EventStore) {
             let rig = try await verifiedRig()
-            let store = EventStore()
+            let store = EventStore(switchesForTesting: switches)
             let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: rig.cloud,
                                                               camera: FakeCamera(),
                                                               entitlements: ProEntitlements(resolvedAs: .trial),
@@ -229,8 +233,9 @@ final class Item152IdentityFailureTests: XCTestCase {
     // MARK: - Item 155's A1 (step 20): a sweep during a capture is not the event's last word
 
     /// Codex's P1 (the fresh review of 1.8.1, item 155). A capture is held open; a sweep lands the event's sparse
-    /// record meanwhile and marks it synced; the photo's upload is then refused. The event must read pending, the
-    /// next sweep must retry the photo, and when the cap takes the never-uploaded photo the loss must be marked.
+    /// record meanwhile and marks it synced; the photo's upload is then refused. The event must not read synced (since
+    /// 1.15 it reads "Local only", a refused file's state: BACKLOG 265's group 3, part 1), the next sweep must retry the
+    /// photo, and when the cap takes the never-uploaded photo the loss must be marked.
     /// Red at the step's red commit: synced for good, no retry, the photo deleted with no mark.
     func testASweepDuringACaptureDoesNotMarkTheEventSyncedForGood() async throws {
         let rig = try await verifiedRig()
@@ -247,7 +252,7 @@ final class Item152IdentityFailureTests: XCTestCase {
         settings.requireGuidedAccess = false
         settings.cloudBackup = true
         let camera = FakeCamera()
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         var photoAttempts = 0
         rig.cloud.saveAttemptForTesting = { records in
             if records.contains(where: { $0.recordType == CloudExfiltrator.photoRecordTypeV2 }) {
@@ -275,7 +280,8 @@ final class Item152IdentityFailureTests: XCTestCase {
         let filename = try XCTUnwrap(store.events.first { $0.id == id }?.mediaFilename)
         let mediaURL = store.mediaDirectory.appendingPathComponent(filename)
         XCTAssertTrue(FileManager.default.fileExists(atPath: mediaURL.path), "the photo is on disk")
-        XCTAssertEqual(store.events.first { $0.id == id }?.cloudSyncState, .pending, "the only full photo was refused")
+        XCTAssertEqual(store.events.first { $0.id == id }?.cloudSyncState, .localOnly,
+                       "the only full photo was refused: Local only (BACKLOG 265's group 3, part 1)")
         let before = photoAttempts
         await engine.retryPendingSync()
         XCTAssertGreaterThan(photoAttempts, before, "an ordinary retry tries the unuploaded photo again")
@@ -411,7 +417,7 @@ final class Item152IdentityFailureTests: XCTestCase {
         settings.requireGuidedAccess = false
         settings.cloudBackup = true
         let camera = FakeCamera()
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let originalRoot = try XCTUnwrap(EventStore.rootOverrideForTesting)
         let keptRoot = FileManager.default.temporaryDirectory.appendingPathComponent("MalinoisItem152Checkpoint-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: keptRoot) }
@@ -436,22 +442,23 @@ final class Item152IdentityFailureTests: XCTestCase {
         await engine.retryPendingSync()
         XCTAssertEqual(store.events.first { $0.id == id }?.cloudSyncState, .synced, "the sparse sweep landed")
         let capture = CheckpointCapture(sourceRoot: originalRoot, destination: keptRoot, eventID: id)
-        EventStore.checkpointObserverForTesting = { root, snapshot, data in capture.observe(root: root, snapshot: snapshot, data: data) }
+        switches.checkpointObserver = { root, snapshot, data in capture.observe(root: root, snapshot: snapshot, data: data) }
         camera.releaseStills()
         guard await waitFor({ photoAttempts > 0 && !store.isUploading(id) && engine.state == .armed }, timeout: 5)
         else { return XCTFail("the full media push did not finish") }
         store.drainIOForTesting()
-        EventStore.checkpointObserverForTesting = nil
+        switches.checkpointObserver = nil
         XCTAssertNil(capture.error)
         guard capture.captured else { return XCTFail("no written snapshot carried the media") }
         XCTAssertEqual(capture.firstAttachedState, .pending, "the first snapshot with the media on it carries the upload obligation")
-        XCTAssertEqual(store.events.first { $0.id == id }?.cloudSyncState, .pending, "control: the uninterrupted process reads pending")
+        XCTAssertEqual(store.events.first { $0.id == id }?.cloudSyncState, .localOnly,
+                       "control: the uninterrupted process reads Local only, its photo refused (BACKLOG 265's group 3, part 1)")
         engine.disarm()
         store.drainIOForTesting()
 
         // The kill replayed: the kept folder opened as a new store, a new uploader on the same enrollment.
         EventStore.rootOverrideForTesting = keptRoot
-        let recovered = EventStore()
+        let recovered = EventStore(switchesForTesting: switches)
         EventStore.rootOverrideForTesting = originalRoot
         let restored = try XCTUnwrap(recovered.events.first { $0.id == id })
         let filename = try XCTUnwrap(restored.mediaFilename)
@@ -535,7 +542,7 @@ final class Item152IdentityFailureTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: rig.directory) }
         let settings = AppSettings()
         settings.cloudBackup = true
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         var timing = EngineCharacterizationTests.fastTiming
         timing.sweepWaitFloor = 0.05
         timing.sweepWaitCeiling = 2

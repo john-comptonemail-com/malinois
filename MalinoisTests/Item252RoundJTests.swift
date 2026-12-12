@@ -19,6 +19,8 @@ import XCTest
 
 @MainActor
 final class Item252RoundJTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     nonisolated private static let settingsKey = "com.malinois.settings"
     nonisolated private static let defaultsKeys = ["com.malinois.cloudRetention.lastRun",
                                                    "com.malinois.cloudRetention.lastAttempt",
@@ -40,9 +42,9 @@ final class Item252RoundJTests: XCTestCase {
     }
 
     override func tearDown() {
-        EventStore.logSaveFailsForTesting = false
-        EventStore.journalOpenFailsForTesting = false
-        EventStore.afterTheLogIsReadForTesting = nil
+        switches.logSaveFails = false
+        switches.journalOpenFails = false
+        switches.afterTheLogIsRead = nil
         MonitoringEngine.stopAfterTheDeletesNoteForTesting = false
         let defaults = UserDefaults.standard
         if let savedSettings { defaults.set(savedSettings, forKey: Self.settingsKey) }
@@ -253,7 +255,7 @@ final class Item252RoundJTests: XCTestCase {
         enrollment.registerLocalEvent(reset)   // its first writing, bound to the account
         UserDefaults.standard.set(reset.id.uuidString, forKey: AppSettings.resetPendingKey)   // still owed
         try plantLog([status(1, "pinChanged")])
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.holdLinesForTheSigner([])   // the signer has named its lines: none
         let rig = proRig(backup: true, enrollment: enrollment, store: store)
         defer { rig.engine.sweepUploadForTesting = nil }
@@ -275,7 +277,7 @@ final class Item252RoundJTests: XCTestCase {
         let log = try root().appendingPathComponent("events.json")
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertTrue(store.isWaitingForUnlock, "the event log's reading waits")
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
@@ -312,7 +314,7 @@ final class Item252RoundJTests: XCTestCase {
         let log = try root().appendingPathComponent("events.json")
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
@@ -337,8 +339,8 @@ final class Item252RoundJTests: XCTestCase {
                                   forKey: Self.settingsKey)
         let settings = AppSettings.load()
         XCTAssertTrue(settings.wasResetAtLoad, "reset to the defaults")
-        EventStore.logSaveFailsForTesting = true
-        let store = EventStore()
+        switches.logSaveFails = true
+        let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
@@ -365,13 +367,13 @@ final class Item252RoundJTests: XCTestCase {
         let log = root.appendingPathComponent("events.json")
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertTrue(store.isWaitingForUnlock, "the reading waits")
-        EventStore.journalOpenFailsForTesting = true
+        switches.journalOpenFails = true
         store.add(status(5, "deleted", id: id))   // the Delete's entry, in memory only
-        EventStore.journalOpenFailsForTesting = false
+        switches.journalOpenFails = false
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
-        EventStore.logSaveFailsForTesting = true   // the reload's write of the log fails
+        switches.logSaveFails = true   // the reload's write of the log fails
         await unlock(phone, store)
         XCTAssertEqual(try notes()?.map(\.id), [id], "the note stays owed")
     }
@@ -384,8 +386,8 @@ final class Item252RoundJTests: XCTestCase {
         try XCTUnwrap(EventStore.journalLine(for: status(5, "deleted", id: id)))
             .write(to: try root().appendingPathComponent("events.journal"))
         try plantNote(id: id, stays: false)
-        EventStore.logSaveFailsForTesting = true
-        let store = EventStore()
+        switches.logSaveFails = true
+        let store = EventStore(switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertNil(try notes(), "retired: the journal has its entry")
     }
@@ -398,7 +400,7 @@ final class Item252RoundJTests: XCTestCase {
         copy.sourceDevice = "iPhone Air"   // a copy from iCloud
         try plantLog([status(0, "pinChanged"), copy])
         try plantNote(id: id, stays: false)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertEqual(try notes()?.map(\.id), [id], "the note stays owed")
     }
@@ -419,12 +421,12 @@ final class Item252RoundJTests: XCTestCase {
         let log = root.appendingPathComponent("events.json")
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertTrue(store.isWaitingForUnlock, "the reading waits")
         let heard = Names()
         store.onCountEviction = { events, _ in heard.add(events.map(\.id.uuidString)) }
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
-        EventStore.afterTheLogIsReadForTesting = {
+        switches.afterTheLogIsRead = {
             try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: notesFile.path)
             phone.unlocked = false   // the keys go again, after the log was read
         }
@@ -432,7 +434,7 @@ final class Item252RoundJTests: XCTestCase {
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         let reloaded = await waitUntil(timeout: 3) { !phone.unlocked }
         XCTAssertTrue(reloaded, "the reload read the log, and the keys went")
-        EventStore.afterTheLogIsReadForTesting = nil
+        switches.afterTheLogIsRead = nil
         XCTAssertTrue(store.isWaitingForUnlock, "the reading waits again, at the notes")
         let early = await waitUntil(timeout: 1) { !heard.all.isEmpty }
         XCTAssertFalse(early, "the report waits for the reading to settle")
@@ -457,12 +459,12 @@ final class Item252RoundJTests: XCTestCase {
         try XCTUnwrap(EventStore.journalLine(for: removed)).write(to: journal)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: journal.path)   // sealed
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertTrue(store.isWaitingForUnlock, "the journal is sealed: the reading waits")
         let heard = Names()
         store.onCountEviction = { events, _ in heard.add(events.map(\.id.uuidString)) }
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path)
-        EventStore.afterTheLogIsReadForTesting = {
+        switches.afterTheLogIsRead = {
             try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: journal.path)
             phone.unlocked = false   // the keys go again, after the log was read
         }
@@ -470,7 +472,7 @@ final class Item252RoundJTests: XCTestCase {
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         let reloaded = await waitUntil(timeout: 3) { !phone.unlocked }
         XCTAssertTrue(reloaded, "the reload read the log, and the keys went")
-        EventStore.afterTheLogIsReadForTesting = nil
+        switches.afterTheLogIsRead = nil
         XCTAssertTrue(store.isWaitingForUnlock, "the reading waits again, at the journal")
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: journal.path)
         await unlock(phone, store)
@@ -490,13 +492,13 @@ final class Item252RoundJTests: XCTestCase {
         let log = root.appendingPathComponent("events.json")
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertTrue(store.isWaitingForUnlock, "the reading waits")
         store.add(status(59, "pinChanged"))   // one more, made while the reading waits
         let heard = Names()
         store.onCountEviction = { events, _ in heard.add(events.map(\.id.uuidString)) }
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
-        EventStore.afterTheLogIsReadForTesting = {
+        switches.afterTheLogIsRead = {
             try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: notesFile.path)
             phone.unlocked = false
         }
@@ -504,7 +506,7 @@ final class Item252RoundJTests: XCTestCase {
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         let reloaded = await waitUntil(timeout: 3) { !phone.unlocked }
         XCTAssertTrue(reloaded, "the reload read the log, and the keys went")
-        EventStore.afterTheLogIsReadForTesting = nil
+        switches.afterTheLogIsRead = nil
         XCTAssertTrue(store.isWaitingForUnlock, "the reading waits again")
         let early = await waitUntil(timeout: 1) { !heard.all.isEmpty }
         XCTAssertFalse(early, "the limit's report waits for the reading to settle")
@@ -525,12 +527,12 @@ final class Item252RoundJTests: XCTestCase {
         let log = root.appendingPathComponent("events.json")
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertTrue(store.isWaitingForUnlock, "the reading waits")
         let rig = proRig(backup: true, enrollment: enrollment, store: store)
         defer { rig.engine.sweepUploadForTesting = nil }
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
-        EventStore.afterTheLogIsReadForTesting = {
+        switches.afterTheLogIsRead = {
             try? FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: seen.path)
             phone.unlocked = false   // the keys go again, after the log was read
         }
@@ -538,7 +540,7 @@ final class Item252RoundJTests: XCTestCase {
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         let reloaded = await waitUntil(timeout: 3) { !phone.unlocked }
         XCTAssertTrue(reloaded, "the reload read the log, and the keys went")
-        EventStore.afterTheLogIsReadForTesting = nil
+        switches.afterTheLogIsRead = nil
         XCTAssertTrue(store.isWaitingForUnlock, "the reading waits again, at the record of what is new")
         let early = await waitUntil(timeout: 1) { store.events.contains { $0.id == id } }
         XCTAssertFalse(early, "not written while the reading waits")
@@ -570,7 +572,7 @@ final class Item252RoundJTests: XCTestCase {
     /// The limit removes a status entry during an armed session before anything listens for its report: the report owed
     /// on disk carries that armed session. At the red commit it carried none.
     func testAReportOwedSavedAtARemovalCarriesItsSession() throws {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.keepsNewEventsLocal = { false }   // pending uploads: a removal of one may be an upload missed
         let session = UUID().uuidString
         store.armedSessionForNewEvents = { session }
@@ -593,7 +595,7 @@ final class Item252RoundJTests: XCTestCase {
         try Data("[]".utf8).write(to: reports)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: reports.path)   // sealed
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertTrue(store.isWaitingForUnlock, "the reading waits")
         for minute in 0..<100 { store.add(status(minute % 50 + 1, "pinChanged")) }   // made while it waits
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: reports.path)
@@ -611,7 +613,7 @@ final class Item252RoundJTests: XCTestCase {
         let log = try root().appendingPathComponent("events.json")
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertTrue(store.isWaitingForUnlock, "the event log takes no writes")
         let rig = proRig(backup: true, enrollment: enrollment, store: store)
         defer { rig.engine.sweepUploadForTesting = nil }
@@ -639,7 +641,7 @@ final class Item252RoundJTests: XCTestCase {
 
     /// Guard: a writing under an ID this phone's own row has hands back that row, as it is, mark included (N1).
     func testAWritingUnderAnIDThisPhonesRowHasHandsBackThatRow() {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let first = status(1, "first")
         store.add(first, staysOnThisPhone: true)
         let returned = store.add(status(2, "second", id: first.id))
@@ -723,7 +725,7 @@ final class Item252RoundJTests: XCTestCase {
         let settings = AppSettings.load()
         XCTAssertTrue(settings.awaitingUnlock, "the settings wait")
         settings.useProtectedDataAnswerForTesting { false }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
@@ -740,7 +742,7 @@ final class Item252RoundJTests: XCTestCase {
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.cloudBackup = backup
-        let store = given ?? EventStore()
+        let store = given ?? EventStore(switchesForTesting: switches)
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,

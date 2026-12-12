@@ -18,12 +18,6 @@ import UserNotifications
 
 final class Item57TimeSensitiveTests: XCTestCase {
 
-    private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-
-    private func text(_ relativePath: String) throws -> String {
-        try String(contentsOf: Self.root.appendingPathComponent(relativePath), encoding: .utf8)
-    }
-
     /// A push as CloudKit sends a query subscription's alert: the alert, and the subscription that sent it.
     private func push(subscriptionID: String, body: String) -> UNNotificationRequest {
         let content = UNMutableNotificationContent()
@@ -77,9 +71,10 @@ final class Item57TimeSensitiveTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(delivered(request)).interruptionLevel, .active)
     }
 
-    /// On the watch the relayed tamper alert asks for Time Sensitive and the disarm alert does not, and
-    /// the watch app holds the capability in both of its entitlement files. Since 1.8 (73) the watch's
-    /// `WatchRelayInbox` builds the alert (ADR 0051), so it is asked here directly.
+    /// On the watch the relayed tamper alert asks for Time Sensitive and the disarm alert does not. Since
+    /// 1.8 (73) the watch's `WatchRelayInbox` builds the alert (ADR 0051), so it is asked here directly.
+    /// That the watch app holds the capability in both of its entitlement files is one of the release
+    /// gate's static rules since 1.15 (`tools/release/lib/static_rules.py`, watch-time-sensitive).
     func testTheWatchShowsRelayedTamperAlertsTimeSensitive() throws {
         let tamper = WatchAlertMessage(kind: .tamper, eventID: UUID(), at: Date())
         let disarm = WatchAlertMessage(kind: .disarm, eventID: UUID(), at: Date())
@@ -87,8 +82,5 @@ final class Item57TimeSensitiveTests: XCTestCase {
         XCTAssertFalse(disarm.isTimeSensitive)
         XCTAssertEqual(WatchRelayInbox.request(for: tamper, now: Date()).content.interruptionLevel, .timeSensitive)
         XCTAssertEqual(WatchRelayInbox.request(for: disarm, now: Date()).content.interruptionLevel, .active)
-        for file in ["MalinoisWatch/MalinoisWatch.entitlements", "MalinoisWatch/MalinoisWatch-Release.entitlements"] {
-            XCTAssertTrue(try text(file).contains("<key>com.apple.developer.usernotifications.time-sensitive</key>"), file)
-        }
     }
 }

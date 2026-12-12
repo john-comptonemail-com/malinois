@@ -45,6 +45,8 @@ route. ADR 0053 did not take this for two reasons:
    as iOS names it>, not this iPhone's speaker" ("headphones or another device" when iOS names none). The name rides
    in the entry's kind, encrypted in iCloud as every kind is, and is kept as a device label is: no control or
    direction characters, at most 40 characters and 160 bytes. A kind not as this build writes it is dropped.
+   Since 1.15 (ADR 0115, BACKLOG item 265's group 6): the first new audio output of an armed session leaves an entry
+   naming it by the same rule.
 5. **The countdown's warning is removed** (ADR 0053's decision): in Siren mode the siren no longer goes to headphones,
    and nothing before the siren's own start sets an audio setting.
 6. **Both settings name the default mode**, so the siren never plays in the Sound tripwire's measurement mode, which

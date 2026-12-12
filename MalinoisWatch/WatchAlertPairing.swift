@@ -116,6 +116,28 @@ enum WatchAlertPairing {
         return mutable
     }
 
+    /// `iCloudContent` with the burst's decision already made for a tamper alert (`quiet`), so the record and the delivery
+    /// share it (ADR 0113).
+    static func iCloudContent(_ content: UNNotificationContent, deliveredIdentifiers: Set<String>,
+                              quiet: Bool) -> UNNotificationContent {
+        guard let kind = iCloudKind(userInfo: content.userInfo),
+              let mutable = content.mutableCopy() as? UNMutableNotificationContent else { return content }
+        if let pair = iCloudAlert(userInfo: content.userInfo), deliveredIdentifiers.contains(pair.relayIdentifier) {
+            mutable.interruptionLevel = .passive
+            mutable.sound = nil
+            return mutable
+        }
+        guard kind == .tamper else { return iCloudContent(content, deliveredIdentifiers: deliveredIdentifiers) }
+        if quiet {
+            mutable.interruptionLevel = .passive
+            mutable.sound = nil
+            mutable.body = AlertBurst.quietBody
+        } else {
+            mutable.interruptionLevel = .timeSensitive
+        }
+        return mutable
+    }
+
     /// Pure (unit-tested). What posting a relayed alert does to the list (ADR 0052): iCloud's copies of its event go once
     /// it is posted. It alerts whatever the list holds: the list says iCloud's copy arrived, not that it tapped (TestFlight
     /// 76), so with iCloud's copy first both tap.

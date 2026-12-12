@@ -29,6 +29,9 @@ final class CloudEnrollment: ObservableObject {
     /// Presentation only; never grants cloud permission or changes an event's account binding.
     enum UploadHoldReason: String, CaseIterable {
         case unknownAccount, differentAccount, verificationRequired, unavailable
+        /// The file recording which account this installation is verified for was read and cannot be decoded, or a
+        /// newer version wrote it (ADR 0113).
+        case damaged
         /// Marked to stay on this phone: recorded while iCloud backup was off (item 115), or while the backup switch
         /// could not be read (ADR 0097), or written again under its first ID where its Delete's note says it stays
         /// (ADR 0098). Malinois never uploads it.
@@ -44,6 +47,8 @@ final class CloudEnrollment: ObservableObject {
                 return "Verify iCloud access in Settings before uploading these events."
             case .unavailable:
                 return "Cloud verification information is unavailable. Unlock this device and check Settings → iCloud."
+            case .damaged:
+                return CloudEnrollment.damagedRecordLine
             case .backupOff:
                 return "These events were recorded while iCloud backup was off, or before Malinois could read its settings, as can happen right after a restart. Malinois will never upload them, even after backup is turned back on. Use Share on an event to save a copy elsewhere."
             }
@@ -54,7 +59,7 @@ final class CloudEnrollment: ObservableObject {
     func uploadHoldReason(for event: Event) -> UploadHoldReason? {
         guard !event.isMirrored, event.cloudSyncState != .synced else { return nil }
         if event.keptLocal == true { return .backupOff }   // item 115, ADR 0097: marked to stay on this phone
-        guard let state else { return .unavailable }
+        guard let state else { return isDamaged ? .damaged : .unavailable }
         guard let owner = state.owners[event.id.uuidString], !owner.isEmpty else { return .unknownAccount }
         guard let account = resolvedAccount ?? state.observedDifferentAccount ?? state.account else {
             return .verificationRequired
@@ -423,6 +428,14 @@ final class CloudEnrollment: ObservableObject {
         isCurrent(lease) && state?.owners[session.uuidString] == lease.account
     }
 
+    /// Whether this phone's own record binds the armed session `session` to the account this installation is verified
+    /// for, no other account seen since (BACKLOG 265's group 3, part 5(b); -31): what lets a beat's failed account lookup,
+    /// which gives no lease to check the armed session with, count toward iCloud's outage. It grants nothing.
+    func sessionIsOfTheVerifiedAccount(_ session: UUID) -> Bool {
+        guard let account = enrolledAccount, state?.observedDifferentAccount == nil, !captureHeld else { return false }
+        return firstWriting(of: session) == .account(account)
+    }
+
     /// The account this installation is verified for (its durable grant), or nil before the first verification or
     /// while the grant cannot be read. The iCloud-copies check reads it (item 152's lead 13); it grants nothing.
     var enrolledAccount: String? {
@@ -480,29 +493,49 @@ final class CloudEnrollment: ObservableObject {
     /// gemini-4-neon-j.2, gpt6.2-astra-j.9). A file whose bytes could not be read may be sealed.
     private var fileDamaged = false
 
+    /// Whether the file was read, or is not there yet, and names no account ever granted (ADR 0113): read again if a
+    /// launch before the first unlock could not, as the grant's other readers do; false while it is sealed or damaged,
+    /// when that cannot be known.
+    var noAccountEverGranted: Bool { load() && state?.account == nil }
+
+    /// Whether the file was read and is damaged, or a newer version wrote it (ADR 0113): nothing it grants, and Verify
+    /// iCloud access cannot succeed until an update reads it or a reinstall replaces it.
+    var isDamaged: Bool { state == nil && fileDamaged }
+
+    /// The notice for a damaged file (the owner's words, 2026-12-01).
+    nonisolated static let damagedNotice = "Malinois can't read its iCloud verification record: it is damaged, or a newer Malinois "
+        + "wrote it. Local evidence is kept. If an update doesn't fix it, only reinstalling Malinois turns iCloud backup "
+        + "back on, and that deletes the evidence on this iPhone."
+    /// The line pointing to that notice, in the Event Log, on Home, in the arm check and as the Test alert row's reason
+    /// (the owner's words, 2026-12-04).
+    nonisolated static let damagedRecordLine = "Malinois can't read its iCloud verification record. See Settings → iCloud."
+
     /// Read failures remain unresolved and are retried after unlock; corrupt or future-version files are never overwritten.
     private func load() -> Bool {
         if state != nil { return true }
         var bytesRead = false
-        defer { if state == nil { fileDamaged = bytesRead } }
         do {
             let bytes = try Data(contentsOf: file)
             bytesRead = true
             let stored = try StoredJSON.decode(State.self, from: bytes)
             guard stored.version == 1 else { throw CocoaError(.fileReadCorruptFile) }
             state = stored
+            fileDamaged = false
             captureHeld = stored.observedDifferentAccount != nil
             writeBindingsOwedSinceAnUnreadFile()
             return true
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             state = State()
+            fileDamaged = false
             writeBindingsOwedSinceAnUnreadFile()
             return true
         } catch {
-            // Said once, not again at each read: a screen that reads the grant as it is drawn is not drawn again for
-            // the same notice (GPT-6-m3.17).
-            let unavailable = "Cloud verification state is unavailable. Unlock this device and retry; local evidence is kept."
-            if notice != unavailable { notice = unavailable }
+            // Damaged when its bytes were read (ADR 0113), else not readable now. Said once, not again at each read: a
+            // screen that reads the grant as it is drawn is not drawn again for the same notice (GPT-6-m3.17).
+            fileDamaged = bytesRead
+            let words = bytesRead ? Self.damagedNotice
+                : "Cloud verification state is unavailable. Unlock this device and retry; local evidence is kept."
+            if notice != words { notice = words }
             return false
         }
     }

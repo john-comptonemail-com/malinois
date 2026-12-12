@@ -303,6 +303,49 @@ final class Item108ReviewTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path), "a month-old orphan is reaped at launch")
     }
 
+    /// The launch keeps a clip that a note in the store's folder names, while it reaps an equally old orphan beside it:
+    /// the sweep reads the notes in the folder the launch hands it, the store's (gpt6.2-astra-2 on aca31bf). Handed the
+    /// camera's folder instead, where no notes are, it would keep nothing and take the clip. The clip waits for a later
+    /// launch: a refused save left it, and the launch's own retry leaves it waiting, untouched, since it is past the
+    /// store's whole byte budget (stretched here, sparse, after the refused save), which the retry checks before it
+    /// writes anything, so the sweep reads the note as the test left it.
+    func testTheLaunchKeepsAClipANoteNamesBesideAnOrphanItReaps() async throws {
+        let folder = CameraController.pendingClipsFolder
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let switches = EventStore.SwitchesForTesting()
+        let store = EventStore(switchesForTesting: switches)   // in the isolation's folder, as the launch's store is
+        let event = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion])
+        store.add(event)
+        store.drainIOForTesting()
+        let named = folder.appendingPathComponent(UUID().uuidString + ".mov")
+        try Data(count: 4_096).write(to: named)
+        defer { try? FileManager.default.removeItem(at: named) }
+        switches.clipProtectionRefused = true   // iOS refuses the clip's protection: it stays waiting, named by its note
+        let stored = await store.store(.clip(named), ext: "mov", attachingTo: event, camera: "rear", duration: 1)
+        switches.clipProtectionRefused = false
+        store.drainIOForTesting()
+        XCTAssertNil(stored, "the save was refused: the clip waits, named by its note in the store's folder")
+        let stretch = try FileHandle(forWritingTo: named)   // past the store's budget: the launch's retry leaves it
+        try stretch.truncate(atOffset: UInt64(EventStore.maxMediaBytes) + 1)
+        try stretch.close()
+        let orphan = folder.appendingPathComponent(UUID().uuidString + ".mov")
+        try Data(count: 4_096).write(to: orphan)
+        defer { try? FileManager.default.removeItem(at: orphan) }
+        let monthOld = Date().addingTimeInterval(-31 * 86_400)
+        for clip in [named, orphan] {
+            try FileManager.default.setAttributes([.modificationDate: monthOld], ofItemAtPath: clip.path)
+        }
+        let services = MalinoisApp.makeServices(settings: AppSettings(), entitlements: ProEntitlements(resolvedAs: .free),
+                                                relaySend: { _ in })   // no WatchConnectivity in a test
+        TestIsolation.track(services.engine)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while FileManager.default.fileExists(atPath: orphan.path), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path), "the orphan is reaped at launch")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: named.path), "the clip its note names stays")
+    }
+
     // MARK: - D-07: no made-up price
 
     /// Until StoreKit has the price, the button and caption name none.
@@ -340,15 +383,11 @@ final class Item108ReviewTests: XCTestCase {
         XCTAssertTrue(caption.contains("recording indicator"))
     }
 
-    /// After a wrong entry submitted at the confirmed length, the pad shows ✓ for the rest of that
-    /// entry, so a wrong stored length can never lock the owner out of submitting.
-    func testAWrongAutoSubmittedPINBringsBackTheSubmitKey() throws {
-        let pins = try text("Malinois/Views/PINViews.swift")
-        let check = try section(pins, from: "private func check() {", to: "\n    }\n")
-        let wrong = try XCTUnwrap(check.range(of: "} else {"))
-        XCTAssertTrue(check[wrong.upperBound...].contains("autoSubmitLength = nil"))
-        XCTAssertTrue(PINPad.showsSubmitKey(conceal: true, autoSubmitLength: nil))
-    }
+    // F10 (after a wrong entry submitted at the confirmed length, the pad shows ✓ for the rest of that entry) is run on
+    // the real pad: Item122SetAsideLogTests.testAWrongPINOnDeletesPadOpensNoConfirmation types a wrong PIN on a pad
+    // that submits by itself and waits for its ✓; the ✓'s own rule, PINPad.showsSubmitKey, is
+    // Item106PINAutoSubmitTests'. This file's test of the source line went in 1.15 (BACKLOG 265, base line 3: the
+    // line's undo fails that test too).
 
     /// The Pro welcome says the developer cannot read the data, and that Apple cannot only with
     /// Advanced Data Protection on (1.5 (65) said event details were always end-to-end encrypted,

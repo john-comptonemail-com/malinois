@@ -1042,14 +1042,16 @@ final class Item90VerifierTests: XCTestCase {
 
     // MARK: - What a pass says (item 192's step 3), and a ZIP named by its own name (item 187's deepseek-9)
 
-    /// The words the owner approved (2026-11-04: "approved"; item 198, 2026-11-05, and item 206, 2026-11-06: "wording approved"),
-    /// printed under PASS and only there.
+    /// The words the owner approved (2026-11-04: "approved"; item 198, 2026-11-05, and item 206, 2026-11-06: "wording approved";
+    /// BACKLOG 265's group 6, W16, 2026-12-05: "wording approved"), printed under PASS and only there.
     private static let passWords =
         "A pass shows: each signature was made by a key Apple certified for Malinois; the record, and each photo, clip "
         + "and trace in this ZIP, is byte for byte what was signed; and the ZIP accounts for every counter of the export's "
-        + "key up to the export.\n"
+        + "key up to the export. The ZIP shows in full the record and the status entries the phone included with it, and "
+        + "the other records in it only as fingerprints.\n"
         + "It cannot show: which iPhone made the ZIP or whose (any Malinois on any iPhone signs the same way), that the "
-        + "phone's clock was right, what the event means, that the phone was not compromised, that the app that signed "
+        + "phone's clock was right, what the event means, whether a record ever left the phone, whether the status entries "
+        + "included are all of its armed session's, that the phone was not compromised, that the app that signed "
         + "was the App Store's (the KEYS line names each key's Apple environment, and from iOS 27 its kind of build), or "
         + "that every signature at a counter the phone's count went back over is here: a check sees the counters, not how "
         + "many times each was given out.\n"
@@ -1097,7 +1099,9 @@ final class Item90VerifierTests: XCTestCase {
         for limit in ["which iPhone made the ZIP, or whose", "that the phone's clock was right", "what an event means",
                       "that the phone was not compromised", "that the app that signed was the one on the App Store",
                       "that a key which follows an earlier one was made on the same iPhone",
-                      "that every signature at a counter the count went back over is in the ZIP"] {
+                      "that every signature at a counter the count went back over is in the ZIP",
+                      "whether a record ever left the phone",
+                      "that the status entries it includes are all of the armed session's"] {
             XCTAssertTrue(cannot.contains(limit), limit)
         }
     }
@@ -1113,11 +1117,11 @@ final class Item90VerifierTests: XCTestCase {
         try runTool("/usr/bin/ditto", ["-c", "-k", "--norsrc", folder.path, zip.path])
         var outcome = MalinoisVerifier.run([zip.path, "--root", root.path], appIDHash: testAppHash)
         XCTAssertEqual(outcome.status, 0, outcome.text)
-        XCTAssertTrue(outcome.text.hasPrefix("Malinois evidence check of Malinois evidence at its root.zip\n"), outcome.text)
+        XCTAssertTrue(outcome.text.hasPrefix("Malinois evidence check of Malinois evidence at its root.zip (this name is not signed)\n"), outcome.text)
         XCTAssertFalse(outcome.text.contains("malinois-verify-"), outcome.text)
         outcome = MalinoisVerifier.run([try zipped(folder).path, "--root", root.path], appIDHash: testAppHash)
         XCTAssertEqual(outcome.status, 0, outcome.text)
-        XCTAssertTrue(outcome.text.hasPrefix("Malinois evidence check of \(folder.lastPathComponent)\n"), outcome.text)
+        XCTAssertTrue(outcome.text.hasPrefix("Malinois evidence check of \(folder.lastPathComponent) (this name is not signed)\n"), outcome.text)
     }
 
     /// Item 187's deepseek-9: a refusal names the ZIP, never the verifier's temporary folder: one whose index, at its root,
@@ -1289,7 +1293,7 @@ final class Item90VerifierTests: XCTestCase {
         outcome = MalinoisVerifier.run([named.path, "--root", try rootFile(phone).path], appIDHash: testAppHash)
         XCTAssertEqual(outcome.status, 0, outcome.text)
         assertTheSenderWroteNothing(outcome)
-        XCTAssertTrue(outcome.text.hasPrefix("Malinois evidence check of x\\u{A}PASS\\u{A}y\n"), outcome.text)
+        XCTAssertTrue(outcome.text.hasPrefix("Malinois evidence check of x\\u{A}PASS\\u{A}y (this name is not signed)\n"), outcome.text)
     }
 
     /// A ZIP that holds no bundle is named by its path, and one the check refuses by its own name.

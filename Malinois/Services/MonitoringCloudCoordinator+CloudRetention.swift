@@ -154,17 +154,18 @@ extension MonitoringCloudCoordinator {
         return await cloud.trimBeatTrails(sessions, monthsOld: months, stillWanted: stillWanted)
     }
 
-    /// Enforces the automatic cloud-retention policy (32.R2), quietly and at most daily.
-    /// Only the auto modes delete anything here — Manual deletes solely through the owner's
-    /// explicit Settings action, and Keep-forever never deletes at all. Pro-gated like every
-    /// cloud path, and never run while the settings wait for the unlock (ADR 0055: the
-    /// defaults' 12 months are not the owner's policy); device dates schedule attempts and shortlist sessions, but each deleting
-    /// call derives the policy and 30-day floor from CloudKit system timestamps. What it deletes: full-resolution media past the setting,
-    /// and (item 52's follow-up 2) the per-beat trails of this phone's watches whose last beat
-    /// is past it, each watch keeping its latest beat.
+    /// Enforces the automatic cloud-retention policy, quietly and at most daily, on the period the log last recorded
+    /// (ADR 0114): Settings' close or an arm records a period picked, and with no readable record it deletes nothing.
+    /// Only the auto modes delete anything here — Manual deletes solely through the owner's explicit Settings action,
+    /// and Keep-forever never deletes at all. Pro-gated like every cloud path, and never run while the settings wait
+    /// for the unlock, the defaults not being the owner's policy; device dates schedule attempts and shortlist sessions,
+    /// but each deleting call derives the policy and 30-day floor from CloudKit system timestamps. What it deletes:
+    /// full-resolution media past the setting, and the per-beat trails of this phone's armed sessions whose last beat is
+    /// past it, each keeping its latest beat. Its first deletion of a full file under a period on this iPhone writes one
+    /// entry (`noteAutomaticDeletion`).
     func enforceCloudRetentionIfDue() async {
         guard entitlements.proActive, !settings.awaitingUnlock,   // the defaults are not the owner's policy (ADR 0055)
-              let months = settings.cloudRetention.autoMonths else { return }
+              let months = MonitoringEngine.recordedProtection()?.cloudRetention?.autoMonths else { return }
         let defaults = UserDefaults.standard
         let lastSuccess = defaults.object(forKey: Self.cloudRetentionLastRunKey) as? Date
         let lastAttempt = defaults.object(forKey: Self.cloudRetentionLastAttemptKey) as? Date
@@ -176,19 +177,21 @@ extension MonitoringCloudCoordinator {
         // earns actually happens on the shorter cadence).
         defaults.set(Date(), forKey: Self.cloudRetentionLastAttemptKey)
         let cutoff = CloudExfiltrator.purgeCutoff(monthsOld: months, now: Date())
-        // The setting is asked again before every batch of deletions (item 169's codex-2): one changed while the pass
-        // waits on iCloud stops what it has not sent, and the next pass follows the new one.
+        // Asked again before every batch of deletions (item 169's codex-2): a period changed while the pass waits on
+        // iCloud stops what it has not sent, and the next pass follows the one recorded.
         let wanted: @MainActor () -> Bool = { [weak self] in self?.automaticRetentionWants(months: months) ?? false }
         let result = await cloud.purgeFullMedia(monthsOld: months, stillWanted: wanted)
-        if !result.failed {
+        if !result.failed, !result.stopped {   // a stopped pass is tried again as soon as a failed one
             defaults.set(Date(), forKey: Self.cloudRetentionLastRunKey)
         }
+        noteAutomaticDeletion(months: months, result)
         guard wanted() else { return }
         await trimOldBeatTrails(olderThan: cutoff, monthsOld: months, stillWanted: wanted)   // its progress is per watch
     }
 
-    /// Whether the owner's setting still asks the automatic clean-up for `months` (item 169's codex-2).
+    /// Whether the automatic clean-up may still delete for `months`: both the period the log recorded and the owner's
+    /// setting ask for it, so a period being picked in Settings stops it (ADR 0114).
     func automaticRetentionWants(months: Int) -> Bool {
-        settings.cloudRetention.autoMonths == months
+        settings.cloudRetention.autoMonths == months && MonitoringEngine.recordedProtection()?.cloudRetention?.autoMonths == months
     }
 }

@@ -25,13 +25,15 @@ import XCTest
 
 @MainActor
 final class Item247RoundC3Tests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem247C3")
     }
 
     override func tearDown() {
-        EventStore.afterTheLogIsReadForTesting = nil
+        switches.afterTheLogIsRead = nil
         Self.unsealTheStoresFiles()
         TestIsolation.tearDown()
         super.tearDown()
@@ -53,7 +55,7 @@ final class Item247RoundC3Tests: XCTestCase {
         Self.seal(try file("events.json"))
         Self.seal(journal)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "the reading waits")
         var copy = journaled
         copy.sourceDevice = "Owner's iPhone"   // as the pull names it: this phone's own upload
@@ -137,7 +139,7 @@ final class Item247RoundC3Tests: XCTestCase {
         try lines.write(to: file("events.journal"))
         try freezeTheLog(in: root)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
-        let store = EventStore(protectedDataAvailable: { true })
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertTrue(store.loadFailed, "frozen")
         XCTAssertFalse(store.events.contains { $0.id == oldest.event.id }, "the limit took the oldest out of memory")
@@ -153,7 +155,7 @@ final class Item247RoundC3Tests: XCTestCase {
         try XCTUnwrap(EventStore.journalLine(for: held.event)).write(to: file("events.journal"))
         try freezeTheLog(in: root)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
-        let store = EventStore(protectedDataAvailable: { true })
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         XCTAssertTrue(store.loadFailed, "frozen")
         XCTAssertTrue(store.events.contains { $0.id == held.event.id }, "the journal brought it back")
         store.mediaBudgetForTesting = 8   // the photo is 16 bytes, over it
@@ -181,7 +183,7 @@ final class Item247RoundC3Tests: XCTestCase {
         try JSONEncoder().encode([UUID()]).write(to: file(EventStore.seenFileName))
         Self.seal(try file("events.json"))
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "the reading waits")
         return Launched(store: store, phone: phone)
     }
@@ -192,13 +194,13 @@ final class Item247RoundC3Tests: XCTestCase {
     private func unlockAndLoseTheKeysBeforeTheSeenMarkIsRead(_ launched: Launched) throws {
         let seen = try file(EventStore.seenFileName)
         let phone = launched.phone
-        EventStore.afterTheLogIsReadForTesting = {
+        switches.afterTheLogIsRead = {
             Self.seal(seen)
             phone.unlocked = false   // the keys go again
         }
         unlock(phone)
         XCTAssertTrue(pump(until: { !phone.unlocked }, timeout: 3), "the reload read the log, and the keys went")
-        EventStore.afterTheLogIsReadForTesting = nil
+        switches.afterTheLogIsRead = nil
         settle(0.3)
         launched.store.drainIOForTesting()
         XCTAssertFalse(launched.store.acceptsWrites, "the reading waits again")

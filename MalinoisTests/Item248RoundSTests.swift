@@ -203,12 +203,12 @@ final class Item248RoundSTests: XCTestCase {
             [ArmCheck.heading, "Start countdown"].allSatisfy { screen.recorder.frames[$0] != nil }
         }
         XCTAssertTrue(laidOut, "the first arming screen is up: \(screen.recorder.shown)")
-        let said = await waitUntil(timeout: 1) { screen.recorder.shown.contains(ArmCheck.nothingToFix) }
+        let said = await waitUntil(timeout: 1) { screen.recorder.shown.contains("Nothing to fix.") }
         XCTAssertFalse(said, "not \"Nothing to fix.\" above a greyed-out Start countdown: \(screen.recorder.shown)")
         // The same screen once Guided Access is on: nothing waits, and the list says so.
         rig.engine.simulateGuidedAccessForTesting(on: true)
         XCTAssertFalse(rig.engine.armingBlockedByGuidedAccess, "Start countdown is ready")
-        let saidOnceOn = await waitUntil(timeout: 5) { screen.recorder.shown.contains(ArmCheck.nothingToFix) }
+        let saidOnceOn = await waitUntil(timeout: 5) { screen.recorder.shown.contains("Nothing to fix.") }
         XCTAssertTrue(saidOnceOn, "\"Nothing to fix.\" once Guided Access is on: \(screen.recorder.shown)")
         rig.engine.cancelArming()
     }
@@ -223,7 +223,7 @@ final class Item248RoundSTests: XCTestCase {
         XCTAssertTrue(setUp, "the arm's alert setup answered")
         XCTAssertEqual(texts(rig.engine.armCheckInput), [])
         XCTAssertFalse(rig.engine.armingBlockedByGuidedAccess)
-        let said = await waitUntil(timeout: 5) { screen.recorder.shown.contains(ArmCheck.nothingToFix) }
+        let said = await waitUntil(timeout: 5) { screen.recorder.shown.contains("Nothing to fix.") }
         XCTAssertTrue(said, "\"Nothing to fix.\": \(screen.recorder.shown)")
         rig.engine.cancelArming()
     }
@@ -245,6 +245,19 @@ final class Item248RoundSTests: XCTestCase {
         }
         XCTAssertTrue(shown, "the warning on the recovery countdown: \(screen.recorder.shown)")
         XCTAssertEqual(rig.engine.state, .arming, "still counting down: the re-arm stays automatic")
+        rig.engine.disarm()
+    }
+
+    /// Guard (item 258's s.6, BACKLOG 265's group 6): one automatic re-arm whose countdown sees Guided Access turned on and
+    /// then off, the list following each change, where the tests above build one engine per state.
+    func testTheAutomaticReArmsListFollowsGuidedAccessDuringItsCountdown() async throws {
+        let rig = await launchOwingAReArm(guidedAccessOn: false)
+        XCTAssertTrue(texts(rig.engine.armCheckInput).contains(ArmingView.unconfinedWarning), "off: the warning")
+        rig.engine.simulateGuidedAccessForTesting(on: true)
+        XCTAssertFalse(texts(rig.engine.armCheckInput).contains(ArmingView.unconfinedWarning), "on: none")
+        rig.engine.simulateGuidedAccessForTesting(on: false)
+        XCTAssertTrue(texts(rig.engine.armCheckInput).contains(ArmingView.unconfinedWarning), "off again: the warning")
+        XCTAssertEqual(rig.engine.state, .arming, "still the same countdown")
         rig.engine.disarm()
     }
 

@@ -93,9 +93,9 @@ final class Item235PurgeEntryTests: XCTestCase {
         XCTAssertEqual(entry.armedSession, Event.noArmedSession, "work begun while disarmed names no session")
     }
 
-    /// A guard, green before the fix and after (D4 (a)): the daily automatic retention writes no entry; it follows a
-    /// setting whose changes are recorded.
-    func testTheAutomaticRetentionWritesNoEntry() async {
+    /// The daily automatic retention writes none of this entry: its first deletion under a period writes its own kind
+    /// (ADR 0114, which replaces D4 (a)'s "none"; BACKLOG 265's group 5). Red before group 5: no entry of either kind.
+    func testTheAutomaticRetentionWritesItsOwnEntryNotThisOne() async throws {
         let defaults = UserDefaults.standard
         let keys = ["com.malinois.cloudRetention.lastRun", "com.malinois.cloudRetention.lastAttempt"]
         keys.forEach { defaults.removeObject(forKey: $0) }
@@ -103,7 +103,9 @@ final class Item235PurgeEntryTests: XCTestCase {
         let rig = makeRig(oldEvents: 2, retention: .months6)
         await rig.engine.enforceCloudRetentionIfDue()
         XCTAssertGreaterThan(rig.probe.deleted, 0, "the automatic pass ran")
-        XCTAssertTrue(purgeEntries(rig).isEmpty, "and wrote no entry")
+        XCTAssertTrue(purgeEntries(rig).isEmpty, "no entry of the manual purge")
+        let automatic = rig.store.events.filter { $0.stateChange.flatMap(Event.iCloudMediaAutoPurged(kind:)) != nil }
+        XCTAssertEqual(automatic.count, 1, "its own entry")
     }
 
     // MARK: - The kind and its words
@@ -178,7 +180,7 @@ final class Item235PurgeEntryTests: XCTestCase {
             beatRecords: { _, _ in [:] },
             delete: { records in
                 probe.deleted += records.count
-                return (records.count, deleteFails)
+                return .deletedAll(records, failed: deleteFails)
             })
         let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,

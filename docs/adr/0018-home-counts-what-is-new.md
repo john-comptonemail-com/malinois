@@ -1,6 +1,8 @@
 # ADR 0018: Home's Event Log count is what is new since the owner last looked
 
 - **Status:** accepted
+- **Amended by ADR 0109** (1.15, BACKLOG items 242 and 265): decision 1's "audit rows excluded" no longer covers
+  the wrong-PIN status entries that the pads but the armed screen's write: they count as new.
 - **Date:** 2026-09-28
 
 ## Context

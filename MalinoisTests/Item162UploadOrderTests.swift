@@ -67,7 +67,7 @@ final class Item162UploadOrderTests: XCTestCase {
         let policy = CloudEnrollment(file: directory.appendingPathComponent("enrollment.json"), authenticate: { _ in true })
         let cloud = CloudExfiltrator(enrollment: policy)
         cloud.accountIdentityForTesting = { "account-A" }
-        let enrolled = await cloud.enrollCloudAccess()
+        let enrolled = await cloud.enrollCloudAccess().granted
         try XCTSkipUnless(enrolled, "the enrollment could not be written")
         let fact = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch])
         policy.registerLocalEvent(fact)

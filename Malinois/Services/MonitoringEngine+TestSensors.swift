@@ -26,6 +26,10 @@ extension MonitoringEngine {
         // (Pro) audio monitor for an in-trial user testing their sensors (P-03).
         armedPro = entitlements.proActive
         dryRunActive = true
+        #if DEBUG
+        MotionReadingsRecorder.testSensorsRunning = true   // its readings are no armed session's (the end look's astra-13)
+        #endif
+        bothCamerasFailedThisArm = false   // each test tries both cameras again, as each arm does (BACKLOG 265's group 2, B's rule 5)
         dryRunReadings = [:]
         dryRunTrips = [:]
         dryRunCounts = [:]
@@ -114,6 +118,9 @@ extension MonitoringEngine {
         // camera down or take its Pro snapshot.
         guard dryRunActive else { return }
         dryRunActive = false
+        #if DEBUG
+        MotionReadingsRecorder.testSensorsRunning = false
+        #endif
         dryRunGeneration += 1   // no calibration completion outlives the dry run
         dryRunTimer?.invalidate(); dryRunTimer = nil
         dryRunSettleTimer?.invalidate(); dryRunSettleTimer = nil

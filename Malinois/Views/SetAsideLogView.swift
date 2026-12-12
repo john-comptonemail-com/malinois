@@ -111,6 +111,8 @@ struct SetAsideLogView: View {
                 deleteSteps.pinWasEntered()
             } onCancel: {
                 deleteSteps.padWasCancelled()
+            } onFailure: {
+                engine.noteWrongPIN(on: .deleteSetAside)   // a status entry naming the pad (ADR 0109)
             }
         }
         // Only the background: Control Centre or a call's banner over Malinois closes nothing, as on Home.

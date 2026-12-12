@@ -23,11 +23,13 @@ extension Event {
         "visionTrace": "covered by its attachment's hash",
         "cloudSyncState": "upload bookkeeping, which changes as the upload goes",
         "sourceDevice": "marks another device's copy, which this phone does not sign",
+        "sourceDeviceIdentifier": "the identifier another device's copy carried, which this phone does not sign",
         "cloudRevision": "upload bookkeeping: the generation of the record iCloud holds",
         "mediaDiscardUnchecked": "upload bookkeeping, kept on this phone only",
         "uploadedMedia": "upload bookkeeping, kept on this phone only",
         "receiptEpoch": "upload bookkeeping, kept on this phone only",
         "keptLocal": "whether the record may upload, not what it records",
+        "filesStayOnThisPhone": "whether the record's files may upload, not what it records",
         "backupUndecided": "an old mark of whether the record may upload, read and no longer written",
         "armedSession": "which status entries a ZIP shows beside the record: the phone's bookkeeping",
         "cloudMediaManifest": "another device's list of its uploads, on its copies only",
@@ -72,6 +74,10 @@ extension Event {
             EvidenceJSON.Member("mediaDiscarded", .bool(mediaDiscarded == true)),
         ]
         if let taken = visionReferenceTakenAt { facts.append(EvidenceJSON.Member("visionReferenceTakenAt", time(taken))) }
+        // An "armed" record's Motion bar and sensitivity (BACKLOG 265's group 6, part 2 (b)): last, and only when present,
+        // so a record without them signs byte for byte as before.
+        if let bar = motionJoltBarMicroG { facts.append(EvidenceJSON.Member("motionJoltBarMicroG", .int(Int64(bar)))) }
+        if let sensitivity = motionSensitivity { facts.append(EvidenceJSON.Member("motionSensitivity", .string(sensitivity))) }
         return facts
     }
 

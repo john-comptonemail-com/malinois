@@ -92,7 +92,7 @@ final class Item119And126LargeTextTests: XCTestCase {
         try lockOut()
         let title = "Enter PIN for Settings"
         for size in Self.shortScreens {
-            let pad = PINEntryView(title: title, onSuccess: {}, onCancel: {})
+            let pad = PINEntryView(title: title, onSuccess: {}, onCancel: {}, onFailure: {})
                 .environmentObject(AppSettings())
                 .environment(\.dynamicTypeSize, Self.largest)
             let screen = try layout(of: pad, in: size)
@@ -194,7 +194,7 @@ final class Item119And126LargeTextTests: XCTestCase {
         let explanation = "Enter your existing PIN to resume. If you forgot it, verify with Face ID, Touch ID, or your device passcode to choose a new one."
         let button = "Use existing PIN"
         for size in Self.shortScreens {
-            let screen = try layout(of: PINContinuityView(kind: .lostSetupFlag) {}.environment(\.dynamicTypeSize, Self.largest),
+            let screen = try layout(of: PINContinuityView(kind: .lostSetupFlag, onWrongPIN: {}, onDone: {}).environment(\.dynamicTypeSize, Self.largest),
                                     in: size)
             for (text, style, weight) in [(title, UIFont.TextStyle.title2, UIFont.Weight.semibold),
                                           (explanation, .body, .regular), (button, .body, .regular)] {

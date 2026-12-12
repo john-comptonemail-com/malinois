@@ -109,6 +109,19 @@ extension MonitoringEngine {
         set { cloudCoordinator.beatSendForTesting = newValue }
     }
 
+    /// The uptime clock the tripwires' and iCloud's outages are timed on (BACKLOG 265's group 3, parts 4 and 5(b)).
+    var outageClockForTesting: (() -> TimeInterval)? {
+        get { cloudCoordinator.outageClockForTesting }
+        set { cloudCoordinator.outageClockForTesting = newValue }
+    }
+
+    var beatResultForTesting: ((HeartbeatBeat) async -> CloudExfiltrator.BeatResult)? {
+        get { cloudCoordinator.beatResultForTesting }
+        set { cloudCoordinator.beatResultForTesting = newValue }
+    }
+
+    func beatNowForTesting() { cloudCoordinator.beatNowForTesting() }
+
     var latestBeatFetchForTesting: ((UUID) async -> LastHeard)? {
         get { cloudCoordinator.latestBeatFetchForTesting }
         set { cloudCoordinator.latestBeatFetchForTesting = newValue }
@@ -167,8 +180,10 @@ extension MonitoringEngine {
     /// wait for the unlock and the switch cannot be read (ADR 0097); while they wait nothing is sent either (ADR 0055).
     func watchBackupSetting() {
         cloudCoordinator.watchBackupSetting()
-        // And what a record added now says of its armed session (ADR 0095), wired with them, before any record.
+        // And what a record added now says of its armed session, wired with them, before any record; and the camera
+        // files stored for its records, which the armed session's allowance for iCloud counts (ADR 0114).
         eventStore.armedSessionForNewEvents = { [weak self] in self?.armedSessionName }
+        eventStore.onFirstHandMediaStored = { [weak self] event, bytes in self?.countForTheAllowance(event, bytes: bytes) }
     }
 
     /// Pure (unit-tested): which records the check looks for: this phone's own records that
@@ -193,17 +208,18 @@ extension MonitoringEngine {
         MonitoringCloudCoordinator.cloudWipeResponse(enrolledAccount: enrolledAccount, currentAccount: currentAccount)
     }
 
-    /// The launch check (item 87, run after the launch pull): are this phone's newest synced
-    /// records still in iCloud? "Delete Data from iCloud" in iOS Settings needs only the unlocked
-    /// phone outside Guided Access (item 64) and raises no error at the next save, so nothing else
-    /// notices it. An answer that is not conclusive changes nothing. It looks for, and puts back, only
-    /// the records bound to the account this installation is verified for (item 152's lead 13).
-    /// Deciding by the account remembered at the first check missed copies deleted before any check had
-    /// found them, and every copy after a deliberate change of account; and an older account's records,
-    /// absent from the new one by design, read there as a deletion.
+    /// Whether iCloud still has this phone's synced records, putting back what it lost: the coordinator's check
+    /// (`MonitoringCloudCoordinator.checkCloudCopies`; ADR 0114).
     func checkCloudCopies() async {
         await withCloudLifetime { coordinator in
             await coordinator.checkCloudCopies()
+        }
+    }
+
+    /// The check of iCloud's copies at a return to the screen, at most hourly (ADR 0114).
+    func checkCloudCopiesAtAReturn() async {
+        await withCloudLifetime { coordinator in
+            await coordinator.checkCloudCopiesAtAReturn()
         }
     }
 
@@ -296,14 +312,8 @@ extension MonitoringEngine {
         MonitoringCloudCoordinator.sessionsDueForBeatTrim(sessions: sessions, cutoff: cutoff, live: live)
     }
 
-    /// Enforces the automatic cloud-retention policy (32.R2), quietly and at most daily.
-    /// Only the auto modes delete anything here — Manual deletes solely through the owner's
-    /// explicit Settings action, and Keep-forever never deletes at all. Pro-gated like every
-    /// cloud path, and never run while the settings wait for the unlock (ADR 0055: the
-    /// defaults' 12 months are not the owner's policy); device dates schedule attempts and shortlist sessions, but each deleting
-    /// call derives the policy and 30-day floor from CloudKit system timestamps. What it deletes: full-resolution media past the setting,
-    /// and (item 52's follow-up 2) the per-beat trails of this phone's watches whose last beat
-    /// is past it, each watch keeping its latest beat.
+    /// The automatic clean-up of iCloud's full photos and clips, at most daily, on the period the log recorded: the
+    /// coordinator's (`MonitoringCloudCoordinator.enforceCloudRetentionIfDue`; ADR 0114).
     func enforceCloudRetentionIfDue() async {
         await withCloudLifetime { coordinator in
             await coordinator.enforceCloudRetentionIfDue()
@@ -340,6 +350,24 @@ extension MonitoringEngine {
     /// Asks for a sweep that must not be lost when something waits for one, and for none otherwise (round d4).
     func sweepIfSomethingWaits() {
         cloudCoordinator.sweepIfSomethingWaits()
+    }
+
+    /// Verify iCloud access, from Settings or the first run's step (ADR 0113): the device check and the account lookups,
+    /// answered as soon as the grant and the last lookup are known; what a verification starts, when the outcome allows
+    /// it, goes on after the answer, so a slow pull keeps neither screen on "Verifying…".
+    func verifyCloudAccess() async -> CloudExfiltrator.VerificationOutcome {
+        let outcome = await cloud.enrollCloudAccess()
+        if outcome == .verified(followUp: true) { Task { await self.cloudAccessVerified() } }
+        return outcome
+    }
+
+    /// Whether the first run's step offering Verify iCloud access shows now, at the end of PIN setup or recovery
+    /// (`FirstRunVerification.stepWanted`).
+    var firstRunVerificationWanted: Bool {
+        FirstRunVerification.stepWanted(pro: entitlements.hasResolved ? entitlements.proActive : nil,
+                                        backupOn: settings.cloudBackup,
+                                        noAccountEverGranted: cloud.enrollment.noAccountEverGranted,
+                                        guidedAccess: guidedAccessEnabled, disarmed: state == .disarmed)
     }
 
     /// Verify iCloud access just succeeded (item 143): run what a relaunch would have. The upload retry, then the launch

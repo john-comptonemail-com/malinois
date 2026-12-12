@@ -89,8 +89,8 @@ Three ways went to the owner, ruled 2026-11-09 ("a for defect 2"):
 
 **The rule from here:** new state that only a dispatch queue may touch goes in a `QueueConfined` value, not in a field
 marked `nonisolated(unsafe)`. In the store no field keeps that marking but its test seams (fields whose names end in
-`ForTesting`, which only tests set), and `EventTests.testTheStoreKeepsNoUnsafeFieldForItsQueue` reads the store's source
-for any other.
+`ForTesting`, which only tests set), and the release gate's static rules read the store's source for any other
+(`tools/release/lib/static_rules.py`, store-queue-fields, from 1.15; until then a test read it).
 
 **What is left as it was: the camera controller** (the owner, 2026-11-10: "as you recommend", a later release; BACKLOG
 item 222). `CameraController` has 45 fields marked `nonisolated(unsafe)`: 32 kept to its session queue and 4 to its

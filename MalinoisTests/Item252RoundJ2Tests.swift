@@ -17,6 +17,8 @@ import XCTest
 
 @MainActor
 final class Item252RoundJ2Tests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     nonisolated private static let settingsKey = "com.malinois.settings"
     nonisolated private static let defaultsKeys = ["com.malinois.cloudRetention.lastRun",
                                                    "com.malinois.cloudRetention.lastAttempt",
@@ -37,9 +39,9 @@ final class Item252RoundJ2Tests: XCTestCase {
     }
 
     override func tearDown() {
-        EventStore.logSaveFailsForTesting = false
-        EventStore.journalOpenFailsForTesting = false
-        EventStore.reportsOwedSetAsideFailsForTesting = false
+        switches.logSaveFails = false
+        switches.journalOpenFails = false
+        switches.reportsOwedSetAsideFails = false
         let defaults = UserDefaults.standard
         if let savedSettings { defaults.set(savedSettings, forKey: Self.settingsKey) }
         else { defaults.removeObject(forKey: Self.settingsKey) }
@@ -187,7 +189,7 @@ final class Item252RoundJ2Tests: XCTestCase {
         enrollment.registerLocalEvent(removed)   // tied to the account: an upload missed
         let owed = UUID()
         try plantReportOwed(owed, for: removed)
-        EventStore.logSaveFailsForTesting = true   // the log's saves fail; the reports owed are still written
+        switches.logSaveFails = true   // the log's saves fail; the reports owed are still written
         let rig = engine(backup: true, enrollment: enrollment)
         defer { rig.engine.sweepUploadForTesting = nil }
         rig.engine.lastUnsyncedRemovalMarker = nil   // an entry is due
@@ -198,7 +200,7 @@ final class Item252RoundJ2Tests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
         rig.store.drainIOForTesting()
         XCTAssertEqual(reportsOwedOnDisk(), [owed], "still owed on disk: no saved log has its entry")
-        EventStore.logSaveFailsForTesting = false
+        switches.logSaveFails = false
         rig.store.add(status(30, "pinChanged"))   // the next save lands, the entry with it
         let retired = await waitUntil(timeout: 3) {
             rig.store.drainIOForTesting()
@@ -211,8 +213,8 @@ final class Item252RoundJ2Tests: XCTestCase {
     /// make room" entry (the engine's marker, stood in for here), while the log's saves fail. The report stays owed on
     /// disk until a saved log has the entry. At the red commit it was retired as soon as its report had run.
     func testTheLimitsOwnReportStaysOwedUntilASavedLogHasItsEntry() async throws {
-        EventStore.logSaveFailsForTesting = true   // the log's saves fail; the reports owed are still written
-        let store = EventStore()
+        switches.logSaveFails = true   // the log's saves fail; the reports owed are still written
+        let store = EventStore(switchesForTesting: switches)
         store.keepsNewEventsLocal = { false }   // pending uploads: a removal of one may be an upload missed
         let entry = UUID()
         let marker = status(59, "unsyncedRemoved", id: entry)   // the entry the engine's marker would write
@@ -224,7 +226,7 @@ final class Item252RoundJ2Tests: XCTestCase {
         try await Task.sleep(nanoseconds: 300_000_000)
         store.drainIOForTesting()
         XCTAssertFalse(reportsOwedOnDisk().isEmpty, "still owed on disk: no saved log has its entry")
-        EventStore.logSaveFailsForTesting = false
+        switches.logSaveFails = false
         store.add(status(58, "pinChanged"))   // the next save lands, the entry with it
         let retired = await waitUntil(timeout: 3) {
             store.drainIOForTesting()
@@ -241,7 +243,7 @@ final class Item252RoundJ2Tests: XCTestCase {
         enrollment.registerLocalEvent(removed)
         let owed = UUID()
         try plantReportOwed(owed, for: removed)
-        EventStore.logSaveFailsForTesting = true
+        switches.logSaveFails = true
         let rig = engine(backup: true, enrollment: enrollment)
         defer { rig.engine.sweepUploadForTesting = nil }
         rig.engine.lastUnsyncedRemovalMarker = (at: Date(), watch: nil)   // one written today: none is due
@@ -268,8 +270,8 @@ final class Item252RoundJ2Tests: XCTestCase {
         try plantReportOwed(UUID(), for: removed)
         let journal = try root().appendingPathComponent("events.journal")
         try Data().write(to: journal)   // a journal that is there: one that cannot be opened is then not made anew
-        EventStore.logSaveFailsForTesting = true   // a full disk: neither the log nor the journal takes the entry
-        EventStore.journalOpenFailsForTesting = true
+        switches.logSaveFails = true   // a full disk: neither the log nor the journal takes the entry
+        switches.journalOpenFails = true
         let first = engine(backup: true, enrollment: enrollment)
         defer { first.engine.sweepUploadForTesting = nil }
         first.engine.lastUnsyncedRemovalMarker = nil   // an entry is due
@@ -286,8 +288,8 @@ final class Item252RoundJ2Tests: XCTestCase {
         first.store.drainIOForTesting()
         XCTAssertFalse(EventStore.journaledEvents(in: try Data(contentsOf: journal)).contains { $0.id == entry.id },
                        "no journal line for it")
-        EventStore.logSaveFailsForTesting = false   // Malinois stops; at the next launch the disk takes writes again
-        EventStore.journalOpenFailsForTesting = false
+        switches.logSaveFails = false   // Malinois stops; at the next launch the disk takes writes again
+        switches.journalOpenFails = false
         let next = engine(backup: true, enrollment: enrollment)
         defer { next.engine.sweepUploadForTesting = nil }
         let written = await waitUntil(timeout: 5) { next.store.events.contains { $0.stateChange == "unsyncedRemoved" } }
@@ -306,7 +308,7 @@ final class Item252RoundJ2Tests: XCTestCase {
     /// saved log has the entry. At the red commit it was spent for good with the entry in memory.
     func testWithinARunTheAllowanceHoldsBeforeTheEntryIsSavedAndIsSpentForGoodOnlyOnceItIs() async throws {
         let enrollment = try await verifiedEnrollment()
-        EventStore.logSaveFailsForTesting = true   // no entry is saved
+        switches.logSaveFails = true   // no entry is saved
         let rig = engine(backup: true, enrollment: enrollment)
         defer { rig.engine.sweepUploadForTesting = nil }
         rig.engine.lastUnsyncedRemovalMarker = nil   // an entry is due
@@ -317,7 +319,7 @@ final class Item252RoundJ2Tests: XCTestCase {
         rig.engine.noteCountEviction([two])
         XCTAssertEqual(rig.store.events.filter { $0.stateChange == "unsyncedRemoved" }.count, 1, "one entry in the run")
         XCTAssertNil(rig.engine.lastUnsyncedRemovalMarker, "not spent for good: its entry is not saved")
-        EventStore.logSaveFailsForTesting = false
+        switches.logSaveFails = false
         rig.store.add(status(30, "pinChanged"))   // the next save lands, the entry with it
         let spent = await waitUntil(timeout: 3) {
             rig.store.drainIOForTesting()
@@ -335,7 +337,7 @@ final class Item252RoundJ2Tests: XCTestCase {
         enrollment.registerLocalEvent(removed)
         try plantLog([status(0, "pinChanged")])
         try plantReportOwed(UUID(), for: removed)
-        EventStore.logSaveFailsForTesting = true   // its entry is never saved: the report stays owed
+        switches.logSaveFails = true   // its entry is never saved: the report stays owed
         let rig = engine(backup: true, enrollment: enrollment)
         defer { rig.engine.sweepUploadForTesting = nil }
         rig.engine.lastUnsyncedRemovalMarker = nil
@@ -357,8 +359,8 @@ final class Item252RoundJ2Tests: XCTestCase {
         try Data("[]".utf8).write(to: reports)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: reports.path)   // cannot be read
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: reports.path) }
-        EventStore.reportsOwedSetAsideFailsForTesting = true   // nor set aside: frozen
-        let store = EventStore(protectedDataAvailable: { true })
+        switches.reportsOwedSetAsideFails = true   // nor set aside: frozen
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         store.keepsNewEventsLocal = { false }   // pending uploads: a removal of one may be an upload missed
         let marker = status(59, "unsyncedRemoved")   // the entry the engine's marker would write
         store.onCountEviction = { [weak store] _, _ in store?.add(marker) }
@@ -392,7 +394,7 @@ final class Item252RoundJ2Tests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertTrue(store.isWaitingForUnlock, "the event log's reading waits")
         let rig = engine(settings: settings, enrollment: enrollment, store: store)
         XCTAssertFalse(store.events.contains { $0.stateChange == "settingsReset" }, "the record waits for the reading")
@@ -502,7 +504,7 @@ final class Item252RoundJ2Tests: XCTestCase {
     /// A Pro engine with the settings given, the phone unlocked; nothing a sweep offers is sent.
     private func engine(settings: AppSettings, enrollment: CloudEnrollment, store given: EventStore? = nil)
         -> (engine: MonitoringEngine, store: EventStore) {
-        let store = given ?? EventStore()
+        let store = given ?? EventStore(switchesForTesting: switches)
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,

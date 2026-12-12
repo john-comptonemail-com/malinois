@@ -39,6 +39,8 @@ recovery writes at the unlock.
    backup rules allow (`backupAllows`) and that is not held on this phone for good (`CloudEnrollment.holdsForGood`:
    an empty binding, written or owed, which no lease ever uploads), or a capture owing iCloud's answer before it is
    marked lost (`discardChecksOwed`). A record held for good alone asks for no sweep and so no identity lookup.
+   Since 1.15 (ADR 0112, BACKLOG item 265's group 3) an owed "disarmed" alert asks too, under a row's filters: its
+   event in the log, synced, allowed by the backup rules and not held for good.
 3. **What asks.** The launch (once the Pro check answers), every return to the foreground, a network path coming back,
    the Event Log (opening it, pull-to-refresh, Retry), Verify iCloud access, an encrypted-data reset's re-queue, the
    iCloud-copies check's re-queue, late camera evidence and a waiting clip attached late, and iCloud backup turned back

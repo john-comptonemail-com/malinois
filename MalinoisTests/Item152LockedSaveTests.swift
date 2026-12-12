@@ -5,7 +5,7 @@
 //  1.8.2's step 63 (item 152's lead 7, the security audit's; reproduced on the owner's iPhone Air, BACKLOG 163): a photo or
 //  clip whose save starts after the phone has been locked past its grace period was not saved, since the store reopened
 //  its own files by path to flush them, which iOS then refuses. The Simulator enforces no Data Protection, so seams stand
-//  in for the sealed phone (`EventStore.sealedForTesting`, `clipProtectionRefusedForTesting`); the device test on the Air
+//  in for the sealed phone (`switches.sealed`, `clipProtectionRefusedForTesting`); the device test on the Air
 //  (the branch `wip/1.8.2-step28-device-test`) checks the real thing. Written before the fix, red at its red commit.
 //  BACKLOG 176 (the owner: "as recommended"): the Air's run of that test on the fixed code found the writer asking a
 //  sealed phone to change a class it refuses to change (step 64); Codex's look found the retry's and the folder limit's
@@ -19,6 +19,8 @@ import XCTest
 
 @MainActor
 final class Item152LockedSaveTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     private var waiting: URL!
     /// The stores a test made: their queues are drained before the seams are reset, which they read off the main thread.
     private var stores: [EventStore] = []
@@ -30,17 +32,17 @@ final class Item152LockedSaveTests: XCTestCase {
         TestIsolation.setUp(folderPrefix: "MalinoisLockedSave")
         waiting = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent("Waiting", isDirectory: true)
         try FileManager.default.createDirectory(at: waiting, withIntermediateDirectories: true)
-        EventStore.pendingClipsFolderForTesting = waiting
+        switches.pendingClipsFolder = waiting
     }
 
     override func tearDown() async throws {
         for store in stores { store.drainIOForTesting() }   // the gate's ThreadSanitizer pass on 8d776bd: a reset raced them
         stores = []
-        EventStore.sealedForTesting = false
-        EventStore.clipProtectionRefusedForTesting = false
-        EventStore.pendingClipsFolderForTesting = nil
-        EventStore.stagedCopyForTesting = nil
-        EventStore.killBeforeReplacingForTesting = false
+        switches.sealed = false
+        switches.clipProtectionRefused = false
+        switches.pendingClipsFolder = nil
+        switches.stagedCopy = nil
+        switches.killBeforeReplacing = false
         TestIsolation.tearDown()
         try await super.tearDown()
     }
@@ -54,7 +56,7 @@ final class Item152LockedSaveTests: XCTestCase {
 
     /// A store this test makes, kept so that `tearDown` drains its queue.
     private func makeStore() -> EventStore {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         stores.append(store)
         return store
     }
@@ -83,7 +85,7 @@ final class Item152LockedSaveTests: XCTestCase {
     func testAPhotoSavedOnASealedPhoneIsKept() async throws {
         let store = makeStore()
         let event = capture(in: store)
-        EventStore.sealedForTesting = true
+        switches.sealed = true
         let stored = await store.store(.still(Data([0xFF, 0xD8, 0xFF, 0xD9])), ext: "jpg", attachingTo: event, camera: "front")
         let saved = try XCTUnwrap(stored, "the photo is saved")
         XCTAssertEqual(savedSize(store, saved), 4)
@@ -94,7 +96,7 @@ final class Item152LockedSaveTests: XCTestCase {
         let store = makeStore()
         let event = capture(in: store)
         let source = try waitingClip()
-        EventStore.sealedForTesting = true
+        switches.sealed = true
         let stored = await store.store(.clip(source), ext: "mov", attachingTo: event, camera: "rear", duration: 1)
         let saved = try XCTUnwrap(stored, "the clip is saved")
         XCTAssertEqual(savedSize(store, saved), 4_096)
@@ -109,7 +111,7 @@ final class Item152LockedSaveTests: XCTestCase {
         let attachments = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent("MediaAttachments")
         try FileManager.default.createDirectory(at: attachments, withIntermediateDirectories: true)
         try Data(count: 100).write(to: attachments.appendingPathComponent(UUID().uuidString + ".pending"))
-        EventStore.sealedForTesting = true
+        switches.sealed = true
         let stored = await store.store(.still(Data([0xFF, 0xD8, 0xFF, 0xD9])), ext: "jpg", attachingTo: event, camera: "front")
         XCTAssertNotNil(stored, "the earlier staging is counted, not opened")
     }
@@ -120,7 +122,7 @@ final class Item152LockedSaveTests: XCTestCase {
         let store = makeStore()
         let event = capture(in: store)
         let source = try waitingClip()
-        EventStore.clipProtectionRefusedForTesting = true
+        switches.clipProtectionRefused = true
         let stored = await store.store(.clip(source), ext: "mov", attachingTo: event, camera: "rear", duration: 1)
         XCTAssertNil(stored, "not saved yet")
         XCTAssertEqual(try? Data(contentsOf: source).count, 4_096, "the clip waits where it was, whole")
@@ -132,9 +134,9 @@ final class Item152LockedSaveTests: XCTestCase {
         let store = makeStore()
         let event = capture(in: store)
         let source = try waitingClip()
-        EventStore.clipProtectionRefusedForTesting = true
+        switches.clipProtectionRefused = true
         _ = await store.store(.clip(source), ext: "mov", attachingTo: event, camera: "rear", duration: 1)
-        EventStore.clipProtectionRefusedForTesting = false
+        switches.clipProtectionRefused = false
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
         try await Task.sleep(for: .milliseconds(300))
         store.drainIOForTesting()
@@ -149,9 +151,9 @@ final class Item152LockedSaveTests: XCTestCase {
         let store = makeStore()
         let event = capture(in: store)
         let source = try waitingClip()
-        EventStore.clipProtectionRefusedForTesting = true
+        switches.clipProtectionRefused = true
         _ = await store.store(.clip(source), ext: "mov", attachingTo: event, camera: "rear", duration: 1)
-        EventStore.clipProtectionRefusedForTesting = false
+        switches.clipProtectionRefused = false
         store.drainIOForTesting()
         let relaunched = makeStore()
         let attached = await eventually { relaunched.events.first { $0.id == event.id }?.mediaFilename != nil }
@@ -168,14 +170,14 @@ final class Item152LockedSaveTests: XCTestCase {
         let store = makeStore()
         let event = capture(in: store)
         let source = try waitingClip()
-        EventStore.clipProtectionRefusedForTesting = true
+        switches.clipProtectionRefused = true
         _ = await store.store(.clip(source), ext: "mov", attachingTo: event, camera: "rear", duration: 1)
-        EventStore.clipProtectionRefusedForTesting = false
+        switches.clipProtectionRefused = false
         store.drainIOForTesting()
         let log = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent("events.json")
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed, as at a locked launch
         let phone = LockState()
-        let relaunched = EventStore(protectedDataAvailable: { phone.unlocked })
+        let relaunched = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         stores.append(relaunched)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
         phone.unlocked = true
@@ -208,12 +210,12 @@ final class Item152LockedSaveTests: XCTestCase {
         first.add(event)
         first.drainIOForTesting()
         let source = try waitingClip()
-        EventStore.clipProtectionRefusedForTesting = true
+        switches.clipProtectionRefused = true
         _ = await first.store(.clip(source), ext: "mov", attachingTo: event, camera: "rear", duration: 1)
-        EventStore.clipProtectionRefusedForTesting = false
+        switches.clipProtectionRefused = false
         first.drainIOForTesting()
         let gate = DispatchSemaphore(value: 0)
-        EventStore.stagedCopyForTesting = { _ in _ = gate.wait(timeout: .now() + 5) }   // the retry waits for the launch's pass
+        switches.stagedCopy = { _ in _ = gate.wait(timeout: .now() + 5) }   // the retry waits for the launch's pass
         let store = makeStore()
         let settings = AppSettings()
         settings.requireGuidedAccess = false
@@ -317,7 +319,7 @@ final class Item152LockedSaveTests: XCTestCase {
         let store = makeStore()
         let event = capture(in: store)
         try leftovers(1_198)
-        EventStore.killBeforeReplacingForTesting = true
+        switches.killBeforeReplacing = true
         _ = await store.store(.still(Data([0xFF, 0xD8, 0xFF, 0xD9])), ext: "jpg", attachingTo: event, camera: "front")
         XCTAssertLessThanOrEqual(try attachmentEntries(), 1_200, "within the folder's limit")
     }
@@ -376,9 +378,9 @@ final class Item152LockedSaveTests: XCTestCase {
         let event = Event(startDate: start, endDate: start.addingTimeInterval(1), triggeredSensors: [.motion])
         first.add(event)
         first.drainIOForTesting()
-        EventStore.clipProtectionRefusedForTesting = true
+        switches.clipProtectionRefused = true
         _ = await first.store(.clip(try waitingClip()), ext: "mov", attachingTo: event, camera: "rear", duration: 1)
-        EventStore.clipProtectionRefusedForTesting = false
+        switches.clipProtectionRefused = false
         first.drainIOForTesting()
         let clip = try pendingFilename()
         let gate = DispatchSemaphore(value: 0)
@@ -387,7 +389,7 @@ final class Item152LockedSaveTests: XCTestCase {
         // fails the test (gpt6-astra's note on round n: a read before the pause could meet the manifest's rewrite, and
         // one after a timed-out pause could see the clip already in the log).
         let paused = OSAllocatedUnfairLock(initialState: false), timedOut = OSAllocatedUnfairLock(initialState: false)
-        EventStore.stagedCopyForTesting = { _ in
+        switches.stagedCopy = { _ in
             paused.withLock { $0 = true }
             if gate.wait(timeout: .now() + 5) == .timedOut { timedOut.withLock { $0 = true } }
         }
@@ -446,9 +448,9 @@ final class Item152LockedSaveTests: XCTestCase {
     func testASetAsideShareStillHasNamesAfterAStopLeftTheWritersTemporary() async throws {
         let first = makeStore()
         let event = capture(in: first)
-        EventStore.killBeforeReplacingForTesting = true
+        switches.killBeforeReplacing = true
         let stored = await first.store(.still(Data([0xFF, 0xD8, 0xFF, 0xD9])), ext: "jpg", attachingTo: event, camera: "front")
-        EventStore.killBeforeReplacingForTesting = false
+        switches.killBeforeReplacing = false
         XCTAssertNil(stored, "precondition: the save stopped before its manifest's rename")
         first.drainIOForTesting()
         let relaunched = makeStore()

@@ -19,6 +19,12 @@ struct HomeView: View {
 
     /// The Event Log's Back, as a test presses it (`reportedAction`; round p): never shown.
     static let eventLogBack = "Event Log: Back"
+    /// Home's ARM button and its three gates' buttons, as a test presses them (`reportedAction`; BACKLOG item 265's
+    /// A10). Each button reports the function it runs.
+    static let armAction = "ARM"
+    static let eventLogAction = "Event Log"
+    static let settingsAction = "Settings"
+    static let testSensorsAction = "Test sensors"
 
     /// Home's orange line while what this installation records stays on this iPhone until it verifies iCloud access:
     /// before its first verification, or after another account was seen (item 140 pins its words).
@@ -42,9 +48,9 @@ struct HomeView: View {
     /// backup-off line says new events stay here), in a build with iCloud, while this installation's access is not
     /// current and new events are tied to no verified account (`newEventsBound` false): only a verification helps.
     static func iCloudPauseLine(proActive: Bool, backupOn: Bool, verified: Bool, newEventsBound: Bool,
-                                cloudUnavailable: Bool) -> String? {
+                                cloudUnavailable: Bool, enrollmentDamaged: Bool = false) -> String? {
         guard proActive, backupOn, !verified, !newEventsBound, !cloudUnavailable else { return nil }
-        return iCloudPausedNotice
+        return enrollmentDamaged ? CloudEnrollment.damagedRecordLine : iCloudPausedNotice
     }
 
     @EnvironmentObject private var engine: MonitoringEngine
@@ -84,6 +90,15 @@ struct HomeView: View {
             switch self {
             case .log, .test: true
             case .settings, .arm: false
+            }
+        }
+        /// The pad a wrong PIN at this gate names in its status entry (ADR 0109).
+        var wrongPINPad: WrongPINPad {
+            switch self {
+            case .log:      .log
+            case .settings: .settings
+            case .test:     .test
+            case .arm:      .arm
             }
         }
     }
@@ -194,18 +209,20 @@ struct HomeView: View {
                     // throughout — a visible pause rather than a silently degraded watch.
                     .disabled(engine.armingBlockedByEntitlementCheck)
                     .opacity(engine.armingBlockedByEntitlementCheck ? 0.5 : 1)
+                    .reportedAction(Self.armAction) { armTapped() }
 
                     // PIN-gated like the log and Settings: the test view lists exactly which
                     // tripwires are enabled and shows their live thresholds, which is the same
                     // reconnaissance the Settings gate exists to deny.
                     Button {
-                        pinGate = .test
+                        ask(.test)
                     } label: {
                         Label("Test sensors", systemImage: "dot.radiowaves.left.and.right")
                             .font(.subheadline)
                     }
                     .buttonStyle(.bordered)
                     .controlSize(.small)
+                    .reportedAction(Self.testSensorsAction) { ask(.test) }
 
                     if typeSize.isAccessibilitySize { bottomButtons }
                 }
@@ -222,12 +239,15 @@ struct HomeView: View {
                     pinGate = nil
                 } onCancel: {
                     pinGate = nil
+                } onFailure: {
+                    engine.noteWrongPIN(on: gate.wrongPINPad)   // a status entry naming the gate (ADR 0109)
                 }
             }
             .sheet(isPresented: $showSettings, onDismiss: {
                 engine.recordProtectionChanges()   // item 91
                 Task { await engine.refreshNotificationHealth() }   // an answer given in Settings (gemini-4-neon-m2.4)
                 engine.refreshDeviceName()   // a label given there, at once (GPT-6-n.5)
+                engine.refreshUnansweredPermissions()   // an answer or a switch there: Home's lines (the end look's astra-2)
             },
                    content: { SettingsView() })
             .sheet(isPresented: $showTest) { DryRunView() }
@@ -351,6 +371,9 @@ struct HomeView: View {
         if let gate = Self.armTapGate(engine.armTapped()) { pinGate = gate }
     }
 
+    /// A gate's button: its PIN pad (ADR 0014).
+    private func ask(_ gate: Gate) { pinGate = gate }
+
     /// A tapped tamper alert wants the log: consume the request and act on it in EVERY
     /// branch (eighth review, L8 — the old order consumed first and then dropped the
     /// request if any PIN gate happened to be up, losing the one notification the owner
@@ -412,22 +435,24 @@ struct HomeView: View {
         let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 12)) : AnyLayout(HStackLayout(spacing: 16))
         return layout {
             Button {
-                pinGate = .log
+                ask(.log)
             } label: {
                 Label { Text(eventLogTitle).fixedSize(horizontal: false, vertical: true).reportedOnScreen(eventLogTitle) }
                       icon: { Image(systemName: "list.bullet.rectangle") }
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
+            .reportedAction(Self.eventLogAction) { ask(.log) }
 
             Button {
-                pinGate = .settings
+                ask(.settings)
             } label: {
                 Label { Text("Settings").fixedSize(horizontal: false, vertical: true).reportedOnScreen("Settings") }
                       icon: { Image(systemName: "gearshape") }
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
+            .reportedAction(Self.settingsAction) { ask(.settings) }
         }
         .padding(.horizontal)
     }
@@ -482,12 +507,29 @@ struct HomeView: View {
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
-            if let notice = engine.cameraNotice {
+            // A camera or microphone the last arm needed and iOS has not been asked about, with Home's step (W5, W6;
+            // BACKLOG 265's group 6, part 1 (d)).
+            if engine.cameraUnanswered {
+                Label(ArmCheck.unansweredCameraLine(on: .home), systemImage: "video.slash")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+                    .reportedOnScreen(ArmCheck.unansweredCameraLine(on: .home))
+            } else if let notice = engine.cameraNotice {
                 Label(notice, systemImage: "video.slash")
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
+            }
+            if let clause = engine.micUnanswered {
+                Label(ArmCheck.unansweredMicLine(clause, on: .home), systemImage: "mic.slash")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal)
+                    .reportedOnScreen(ArmCheck.unansweredMicLine(clause, on: .home))
             }
             if let notice = engine.audioNotice {
                 Label(notice, systemImage: "mic.slash")
@@ -677,17 +719,18 @@ struct HomeView: View {
             }
             if Self.showsUploadRefused(refused: engine.cloudRefusalShown, pro: entitlements.proActive,
                                        backupOn: settings.cloudBackup) {   // not a full iCloud while signed out (GPT-6-m4.5)
-                Label(Self.uploadRefusedLine(quota: engine.cloudPushRefusedForQuota), systemImage: "icloud.slash")
+                Label(Self.uploadRefusedLine(quota: engine.cloudRefusalNamesFullICloud), systemImage: "icloud.slash")
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
-                    .reportedOnScreen(Self.uploadRefusedLine(quota: engine.cloudPushRefusedForQuota))
+                    .reportedOnScreen(Self.uploadRefusedLine(quota: engine.cloudRefusalNamesFullICloud))
             }
             if let line = Self.iCloudPauseLine(proActive: entitlements.proActive, backupOn: settings.cloudBackup,
                                                verified: enrollment.verified,
                                                newEventsBound: enrollment.newEventsBindToVerifiedAccount,
-                                               cloudUnavailable: cloud.cloudUnavailable) {
+                                               cloudUnavailable: cloud.cloudUnavailable,
+                                               enrollmentDamaged: enrollment.isDamaged) {
                 Label(line, systemImage: "icloud.slash")
                     .font(.caption2)
                     .foregroundStyle(.orange)

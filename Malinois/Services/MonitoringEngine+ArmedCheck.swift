@@ -17,6 +17,7 @@ extension MonitoringEngine {
     func runArmedCheck() {
         guard sessionPhase.sensorsRunning else { return }
         noteMonitoringRan()                          // decision 5: the next launch's record of a stop starts here
+        noteVolumeWhileArmed()                       // before the test for a network (BACKLOG 265's group 6, part 8)
         guard connectivity.observedOnline else { return }
         connectionSeenWhileArmed = true              // decision 4: a path seen at any time in the armed session
         sweepIfSomethingWaits()                      // decision 2: a waiting upload, at most one sweep at a time
@@ -89,12 +90,14 @@ extension MonitoringEngine {
 
     /// When the armed session `session` last left a record of this phone's in the log: the latest start or end among
     /// them, a capture's end included (monitoring ran until then). Nil for no session, as for one armed before 1.14.
-    /// A removal's "removed to make room" entry names the session it was made in but can be written at a later
-    /// launch (ADR 0099's decision 2), so it is left out: it says nothing of when monitoring ran.
+    /// A removal's "removed to make room" entries, Pro's and the one of the session's own records (ADR 0114), name the
+    /// session they were made in but can be written at a later launch, so they are left out: they say nothing of when
+    /// monitoring ran.
     func armedSessionsNewestRecord(_ session: String) -> Date? {
         guard session != Event.noArmedSession else { return nil }
         return eventStore.events.lazy
-            .filter { $0.armedSession == session && !$0.isMirrored && $0.stateChange != "unsyncedRemoved" }
+            .filter { $0.armedSession == session && !$0.isMirrored && $0.stateChange != "unsyncedRemoved"
+                && $0.stateChange != Event.sessionRecordsRemovedKind }
             .map { max($0.startDate, $0.endDate) }.max()
     }
 

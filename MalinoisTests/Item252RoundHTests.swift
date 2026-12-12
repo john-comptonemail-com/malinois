@@ -20,6 +20,8 @@ import XCTest
 
 @MainActor
 final class Item252RoundHTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     nonisolated private static let settingsKey = "com.malinois.settings"
     nonisolated(unsafe) private var savedSettings: Data?
     nonisolated(unsafe) private var canaryFolder = URL(fileURLWithPath: NSTemporaryDirectory())
@@ -39,8 +41,8 @@ final class Item252RoundHTests: XCTestCase {
     }
 
     override func tearDown() {
-        EventStore.logSaveFailsForTesting = false
-        EventStore.journalOpenFailsForTesting = false
+        switches.logSaveFails = false
+        switches.journalOpenFails = false
         let defaults = UserDefaults.standard
         if let savedSettings { defaults.set(savedSettings, forKey: Self.settingsKey) }
         else { defaults.removeObject(forKey: Self.settingsKey) }
@@ -213,7 +215,7 @@ final class Item252RoundHTests: XCTestCase {
         settings.cloudBackup = false
         settings.requireGuidedAccess = false
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertTrue(store.isWaitingForUnlock, "the log waits")
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
@@ -235,7 +237,7 @@ final class Item252RoundHTests: XCTestCase {
         rig.settings.resolveIfReadable()
         XCTAssertFalse(rig.settings.awaitingUnlock, "the settings read")
         rig.store.drainIOForTesting()
-        EventStore.logSaveFailsForTesting = true   // the storage is full
+        switches.logSaveFails = true   // the storage is full
         XCTAssertTrue(rig.engine.setCloudBackup(true), "a log that cannot be saved does not stop a change")
         XCTAssertTrue(rig.settings.cloudBackup, "the switch is on")
     }
@@ -256,7 +258,7 @@ final class Item252RoundHTests: XCTestCase {
         let settings = AppSettings()
         settings.requireGuidedAccess = false
         settings.cloudBackup = false
-        let store = EventStore(protectedDataAvailable: { true })
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "frozen: the log takes no writes")
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "owner" }
@@ -285,7 +287,7 @@ final class Item252RoundHTests: XCTestCase {
         let plain = status(11, "pinChanged")   // the control: a plain row beside it, tied to the same account
         enrollment.registerLocalEvent(plain)
         try plantLog([plain, old])
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.drainIOForTesting()   // the launch's own write, and nothing else has written the log
         let saved = try StoredJSON.decode([Event].self,
                                           from: Data(contentsOf: try root().appendingPathComponent("events.json")))
@@ -481,13 +483,13 @@ final class Item252RoundHTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertTrue(store.isWaitingForUnlock, "the log waits")
         let older = status(1, "pinChanged")
         let newer = status(2, "pinChanged")
-        EventStore.journalOpenFailsForTesting = true   // the journal cannot be opened: no line for this one
+        switches.journalOpenFails = true   // the journal cannot be opened: no line for this one
         store.add(older)
-        EventStore.journalOpenFailsForTesting = false
+        switches.journalOpenFails = false
         store.add(newer)
         XCTAssertEqual(EventStore.journaledEvents(in: try Data(contentsOf: journal)).map(\.id), [newer.id],
                        "only the newer has a line")
@@ -606,7 +608,7 @@ final class Item252RoundHTests: XCTestCase {
         settings.useProtectedDataAnswerForTesting { false }   // UIKit: locked
         let phone = LockState()
         phone.unlocked = enginesPhoneUnlocked
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "owner" }   // iCloud names the verified account
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
@@ -634,7 +636,7 @@ final class Item252RoundHTests: XCTestCase {
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.cloudBackup = backup
-        let store = given ?? EventStore()
+        let store = given ?? EventStore(switchesForTesting: switches)
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
@@ -656,7 +658,7 @@ final class Item252RoundHTests: XCTestCase {
         settings.triggerMode = .any
         settings.captureMode = .photo
         settings.cameraPosition = .front
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let camera = FakeCamera()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: camera,

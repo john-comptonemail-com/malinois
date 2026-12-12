@@ -66,6 +66,8 @@ not Time Sensitive, the Scheduled Summary or sounds, which decide whether a show
    the list. Since it now outlasts the arm, Home shows it only on Pro with backup on, when an upload can still go
    through. A test alert's refusal for a full iCloud outlasts a launch too (ADR 0102). An arm or disarm record that goes
    through clears a full iCloud's refusal too.
+   Since 1.15 (ADR 0112, BACKLOG item 265's group 3) a test's refusal no longer outlasts a launch, and a photo's or
+   clip's refusal is a refused upload, never named as a full iCloud.
 5. **The low-volume warning shows wherever a siren can sound:** Siren mode, or Alarm on suspected attack in any mode.
    The arming screens read the volume once a second, so the line follows the buttons.
 6. **Home's notification line**, on a device that shows other devices' alerts (Pro, Cross-device alerts on), also says

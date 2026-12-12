@@ -23,6 +23,8 @@ enum AlertBurst {
     /// A burst lasts while each tamper alert follows the one before by less than this: longer than the longest wait the
     /// sending phone's upload queue makes between passes (two minutes), so that one re-upload stays one burst.
     static let gap: TimeInterval = 150
+    /// A running burst lets an alert sound again once this long has passed since the burst's last alert that sounded.
+    static let reminder: TimeInterval = 600
 
     /// How long the record of arrivals keeps one, and how many it keeps (item 169's codex-3): well past `gap`.
     static let memory: TimeInterval = 3600
@@ -48,23 +50,37 @@ enum AlertBurst {
     /// from a record in that form, and removed when the record is next written (item 171's codex-2).
     static func burstKey(_ key: String) -> String { key + ".burstLast" }
 
-    /// A path's record as it stands: the arrivals kept, and the running burst's last, if one runs.
+    /// A path's record as it stands: the arrivals kept, the running burst's last, if one runs, and the last arrival the
+    /// path showed Time Sensitive with its sound, `.distantPast` while none has (nil only in a record from before 1.15,
+    /// which had no such key).
     struct Record: Equatable {
         var arrivals: [Date]
         var burstLast: Date?
+        var lastSounded: Date? = nil
     }
 
-    /// Pure (unit-tested; items 170's codex-5 and 171's codex-1): whether an arrival at `now` comes quietly, and the
-    /// record after it. A burst starts by the record (`isQuiet`: the fourth of a run whose three came within `window`)
-    /// and then lasts while each arrival follows the burst's last by less than `gap`, however long it runs: the
-    /// record's bounds (an hour, fifty) cannot end it. An arrival dated before any the record holds means the clock
-    /// moved back: nothing in the record can be measured against it, so the record starts afresh from it, and it taps.
-    static func arrive(_ now: Date, after before: Record) -> (quiet: Bool, record: Record) {
-        let latest = (before.arrivals + [before.burstLast].compactMap { $0 }).max()
-        if let latest, latest > now { return (false, Record(arrivals: [now], burstLast: nil)) }
+    /// Pure (unit-tested; ADR 0113): whether an arrival at `now` comes quietly, and the record after it. A burst starts
+    /// by the record (`isQuiet`: the fourth of a run whose three came within `window`) and then lasts while each
+    /// arrival follows the burst's last by less than `gap`, however long it runs: the record's bounds (an hour, fifty)
+    /// cannot end it. In a running burst the first arrival at least `reminder` after the last one that sounded sounds
+    /// again. A record from before 1.15, with no last-sounded time, is read as that version left it: with a burst
+    /// running, the next arrival sounds; with none, the latest arrival was the last that sounded. An arrival dated before
+    /// any the record holds means the clock moved back: nothing in the record can be measured against it, so the record
+    /// starts afresh from it, and it taps. `sounds`: whether the path shows this arrival, when it does not come quietly,
+    /// Time Sensitive with its sound; only then does it become the last that sounded. The record after it always says
+    /// what last sounded, `.distantPast` for none.
+    static func arrive(_ now: Date, after before: Record, sounds: Bool = true) -> (quiet: Bool, record: Record) {
+        let latest = (before.arrivals + [before.burstLast, before.lastSounded].compactMap { $0 }).max()
+        if let latest, latest > now {
+            return (false, Record(arrivals: [now], burstLast: nil, lastSounded: sounds ? now : .distantPast))
+        }
         let continuing = before.burstLast.map { now.timeIntervalSince($0) < gap } ?? false
-        let quiet = continuing || isQuiet(earlierArrivals: before.arrivals, now: now)
-        return (quiet, Record(arrivals: remembering(now, in: before.arrivals), burstLast: quiet ? now : nil))
+        let inBurst = continuing || isQuiet(earlierArrivals: before.arrivals, now: now)
+        let lastSounded = before.lastSounded ?? (continuing ? nil : before.arrivals.max())
+        let reminderDue = lastSounded.map { now.timeIntervalSince($0) >= reminder } ?? true
+        let quiet = inBurst && !reminderDue
+        return (quiet, Record(arrivals: remembering(now, in: before.arrivals), burstLast: inBurst ? now : nil,
+                              lastSounded: !quiet && sounds ? now : lastSounded ?? .distantPast))
     }
 
     /// The record kept in `defaults` under `key` (each path's own), as it stands: one value, its arrivals and its burst
@@ -74,7 +90,8 @@ enum AlertBurst {
         func dates(_ value: Any?) -> [Date] { (value as? [Double] ?? []).map(Date.init(timeIntervalSince1970:)) }
         func date(_ value: Any?) -> Date? { (value as? Double).map(Date.init(timeIntervalSince1970:)) }
         if let stored = defaults.dictionary(forKey: key) {
-            return Record(arrivals: dates(stored["arrivals"]), burstLast: date(stored["burstLast"]))
+            return Record(arrivals: dates(stored["arrivals"]), burstLast: date(stored["burstLast"]),
+                          lastSounded: date(stored["lastSounded"]))
         }
         return Record(arrivals: dates(defaults.array(forKey: key)), burstLast: date(defaults.object(forKey: burstKey(key))))
     }
@@ -84,6 +101,7 @@ enum AlertBurst {
     static func commit(_ record: Record, defaults: UserDefaults, key: String) {
         var stored: [String: Any] = ["arrivals": record.arrivals.map(\.timeIntervalSince1970)]
         if let burstLast = record.burstLast { stored["burstLast"] = burstLast.timeIntervalSince1970 }
+        if let lastSounded = record.lastSounded { stored["lastSounded"] = lastSounded.timeIntervalSince1970 }
         defaults.set(stored, forKey: key)
         defaults.removeObject(forKey: burstKey(key))
     }

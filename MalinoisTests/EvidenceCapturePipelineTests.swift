@@ -34,6 +34,9 @@ final class FakeCaptureHost: CapturePipelineHost {
     func syncVisionTap() { visionSyncs += 1 }
     func report(cameraNotice: String?) { notices.append(cameraNotice) }
     func captureCameraBecameAvailable() {}
+    /// How many times a capture's two-camera warm-up failed and it fell back to the front camera (BACKLOG 265's group 2).
+    private(set) var bothCameraFailures = 0
+    func noteBothCamerasFailed() { bothCameraFailures += 1 }
     private(set) var quarantines = 0
     func captureCameraQuarantined() { quarantines += 1 }
     private(set) var lateEvidenceStored = 0
@@ -902,9 +905,10 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         XCTAssertEqual(CaptureFailureReason.forCaptureFailure(interruption: .audioClient), .interruptedByAudioClient)
         XCTAssertEqual(CaptureFailureReason.forCaptureFailure(interruption: .systemPressure), .interruptedBySystemPressure)
         XCTAssertEqual(CaptureFailureReason.forCaptureFailure(interruption: .unknown), .interrupted)
-        let interruptions = CaptureFailureReason.allCases.filter(\.isInterruption)
-        XCTAssertEqual(Set(interruptions), [.interruptedInBackground, .interruptedByAnotherApp, .interruptedByAudioClient,
-                                            .interruptedBySystemPressure, .interrupted])
+        // A screen shared with other apps is an interruption of its own (part 9).
+        let interruptions = CaptureFailureReason.allCases.filter(\.isInterruption).map(\.rawValue)
+        XCTAssertEqual(Set(interruptions), ["interruptedInBackground", "interruptedByAnotherApp", "interruptedByAudioClient",
+                                            "interruptedBySystemPressure", "interruptedBySharedScreen", "interrupted"])
         let summaries = CaptureFailureReason.allCases.map(\.summary)
         XCTAssertEqual(Set(summaries).count, summaries.count, "every reason reads differently")
         XCTAssertTrue(summaries.allSatisfy { !$0.isEmpty && $0.first!.isLowercase }, "each is a clause that follows a dash")

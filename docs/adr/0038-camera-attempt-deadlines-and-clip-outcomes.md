@@ -52,6 +52,11 @@ it does not leave the response waiting. Relaunch may be needed to recover from a
 permanent framework stall. This deliberately favors ownership over retrying an
 unconfirmed hardware operation.
 
+Since 1.15 (ADR 0111, BACKLOG item 265's group 2) an arm that finds the camera still reserved by
+an expired capture says so, Apple's last callback for a photo ends that photo's wait, and while a
+capture has the camera nothing the engine decides warms or stops it, the disarm's stop excepted.
+This relaunch decision stands.
+
 Each production call passes its original event/store destination before suspension.
 Late output joins that event through the existing recoverable attachment path,
 re-reading the current record, reopens completed sync state, and asks the engine for an upload

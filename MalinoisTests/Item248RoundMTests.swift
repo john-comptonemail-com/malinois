@@ -625,6 +625,29 @@ final class Item248RoundMTests: XCTestCase {
 
     /// An installation verified for "account-a", Pro, alerts and backup on, online, with iCloud's and the watch's answers
     /// stood in: the account and its subscriptions (none, unless the test says), each save as the test says.
+    /// The alerts switch turned off during the alert setup's last save: the test saves no subscription of its own, and no
+    /// record; the switch is asked after the setup's last wait, before the test's own subscription (codex-21). Item 248's
+    /// test gap 248m-43, written with BACKLOG 265's group 4.
+    func testASwitchTurnedOffDuringTheSetupSavesNoSubscriptionOfTheTestsOwn() async throws {
+        var asked: [String] = []
+        var records: [String] = []
+        var alerts = true
+        let cloud = try await verifiedCloud()
+        cloud.existingSubscriptionsForTesting = { [] }
+        cloud.testRecordSaveForTesting = { record in records.append(record.recordID.recordName) }
+        let disarm = CloudExfiltrator.makeDisarmSubscription().subscriptionID
+        cloud.subscriptionSaveForTesting = { subscription in
+            asked.append(subscription.subscriptionID)
+            if subscription.subscriptionID == disarm { alerts = false }   // the switch, during the setup's last save
+            return true
+        }
+        let alertsOff = await cloud.sendTestAlert(id: UUID(), alertsWanted: { alerts })
+        XCTAssertEqual(alertsOff.outcome, .notTried(ArmCheck.alertsOffLine))
+        XCTAssertEqual(asked, [CloudExfiltrator.makeTamperSubscription().subscriptionID, disarm],
+                       "the setup's two subscriptions, not the test's own")
+        XCTAssertEqual(records, [], "no record")
+    }
+
     private func makeTestRig(watch: Bool, configure: (AppSettings) -> Void = { _ in }) async throws
         -> (Rig, CloudExfiltrator, Calls) {
         let enrollment = try await verifiedEnrollment()

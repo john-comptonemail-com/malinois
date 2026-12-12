@@ -190,6 +190,23 @@ final class Item248RoundOTests: XCTestCase {
         XCTAssertTrue(store.events.contains { $0.id == disarm.id })
     }
 
+    /// BACKLOG 267's P4, ruled into 1.15 (ADR 0113): 111 made-up devices armed through the real merge, nothing in
+    /// flight: Home lists the devices of the ten newest arms, the budget for other devices' status entries stays at 100,
+    /// and the older unlisted arms are taken. Red: all 111 listed, and the pool over 100.
+    func testMoreArmedDevicesThanTheBudgetDoNotKeepTheMirroredPoolOverIt() {
+        let store = EventStore()
+        let arms = (0..<111).map { n -> Event in
+            var arm = mirrored("armed", from: "Made-up \(n)", at: TimeInterval(n))
+            arm.sourceDeviceID = UUID()
+            return arm
+        }
+        store.merge(arms)
+        XCTAssertEqual(Set(Heartbeat.armedOtherDevices(store.events).map(\.session)), Set(arms.suffix(10).map(\.id)),
+                       "the ten newest arms")
+        XCTAssertEqual(store.events.filter(\.isMirrored).count, EventStore.maxMirroredAuditEvents, "the pool stays at 100")
+        XCTAssertFalse(store.events.contains { $0.id == arms[0].id }, "an older unlisted arm is taken")
+    }
+
     // MARK: - Another iCloud account's devices (GPT-6-n.3)
 
     /// After this device verifies another iCloud account, the devices of the account verified before are not listed:

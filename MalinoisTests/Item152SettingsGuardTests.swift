@@ -183,7 +183,7 @@ final class Item152SettingsGuardTests: XCTestCase {
         let settings = AppSettings.load()
         XCTAssertTrue(settings.awaitingUnlock, "the store is sealed: the settings wait")
         XCTAssertTrue(settings.cloudBackup, "the defaults meanwhile")
-        XCTAssertEqual(settings.cloudRetention, .months12)
+        XCTAssertEqual(settings.cloudRetention, .forever)
         XCTAssertEqual(settings.gracePeriodSeconds, 15)
         settings.save()
         XCTAssertEqual(UserDefaults.standard.data(forKey: Self.settingsKey), stored, "a save writes nothing")

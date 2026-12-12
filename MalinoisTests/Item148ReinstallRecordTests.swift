@@ -70,7 +70,7 @@ final class Item148ReinstallRecordTests: XCTestCase {
     }
 
     private func verify(_ rig: Rig, file: StaticString = #filePath, line: UInt = #line) async {
-        let enrolled = await rig.cloud.enrollCloudAccess()
+        let enrolled = await rig.cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled, "the verification succeeded", file: file, line: line)
         await rig.engine.cloudAccessVerified()
     }

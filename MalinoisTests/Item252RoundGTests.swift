@@ -18,6 +18,8 @@ import XCTest
 
 @MainActor
 final class Item252RoundGTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     nonisolated private static let settingsKey = "com.malinois.settings"
     nonisolated(unsafe) private var savedSettings: Data?
     nonisolated private let scratch = FileManager.default.temporaryDirectory
@@ -32,8 +34,8 @@ final class Item252RoundGTests: XCTestCase {
 
     override func tearDown() {
         EvidenceExporter.shareProtectionForTesting = nil
-        EventStore.logSaveFailsForTesting = false
-        EventStore.journalTailLookFailsForTesting = false
+        switches.logSaveFails = false
+        switches.journalTailLookFails = false
         let defaults = UserDefaults.standard
         if let savedSettings { defaults.set(savedSettings, forKey: Self.settingsKey) }
         else { defaults.removeObject(forKey: Self.settingsKey) }
@@ -139,7 +141,7 @@ final class Item252RoundGTests: XCTestCase {
     /// The store hands each removal's report the session that was live at the removal, and "none" for the removals it
     /// had before anyone listened (a launch's trims, an earlier launch's reports).
     func testARemovalsReportCarriesTheSessionLiveAtTheRemoval() async {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.armedSessionForNewEvents = { "session-1" }
         let seen = Seen()
         store.onCountEviction = { _, _ in seen.add(LateReport.removalSession) }
@@ -152,7 +154,7 @@ final class Item252RoundGTests: XCTestCase {
         // owed, and hands over two (chain h's stop: one run in fifteen).
         await waitUntil(timeout: 2) { store.removalsAwaitingReport.isEmpty }
         store.drainIOForTesting()
-        let early = EventStore()
+        let early = EventStore(switchesForTesting: switches)
         early.armedSessionForNewEvents = { "session-2" }
         early.merge(incidents(EventStore.maxIncidentEvents + 3, from: 0))   // before anyone listens
         let late = Seen()
@@ -173,7 +175,7 @@ final class Item252RoundGTests: XCTestCase {
         let contents = Data(#"["a file of the store's own, with no newline"]"#.utf8)
         try contents.write(to: other)
         try FileManager.default.createSymbolicLink(at: journal, withDestinationURL: other)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         XCTAssertTrue(store.journalNotReadInFull, "a link is not read, and Home says so")
         let event = trip(1)
         store.add(event)
@@ -188,7 +190,7 @@ final class Item252RoundGTests: XCTestCase {
     func testAFolderInTheJournalsPlaceIsLeftAndTheAppendFails() throws {
         let journal = try root().appendingPathComponent("events.journal")
         try FileManager.default.createDirectory(at: journal, withIntermediateDirectories: true)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.add(trip(1))
         XCTAssertEqual(kind(of: journal), .typeDirectory, "left as it is")
         XCTAssertTrue(store.journalDegraded, "the append failed, and Home says the journal could not be written")
@@ -201,11 +203,11 @@ final class Item252RoundGTests: XCTestCase {
         let journal = try root().appendingPathComponent("events.journal")
         let fragment = Data(#"{"id":"torn"#.utf8)
         try fragment.write(to: journal)   // an append a power cut interrupted: no newline
-        let store = EventStore()
-        EventStore.journalTailLookFailsForTesting = true
+        let store = EventStore(switchesForTesting: switches)
+        switches.journalTailLookFails = true
         let event = trip(1)
         store.add(event)
-        EventStore.journalTailLookFailsForTesting = false
+        switches.journalTailLookFails = false
         let written = try Data(contentsOf: journal)
         XCTAssertEqual(written.prefix(fragment.count + 1), fragment + Data([0x0A]), "what was there has ended")
         XCTAssertEqual(EventStore.journaledEvents(in: written).map(\.id), [event.id], "the record's line, by itself")
@@ -216,7 +218,7 @@ final class Item252RoundGTests: XCTestCase {
     func testAnAppendToAnEmptyJournalWritesItsLineAlone() throws {
         let journal = try root().appendingPathComponent("events.journal")
         try Data().write(to: journal)
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let event = trip(1)
         store.add(event)
         let written = try Data(contentsOf: journal)
@@ -230,7 +232,7 @@ final class Item252RoundGTests: XCTestCase {
     /// At the red commit the checkpoint read through the link and rewrote the journal from that file's lines.
     func testTheCheckpointReadsNoLinkPutInTheJournalsPlace() async throws {
         let journal = try root().appendingPathComponent("events.journal")
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let mine = trip(1)
         store.add(mine)   // a line of this phone's: the journal has entries
         let foreign = trip(2)
@@ -243,7 +245,7 @@ final class Item252RoundGTests: XCTestCase {
         XCTAssertTrue(ran, "the checkpoint ran")
         store.drainIOForTesting()
         XCTAssertEqual(kind(of: journal), .typeSymbolicLink, "the link is left: never read, never replaced")
-        let next = EventStore()
+        let next = EventStore(switchesForTesting: switches)
         XCTAssertFalse(next.events.contains { $0.id == foreign.id }, "nothing it points to became a record of this phone's")
         XCTAssertTrue(next.events.contains { $0.id == mine.id }, "this phone's own record is in the log")
     }
@@ -254,7 +256,7 @@ final class Item252RoundGTests: XCTestCase {
     /// name, and a launch that has only that line gets both back.
     func testTheJournalsLineCarriesTheMarkToStayAndTheName() throws {
         let journal = try root().appendingPathComponent("events.journal")
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.keepsNewEventsLocal = { true }   // as with backup off, or while the switch cannot be read (ADR 0097)
         store.armedSessionForNewEvents = { "session-1" }
         let event = trip(1)   // the writer's copy: neither
@@ -266,7 +268,7 @@ final class Item252RoundGTests: XCTestCase {
         store.drainIOForTesting()
         try Data("[]".utf8).write(to: try root().appendingPathComponent("events.json"))   // the log's write was lost
         try line.write(to: journal)
-        let next = EventStore()
+        let next = EventStore(switchesForTesting: switches)
         let recovered = try XCTUnwrap(next.events.first { $0.id == event.id }, "recovered from its line")
         XCTAssertEqual(recovered.keptLocal, true)
         XCTAssertEqual(recovered.armedSession, "session-1")
@@ -331,7 +333,7 @@ final class Item252RoundGTests: XCTestCase {
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.cloudBackup = backup
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
@@ -353,7 +355,7 @@ final class Item252RoundGTests: XCTestCase {
         settings.triggerMode = .any
         settings.captureMode = .photo
         settings.cameraPosition = .front
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .free),

@@ -7,6 +7,8 @@ protocol MonitoringArmingHost: AnyObject {
     /// The engine's one derivation of whether the sensors run (ADR 0089), for the cancel that needs no PIN.
     var armingSessionPhase: SessionPhase { get }
     var armingEntitlementResolved: Bool { get }
+    /// Pro as it answers now: the ARM tap reads it once for both its questions (BACKLOG 265's group 6, part 1).
+    var armingProActive: Bool { get }
     var armingGuidedAccessEnabled: Bool { get }
     var armingWasAutoRecovered: Bool { get }
     var armingDryRunActive: Bool { get }
@@ -24,7 +26,8 @@ protocol MonitoringArmingHost: AnyObject {
 
     // Exact existing beginArming fragments, in their original order around the flow's GA-lift choice.
     func armingPrepareWatch()
-    func armingPresentGuidedAccessCheck()
+    /// `origin`: only the owner's ARM tap checks iCloud (BACKLOG 265's group 3, part 3).
+    func armingPresentGuidedAccessCheck(origin: MonitoringArmingFlow.ArmOrigin)
     // Publish .arming then persist the inherited countdown marker, synchronously.
     func armingEnterGrace()
     func armingEnterCalibration()

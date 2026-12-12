@@ -72,8 +72,11 @@ struct MalinoisApp: App {
     /// Builds the services in launch order, with what must come first. One function, so tests run
     /// the launch's order instead of reading this file (the test-suite audit's P4). The launch
     /// passes nothing; a test passes its own settings, Pro check and watch sender.
+    /// `reinstallSuspected`: a test's answer to whether the Keychain has a PIN while the setup flag is gone; nil reads it.
     static func makeServices(settings: AppSettings? = nil, entitlements: ProEntitlements? = nil,
-                             relaySend: ((WatchAlertMessage) -> Void)? = nil) -> Services {
+                             relaySend: ((WatchAlertMessage) -> Void)? = nil, reinstallSuspected: Bool? = nil) -> Services {
+        // The reinstall entry's question, first, before anything here writes to the log's folder (ADR 0114).
+        askWhetherAnEarlierLogSurvived(reinstallSuspected: reinstallSuspected)
         // Clear clip temp files a failed store-move orphaned (disk full mid-recording), and
         // pending recordings no event took (item 108, F8), keeping those a refused save left
         // waiting for this launch (BACKLOG 180's A3). Off the launch path — nothing waits on it,
@@ -81,9 +84,12 @@ struct MalinoisApp: App {
         // A share's bundles the app ended before removing (item 90, phase 4), listed now, before any share can begin, so
         // the task below never takes a share's ZIP made before it runs (item 243's gpt6-astra-3).
         let leftoverExports = EvidenceExporter.leftoverFolders()
+        // The event store's folder, read here on the main thread, so the sweep never reads the tests' folder from its own
+        // (BACKLOG 265): the same folder the store built below uses.
+        let storeFolder = EventStore.resolvedRoot()
         Task.detached(priority: .background) {
             CameraController.sweepOrphanedClips()
-            CameraController.sweepPendingClipsAtLaunch()
+            CameraController.sweepPendingClipsAtLaunch(storeFolder: storeFolder)
             EvidenceExporter.remove(leftoverExports)
         }
         // Before this launch can start any upload; repeated construction preserves assets still in use.
@@ -121,6 +127,18 @@ struct MalinoisApp: App {
         return Services(settings: settings, eventStore: eventStore, cloud: cloud, camera: camera,
                         entitlements: entitlements, watchRelay: watchRelay, evidenceSigning: evidenceSigning,
                         evidenceExporter: evidenceExporter, engine: engine)
+    }
+
+    /// Whether an earlier log survived, asked of the log's folder before this launch's services write there (ADR 0114),
+    /// when the Keychain has a PIN while the setup flag is gone (a reinstall) and the settings can be read, and only when
+    /// no answer is stored: the resume screen's question (`MonitoringEngine.noteRecoveryShown`) asks only then.
+    static func askWhetherAnEarlierLogSurvived(reinstallSuspected: Bool? = nil) {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: MonitoringEngine.earlierEvidenceAtRecoveryKey) == nil,
+              AppSettings.canaryState() != .unreadable,
+              reinstallSuspected ?? (KeychainService.pendingRecovery == .lostSetupFlag) else { return }
+        defaults.set(KeychainService.hasPriorLocalEvidence(in: EventStore.resolvedRoot()),
+                     forKey: MonitoringEngine.earlierEvidenceAtRecoveryKey)
     }
 
     /// The writer of the evidence signer's lines in the event log that the launch hands the signer (item 182): the

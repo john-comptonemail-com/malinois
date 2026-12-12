@@ -4,6 +4,9 @@
   144: the owner's idea of 2026-10-21 and the ruling "agree": a PIN check at ARM when the PIN has not been entered
   correctly for a while, no Face ID. In 1.8.1 (78), BACKLOG 145 step 8. Decision 6 amended 2026-10-23 (BACKLOG
   162's F1, from TestFlight 78's step 2): a correct PIN entered after the update records a time first.
+- **Amended by ADR 0109** (1.15, BACKLOG items 242 and 265): decision 2's last sentence ("A wrong entry here is not
+  a log record") is replaced: a wrong PIN at this pad is a status entry, "Wrong PIN entered to arm", with no photo
+  and no alert.
 - **Date:** 2026-10-21
 
 ## Context

@@ -123,7 +123,8 @@ retention statement could not be hidden so (a revision missing, or counters miss
 The check of what the export names as shown compared each named range with every counter shown, a cost that grew with
 the product of the two lists (Codex's codex-6 on `73441cbe`). It now takes one pass through both, the ranges as the
 readers take them (ascending and apart). The lists themselves grow with every retention statement the phone keeps:
-BACKLOG item 184.
+BACKLOG item 184. Since 1.15 the file has at most one, once the phone has rewritten it; a file an earlier version left
+with several gets one at its first share (ADR 0114).
 
 ## Amendment (2026-11-01, item 182): no note of records set aside
 

@@ -105,7 +105,7 @@ enum AppLinks {
     /// nothing, and always offer the copy-the-address way out.
     static func footer(guidedAccessActive: Bool) -> String {
         guidedAccessActive
-            ? "Links open in Safari. Guided Access is on, so end it first (triple-click the side button) - or long-press a row to copy its address."
+            ? "Links open in Safari. Guided Access is on, so end it first (triple-click the side (or Home) button) - or long-press a row to copy its address."
             : "Links open in Safari. Long-press a row to copy its address."
     }
 

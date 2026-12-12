@@ -27,6 +27,7 @@ extension MonitoringEngine {
     /// removal at the limit is ordinary retention there. Like the heat warnings, a silent status
     /// entry: never a siren or a cross-device alert.
     func noteCountEviction(_ removed: [Event], inWatch watch: Date?) {
+        noteSessionRecordsRemoved(removed)   // on every tier (ADR 0114)
         guard entitlements.proActive || armedPro else { return }
         let missed = Self.missedUploads(in: removed) { [cloud] in cloud.enrollment.uploadHoldReason(for: $0) }
         let now = Date()
@@ -49,6 +50,25 @@ extension MonitoringEngine {
             if eventStore.unsavedRemovalMarker?.at == marker.at { eventStore.unsavedRemovalMarker = nil }
         }
     }
+
+    /// The event limit took records of the armed session it was made in, past the session's first ones the limit passes
+    /// over while it is live (ADR 0114): one quiet entry, once per armed session, on every tier, naming that session, so
+    /// its ZIP shows it, and the limit passes over it while the session is live. Spent once a saved log has the entry; a
+    /// report replayed at a later launch writes it then, if not yet spent.
+    func noteSessionRecordsRemoved(_ removed: [Event]) {
+        guard let session = LateReport.removalSession, session != Event.noArmedSession,
+              removed.contains(where: { !$0.isMirrored && $0.armedSession == session }),
+              sessionRemovalEntryUnsaved != session,
+              UserDefaults.standard.string(forKey: Self.sessionRemovalEntryKey) != session else { return }
+        sessionRemovalEntryUnsaved = session
+        let entry = logStateChange(Event.sessionRecordsRemovedKind, armedSession: session)
+        eventStore.whenOnDisk(entry.id) {
+            UserDefaults.standard.set(session, forKey: Self.sessionRemovalEntryKey)
+        }
+    }
+
+    /// The armed session whose entry of its own removed records a saved log has (ADR 0114).
+    nonisolated static let sessionRemovalEntryKey = "com.malinois.retention.sessionRemovalEntry"
 
     /// Pure (unit-tested): the removed events this phone was meant to upload. First-hand records not
     /// yet synced count, pending or waiting for iCloud verification, status entries and interruptions

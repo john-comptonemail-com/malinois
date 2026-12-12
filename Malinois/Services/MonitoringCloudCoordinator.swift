@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 /// The watch facts and orchestration cloud work needs. No generic engine escape hatch.
 @MainActor
@@ -17,6 +18,8 @@ protocol MonitoringCloudHost: AnyObject {
     var cloudHostLiveArmedSessionName: String? { get }
     func cloudRefreshNotificationHealth() async
     func cloudRecordBackupChange(_ kind: String)
+    /// A status entry under `id`, naming `armedSession`: the automatic clean-up's (ADR 0114).
+    func cloudLogStatusEntry(_ kind: String, id: UUID, armedSession: String)
     func cloudWriteOwedReinstallRecord()
     /// The five-minute check while armed, on the heartbeat's tick (ADR 0100).
     func cloudHostArmedCheck()
@@ -52,11 +55,29 @@ final class MonitoringCloudCoordinator {
     /// How many refusals this run has noted, an evidence upload's or a test's (`noteRefusal`): a save that went through
     /// clears only a refusal noted before it began (ADR 0103; GPT-6-m3.6).
     var refusalsNoted = 0
+    /// The events with a photo or clip iCloud refused after their record landed (BACKLOG 265's group 3, part 1; RULED
+    /// 28 C): Home and the arm check show the general refusal line while any is here. Apart from the one refusal slot
+    /// above, so no later refusal replaces it and no other upload clears it: an event leaves only when its own upload goes
+    /// through in full (its row synced) or it leaves the log (`pruneRefusedFiles`). In memory: a relaunch forgets it.
+    var refusedFileEvents: Set<UUID> = [] {
+        didSet { if refusedFileEvents.isEmpty != oldValue.isEmpty { onFileRefusalsChange(!refusedFileEvents.isEmpty) } }
+    }
+    var onFileRefusalsChange: @MainActor (Bool) -> Void = { _ in }
+    /// The log's changes, which take a refused file's event off the list (part 1).
+    var refusedFilesWatch: AnyCancellable?
+    /// The owed "disarmed" alerts, oldest first (BACKLOG 265's group 3, part 2): the settings store's list once read, with
+    /// any owed before the read joined at its end.
+    var owedDisarmAlerts: [UUID] = []
+    /// The settings store's owed list has been read, which waits for the settings to load (`loadOwedDisarmAlerts`):
+    /// until then nothing writes it (-18).
+    var owedDisarmAlertsLoaded = false
     var cloudRestoreInProgress = false { willSet { onCloudRestoreInProgressChange(newValue) } }
     /// One of Home's pulls is running (`pullForHome`; round o, GPT-6-n.1): no second starts meanwhile.
     var homePullInProgress = false
     /// Home asked for a pull while one ran or while offline: one more is owed (`pullForHome`; round p, GPT-6-o.2).
     var homePullOwed = false
+    /// A deeper launch pull asked for while one ran (Verify iCloud access's): run after it, at least this deep (ADR 0113).
+    var deeperRestoreOwed: Int?
     /// The connection came back while one of Home's pulls ran: if that pull ends incomplete, one more attempt at once
     /// (`pullForHomeIfOwed`; round q, GPT-6-p.1 and the subagent's Q.2).
     var homePullReconnected = false
@@ -78,9 +99,19 @@ final class MonitoringCloudCoordinator {
     /// The launch's check of iCloud's copies ran while the event log's reading waited, and had none of the log's records
     /// to look for: it is made again once a reload has read the log (`theReadingsWaitEnded`; round d4).
     var cloudCopiesCheckOwedAfterTheReading = false
+    /// A check of iCloud's copies is running: another asked meanwhile starts none, its answer standing (ADR 0114).
+    var cloudCopiesCheckRunning = false
+    /// An unlock's owed check asked while one ran: it runs once that one ends (ADR 0114).
+    var cloudCopiesCheckOwedAfterTheRunningOne = false
+    /// When a return to the screen last started a check of iCloud's copies: at most one an hour (ADR 0114).
+    var lastCloudCopiesCheckAtAReturn: Date?
     var heartbeatSession: UUID?
     var heartbeatSequence = 0
     var heartbeatTimer: Timer?
+    /// iCloud's outage as the beats tell it (BACKLOG 265's group 3, part 5(b)), and whether the app is away from the
+    /// screen, which the next armed session's tracker starts with.
+    var beatOutage = BeatOutage()
+    var beatOutageAppAway = false
     /// The signer of the log, whose signatures each capture a download brings is compared with before it joins its record
     /// (item 190's A4, its download half; item 192's step 2, the owner's "a"): the launch hands it the log's signer
     /// (`MalinoisApp.makeServices`); without one (a test's engine), nothing is compared.
@@ -106,6 +137,17 @@ final class MonitoringCloudCoordinator {
         // The bindings' pruning waits for the evidence signer's naming of its lines (ADR 0098's decision 5), and runs then
         // (item 252's round j4: gemini-4-neon-j.1, gpt6.2-astra-j.2).
         eventStore.onSignerNamedItsLines = { [weak self] in self?.pruneCloudBindingsIfReadable() }
+        refusedFilesWatch = eventStore.$events.sink { [weak self] events in self?.pruneRefusedFiles(in: events) }
+    }
+
+    /// A refused file's event leaves the list once its row is synced, its own upload having gone through in full, or once
+    /// it has left the log (part 1). Reads the log as it is about to be (`events`): the publisher fires before the store's
+    /// value changes.
+    func pruneRefusedFiles(in events: [Event]) {
+        guard !refusedFileEvents.isEmpty else { return }
+        let waiting = Set(events.lazy.filter { $0.cloudSyncState != .synced }.map(\.id))
+        let kept = refusedFileEvents.intersection(waiting)
+        if kept != refusedFileEvents { refusedFileEvents = kept }
     }
 
     // These names preserve existing moved expressions. Each access asks the current host;
@@ -166,6 +208,10 @@ final class MonitoringCloudCoordinator {
     /// With `cloudFetchForTesting`: how many records its fetch found and could not read (item 227).
     var cloudUnreadableForTesting = 0
     var beatSendForTesting: ((HeartbeatBeat) async -> Bool)?
+    /// The uptime clock the tripwires' and iCloud's outages are timed on (BACKLOG 265's group 3, parts 4 and 5(b)).
+    var outageClockForTesting: (() -> TimeInterval)?
+    /// What a beat met, in place of iCloud's answer (BACKLOG 265's group 3, part 5(b)); before `beatSendForTesting`.
+    var beatResultForTesting: ((HeartbeatBeat) async -> CloudExfiltrator.BeatResult)?
     var latestBeatFetchForTesting: ((UUID) async -> LastHeard)?
     var beatTrailsTrimForTesting: (@MainActor ([BeatSession]) async -> [UUID: BeatTrimOutcome])?
     var requiresCloudLeaseForTesting = false

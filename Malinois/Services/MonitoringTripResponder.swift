@@ -27,6 +27,11 @@ protocol MonitoringTripHost: AnyObject {
     func tripStampTrigger(at date: Date)
     func tripPublishEventCount(_ count: Int)
     func tripNoteCandidateEvent(_ id: UUID)
+    /// True when Malinois uploads none of the files of an event built now for `armedSession`, its session past its
+    /// allowance for iCloud; nil when they may upload (ADR 0114).
+    func tripFilesStayOnThisPhone(_ armedSession: String?) -> Bool?
+    /// An event just added: when marked, its session's allowance entry, once (ADR 0114).
+    func tripNoteMarkedEvent(_ event: Event)
     func tripReturnToArmedAndRecheckBlackout()
 
     // Physical response policy stays on root. No alert/siren/screen flags leak into the protocol.
@@ -34,7 +39,9 @@ protocol MonitoringTripHost: AnyObject {
     func tripExtendConfiguredFloodAlert()
     func tripEscalateFlood()
     func tripFinishCapturedResponse()
-    func tripStandDownCameraIfNeeded()
+    /// The one decision about the camera when a capture lets it go, or at a trip response's end (BACKLOG 265's group 2,
+    /// B's rule 3; ADR 0111).
+    func tripDecideCameraAtRelease()
     func tripWarmActiveCamera()
     func tripResolveAutoCamera() -> CameraChoice
 
@@ -227,7 +234,7 @@ final class MonitoringTripResponder {
     func goCovert() { host?.tripGoCovert() }
     func extendAlertWindow() { host?.tripExtendAlertWindow() }
     func warmActiveCamera() { host?.tripWarmActiveCamera() }
-    func standDownCameraIfNeeded() { host?.tripStandDownCameraIfNeeded() }
+    func decideCameraAtRelease() { host?.tripDecideCameraAtRelease() }
     func resolveAutoCamera() -> CameraChoice { host?.tripResolveAutoCamera() ?? .front }
     func report(cameraNotice notice: String?) { host?.tripReportCaptureNotice(notice) }
     func beginBindingUse(_ id: UUID) { cloudCoordinator.beginBindingUse(id) }

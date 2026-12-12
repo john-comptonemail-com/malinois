@@ -49,3 +49,8 @@ when every field is encrypted, a per-session record saved over (choice (a) of th
 - Not taken: one record updated in place with no trail (no history); the reader walking the trail
   by number (a fetch per beat); a plaintext, indexed session field (the platform learns which
   records belong together).
+- Since 1.15 (ADR 0112, BACKLOG item 265's group 3): two beats in a row that miss iCloud while the phone shows a
+  network write a quiet status entry, and the next beat that reaches iCloud its end; a beat that iCloud refuses for a
+  full iCloud names it on Home; and the ARM tap saves, then deletes, one empty record of this type named
+  `beat-check-v2-` and a random ID, which no version reads and no release build subscribes to. A beat still never
+  sounds anything.

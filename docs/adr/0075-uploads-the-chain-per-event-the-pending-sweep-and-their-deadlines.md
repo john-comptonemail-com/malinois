@@ -66,6 +66,9 @@ states.
   own, and notes on the event each file that lands (`mediaLanded`). The event is synced once the metadata, its
   thumbnail and every file have landed, pending while any is owed, and local only when the metadata failed, with that
   failure's verdict for the escalation (ADR 0001).
+  Since 1.15 (ADR 0112, BACKLOG item 265's group 3) it sends no file whose receipt the log's copy holds; a file that
+  iCloud refuses after the metadata landed makes the event local only, a refusal of the file, while every other
+  failure of a file leaves it pending; and the metadata's network-class failure is judged before the files.
 - A save makes at most three attempts. It retries only a transient failure (`retryDelay`: no network, a lost
   response, Apple's throttles and outages), after the server's wait or a doubling one, capped at 4 s each, since a
   push at trigger time races a power-off. A record too large is never retried. A save succeeds only on each record's
@@ -145,6 +148,9 @@ states.
   after it happened is late, and of a pass's late ones only the newest alerts; when its alert did not go out, the
   newest whose record landed carries it (`lateDisarmAlertStandIn`; item 74's line 9, item 162's ds4f1-1017-6, item
   187's deepseek-5).
+- Since 1.15 (ADR 0112, BACKLOG item 265's group 3) a pass also sends the owed "disarmed" alerts, alone for a synced
+  row, under the same filters and rules, an owed one counting as landed for the stand-in; a pass counts as progress
+  only what it did itself.
 
 ### 6. Attachments reopen the upload
 
@@ -168,7 +174,7 @@ states.
 - An upload pins its event (`EventStore.beginUpload`), so that the limits leave it and its files alone until the
   upload ends, and only then reads the files the log's copy names: the byte limit may have discarded those of the copy
   the upload was handed (item 166's codex-27). A row gone from the log keeps its copy's files, and a name that is not a
-  plain file name sends no file (item 187).
+  plain file name sends no file (item 187). Since 1.15 (ADR 0112) it sends none whose receipt the log's copy holds.
 
 ## Consequences
 

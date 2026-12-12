@@ -18,6 +18,8 @@ import XCTest
 
 @MainActor
 final class Item235DeleteOwedEntryTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     private static let setAsideAt = Date(timeIntervalSince1970: 1_762_520_000)   // the logs' names say so
     private static let unknownCounts = "; Malinois was stopped before it could count what went with it"
 
@@ -27,7 +29,7 @@ final class Item235DeleteOwedEntryTests: XCTestCase {
     }
 
     override func tearDown() {
-        EventStore.setAsideDeleteBeginsForTesting = nil
+        switches.setAsideDeleteBegins = nil
         TestIsolation.tearDown()
         super.tearDown()
     }
@@ -40,7 +42,7 @@ final class Item235DeleteOwedEntryTests: XCTestCase {
         let (store, log) = try storeWithASetAsideLog()
         let engine = engine(on: store)
         let seen = NotesSeen()
-        EventStore.setAsideDeleteBeginsForTesting = { root in seen.notes = Self.notes(in: root) }
+        switches.setAsideDeleteBegins = { root in seen.notes = Self.notes(in: root) }
         let outcome = await engine.deleteSetAsideLog(SetAsideLog(url: log))
         XCTAssertEqual(outcome, .deleted)
         let note = try XCTUnwrap(seen.notes?.first, "a note on disk as the delete began")
@@ -63,7 +65,7 @@ final class Item235DeleteOwedEntryTests: XCTestCase {
         let report = await store.deleteSetAsideLogReporting(SetAsideLog(url: log))
         XCTAssertTrue(report.removedLog)
         store.drainIOForTesting()   // stopped here: no entry written, the note not retired
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         _ = engine(on: relaunched)
         try await waitUntil("the owed entry") { !self.deletionEntries(in: relaunched).isEmpty }
         let entry = try XCTUnwrap(deletionEntries(in: relaunched).first)
@@ -85,7 +87,7 @@ final class Item235DeleteOwedEntryTests: XCTestCase {
         _ = store.oweSetAsideDeleteEntry(for: SetAsideLog(url: log))
         store.drainIOForTesting()
         XCTAssertNotNil(Self.notes(in: try root()), "the note on disk")
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         _ = engine(on: relaunched)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertTrue(deletionEntries(in: relaunched).isEmpty, "nothing was deleted: no entry")
@@ -105,7 +107,7 @@ final class Item235DeleteOwedEntryTests: XCTestCase {
             setAsideAt: Self.setAsideAt, records: 1, mediaRemoved: 0, mediaLeft: false)), id: note.id)
         store.drainIOForTesting()   // stopped here: the entry written, the note not retired
         XCTAssertNotNil(Self.notes(in: try root()), "the note still on disk")
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         _ = self.engine(on: relaunched)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(deletionEntries(in: relaunched).map(\.id), [note.id], "the one entry, not a second")
@@ -123,7 +125,7 @@ final class Item235DeleteOwedEntryTests: XCTestCase {
         _ = await store.deleteSetAsideLogReporting(SetAsideLog(url: first))
         _ = await store.deleteSetAsideLogReporting(SetAsideLog(url: second))
         store.drainIOForTesting()
-        let relaunched = EventStore()
+        let relaunched = EventStore(switchesForTesting: switches)
         _ = engine(on: relaunched)
         try await waitUntil("two owed entries") { self.deletionEntries(in: relaunched).count == 2 }
         XCTAssertEqual(Set(deletionEntries(in: relaunched).map(\.id)), Set(notes.map(\.id)))
@@ -171,7 +173,7 @@ final class Item235DeleteOwedEntryTests: XCTestCase {
 
     /// A store whose folder holds a set-aside log of one record, listed.
     private func storeWithASetAsideLog() throws -> (store: EventStore, log: URL) {
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.drainIOForTesting()
         let log = try setAsideLog(named: "events.corrupt-1762520000.json")
         store.refreshSetAsideLogs()

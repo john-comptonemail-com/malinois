@@ -55,6 +55,8 @@ from a stranger.
 ## Consequences
 
 - A reader needs nothing from the developer but the source, and nothing from the phone but the ZIP.
+- Since 1.15 (ADR 0115, BACKLOG item 265's group 6): the report prints the shared record as a revision signed it,
+  after the line naming it, and its first line says the name is not signed.
 - The verifier trusts the root it carries; a reader who would rather trust Apple's website passes Apple's file.
 - The chain check uses macOS's trust service: the verifier runs as an ordinary program, not inside a sandbox.
 - Its tests use other programs (`zipinfo`, `ditto`, `zip`), which iOS lacks: they run on macOS beside the core's, and

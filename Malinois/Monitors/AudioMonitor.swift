@@ -244,6 +244,11 @@ final class AudioMonitor: SensorMonitor {
     /// already warm: deactivating the shared AVAudioSession here silences its audio track.
     func pauseForCapture() { stopMetering() }
 
+    /// Back from a suspension (BACKLOG 265's group 3, part 4; -37): the 30 s of an outage not yet reported starts again,
+    /// as after a planned pause, rather than running across the time away; an outage already reported stays open. The
+    /// engine calls it after a recorded lapse only, never for Control Centre or a banner over the app (the end look's -5).
+    func resumeAfterSuspension() { healthTracker.pause() }
+
     /// Ends monitoring and releases the shared session for disarm or the siren.
     func stop() {
         stopMetering()

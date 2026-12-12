@@ -101,26 +101,56 @@ enum Heartbeat {
         let armedAt: Date
     }
 
-    /// The other devices armed now, as this device knows them, by name (ADR 0106, as amended): for each device a record
-    /// mirrored here names, the newest of its records that start or end monitoring, armed when that is an arm. A record
-    /// names its device and nothing more, so two devices with one name (no label set in Settings) are one, the newer
-    /// arm; and a record with `thisDevice`'s own name is this device's, come back after a reinstall, as
-    /// `otherDeviceSeen` has it. `include` leaves out records that must not count: on Home, the copies another iCloud
-    /// account supplied (round o, GPT-6-n.3).
-    static func armedOtherDevices(_ events: [Event], thisDevice: String? = nil,
+    /// The other devices armed now, as this device knows them (ADR 0113): a device's monitoring starts with an arm and
+    /// ends with a disarm, a stopped or skipped re-arm, an interruption of any cause, or a "reinstalled" record that
+    /// carries the identifier; a device is listed while no end of its records comes at or after its newest arm. Records
+    /// that carry an identifier are grouped by it, and one with `thisDeviceID` is this device's own; until that can be
+    /// read, one with `thisDevice`'s name is. A record with none is read by name, `thisDevice`'s name left out, and lists
+    /// its name only while no start or end of that name with an identifier comes at or after it; an end with none never
+    /// closes a row that has one. A row shows the name of its device's newest record. At most `listedCap` are listed, the
+    /// newest arms, in order of name and then of arm. `include` leaves out records that must not count: on Home, the
+    /// copies another iCloud account supplied (round o, GPT-6-n.3).
+    static func armedOtherDevices(_ events: [Event], thisDevice: String? = nil, thisDeviceID: UUID? = nil,
                                   include: (Event) -> Bool = { _ in true }) -> [ArmedDevice] {
-        var newest: [String: Event] = [:]
+        var identified: [UUID: [Event]] = [:]
+        var named: [String: [Event]] = [:]
         for event in events {
-            guard let device = event.sourceDevice, device != thisDevice,
-                  let kind = event.stateChange, kind == "armed" || monitoringEnds.contains(kind),
-                  include(event) else { continue }
-            if let known = newest[device], known.startDate >= event.startDate { continue }
-            newest[device] = event
+            guard let device = event.sourceDevice, include(event) else { continue }
+            if let id = event.sourceDeviceID {
+                if let thisDeviceID { guard id != thisDeviceID else { continue } } else { guard device != thisDevice else { continue } }
+                identified[id, default: []].append(event)
+            } else if device != thisDevice {
+                named[device, default: []].append(event)
+            }
         }
-        return newest.compactMap { device, event in
-            event.stateChange == "armed" ? ArmedDevice(name: device, session: event.id, armedAt: event.startDate) : nil
+        var rows: [ArmedDevice] = []
+        for (_, records) in identified {
+            guard let arm = newestArm(of: records), !records.contains(where: { ends($0, identified: true) && $0.startDate >= arm.startDate }),
+                  let newest = records.max(by: { $0.startDate < $1.startDate }), let name = newest.sourceDevice else { continue }
+            rows.append(ArmedDevice(name: name, session: arm.id, armedAt: arm.startDate))
         }
-        .sorted { $0.name < $1.name }
+        let identifiedMarks = identified.values.joined().filter { $0.stateChange == "armed" || ends($0, identified: true) }
+        for (name, records) in named {
+            guard let arm = newestArm(of: records),
+                  !records.contains(where: { ends($0, identified: false) && $0.startDate >= arm.startDate }),
+                  !identifiedMarks.contains(where: { $0.sourceDevice == name && $0.startDate >= arm.startDate }) else { continue }
+            rows.append(ArmedDevice(name: name, session: arm.id, armedAt: arm.startDate))
+        }
+        return Array(rows.sorted { $0.armedAt > $1.armedAt }.prefix(listedCap))
+            .sorted { ($0.name, $0.armedAt) < ($1.name, $1.armedAt) }
+    }
+
+    /// The newest arm among `records`.
+    private static func newestArm(of records: [Event]) -> Event? {
+        records.filter { $0.stateChange == "armed" }.max { $0.startDate < $1.startDate }
+    }
+
+    /// Whether `event` ends its device's monitoring: a disarm or a stopped or skipped re-arm, an interruption whatever its
+    /// cause, and, from a record that carries the identifier, a reinstall, which cannot be another phone's.
+    private static func ends(_ event: Event, identified: Bool) -> Bool {
+        if event.interrupted == true { return true }
+        guard let kind = event.stateChange else { return false }
+        return monitoringEnds.contains(kind) || (identified && kind == "reinstalled")
     }
 
     /// The records that end a device's monitoring (ADR 0106, as amended): a disarm, and the two an armed session can end
@@ -128,12 +158,16 @@ enum Heartbeat {
     /// guard skipped (round o, GPT-6-n.4). The interruption before either has already alerted the other devices.
     static let monitoringEnds: Set<String> = ["disarmed", "armingCancelled", "reArmSkipped"]
 
+    /// The most devices Home lists (ADR 0113): the ones whose arms are newest.
+    static let listedCap = 10
+
     /// The other devices Home lists as armed (ADR 0107): `armedOtherDevices` without this device's own name and without
     /// the copies another iCloud account supplied, as the enrollment knows them now. Home shows this list, and the event
     /// store keeps each listed device's arm record from its budget by the same list (round p, GPT-6-o.4).
     @MainActor static func listedOnHome(_ events: [Event]) -> [ArmedDevice] {
         let enrollment = CloudEnrollment.shared
-        return armedOtherDevices(events, thisDevice: DeviceInfo.name, include: { enrollment.copyIsOfThisAccount($0.id) })
+        return armedOtherDevices(events, thisDevice: DeviceInfo.name, thisDeviceID: DeviceIdentity.current(),
+                                 include: { enrollment.copyIsOfThisAccount($0.id) })
     }
 
     /// Home's section (ADR 0106; the owner's words, 2026-11-21: "b, wording approved").

@@ -57,6 +57,9 @@ extension MonitoringEngine {
     /// an audit event, surfaced, and re-warmed. Never on the trigger hot path: a capture that
     /// owns the camera is left alone, and the retry yields to it.
     func handleCameraSessionEvent(_ event: CameraSessionEvent) {
+        // iOS interrupting the camera with Malinois in front stops Vision (BACKLOG 265's group 3, part 4); a suspension's
+        // own interruption is the suspension's.
+        if case .interrupted(let reason) = event, reason != .background { noteVisionStopped(.interrupted) }
         tripResponder.handleCameraSessionEvent(event)
     }
 
@@ -162,8 +165,9 @@ extension MonitoringEngine {
     /// this never touches. While a capture is running the attempt joins that record, like any
     /// trip during a capture (the typing is its Touch); otherwise it mints its own record through
     /// the trigger response — the fact first, pushed like any trip, then one front still.
-    /// Armed sessions only (the calibration review included, like `handleTrip`): the Home gate
-    /// and the other PIN pads stay lockout-only. The alarm and the flash keep their rule —
+    /// Armed sessions only (the calibration review included, like `handleTrip`): a wrong PIN on
+    /// any other pad is a status entry naming it, with no photo (`noteWrongPIN(on:)`, ADR 0109).
+    /// The alarm and the flash keep their rule —
     /// no fresh alarm or flash while the owner is typing (A-02); a running alarm is kept up.
     func noteWrongDisarmPIN() {
         tripResponder.noteWrongDisarmPIN()

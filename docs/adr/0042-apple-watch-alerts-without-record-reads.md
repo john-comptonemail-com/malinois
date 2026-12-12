@@ -32,6 +32,8 @@ Watch for 1.6 and accepted the narrower scope.
 3. **The watch asks for notification permission itself** when it opens, because a one-iPhone
    owner's armed iPhone never receives an alert and may never have asked. Its screen says
    whether alerts will arrive: registration failed, iCloud unavailable, notifications off, ready.
+   Since 1.15 (ADR 0115, BACKLOG item 265's group 6): it says whether it is ready for alerts, and names the two routes
+   an alert can take, the link from its iPhone and iCloud.
 4. **Version lockstep by test.** The watch carries the iPhone app's `MARKETING_VERSION` and
    `CURRENT_PROJECT_VERSION` per target, like the notification extension, and a test fails if any
    app target differs.

@@ -138,15 +138,12 @@ final class Item143VerifyPullTests: XCTestCase {
 
     // MARK: - The button
 
-    /// Settings' Verify iCloud access runs the verified pull, and only that, once the verification succeeds.
+    /// Settings' Verify iCloud access runs the engine's verification, which runs the verified pull when the outcome allows
+    /// it (since 1.15, shared with the first run's step: BACKLOG 265's group 4, part 9).
     func testTheVerifyButtonRunsTheVerifiedPull() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: root.appendingPathComponent("Malinois/Views/SettingsView.swift"), encoding: .utf8)
-        guard let start = source.range(of: "if await cloud.enrollCloudAccess() {"),
-              let end = source.range(of: "}", range: start.upperBound..<source.endIndex) else {
-            return XCTFail("the Verify button's success branch was not found")
-        }
-        let branch = source[start.upperBound..<end.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
-        XCTAssertEqual(branch, "await engine.cloudAccessVerified()")
+        XCTAssertTrue(source.contains("await engine.verifyCloudAccess()"), "the button runs the engine's verification")
+        XCTAssertFalse(source.contains("cloud.enrollCloudAccess()"), "and not the uploader's alone")
     }
 }

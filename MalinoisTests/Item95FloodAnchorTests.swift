@@ -374,6 +374,10 @@ final class Item95FloodAnchorTests: XCTestCase {
         XCTAssertEqual(record(replacement.id, in: rig)?.captureFailure, CaptureFailureReason.cameraBusy.rawValue)
     }
 
+    /// The old armed session's retry, finishing in the replacement watch, acts on that watch's camera only through the
+    /// release's one decision, which is the watch's own (BACKLOG 265's group 2, B's rule 3; ADR 0111): here down, as
+    /// Battery saver sets it. A watch that wants the camera warm gets it warmed
+    /// (`Item265CameraOwnershipTests.testACaptureWithinItsTimeAtTheArmBringsNoLineAndItsReleaseWarmsTheCamera`).
     func testOldRetryCompletionDoesNotStandDownReplacementWatchCamera() {
         let rig = makeRig(readiness: .batterySaver)
         let anchor = floodWithAFailedOnset(rig)
@@ -395,7 +399,9 @@ final class Item95FloodAnchorTests: XCTestCase {
         XCTAssertTrue(pump(until: { self.record(anchor, in: rig)?.mediaFilename != nil }, timeout: 3),
                       "evidence from the already-started attempt is still preserved")
         pump(until: { false }, timeout: 0.1)
-        XCTAssertEqual(rig.camera.shutDowns, shutdowns + 1, "one confirmed quarantine shutdown precedes admission of any replacement capture")
+        XCTAssertEqual(rig.camera.shutDowns, shutdowns + 2,
+                       "one confirmed quarantine shutdown precedes admission of any replacement capture, then the release's decision")
+        XCTAssertFalse(rig.camera.running, "the replacement watch's camera as that watch sets it: down in Battery saver")
         XCTAssertEqual(rig.camera.stills.count, count + 1)
         rig.engine.disarm()
     }

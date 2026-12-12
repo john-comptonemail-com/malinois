@@ -4,8 +4,9 @@
 //
 //  The reinstall record (BACKLOG 148's 5, item 145 step 9): a launch that recognises a reinstall (a PIN survived in the
 //  Keychain while the setup flag and the log did not) owes one status entry in the new log, written at the first
-//  successful Verify iCloud access or the first watch, whichever comes first. Kept apart from MonitoringEngine.swift,
-//  which sits at the lint size limit.
+//  successful Verify iCloud access or the first watch, whichever comes first. Whether the log survived is asked when
+//  the resume screen first shows (item 242's A10, ADR 0109). Kept apart from MonitoringEngine.swift, which sits at the
+//  lint size limit.
 //
 
 import Foundation
@@ -42,12 +43,32 @@ extension MonitoringEngine {
     nonisolated(unsafe) static var recoveryPendingForTesting: Bool?
     #endif
 
+    /// Whether an earlier log survived, as the log's folder answered when the resume screen first showed (ADR 0109's
+    /// decision 7): read when the recovery finishes, so that an entry written on that screen, a wrong PIN's, is never
+    /// taken for an earlier log, which would cost the reinstall record. In UserDefaults, which a reinstall empties, as
+    /// the record's own flag is; gone once the recovery finishes.
+    nonisolated static let earlierEvidenceAtRecoveryKey = "com.malinois.recovery.earlierEvidenceAtRecovery"
+
+    /// RootView's resume screen appeared: the reinstall record's question is asked now, of the log's folder, before
+    /// anything on the screen can write to it (ADR 0109's decision 7). Asked once: a relaunch that shows the screen again
+    /// keeps the first answer, as the folder may hold that screen's own entries by then.
+    func noteRecoveryShown() {
+        let defaults = UserDefaults.standard
+        guard defaults.object(forKey: Self.earlierEvidenceAtRecoveryKey) == nil else { return }
+        defaults.set(eventStore.folderHasPriorEvents, forKey: Self.earlierEvidenceAtRecoveryKey)
+    }
+
     /// RootView's launch recovery finished: the existing PIN was entered, or a new one set after device authentication.
-    /// `priorLocalEvidence` is the container's own answer unless a test passes one.
-    func noteRecoveryFinished(_ recovery: KeychainService.RecoveryKind?,
-                              priorLocalEvidence: Bool = EventStore.containerHasPriorEvents) {
+    /// `priorLocalEvidence` is the answer the log's folder gave when the resume screen first showed
+    /// (`noteRecoveryShown`), or the folder's answer now (`EventStore.folderHasPriorEvents`: the container's in the
+    /// app) if none was taken, unless a test passes one.
+    func noteRecoveryFinished(_ recovery: KeychainService.RecoveryKind?, priorLocalEvidence: Bool? = nil) {
+        let defaults = UserDefaults.standard
+        let asked = defaults.object(forKey: Self.earlierEvidenceAtRecoveryKey) as? Bool   // when the screen first showed
+        let priorLocalEvidence = priorLocalEvidence ?? asked ?? eventStore.folderHasPriorEvents
+        defaults.removeObject(forKey: Self.earlierEvidenceAtRecoveryKey)
         if Self.reinstallRecordOwed(recovery: recovery, priorLocalEvidence: priorLocalEvidence) {
-            UserDefaults.standard.set(true, forKey: Self.reinstallRecordOwedKey)
+            defaults.set(true, forKey: Self.reinstallRecordOwedKey)
         }
         // The owed automatic re-arm waited for this (item 152's lead 18): run it now, as the entitlement's resolution
         // and the foreground pass do, with the same guards (a launch recovery still waiting runs it itself).
@@ -79,7 +100,7 @@ extension MonitoringEngine {
         let session = UUID()
         liveArmedSession = session
         UserDefaults.standard.set(session.uuidString, forKey: Self.armedSessionKey)
-        return logStateChange("armed", id: session)
+        return logStateChange("armed", id: session, motionBar: armedMotionBar)
     }
 
     /// What a record written now says of its armed session: the live one's name, or none (ADR 0095).

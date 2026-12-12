@@ -32,6 +32,8 @@ import XCTest
 
 @MainActor
 final class Item247RoundCTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem247C")
@@ -50,7 +52,7 @@ final class Item247RoundCTests: XCTestCase {
     /// is set, and the launch's sweep removes nothing.
     func testWithNoLogTheStoreWritesAndSweepsNothing() throws {
         let orphan = try oldPhotoNothingNames()
-        let store = EventStore(protectedDataAvailable: { true })
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertTrue(store.acceptsWrites)
         XCTAssertFalse(store.hasReadTheLog, "no log was read")
@@ -70,7 +72,7 @@ final class Item247RoundCTests: XCTestCase {
         let earlier = motionEvent(secondsAgo: 60)
         try plantLog([earlier])
         let orphan = try oldPhotoNothingNames()
-        let store = EventStore(protectedDataAvailable: { true })
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertTrue(store.acceptsWrites)
         XCTAssertTrue(store.hasReadTheLog)
@@ -92,7 +94,7 @@ final class Item247RoundCTests: XCTestCase {
         let sizeBefore = try size(of: log)
         try seal(log)
         let orphan = try oldPhotoNothingNames()
-        let store = EventStore(protectedDataAvailable: { false })
+        let store = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertFalse(store.acceptsWrites)
         XCTAssertFalse(store.hasReadTheLog)
@@ -112,7 +114,7 @@ final class Item247RoundCTests: XCTestCase {
     /// the one set aside, and the seen mark is set.
     func testADamagedLogSetAsideLetsTheStoreWriteAFreshLog() throws {
         try Data("not json".utf8).write(to: file("events.json"))
-        let store = EventStore(protectedDataAvailable: { false })
+        let store = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertTrue(store.acceptsWrites)
         XCTAssertFalse(store.hasReadTheLog)
@@ -135,7 +137,7 @@ final class Item247RoundCTests: XCTestCase {
         try FileManager.default.createDirectory(at: root.appendingPathComponent("events.json"), withIntermediateDirectories: true)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
-        let store = EventStore(protectedDataAvailable: { true })
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertTrue(store.loadFailed)
         XCTAssertFalse(store.acceptsWrites)
@@ -157,7 +159,7 @@ final class Item247RoundCTests: XCTestCase {
         try JSONEncoder().encode([note]).write(to: url)
         try seal(url)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         _ = engine(on: store)
         store.drainIOForTesting()
         settle(0.2)
@@ -177,7 +179,7 @@ final class Item247RoundCTests: XCTestCase {
         try JSONEncoder().encode([owed]).write(to: url)
         try seal(url)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertEqual(permissions(of: url), 0, "left as it is")
         XCTAssertEqual(try setAside(named: "reports-owed"), [], "not set aside while the phone is locked")
@@ -193,12 +195,12 @@ final class Item247RoundCTests: XCTestCase {
     /// this phone's key, not set aside. They were set aside as unreadable, and the signer then named those records gone.
     func testALockedLaunchWithNoLogLeavesTheLimitsRemovalsAndReadsThemAtTheUnlock() throws {
         let key = SymmetricKey(size: .bits256)
-        EventStore.limitRemovalsKeyForTesting = { _ in key }
+        switches.limitRemovalsKey = { _ in key }
         let url = try file(EventStore.limitRemovalsFileName)
         try EventStore.limitRemovalsData([UUID(): RecordIdentity(start: nil, kind: nil)], key: key).write(to: url)
         try seal(url)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertEqual(permissions(of: url), 0, "left as it is")
         XCTAssertEqual(try setAside(named: "limit-removals"), [], "not set aside while the phone is locked")
@@ -220,7 +222,7 @@ final class Item247RoundCTests: XCTestCase {
         try seal(seen)
         let restore = try file(EventStore.restoreOwedFileName)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertEqual(permissions(of: seen), 0, "the sealed seen mark is not written over")
         XCTAssertFalse(FileManager.default.fileExists(atPath: restore.path), "no restore noted on a mark not read")
@@ -239,7 +241,7 @@ final class Item247RoundCTests: XCTestCase {
         try XCTUnwrap(EventStore.journalLine(for: journaled)).write(to: journal)
         try seal(journal)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertFalse(store.events.contains { $0.id == journaled.id }, "sealed: not read yet")
         XCTAssertNil(store.logReadAtLaunch, "the signer hears no log read before the unlock")
@@ -251,7 +253,7 @@ final class Item247RoundCTests: XCTestCase {
     /// A guard, green either side: a first launch with nothing on disk does not wait, even when it reads locked. Nothing
     /// is sealed, so a record made then is written at once.
     func testAFirstLaunchWithNothingOnDiskWritesAtOnceEvenWhenItReadsLocked() throws {
-        let store = EventStore(protectedDataAvailable: { false })
+        let store = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         XCTAssertTrue(store.acceptsWrites)
         let recorded = motionEvent()
         store.add(recorded)
@@ -266,7 +268,7 @@ final class Item247RoundCTests: XCTestCase {
         try XCTUnwrap(EventStore.journalLine(for: motionEvent(secondsAgo: 30))).write(to: journal)
         try seal(journal)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         let recorded = motionEvent()
         store.add(recorded)
         unlock(phone)
@@ -280,7 +282,7 @@ final class Item247RoundCTests: XCTestCase {
         let url = try file(EventStore.reportsOwedFileName)
         try Data("[]".utf8).write(to: url)
         try seal(url)
-        let store = EventStore(protectedDataAvailable: { true })
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertEqual(try setAside(named: "reports-owed").count, 1, "broken, not sealed: set aside")
         XCTAssertTrue(store.acceptsWrites, "and the store goes on")
@@ -297,7 +299,7 @@ final class Item247RoundCTests: XCTestCase {
         try JSONEncoder().encode([owed]).write(to: url)
         try seal(url)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertFalse(store.acceptsWrites, "the reading waits")
         XCTAssertEqual(try setAside(named: "reports-owed"), [], "not set aside")
@@ -310,13 +312,13 @@ final class Item247RoundCTests: XCTestCase {
     /// The limit's removals sealed once the log was read: not set aside; the reading waits, and reads them at the unlock.
     func testTheLimitsRemovalsSealedAfterTheLogWasReadWaitForTheUnlock() throws {
         let key = SymmetricKey(size: .bits256)
-        EventStore.limitRemovalsKeyForTesting = { _ in key }
+        switches.limitRemovalsKey = { _ in key }
         try plantLog([motionEvent(secondsAgo: 60)])
         let url = try file(EventStore.limitRemovalsFileName)
         try EventStore.limitRemovalsData([UUID(): RecordIdentity(start: nil, kind: nil)], key: key).write(to: url)
         try seal(url)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertFalse(store.acceptsWrites, "the reading waits")
         XCTAssertEqual(try setAside(named: "limit-removals"), [], "not set aside")
@@ -336,7 +338,7 @@ final class Item247RoundCTests: XCTestCase {
         try JSONEncoder().encode([note]).write(to: url)
         try seal(url)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         _ = engine(on: store)
         store.drainIOForTesting()
         settle(0.2)
@@ -353,7 +355,7 @@ final class Item247RoundCTests: XCTestCase {
         try JSONEncoder().encode([seenID]).write(to: seen)
         try seal(seen)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertEqual(permissions(of: seen), 0, "not written over")
         unlock(phone)
@@ -370,7 +372,7 @@ final class Item247RoundCTests: XCTestCase {
         try XCTUnwrap(EventStore.journalLine(for: journaled)).write(to: journal)
         try seal(journal)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         store.drainIOForTesting()
         unlock(phone)
         XCTAssertTrue(pump(until: { store.events.contains { $0.id == journaled.id } }, timeout: 3),
@@ -387,7 +389,7 @@ final class Item247RoundCTests: XCTestCase {
         try seal(url)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
-        let store = EventStore(protectedDataAvailable: { false })
+        let store = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertTrue(store.loadFailed, "frozen, and Home says so")
         XCTAssertFalse(store.acceptsWrites)
@@ -402,7 +404,7 @@ final class Item247RoundCTests: XCTestCase {
         let fm = FileManager.default
         let nowhere = try scratch().appendingPathComponent("events.json")   // never made: the link leads nowhere
         try fm.createSymbolicLink(at: file("events.json"), withDestinationURL: nowhere)
-        let store = EventStore(protectedDataAvailable: { true })
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         XCTAssertTrue(store.logWasQuarantined, "set aside")
         XCTAssertTrue(store.setAsideNotListed, "and not listed: Home says so")
         let shown = try home(store)
@@ -423,7 +425,7 @@ final class Item247RoundCTests: XCTestCase {
         let bytes = try JSONEncoder().encode([other])
         try bytes.write(to: elsewhere)
         try FileManager.default.createSymbolicLink(at: file("events.json"), withDestinationURL: elsewhere)
-        let store = EventStore(protectedDataAvailable: { true })
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         XCTAssertFalse(store.events.contains { $0.id == other.id }, "not read through the link")
         XCTAssertTrue(store.setAsideNotListed, "set aside, not listed")
         XCTAssertEqual(try Data(contentsOf: elsewhere), bytes, "the linked file as it was")
@@ -433,7 +435,7 @@ final class Item247RoundCTests: XCTestCase {
     /// It waited for the unlock.
     func testAFolderInTheLogsPlaceIsSetAsideAtOnceEvenWhenTheLaunchReadsLocked() throws {
         try FileManager.default.createDirectory(at: file("events.json"), withIntermediateDirectories: true)
-        let store = EventStore(protectedDataAvailable: { false })
+        let store = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         XCTAssertTrue(store.setAsideNotListed, "set aside at once, and Home says so")
         XCTAssertTrue(store.acceptsWrites, "a fresh log is written")
     }
@@ -446,7 +448,7 @@ final class Item247RoundCTests: XCTestCase {
         try JSONEncoder().encode([UUID()]).write(to: seen)
         try seal(seen)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         XCTAssertFalse(store.acceptsWrites, "a sealed file beside it: the reading waits")
         unlock(phone)
         XCTAssertTrue(pump(until: { store.acceptsWrites }, timeout: 3))
@@ -462,7 +464,7 @@ final class Item247RoundCTests: XCTestCase {
         let orphan = try oldPhotoNothingNames()
         try FileManager.default.createSymbolicLink(at: file("MediaAttachments"),
                                                    withDestinationURL: scratch().appendingPathComponent("MediaAttachments"))
-        let store = EventStore(protectedDataAvailable: { true })
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         store.drainIOForTesting()
         XCTAssertTrue(FileManager.default.fileExists(atPath: orphan.path), "held back: nothing removed")
     }
@@ -472,7 +474,7 @@ final class Item247RoundCTests: XCTestCase {
     func testALinkAtTheAttachmentsFolderThatCannotBeReachedIsNotKnownToTheCameraSweep() throws {
         try FileManager.default.createSymbolicLink(at: file("MediaAttachments"),
                                                    withDestinationURL: scratch().appendingPathComponent("MediaAttachments"))
-        XCTAssertNil(EventStore.waitingClipNamesClaimedByIntents(), "not known: the sweep removes no clip")
+        XCTAssertNil(EventStore.waitingClipNamesClaimedByIntents(in: try root()), "not known: the sweep removes no clip")
     }
 
     // MARK: - Item 224's point 12: a journal that cannot be read in full is said on Home (red at the red commit)
@@ -484,7 +486,7 @@ final class Item247RoundCTests: XCTestCase {
         let journal = try file("events.journal")
         try XCTUnwrap(EventStore.journalLine(for: motionEvent(secondsAgo: 30))).write(to: journal)
         try seal(journal)   // unreadable, and UIKit says unlocked: broken, not sealed
-        let store = EventStore(protectedDataAvailable: { true })
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         XCTAssertTrue(store.journalNotReadInFull)
         let shown = try home(store)
         XCTAssertTrue(shown.contains(HomeView.journalNotReadInFullNotice), "\(shown)")
@@ -500,7 +502,7 @@ final class Item247RoundCTests: XCTestCase {
         data.append(Data("not an event\n".utf8))
         data.append(try XCTUnwrap(EventStore.journalLine(for: last)))
         try data.write(to: file("events.journal"))
-        let store = EventStore(protectedDataAvailable: { true })
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         XCTAssertTrue(store.journalNotReadInFull)
         XCTAssertTrue(store.events.contains { $0.id == first.id }, "brought back")
         XCTAssertTrue(store.events.contains { $0.id == last.id }, "brought back")
@@ -516,7 +518,7 @@ final class Item247RoundCTests: XCTestCase {
         let next = try XCTUnwrap(EventStore.journalLine(for: motionEvent(secondsAgo: 20)))
         data.append(next.prefix(next.count / 2))
         try data.write(to: file("events.journal"))
-        let store = EventStore(protectedDataAvailable: { true })
+        let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
         XCTAssertFalse(store.journalNotReadInFull)
         XCTAssertTrue(store.events.contains { $0.id == first.id }, "the whole line brought back")
         let shown = try home(store)
@@ -563,7 +565,7 @@ final class Item247RoundCTests: XCTestCase {
         let log = try file("events.json")
         try seal(log)
         let phone = LockState()
-        let store = EventStore(protectedDataAvailable: { phone.unlocked })
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         let recorded = motionEvent()
         store.add(recorded)
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)

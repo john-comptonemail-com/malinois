@@ -149,7 +149,9 @@ leaves the bundle out, and Home says the log could not be read.
   phone, which then never knew it signed it, names nothing gone, and a bundle's check finds the gap in the counters
   unless the record was an earlier key's last (ADR 0068). A key whose certification is itself forged passes the
   phone's own check, which judges no chain; the phone acts on it only where every bundle shows it failing.
-- Every retention statement stays in the file and in every bundle (BACKLOG item 184).
+- Every retention statement stays in the file and in every bundle (BACKLOG item 184). Since 1.15 (ADR 0114, BACKLOG
+  item 265's group 5): each names the earlier ones, which leave the file once the phone can rewrite it, so it has at
+  most one; a file an earlier version left with several gets one at its first share.
 - Tried and undone: ordering the log and the limit by the records' times. It made the phone's clock a lever: with the
   clock set back before a full pool's oldest row, each new row of that pool went in its own add, never signed (the
   owner, 2026-11-01: "clock a").

@@ -23,6 +23,8 @@ import SwiftUI
 
 @MainActor
 final class Item248RoundPTests: XCTestCase {
+    /// This test's store switches, every store it builds given them (BACKLOG 265).
+    private let switches = EventStore.SwitchesForTesting()
 
     override func setUp() {
         super.setUp()
@@ -287,6 +289,10 @@ final class Item248RoundPTests: XCTestCase {
     /// scrolling. Red: two devices were read four times.
     func testTheSectionReadsEachDeviceOnceARound() async throws {
         let rig = makeRig(.trial)
+        await settle(rig)
+        // Home's pulls answered and run to the end, so a pull asked again at once cannot hang the test (item 248's test
+        // gap 248p-9, written with BACKLOG 265's group 4).
+        rig.engine.cloudFetchForTesting = { _ in await fakeFetchPause(); return ([], true) }
         rig.store.merge([mirrored("armed", from: "Office iPad", at: 100), mirrored("armed", from: "Hall iPhone", at: 200)])
         var asked: [UUID] = []
         rig.engine.latestBeatFetchForTesting = { session in asked.append(session); return .at(Date()) }
@@ -352,14 +358,14 @@ final class Item248RoundPTests: XCTestCase {
         let saved = DeviceInfo.name
         DeviceInfo.name = "This test's device"   // not the arm's device, so its arm is listed and kept
         defer { DeviceInfo.name = saved }
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.merge([mirrored("armed", from: "Hall iPhone", at: 0)])
         let page = statusEntries(EventStore.maxMirroredAuditEvents, from: 1)
         store.merge(page)
         store.waitForQueuedWrites(atMost: 5)
         let kept = store.events
         let writes = Count()
-        EventStore.checkpointObserverForTesting = { _, _, _ in writes.add() }
+        switches.checkpointObserver = { _, _, _ in writes.add() }
         XCTAssertEqual(store.merge(page), 0, "nothing kept changed")
         store.waitForQueuedWrites(atMost: 5)
         XCTAssertEqual(store.events, kept)
@@ -381,7 +387,7 @@ final class Item248RoundPTests: XCTestCase {
         let entries = statusEntries(EventStore.maxMirroredAuditEvents - 1, from: 20)
         let othersLease = try XCTUnwrap(enrollment.authorize(account: "other"), "the verified account's lease")
         XCTAssertTrue(enrollment.registerRemoteEvents([arm] + entries, lease: othersLease))
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         store.merge([before, arm] + entries)
         XCTAssertTrue(store.events.contains { $0.id == arm.id }, "the arm Home lists stays")
         XCTAssertEqual(store.events.filter(\.isMirrored).count, EventStore.maxMirroredAuditEvents, "the budget holds")
@@ -399,11 +405,34 @@ final class Item248RoundPTests: XCTestCase {
         let entitlements: ProEntitlements
     }
 
+    /// The connection's return starts the reads at once, not at the end of the interval the reads were waiting out when it
+    /// dropped (the subagent's look at round p, P.3). Item 248's test gap 248p-14, written with BACKLOG 265's group 4.
+    func testTheConnectionsReturnReadsAtOnceNotAtTheNextInterval() async throws {
+        Heartbeat.otherDevicesReadIntervalForTesting = 300   // the reads' wait outlasts the test
+        defer { Heartbeat.otherDevicesReadIntervalForTesting = nil }
+        let rig = makeRig(.trial)
+        await settle(rig)
+        rig.engine.cloudFetchForTesting = { _ in await fakeFetchPause(); return ([], true) }
+        rig.store.merge([mirrored("armed", from: "Office iPad", at: 100)])
+        var asked = 0
+        rig.engine.latestBeatFetchForTesting = { _ in asked += 1; return .at(Date()) }
+        let screen = try layOut(home(rig).environment(\.scenePhase, .active))
+        defer { screen.close() }
+        let read = await waitUntil(timeout: 3) { asked >= 1 }
+        XCTAssertTrue(read, "read when Home appears")
+        let before = asked
+        rig.engine.connectivity.simulateForTesting(online: false)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        rig.engine.connectivity.simulateForTesting(online: true)
+        let again = await waitUntil(timeout: 2) { asked > before }
+        XCTAssertTrue(again, "read again at the connection's return, not at the end of the interval")
+    }
+
     private func makeRig(_ status: ProEntitlements.Status) -> Rig {
         let settings = AppSettings()
         let entitlements = ProEntitlements(resolvedAs: status)
         let cloud = CloudExfiltrator()
-        let store = EventStore()
+        let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(), entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))

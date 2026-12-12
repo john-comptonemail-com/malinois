@@ -35,6 +35,10 @@ can change between major iOS versions even when nothing was enrolled or removed.
    or removed and that Settings turns the unlock on again; with nothing on record, that this version ties the unlock
    to the enrolled set and Settings turns it on again. The PIN is never blocked. Off stays off until the owner, behind
    the PIN, turns it on again, which binds it afresh.
+   Since 1.15 (ADR 0115, BACKLOG item 265's group 6): a record the Keychain cannot read yet (the phone's protected data
+   not available, or "interaction not allowed") is not "nothing on record": the unlock stays on, nothing is offered or
+   said, and that pad may try once more; any other failure to read it offers nothing, deletes nothing and leaves the
+   unlock on, with a caption of its own.
 4. **An install updating with the unlock on is asked once.** Nothing is on record at the update, so the first offer
    turns the unlock off with the second caption, and the owner turns it on again in Settings. The alternative, seeding
    the record at the update's first launch, would trust whatever is enrolled then without the owner's word; the

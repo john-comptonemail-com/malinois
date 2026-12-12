@@ -346,9 +346,11 @@ enum MalinoisVerifier {
     static let passWords =
         "A pass shows: each signature was made by a key Apple certified for Malinois; the record, and each photo, clip "
         + "and trace in this ZIP, is byte for byte what was signed; and the ZIP accounts for every counter of the export's "
-        + "key up to the export.\n"
+        + "key up to the export. The ZIP shows in full the record and the status entries the phone included with it, and "
+        + "the other records in it only as fingerprints.\n"
         + "It cannot show: which iPhone made the ZIP or whose (any Malinois on any iPhone signs the same way), that the "
-        + "phone's clock was right, what the event means, that the phone was not compromised, that the app that signed "
+        + "phone's clock was right, what the event means, whether a record ever left the phone, whether the status entries "
+        + "included are all of its armed session's, that the phone was not compromised, that the app that signed "
         + "was the App Store's (the KEYS line names each key's Apple environment, and from iOS 27 its kind of build), or "
         + "that every signature at a counter the phone's count went back over is here: a check sees the counters, not how "
         + "many times each was given out.\n"
@@ -374,7 +376,7 @@ enum MalinoisVerifier {
         guard let beside = beside(bundle, in: folder) else {
             return Outcome(text: "\(shown(given.path)) could not be listed: nothing was checked.\n", status: 2)
         }
-        var text = "Malinois evidence check of \(name)\n"
+        var text = "Malinois evidence check of \(name) (this name is not signed)\n"   // W14 (BACKLOG 265's group 6, part 3)
         text += "Checked against \(root.name). Times are this Mac's, with their offset from UTC.\n"
         let problems = describe(report, beside: beside, into: &text)
         if problems.isEmpty {
@@ -403,12 +405,22 @@ enum MalinoisVerifier {
     }
 
     /// Writes the report into `text`, with what lies `beside` the bundle's folder, and returns what it found other than
-    /// what a whole bundle shows.
+    /// what a whole bundle shows. The record's block follows the line naming it, labelled once the whole check is known
+    /// (BACKLOG 265's group 6, part 3 (c)).
     private static func describe(_ report: EvidenceBundle.Report, beside: (unlisted: [String], ignored: [String]),
                                  into text: inout String) -> [String] {
-        var problems: [String] = []
         text += "The record shared: \(report.record.uuidString)\n"
+        var rest = ""
+        let problems = describeChecks(report, beside: beside, into: &rest)
+        text += recordBlock(report, passed: problems.isEmpty) + rest
+        return problems
+    }
 
+    /// Everything the report says after the record's block: its keys, signatures, counters, export, revisions,
+    /// attachments, the phone's notes and any other file, and the problems found there.
+    private static func describeChecks(_ report: EvidenceBundle.Report, beside: (unlisted: [String], ignored: [String]),
+                                       into text: inout String) -> [String] {
+        var problems: [String] = []
         text += "\nKEYS\n"
         for check in report.keys {
             guard let key = check.key else {
@@ -704,11 +716,103 @@ enum MalinoisVerifier {
         }
     }
 
+    // MARK: - The record, as a revision signed it (BACKLOG 265's group 6, part 3 (c); W13)
+
+    /// Pure (unit-tested): which revision the record's block names. The export's only when the check passed and the
+    /// number shown is the export's own revision number, compared, never inferred from the pass. A label only.
+    static func recordLabel(passed: Bool, shown: Int64, exported: Int64?) -> String {
+        passed && exported == shown ? "the revision the export names" : "the last this ZIP shows"
+    }
+
+    /// The facts the block's own lines read; every other fact the revision sets follows them, by its name.
+    private static let blockFacts: Set<String> = ["startDate", "endDate", "triggeredSensors", "stateChange", "interrupted",
+                                                  "interruptionCause", "wrongPINCount", "ownerAttributed"]
+
+    /// The record as the last revision this ZIP shows signed it (W13): its times, what tripped or what kind of entry it
+    /// is, a wrong PIN's count, the "You (disarm)" mark and the other facts it sets. A fact the revision lacks (absent, or
+    /// null) reads "not in the record", one of another type "unreadable", never filled in; every name and value quoted.
+    private static func recordBlock(_ report: EvidenceBundle.Report, passed: Bool) -> String {
+        guard let revision = report.revisions.last else { return "\nTHE RECORD: no signed revision of it could be read\n" }
+        let label = recordLabel(passed: passed, shown: revision.revision, exported: report.export?.revision)
+        var facts: [String: EvidenceJSON] = [:]
+        for member in revision.facts where facts[member.key] == nil { facts[member.key] = member.value }
+        var text = "\nTHE RECORD, as revision \(revision.revision) signed it (\(label); times are the phone's, shown in "
+            + "this Mac's zone)\n"
+        text += "  began \(blockTime(facts["startDate"])), ended \(blockTime(facts["endDate"]))\n"
+        text += "  " + kindLine(facts) + "\n"
+        switch facts["wrongPINCount"] ?? .null {
+        case .null: break
+        case .int(let count): if count != 0 { text += "  wrong PINs entered: \(count)\n" }
+        default: text += "  wrong PINs entered: unreadable\n"
+        }
+        let mark: String
+        switch facts["ownerAttributed"] ?? .null {
+        case .null: mark = "not in the record"
+        case .bool(true): mark = "yes (recorded while the phone was being disarmed, and the correct PIN followed)"
+        case .bool(false): mark = "no"
+        default: mark = "unreadable"
+        }
+        text += "  You (disarm) mark: \(mark)\n"
+        let others = revision.facts.filter { !blockFacts.contains($0.key) && isSet($0.value) }
+        text += "  other facts: " + (others.isEmpty ? "none"
+            : others.map { "\(shown($0.key)) \(blockValue($0.value))" }.joined(separator: "; ")) + "\n"
+        return text
+    }
+
+    /// The record's kind line: a status entry's kind, an interruption's cause, or the tripwires as signed.
+    private static func kindLine(_ facts: [String: EvidenceJSON]) -> String {
+        if let kind = facts["stateChange"], kind != .null { return "status entry: \(blockText(kind))" }
+        if facts["interrupted"] == .bool(true) { return "interruption: \(blockText(facts["interruptionCause"]))" }
+        switch facts["triggeredSensors"] ?? .null {
+        case .null: return "tripwires: not in the record"
+        case .array(let names):
+            if names.isEmpty { return "tripwires: none" }
+            let read = names.compactMap { name -> String? in if case .string(let text) = name { return shown(text) } else { return nil } }
+            return "tripwires: " + (read.count == names.count ? read.joined(separator: ", ") : "unreadable")
+        default: return "tripwires: unreadable"
+        }
+    }
+
+    /// A time fact, in this Mac's zone; "not in the record" or "unreadable" otherwise.
+    private static func blockTime(_ value: EvidenceJSON?) -> String {
+        switch value ?? .null {
+        case .null: return "not in the record"
+        case .int(let ms): return time(ms: ms)
+        default: return "unreadable"
+        }
+    }
+
+    /// A text fact, quoted; "not in the record" or "unreadable" otherwise.
+    private static func blockText(_ value: EvidenceJSON?) -> String {
+        switch value ?? .null {
+        case .null: return "not in the record"
+        case .string(let text): return shown(text)
+        default: return "unreadable"
+        }
+    }
+
+    /// Whether the revision sets a fact: neither null nor false, as the phone signs a fact it does not set.
+    private static func isSet(_ value: EvidenceJSON) -> Bool { value != .null && value != .bool(false) }
+
+    /// Any fact's value as the block prints it, names and text quoted at every depth.
+    private static func blockValue(_ value: EvidenceJSON) -> String {
+        switch value {
+        case .null: return "not in the record"
+        case .bool(let flag): return flag ? "yes" : "no"
+        case .int(let number): return String(number)
+        case .string(let text): return shown(text)
+        case .array(let items): return "[" + items.map(blockValue).joined(separator: ", ") + "]"
+        case .object(let members): return "{" + members.map { "\(shown($0.key)): \(blockValue($0.value))" }.joined(separator: ", ") + "}"
+        }
+    }
+
     /// Apple's launch category for how the build was signed (iOS 27 and later), and its build number.
     static func channel(_ category: UInt32?, _ build: String?) -> String {
         let names: [UInt32: String] = [2: "TestFlight", 3: "development", 4: "App Store"]
         guard let category else { return "" }
-        return "; a \(names[category] ?? "category \(category)") build" + (build.map { ", build \(shown($0))" } ?? "")
+        let name = names[category] ?? "category \(category)"
+        let article = name.first.map { "AEIOU".contains($0) } == true ? "an" : "a"   // W15: "an App Store build"
+        return "; \(article) \(name) build" + (build.map { ", build \(shown($0))" } ?? "")
     }
 
     private static func time(_ date: Date) -> String {
