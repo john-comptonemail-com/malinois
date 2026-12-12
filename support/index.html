@@ -82,18 +82,19 @@
   <ol>
     <li><strong>Set a Malinois PIN.</strong> A new install opens on a welcome screen: See it work tries the
     sensors with nothing recorded, and Set a PIN starts here. Four digits, or six. Use a code that is different
-    from your iPhone passcode and your Guided Access passcode.</li>
+    from your iPhone passcode and your Guided Access passcode. On Pro, with iCloud backup on, Malinois then
+    offers once to verify iCloud access.</li>
     <li><strong>Set up Guided Access once.</strong> It locks the iPhone to Malinois while it is
     armed. The steps are <a href="#guided-access-setup">below</a>, and the arming screen shows
     them too.</li>
-    <li><strong>Arm.</strong> Tap <strong>ARM</strong>. Triple-click the side button and tap
+    <li><strong>Arm.</strong> Tap <strong>ARM</strong>. Triple-click the side (or Home) button and tap
     <strong>Start</strong> to begin Guided Access, then tap <strong>Start countdown</strong> and set
     the iPhone down. (On a new install, the first <strong>Start countdown</strong> shows a one-time
     screen first, with how to disarm and, under Guided Access, how to end it: tap <strong>I
     understand</strong>.) When the countdown ends, Malinois calibrates for a few seconds and the screen
     goes dark: it is watching.</li>
     <li><strong>Disarm.</strong> Press and hold the screen for 5 seconds and enter your PIN. Then
-    triple-click the side button and enter your Guided Access passcode.</li>
+    triple-click the side (or Home) button and enter your Guided Access passcode.</li>
   </ol>
 
   <h2 id="disarming">Disarming and your PIN</h2>
@@ -102,8 +103,9 @@
   <ol>
     <li>Press and hold anywhere on the screen for 5 seconds. Keep your finger down: a short
     vibration and a brighter screen mean the keypad is up.</li>
-    <li>Type your PIN. The keypad submits as soon as you have typed it.</li>
-    <li>If Guided Access is on, triple-click the side button and enter your Guided Access passcode
+    <li>Type your PIN. The keypad submits as soon as you have typed it. While the screen is recorded or
+    mirrored, the keys don’t light up when tapped, and a line above the keypad says so.</li>
+    <li>If Guided Access is on, triple-click the side (or Home) button and enter your Guided Access passcode
     to end it.</li>
   </ol>
   <p>A quick tap does not open the keypad, and Malinois records it as someone touching the
@@ -140,14 +142,16 @@
 
   <h3>When do I press ✓?</h3>
   <p>Usually never: the keypad submits as soon as you have typed your PIN. You will see ✓, and need
-  to press it, on your first entry after updating Malinois, and when you try again after a wrong
-  PIN.</p>
+  to press it, when you try again after a wrong PIN.</p>
 
   <h3>I typed the wrong PIN too many times.</h3>
   <p>After five wrong tries the keypad locks for 30 seconds, and each further wrong try doubles the
   wait, up to an hour. The wait counts down only while the iPhone is awake. The right PIN resets
-  it. On the armed screen, every wrong PIN is recorded in the Event Log, and Malinois tries to take
-  a photo.</p>
+  it. On the armed screen, each wrong PIN is recorded in the Event Log and Malinois tries to take
+  a photo; one typed while a photo or clip is being taken joins that capture’s record when it ends,
+  unless Malinois is closed or the phone restarts first.
+  Since 1.15 a wrong PIN on the app’s other PIN screens, such as the Event Log’s and Settings’ gates, adds a
+  status entry naming the screen, with no photo and no alert.</p>
 
   <h3>Why did Malinois ask for my PIN when I tapped ARM?</h3>
   <p>When your PIN has not been entered for 14 days, Malinois asks for it before arming, so you find
@@ -159,7 +163,7 @@
   <p>Malinois never stores your PIN, only a scrambled check of it, so nobody can look it up. To
   choose a new one:</p>
   <ol>
-    <li>If Malinois is armed, end Guided Access first: triple-click the side button and enter its
+    <li>If Malinois is armed, end Guided Access first: triple-click the side (or Home) button and enter its
     passcode.</li>
     <li>Delete Malinois and install it again from the App Store.</li>
     <li>Malinois says <strong>Your Malinois PIN was kept</strong>. Tap <strong>Forgot PIN?</strong>,
@@ -212,8 +216,9 @@
   <p>With Pro on the armed device and <strong>Cross-device alerts</strong> on
   (<strong>Settings → iCloud</strong>), a tamper or a disarm alerts your other iPhone, iPad and Apple
   Watch signed in to the same Apple Account. They come through iCloud, usually within seconds when
-  both devices are online. Tamper alerts are Time Sensitive, so they get through Focus and Sleep;
-  disarm alerts do not.</p>
+  both devices are online. Tamper alerts are Time Sensitive, so they get through Focus and Sleep.
+  When three come within a minute, the ones after them arrive quietly until two and a half minutes pass without one;
+  since 1.15 one sounds again ten minutes after the last that sounded. Disarm alerts are not Time Sensitive.</p>
   <p>An alert that arrives late (for example because the armed iPhone was offline) shows when it
   arrived, not when it happened. The Event Log shows the real time.</p>
 
@@ -235,16 +240,22 @@
   </ol>
 
   <h3>Home doesn’t list my other armed device.</h3>
-  <p>Home (Pro) lists your other armed devices by their Device label in Settings, or the model’s
-  name when the label is blank. Two devices with the same name show as one, and one with the same
-  name as this device isn’t listed, so give each device its own label. A device is listed once its
-  arm reaches iCloud and Home next checks: when Home appears, when Malinois comes forward, or when
-  you close the Event Log.</p>
+  <p>Home (Pro) lists your other armed devices. Since 1.15 a device’s records carry an identifier it
+  makes for itself, so two devices with the same name are two rows; a record without one, such as one
+  made on an earlier version, is told apart by its Device label in Settings, or the model’s name when
+  the label is blank, so give each device its own label. A device is listed once its arm reaches
+  iCloud and Home next checks: when Home appears, when Malinois comes forward, or when you close the
+  Event Log. A device whose armed session was interrupted leaves the list once that device’s record of it reaches
+  iCloud (after a restart or a forced quit, only when Malinois next runs there), until it arms again. When
+  more than ten are armed, Home lists the ten armed most recently.</p>
 
   <h3>Apple Watch</h3>
   <p>Malinois on Apple Watch shows tamper and disarm alerts on your wrist, including those from the
   iPhone it is paired with (Pro, with Cross-device alerts on). Open Malinois on the watch once: it
-  signs up, asks to show alerts, and its screen says whether alerts will arrive.</p>
+  signs up, asks to show alerts, and its screen says whether it is ready for alerts. Alerts from its
+  iPhone can come over the link between them; any device's can come through iCloud, sent when that
+  device can reach iCloud and received when the watch has a connection, through its iPhone's
+  internet or its own Wi-Fi or cellular; watchOS decides when one shows.</p>
   <p>When the watch is near its iPhone, the iPhone sends its own alerts straight to the watch.
   watchOS decides when to wake the watch app for them, so they can take a little while. Each says
   when it happened, except a test alert, which shows no time, and the alert for a restart or a
@@ -273,8 +284,9 @@
 
   <h3>What is “Verify iCloud access”?</h3>
   <p>Before a newly installed copy of Malinois uploads anything, you confirm with Face ID, Touch ID
-  or your iPhone passcode that it is your iPhone (<strong>Settings → iCloud → Verify iCloud
-  access</strong>). This stops someone who reinstalls Malinois on your iPhone from reaching your
+  or your iPhone passcode that it is your iPhone: on Pro, with iCloud backup on, Malinois offers
+  this once, right after you set your PIN or recover it after a reinstall, and <strong>Settings →
+  iCloud → Verify iCloud access</strong> has it any time. This stops someone who reinstalls Malinois on your iPhone from reaching your
   iCloud evidence, unless they can also pass Face ID, Touch ID or your iPhone passcode. Until you
   verify, detection and capture work as usual, and what Malinois records stays on the iPhone, even
   after you verify: verify before you rely on iCloud. While Guided Access is on, the button is greyed out: iOS holds Face ID and passcode
@@ -294,19 +306,21 @@
 
   <h3>Can evidence be deleted?</h3>
   <p>Not one entry at a time: the Event Log has no way to delete a single entry, not even with your
-  PIN. It keeps your recent events and retires the oldest automatically. The exception is an event
+  PIN. It keeps your recent events and removes entries automatically, most often the oldest. The exception is an event
   log that Malinois set aside because it could not read it: the Event Log lists it at the top, and
   it stays, with the photos and clips it names, until you delete it there, which needs your PIN.
   Deleting Malinois deletes the evidence and settings it stored on the iPhone; your PIN and a few
   other small items stay in the iPhone’s Keychain, as the privacy policy lists. Copies in your
   iCloud are yours to manage in iOS Settings, under
-  your name → iCloud → Manage Account Storage. But each time Malinois starts, it checks that its
-  newest uploads are still there; if most are gone, it says so on Home and uploads again what the
-  iPhone recorded and still holds (while <strong>iCloud backup</strong> is off, they wait until you
+  your name → iCloud → Manage Account Storage. But each time Malinois starts, and at most once an hour when it comes forward, it checks that
+  some of its uploads, the newest and some older ones, are still there; if most of either are gone, it says so on Home
+  and uploads again what the iPhone recorded, still holds and iCloud no longer has (while <strong>iCloud backup</strong>
+  is off, they wait until you
   turn it back on). To keep them deleted, leave iCloud backup off on the iPhones that recorded
   them, or delete Malinois from them. Malinois also removes older full-size photos and clips
-  from your iCloud by its <strong>iCloud Photo &amp; Video Storage</strong> setting (after 12 months
-  unless you change it), keeping each event's details, and never anything newer than 30 days. The
+  from your iCloud by its <strong>iCloud Photo &amp; Video Storage</strong> setting (on a new install, only once you
+  choose a period; an install from before 1.15 goes on with its setting, 12 months unless you changed it), keeping each
+  event's details, and never anything newer than 30 days. The
   setting covers the photos and clips from all your devices: if they are set differently, the
   shortest setting applies to all of them.</p>
 
@@ -361,9 +375,16 @@
   <p>The front camera by default, for an iPhone lying face up. With the Vision tripwire on (Pro), you
   can choose <strong>Rear</strong>, or <strong>Auto</strong> (rear when the iPhone is face down), for
   an iPhone lying face down and watching the room. <strong>Both</strong> (Pro) records the front and
-  rear cameras at once; a clip from the two at once has no sound (when they can’t record together,
-  the front camera records alone, with sound if <strong>Record audio in clips</strong> is on).
+  rear cameras at once; a clip from the two at once has no sound (when the iPhone can’t run them at
+  once, the front camera records alone, and its clip can have sound if <strong>Record audio in
+  clips</strong> is on and the microphone is allowed; when one camera’s recording fails or stops while both run,
+  the other’s clip is saved, without sound).
   Choose under <strong>Settings → Capture → Camera</strong>.</p>
+
+  <h3>On iPad, no photo or clip is taken.</h3>
+  <p>Malinois is an iPhone app, and iPadOS can make the camera unavailable to it while other apps
+  share the screen (windowed apps, Stage Manager, Split View or Slide Over). Each event then says so.
+  In the iPad's Settings, under Multitasking &amp; Gestures, choose Full Screen Apps before you arm.</p>
 
   <h2 id="pro">Malinois Pro</h2>
 

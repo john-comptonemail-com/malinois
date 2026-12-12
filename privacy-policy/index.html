@@ -52,7 +52,7 @@
 
   <h1>Privacy Policy — Malinois</h1>
   <div class="meta">
-    <div><strong>Effective date:</strong> 28 November 2026</div>
+    <div><strong>Effective date:</strong> 12 December 2026</div>
     <div><strong>Developer:</strong> John Compton</div>
     <div><strong>Contact:</strong> <a href="mailto:support@comptonemail.com">support@comptonemail.com</a></div>
   </div>
@@ -73,7 +73,9 @@
     camera. <strong>Whenever a camera session is live the app shows an on-screen recording
     indicator that cannot be disabled.</strong> (With the Proximity tripwire on, as by default, iOS turns
     the display off while something covers the sensor at the top of the screen, as in a call; the recording goes
-    on.) Nothing is recorded or stored while the camera is
+    on.) The indicator is on the screen, so a phone placed face down for the rear camera, or with its screen
+    turned away, shows it only to whoever picks it up or looks at the screen.
+    Nothing is recorded or stored while the camera is
     merely held ready — images are written only when a tripwire fires, or, with the signal-loss
     response on (the default), when the armed phone has been without a connection it had while
     armed for 30 seconds and the Motion tripwire has not tripped in the last 10 seconds; an
@@ -88,12 +90,14 @@
     what changed; it can be from minutes or hours earlier, and it stays on your iPhone unless
     you share the event’s evidence. This tripwire is off unless you switch it on.</li>
     <li><strong>Microphone</strong> — to listen or record, only if you turn on the Sound tripwire
-    or <em>Record audio in clips</em>; both are off by default, and the app asks for microphone
-    access at that moment, not at launch. It listens for sudden sounds nearby as a tamper tripwire, and records
+    or <em>Record audio in clips</em>; both are off by default, and the app asks for microphone access at that
+    moment, or at an ARM that needs it if iOS has never asked, in either case with Guided Access off, not at
+    launch. It listens for sudden sounds nearby as a tamper tripwire, and records
     audio in an evidence clip. (A clip recorded from both cameras at once, with the camera set to
     “Both”, has no sound: recording from two cameras leaves no room for the microphone. The app
-    says so in Settings and again before arming. When the two cameras can’t record together, the
-    clip comes from the front camera alone and follows <em>Record audio in clips</em>.) In Siren
+    says so in Settings and again before arming. When the iPhone can’t run the two cameras at once,
+    the clip comes from the front camera alone and follows <em>Record audio in clips</em>; when one camera’s
+    recording fails or stops while both run, the other’s clip is saved, without sound.) In Siren
     mode the siren plays from the iPhone’s own speaker with the one audio setting iOS lets an app
     keep on the speaker, which is a recording setting: nothing is recorded or listened to with it,
     but iOS may show its orange microphone indicator while the siren sounds.</li>
@@ -112,14 +116,26 @@
   <ul>
     <li>a photo or short video/audio clip captured by the device’s own cameras and microphone, and</li>
     <li>event metadata (such as the timestamp, which sensor triggered and its readings, and a device
-    label you optionally set).</li>
+    label you optionally set, or the device’s model name, such as “iPhone Air”, when you leave it blank).</li>
   </ul>
   <p>It also keeps status entries, armed or not, such as arming and disarming, changes to protection
   settings, and iCloud backup turned off or on; on Pro with iCloud backup on, these go to your
-  iCloud too. While it is armed, with Pro and iCloud backup on, it sends a heartbeat to your iCloud
+  iCloud too. A status entry can also name an audio output, such as headphones, by the name iOS
+  gives it, which can include a person’s name: one an alarm played through instead of the device’s
+  speaker, and, since 1.15, one connected while the device was armed. While it is armed, with Pro and iCloud backup on, it sends a heartbeat to your iCloud
   every five minutes with the device label, the battery level, whether the device is charging and
   its thermal state, each heartbeat numbered and tied to that armed session, so your other devices
-  can show when it was last heard from.</p>
+  can show when it was last heard from. When you tap ARM with Pro and iCloud backup on, it also saves
+  an empty record in your iCloud and then deletes it, to check that iCloud can take a save; if the
+  connection drops at that moment, the empty record can stay in your iCloud.</p>
+  <p>Since 1.15 the events and status entries it sends to your iCloud also carry, when Malinois can
+  read it, a random identifier that the device makes for itself, so your other devices can tell
+  apart two devices with the same label. It stays the same when you change the label or reinstall
+  Malinois on that device, so it ties that device’s records together. Someone who can see the
+  records of two iCloud accounts the device has used could also tell that they came from the same
+  device. It says nothing else about the device. If iCloud refuses a status entry with either of the
+  two errors a missing field can cause, Malinois sends it again without the identifier and, once
+  that lands, leaves the identifier out of later status entries until the app next starts.</p>
 
   <h2>Where that information goes</h2>
   <ul>
@@ -185,8 +201,8 @@
 
   <h2>Data retention and deletion</h2>
   <ul>
-    <li>Evidence is retained locally up to the app’s storage limits, after which the oldest items
-    are pruned automatically. You can review events in the app’s Event Log; there is no way to
+    <li>Evidence is retained locally up to the app’s storage limits, after which items are removed
+    automatically, most often the oldest. You can review events in the app’s Event Log; there is no way to
     delete a single event. One exception to both: an event log that Malinois set aside because it
     could not read it stays, with the photos and clips it names, until you delete it in the Event
     Log; the storage limits do not remove it.</li>
@@ -199,22 +215,26 @@
     when iCloud Keychain is on, the membership also syncs through it, so it follows you to a new
     iPhone. Two signing records stay in the Keychain too, on this iPhone only: the IDs of its
     evidence-signing keys, and a key that checks the log’s record of what its size limit removed,
-    so that a reinstall cannot hide earlier signing. Neither holds photos, clips or event records.</li>
+    so that a reinstall cannot hide earlier signing. Neither holds photos, clips or event records.
+    Since 1.15 the random identifier described above stays in the Keychain too, on this iPhone only, so a
+    reinstalled Malinois goes on using it.</li>
     <li>Evidence in your private iCloud is yours to manage and delete through your iCloud storage.
-    Each time the app starts, though, it checks that its newest uploads are still there; if most are
-    gone, it says so on Home and uploads again what it recorded and still holds (while the app’s
-    <em>iCloud backup</em> is off, they wait until you turn it back on). To keep evidence deleted
-    from iCloud, leave <em>iCloud backup</em> off on the devices that recorded it, or delete Malinois
-    from them, which also deletes the evidence they hold.</li>
-    <li>The app also removes older full-size photos and clips from your iCloud by its <em>iCloud
-    Photo &amp; Video Storage</em> setting (after 12 months unless you choose otherwise: 1, 3 or 6
-    months, manual only, or keep forever). It keeps each event’s details and thumbnail and the arm
-    and disarm records, and never deletes anything newer than 30 days. When the setting is a number
-    of months, it also removes this iPhone’s older heartbeats the same way, keeping each armed
-    session’s latest one, which your other devices show as “Last heard from”. <em>Free up iCloud
-    space…</em> in Settings removes full-size photos and clips only. Both act on the photos and clips
-    from all your devices on the iCloud account, not only this iPhone’s: if your devices are set
-    differently, the shortest setting applies to all of them.</li>
+    Each time the app starts, though, and at most once an hour when it comes back to the screen, it checks that some of its uploads, the newest and some older
+    ones, are still there; if most of either are gone, it says so on Home and uploads again what it
+    recorded, still holds and iCloud no longer has (while the app’s <em>iCloud backup</em> is off,
+    they wait until you turn it back on). To keep evidence deleted from iCloud, leave <em>iCloud
+    backup</em> off on the devices that recorded it, or delete Malinois from them, which also
+    deletes the evidence they hold.</li>
+    <li>The app also removes older full-size photos and clips from your iCloud by its <em>iCloud Photo
+    &amp; Video Storage</em> setting (only once you choose a period: 1, 3, 6 or 12 months, or manual
+    only; a new install starts at keep forever, and an install from before version 1.15 goes on with
+    its setting, 12 months unless you changed it). It keeps each event’s details and thumbnail and
+    the arm and disarm records, and never deletes anything newer than 30 days. When the setting is a
+    number of months, it also removes this iPhone’s older heartbeats the same way, keeping each
+    armed session’s latest one, which your other devices show as “Last heard from”. <em>Free up
+    iCloud space…</em> in Settings removes full-size photos and clips only. Both act on the photos
+    and clips from all your devices on the iCloud account, not only this iPhone’s: if your devices
+    are set differently, the shortest setting applies to all of them.</li>
   </ul>
 
   <h2>Recording other people — your responsibility</h2>
