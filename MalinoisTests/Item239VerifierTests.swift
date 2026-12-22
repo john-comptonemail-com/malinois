@@ -6,9 +6,10 @@
 //  one more attachment, `visionReference`, and its time one more fact, `visionReferenceTakenAt`, in no new bundle format.
 //  The Mac verifier checks attachments by name and reads a record's facts as an open list, so this release's verifier
 //  and 1.10's, built as a reader builds it from the source of its release (`v1.10-b82`), both check a bundle with the
-//  still and end in PASS, and both find a still altered after signing. macOS only, as the verifier's other tests: the
-//  core's Mac run compiles it with the verifier's code and names the earlier source; on the simulator this file is
-//  empty. A proof of the format, not of new code: it passes before the build, as it must.
+//  still and find that it checks out (1.10's says PASS; this release's, under the tests' own root, which is not Apple's,
+//  NOT CHECKED AGAINST APPLE: BACKLOG 284), and both find a still altered after signing. macOS only, as the verifier's
+//  other tests: the core's Mac run compiles it with the verifier's code and names the earlier source; on the simulator
+//  this file is empty. A proof of the format, not of new code: it passes before the build, as it must.
 //
 
 #if os(macOS)
@@ -37,9 +38,10 @@ final class Item239VerifierTests: XCTestCase {
         let phone = try TestPhone(appIDHash: MalinoisVerifier.appIDHash)
         let bundle = try signedBundle(phone)
         var outcome = MalinoisVerifier.run([bundle.path, "--root", try rootFile(phone).path], appIDHash: MalinoisVerifier.appIDHash)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
-        // This verifier says what a pass shows after PASS (1.10's ends there).
-        XCTAssertTrue(outcome.text.contains("\nPASS\n"), outcome.text)
+        // Under the tests' own root, not Apple's, this verifier's verdict is NOT CHECKED AGAINST APPLE, with exit status 3
+        // (BACKLOG 284), and what the result shows follows it; 1.10's says PASS, with 0, and ends there.
+        XCTAssertEqual(outcome.status, 3, outcome.text)
+        XCTAssertTrue(outcome.text.contains("\nNOT CHECKED AGAINST APPLE\n"), outcome.text)
         XCTAssertTrue(outcome.text.contains("visionReference"), "it names the still it checked: \(outcome.text)")
         try Data("altered".utf8).write(to: bundle.appendingPathComponent("\(EvidenceBundle.attachmentsFolder)/visionReference.jpg"))
         outcome = MalinoisVerifier.run([bundle.path, "--root", try rootFile(phone).path], appIDHash: MalinoisVerifier.appIDHash)

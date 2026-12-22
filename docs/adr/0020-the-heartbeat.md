@@ -50,7 +50,12 @@ when every field is encrypted, a per-session record saved over (choice (a) of th
   by number (a fetch per beat); a plaintext, indexed session field (the platform learns which
   records belong together).
 - Since 1.15 (ADR 0112, BACKLOG item 265's group 3): two beats in a row that miss iCloud while the phone shows a
-  network write a quiet status entry, and the next beat that reaches iCloud its end; a beat that iCloud refuses for a
-  full iCloud names it on Home; and the ARM tap saves, then deletes, one empty record of this type named
+  network, when each is sent and when its result comes, write a quiet status entry, and the next beat that reaches
+  iCloud with a network showing in the same way its end (a beat sent or answered with no network counts for neither),
+  with a length counted from the first of the two, leaving out time Malinois was off the screen, which can include
+  time with no network (1.16: the owner's ruling on neon-10, BACKLOG 276); at most three such stretches an armed
+  session, the third one's end not written; a beat
+  that iCloud refuses for a full iCloud names it on Home; and the ARM tap saves, then deletes, one empty record of this
+  type named
   `beat-check-v2-` and a random ID, which no version reads and no release build subscribes to. A beat still never
   sounds anything.

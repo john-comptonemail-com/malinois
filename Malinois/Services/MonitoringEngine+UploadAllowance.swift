@@ -27,11 +27,15 @@ extension MonitoringEngine {
         return true
     }
 
-    /// The first marked event of a session armed with Pro, with backup on, writes one quiet entry naming the session, so
-    /// its ZIP shows it; in a session armed on the free tier, or with backup off, the mark is set with no entry.
+    /// The first marked event of a session armed with Pro, with backup on, built while new events go to the verified
+    /// account, writes one quiet entry naming the session, so its ZIP shows it; in a session armed on the free tier, with
+    /// backup off, or on an install whose new events go to no account (never verified, or another account seen), the
+    /// mark is set with no entry, as nothing of it goes to iCloud (ADR 0117), and a later marked event of the session
+    /// writes the entry once they do.
     func noteMarkedEvent(_ event: Event) {
         guard event.filesStayOnThisPhone == true, let session = event.armedSession, session != Event.noArmedSession,
-              armedPro, settings.cloudBackupKnownOn, !allowanceEntriesWritten.contains(session) else { return }
+              armedPro, settings.cloudBackupKnownOn, cloud.enrollment.newEventsBindToVerifiedAccount,
+              !allowanceEntriesWritten.contains(session) else { return }
         allowanceEntriesWritten.insert(session)
         logStateChange(Event.uploadAllowanceReachedKind, armedSession: session)
     }

@@ -23,7 +23,9 @@ queued copy of the same alert always follows.
 2. **It is taken off once the inbox has handled it:** posted on its own, added to the summary, or passed over as one
    already shown or counted. It is taken off after the record of alerts shown is written; the two share the alert's
    notification identifier, so a stop between the two writes leaves it on both, and the next run passes it over: it is
-   never shown twice, and never on neither.
+   never on neither. A stop after watchOS accepted the post and before the record of alerts shown is written leaves it
+   unrecorded and owed, so the next launch or wake shows it again (corrected in 1.16, from an outside reading of 1.15's
+   source).
 3. **The alerts left are handed to the inbox at each launch** (before the link can hand new ones over) **and at each
    wake for the link,** oldest first, counted in flight, so a wake is held for them as for new ones and given back at
    its deadline as now. One still in hand is not handed in again. One handled more than an hour after its event joins

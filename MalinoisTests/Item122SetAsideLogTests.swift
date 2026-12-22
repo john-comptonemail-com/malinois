@@ -945,13 +945,16 @@ final class Item122SetAsideLogTests: XCTestCase {
         XCTAssertEqual(CloudSyncState.synced.badge(held: true, setAside: true), "Synced when set aside", "no hold applies")
     }
 
-    /// A set-aside record's badge is grey whatever it says: green would read as a state checked now (item 227's DS-2). The
-    /// two screens that draw it, read from the source tree.
-    func testASetAsideRecordsBadgeIsGrey() throws {
-        let row = try source("Malinois/Views/EventLogView.swift")
-        XCTAssertTrue(row.contains("if setAside { return .secondary }"), "the row")
-        let detail = try source("Malinois/Views/EventDetailView.swift")
-        XCTAssertTrue(detail.contains("if setAside { return .secondary }"), "the event's screen")
+    /// A set-aside record's badge is grey whatever it says: green would read as a state checked now (item 227's DS-2). Since
+    /// 1.16 one rule gives both screens their colour (`CloudSyncState.tint`, ADR 0117): grey for a set-aside record. Both
+    /// screens, laid out, draw a set-aside record's badge grey (`Item276FileCopiesTests`'
+    /// `testBothScreensDrawTheBadgeInTheRulesColour`), which replaced this test's reading of their source.
+    func testASetAsideRecordsBadgeIsGrey() {
+        for state in [CloudSyncState.synced, .pending, .localOnly] {
+            XCTAssertEqual(state.tint(held: false, setAside: true), .grey, "\(state)")
+            XCTAssertEqual(state.tint(held: false, setAside: true, recordOnly: true), .grey, "\(state), past its allowance")
+        }
+        XCTAssertEqual(CloudSyncState.BadgeTint.grey.color, .secondary)
     }
 
     /// The guard: a record of the event log keeps its "Last heard from" row and its badge as before.
@@ -971,10 +974,12 @@ final class Item122SetAsideLogTests: XCTestCase {
         XCTAssertEqual(detail.components(separatedBy: "Heartbeat.showsLastHeard(for: current, pro: entitlements.proActive, "
                                          + "setAside: setAside)").count - 1, 2, "the read and the row")
         XCTAssertTrue(detail.contains("guard !setAside, entitlements.proActive else { return nil }"), "no hold reason")
-        XCTAssertTrue(detail.contains("current.cloudSyncState.badge(held: holdReason != nil, setAside: setAside)"))
+        XCTAssertTrue(detail.contains("let held = holdReason != nil, recordOnly = current.filesStayOnThisPhone == true"))
+        XCTAssertTrue(detail.contains("current.cloudSyncState.badge(held: held, setAside: setAside, recordOnly: recordOnly)"))
         let row = try source("Malinois/Views/EventLogView.swift")
         XCTAssertTrue(row.contains("guard !setAside, entitlements.proActive else { return nil }"), "no hold note")
-        XCTAssertTrue(row.contains("event.cloudSyncState.badge(held: holdReason != nil, setAside: setAside)"))
+        XCTAssertTrue(row.contains("let held = holdReason != nil, recordOnly = event.filesStayOnThisPhone == true"))
+        XCTAssertTrue(row.contains("event.cloudSyncState.badge(held: held, setAside: setAside, recordOnly: recordOnly)"))
         let screen = try source("Malinois/Views/SetAsideLogView.swift")
         XCTAssertTrue(screen.contains("EventRow(event: record, setAside: true, alsoInLog: alsoInLog)"))
     }

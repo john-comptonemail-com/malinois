@@ -19,6 +19,42 @@ extension MonitoringEngine {
     /// entry saying later ones are not (BACKLOG 265's group 6, part 7; RULED A).
     nonisolated static let maxLapseRecords = 5
 
+    /// Where the countdown's lapses are counted across countdowns (BACKLOG 276's neon-6): the run's count and when its last
+    /// lapse came, saved as a cancelled countdown's run is (`cancelRunKey`), so a relaunch goes on with it; an armed
+    /// session going live removes it.
+    nonisolated static let countdownLapseRunKey = "com.malinois.arming.countdownLapseRun"
+
+    /// A lapse before the sensors run (the countdown, or calibration before its card), under the cap of five that an armed
+    /// session's lapses have (BACKLOG 276's neon-6; ADR 0115, decision 7 and its amendment of 2026-12-15): a run's first
+    /// five are recorded, each with its alert, as before; the sixth writes one quiet entry saying later ones are not; later
+    /// ones write and send nothing. The run goes on across countdowns, through a Cancel and an ARM tap and a relaunch, until
+    /// an armed session goes live or a lapse comes ten minutes or more after the run's last, as a cancelled countdown's run
+    /// does (`cancelRunGap`). The lapse's number is saved before its record is written; the flag a relaunch reads is set
+    /// only for a written record, so a kill during a lapse past the cap is recorded at the next launch
+    /// ("armingInterrupted").
+    func recordCountdownLapse(now: Date = Date()) {
+        let defaults = UserDefaults.standard
+        let number = Self.countdownLapseNumber(run: defaults.dictionary(forKey: Self.countdownLapseRunKey), now: now)
+        defaults.set(["count": number, "last": now.timeIntervalSince1970], forKey: Self.countdownLapseRunKey)
+        if number <= Self.maxLapseRecords {
+            logInterruptedSession(cause: Self.backgroundInterruptionCause(guidedAccessOn: guidedAccessEnabled,
+                                                                          duringCountdown: true))
+            defaults.set(true, forKey: Self.backgroundLapseLoggedKey)   // after the record (item 144's L)
+        } else if number == Self.maxLapseRecords + 1 {
+            logStateChange(Event.countdownLapsesCappedKind)
+        }
+    }
+
+    /// Pure: a countdown lapse's number in its run, from the run saved before it: one more than the run's count when this
+    /// lapse comes less than ten minutes after the run's last and not before it (a clock moved back starts a run of its
+    /// own, as a cancel does: codex-6 on 1.8.2), otherwise 1. A count past the cap goes no higher than one past the entry,
+    /// so a run's saved number stays small however long it goes on.
+    nonisolated static func countdownLapseNumber(run: [String: Any]?, now: Date) -> Int {
+        guard let run, let count = run["count"] as? Int, let last = run["last"] as? TimeInterval,
+              now.timeIntervalSince1970 >= last, now.timeIntervalSince1970 - last < cancelRunGap else { return 1 }
+        return min(max(count, 0), maxLapseRecords + 1) + 1
+    }
+
     /// Sets the display brightness from the current state — highest priority first:
     /// capture flash → disarm PIN entry → tamper alert → recording → covert black.
     func refreshBrightness() {
@@ -230,6 +266,10 @@ extension MonitoringEngine {
     /// `previousBrightness` was captured at `beginArming` — deliberately not re-sampled here,
     /// where the display may already have been dimmed by the ambient sensor.
     func markWatchLive() {
+        // A departure recorded before the sensors ran is the countdown's and covers no stop of this armed session: its
+        // flag goes before the marker is planted, so a close before Malinois returns is recorded at the next launch
+        // (BACKLOG 276's f4e1). A departure under the card comes after this, and its flag stands.
+        UserDefaults.standard.removeObject(forKey: Self.backgroundLapseLoggedKey)
         UserDefaults.standard.set(Double(previousBrightness), forKey: Self.armedMarkerKey)
         plantBootStamp()   // beside the marker: lets the next launch tell a restart from a kill (53)
         // The recovered watch is now protected; the armed marker covers it from here (F1).

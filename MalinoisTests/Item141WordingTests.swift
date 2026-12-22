@@ -97,16 +97,16 @@ final class Item141WordingTests: XCTestCase {
         let engine = try await wipedEngine(backupOn: false)
         await engine.checkCloudCopies()
         let notice = try XCTUnwrap(engine.cloudResetNotice)
-        XCTAssertTrue(notice.contains("when iCloud backup is turned back on"), notice)
+        XCTAssertTrue(notice.contains("They will upload again when you turn iCloud backup back on."), notice)
         XCTAssertFalse(notice.contains("is uploading"), notice)
     }
 
-    /// With backup on, the notice is as before.
+    /// With backup on, the notice says they are uploading (item 273's (1): the approved words).
     func testWithBackupOnTheNoticeSaysTheyAreUploading() async throws {
         let engine = try await wipedEngine(backupOn: true)
         await engine.checkCloudCopies()
         let notice = try XCTUnwrap(engine.cloudResetNotice)
-        XCTAssertTrue(notice.contains("This phone is uploading 5 of them again."), notice)
+        XCTAssertTrue(notice.contains("Malinois is uploading them again."), notice)
     }
 
     /// Codex's codex-1 on 76: the notice follows the switch. Turned back on, as it asks, it says the records are
@@ -116,11 +116,11 @@ final class Item141WordingTests: XCTestCase {
         await engine.checkCloudCopies()
         XCTAssertTrue(engine.setCloudBackup(true))
         let on = try XCTUnwrap(engine.cloudResetNotice)
-        XCTAssertTrue(on.contains("This phone is uploading 5 of them again."), on)
-        XCTAssertFalse(on.contains("turned back on"), on)
+        XCTAssertTrue(on.contains("Malinois is uploading them again."), on)
+        XCTAssertFalse(on.contains("back on"), on)
         XCTAssertTrue(engine.setCloudBackup(false))
         let off = try XCTUnwrap(engine.cloudResetNotice)
-        XCTAssertTrue(off.contains("5 of them will upload again when iCloud backup is turned back on."), off)
+        XCTAssertTrue(off.contains("They will upload again when you turn iCloud backup back on."), off)
     }
 
     /// Five of this phone's records went up under this account, and iCloud now holds none of them. The installation

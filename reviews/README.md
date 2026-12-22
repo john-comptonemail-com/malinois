@@ -22,3 +22,4 @@ against a phone is left out of its report until its fix ships, and the release's
 - [1.13](1.13/README.md): three full reviews, eight reports.
 - [1.14](1.14/README.md): four full reviews, eleven reports.
 - [1.15](1.15/README.md): one full review, three reports.
+- [1.16](1.16/README.md): one full review, five reports; and the look at build 96, two reports.

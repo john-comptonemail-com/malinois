@@ -10,8 +10,8 @@
 import SwiftUI
 
 /// The other devices armed now, on Home in plain view (ADR 0107): what Home read for each, shown. The reads are Home's
-/// (`read`), run outside the part of Home that `.scrollingIfNeeded()` keeps twice, so each device is read once a round
-/// (round p, GPT-6-o.8).
+/// (`read`), run outside Home's scroll view, so each device is read once a round (round p, GPT-6-o.8); Home's pull to
+/// refresh does not restart them (item 271's B).
 struct OtherDevicesSection: View {
     let devices: [Heartbeat.ArmedDevice]
     /// Each session's latest answer; the last one stays shown while the next read runs.

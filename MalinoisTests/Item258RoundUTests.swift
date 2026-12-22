@@ -159,6 +159,7 @@ final class Item258RoundUTests: XCTestCase {
     /// Round t's phone (item 169's): Pro, verified for "owner", offline, disarmed on Home, the PIN set and entered
     /// recently, so ARM asks for nothing.
     private func offlinePhone() async throws -> Phone {
+        try KeychainTestEntitlement.require()
         XCTAssertTrue(KeychainService.setPIN("7391"))
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         let gate = CloudEnrollment(file: root.appendingPathComponent("enrollment-258u/state.json"),

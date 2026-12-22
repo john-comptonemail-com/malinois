@@ -216,6 +216,11 @@ struct EventDetailView: View {
                 || event.secondaryCamera != nil)
     }
 
+    /// The line of a removal whose check of iCloud is owed (`Event.mediaDiscardUnchecked`): the storage cap removed the
+    /// file, and whether iCloud has a copy is not known yet, or ever where the check cannot run (ADR 0117; the owner's
+    /// approved words, 2026-12-14). Shown while the record names no photo or clip of the capture (f2d14, f2f7).
+    static let copyNotKnownLine = "The storage cap removed the local full capture. It isn't known whether iCloud has a copy."
+
     /// The explanation beside the still (item 239; the owner's "wording approved", 2026-11-12).
     static let visionReferenceExplanation =
         "Vision tripped on a slow change: over a third of the view had changed since then."
@@ -250,6 +255,15 @@ struct EventDetailView: View {
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .reportedOnScreen("The storage cap removed the local full capture. No copy is available in iCloud.")
+            }
+            // Removed with its check of iCloud owed: whether iCloud has a copy is not known (ADR 0117), with or without a
+            // thumbnail, on any tier; on Pro the download below stays offered. Said while the record names no photo or clip
+            // of it: a download that brought one back ends it (f2d14, f2f7; the owner's "a").
+            if current.mediaDiscardUnchecked == true, current.mediaDiscarded != true, current.storedCameraNames.isEmpty {
+                Label(Self.copyNotKnownLine, systemImage: "questionmark.circle")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .reportedOnScreen(Self.copyNotKnownLine)
             }
             // Past its armed session's allowance, its files were never uploaded (ADR 0114): said on Pro where the record
             // shows a stored capture; another device shows its own line, and no download.
@@ -419,9 +433,10 @@ struct EventDetailView: View {
                 HStack {
                     Text("Exfiltration").foregroundStyle(.secondary)
                     Spacer()
-                    let badge = current.cloudSyncState.badge(held: holdReason != nil, setAside: setAside)
+                    let held = holdReason != nil, recordOnly = current.filesStayOnThisPhone == true
+                    let badge = current.cloudSyncState.badge(held: held, setAside: setAside, recordOnly: recordOnly)
                     Label(badge, systemImage: "icloud")
-                        .foregroundStyle(holdReason == nil ? syncColor : .secondary)
+                        .badgeTint(current.cloudSyncState.tint(held: held, setAside: setAside, recordOnly: recordOnly))
                         .reportedOnScreen(badge)
                 }
                 .font(.subheadline)
@@ -453,16 +468,6 @@ struct EventDetailView: View {
         .font(.subheadline)
     }
 
-    private var syncColor: Color {
-        // It never uploads (item 213), and its badge is what the file recorded, never a state checked now, so never
-        // green (item 227's DS-2).
-        if setAside { return .secondary }
-        switch current.cloudSyncState {
-        case .synced:    return .green
-        case .pending:   return .orange
-        case .localOnly: return .red
-        }
-    }
 }
 
 /// A minimal line chart for a sensor trace.

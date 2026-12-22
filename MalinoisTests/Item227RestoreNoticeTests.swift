@@ -34,21 +34,30 @@ final class Item227RestoreNoticeTests: XCTestCase {
 
     // MARK: - Through the engine's pulls
 
-    /// The launch's pull did not run to the end: Home says so (W6).
-    func testALaunchPullThatDidNotRunToTheEndIsSaidOnHome() async throws {
+    /// Since 1.16 (item 262's ruling A; docs/design/home-icloud-pulls.md, part 2): the launch's pull that did not run
+    /// to the end puts up nothing on Home; Home's own pull, owed, says how the log reads. Red at 1.16's commit: the line.
+    func testALaunchPullThatDidNotRunToTheEndSaysNothing() async throws {
         let rig = makeRig()
-        rig.engine.cloudFetchForTesting = { _ in ([], false) }
-        try await launch(rig)
-        XCTAssertEqual(rig.engine.lastCloudPull, CloudPullOutcome(complete: false, unreadable: 0))
+        let asked = TestFlag()
+        rig.engine.cloudFetchForTesting = { _ in
+            asked.value = true
+            return ([], false)
+        }
+        rig.entitlements.resolveForTesting(as: .trial)
+        try await waitUntil("the launch's pull") { asked.value && !rig.engine.cloudRestoreInProgress }
+        XCTAssertNil(rig.engine.lastCloudPull, "the launch's failure puts up nothing")
         let shown = try home(rig)
-        XCTAssertTrue(shown.contains(CloudPullOutcome.homeIncomplete), "\(shown)")
+        XCTAssertFalse(shown.contains(CloudPullOutcome.homeIncomplete), "\(shown)")
     }
 
-    /// The same, at the top of the Event Log (W7), which is a list the owner can pull down even with no event in it.
+    /// A pull the owner asked for (the Event Log's pull-down) that did not run to the end: the top of the Event Log says so
+    /// (W7), a list the owner can pull down even with no event in it.
     func testTheEventLogSaysItAtItsTopEvenWithNothingElseToList() async throws {
         let rig = makeRig()
-        rig.engine.cloudFetchForTesting = { _ in ([], false) }
+        rig.engine.cloudFetchForTesting = { _ in ([], true) }
         try await launch(rig)
+        rig.engine.cloudFetchForTesting = { _ in ([], false) }
+        _ = await rig.engine.syncFromCloud(limit: EventStore.maxEvents)
         XCTAssertTrue(rig.store.events.isEmpty, "nothing else to list")
         let shown = try shownOnScreen(NavigationStack { EventLogView() }
             .environmentObject(rig.store).environmentObject(rig.engine)
@@ -59,9 +68,11 @@ final class Item227RestoreNoticeTests: XCTestCase {
     /// A later pull, the Event Log's own, runs to the end: Home says nothing of it any more.
     func testALaterPullThatRunsToTheEndClearsIt() async throws {
         let rig = makeRig()
-        var complete = false
+        var complete = true
         rig.engine.cloudFetchForTesting = { _ in ([], complete) }
         try await launch(rig)
+        complete = false
+        _ = await rig.engine.syncFromCloud(limit: EventStore.maxEvents)
         XCTAssertEqual(rig.engine.lastCloudPull?.complete, false)
         complete = true
         _ = await rig.engine.syncFromCloud(limit: EventStore.maxEvents)
@@ -94,12 +105,15 @@ final class Item227RestoreNoticeTests: XCTestCase {
         let rig = makeRig()
         let gate = PullGate()
         defer { gate.letGo() }   // a held fetch is let go, so no test's run waits on it after it ends
+        var complete = true
         rig.engine.cloudFetchForTesting = { _ in
             await gate.wait()
-            return ([], false)
+            return ([], complete)
         }
         gate.open = true
         try await launch(rig)
+        complete = false
+        _ = await rig.engine.syncFromCloud(limit: EventStore.maxEvents)   // the Event Log's pull-down, not to the end
         XCTAssertEqual(rig.engine.lastCloudPull?.complete, false)
         gate.open = false
         let verify = Task { await rig.engine.cloudAccessVerified() }
@@ -212,7 +226,8 @@ final class Item227RestoreNoticeTests: XCTestCase {
     func testThePullsUseEachFetchsOwnResult() throws {
         let transfers = try String(contentsOf: Self.root.appendingPathComponent(
             "Malinois/Services/MonitoringCloudCoordinator+Transfers.swift"), encoding: .utf8)
-        XCTAssertTrue(transfers.contains("let fetch = await cloud.fetchRecentEventsReporting(limit: limit)"))
+        // Since 1.16 the pull's own lease goes with it (ADR 0116): one lookup per pull.
+        XCTAssertTrue(transfers.contains("let fetch = await cloud.fetchRecentEventsReporting(limit: limit, lease: lease)"))
         XCTAssertFalse(transfers.contains("cloud.lastFetchComplete"), "no shared field read after a fetch")
         XCTAssertFalse(transfers.contains("cloud.lastFetchFailed"), "nor for a push's answer")
     }
@@ -223,15 +238,17 @@ final class Item227RestoreNoticeTests: XCTestCase {
     // These two run the engine's pulls through the real fetch.
 
     /// The launch's restore through the real fetch, one of its four queries failing: the pull did not run to the end, so
-    /// Home is told, and the restore owed since the install stays owed.
+    /// the restore owed since the install stays owed; since 1.16 Home is not told by the launch's pull (item 262's ruling
+    /// A): Home's own pull says how the log reads. Red at 1.16's commit: the line.
     func testALaunchRestoreWhoseFetchFailsAQueryStaysOwed() async throws {
         let (cloud, queries) = try await verifiedCloud()
         let rig = makeRig(cloud: cloud)
         XCTAssertNotNil(rig.store.restoreOwedSince, "a new install owes a restore")
         rig.entitlements.resolveForTesting(as: .trial)   // the launch: its retry, then its pull
         try await answer(queries, count: 4, failing: 0)
-        try await waitUntil("the launch's pull") { rig.engine.lastCloudPull != nil && !rig.engine.cloudRestoreInProgress }
-        XCTAssertEqual(rig.engine.lastCloudPull, CloudPullOutcome(complete: false, unreadable: 0), "one query failed")
+        try await waitUntil("the launch's pull") { !rig.engine.cloudRestoreInProgress && cloud.lastFetchFailed }
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertNil(rig.engine.lastCloudPull, "the launch's failure puts up nothing")
         XCTAssertNotNil(rig.store.restoreOwedSince, "a restore that did not run to the end settles nothing")
     }
 
@@ -331,6 +348,9 @@ final class Item227RestoreNoticeTests: XCTestCase {
         XCTAssertTrue(verified, "a verified installation")
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "account-a" }
+        // iOS says "available", as for a verified account: the Simulator has no account, and Home's own status check
+        // would otherwise end the verification, which since the end look's round clears the line (t1-astra-11).
+        cloud.accountStatusForTesting = .available
         cloud.readDeadlineForTesting = 10
         let queries = HeldQueries()
         cloud.readSubmitForTesting = { queries.add($0) }

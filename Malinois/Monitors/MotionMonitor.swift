@@ -42,6 +42,9 @@ final class MotionMonitor: SensorMonitor {
     private var measuredCalibration: [MotionReadingsRecorder.Reading] = []
     #endif
     private var lastGravity: (x: Double, y: Double, z: Double)?   // most recent sample
+    /// Whether the resting pose is this session's: false from each calibration's start until its readings set one, or,
+    /// with none, until the first watched reading does (BACKLOG 276's f3e8).
+    private var poseKnown = false
 
     // Calibration accumulation.
     private var calibrating = false
@@ -142,6 +145,7 @@ final class MotionMonitor: SensorMonitor {
     func startWatchingForTesting(at start: Date, restingGravity gravity: (x: Double, y: Double, z: Double)) {
         restingGravity = gravity
         sessionRestingGravity = gravity
+        poseKnown = true
         hasTripped = false
         watchStartedAt = uptime(at: start)
         lastSampleAt = nil
@@ -232,6 +236,9 @@ final class MotionMonitor: SensorMonitor {
         // Each calibration starts from the default, so no earlier arm's noise carries over (part 2).
         noiseFloor = Self.defaultNoiseFloor
         learnedBar = nil
+        // Nor its pose: until this session's readings set one, it is unknown (BACKLOG 276's f3e8).
+        poseKnown = false
+        lastGravity = nil
         // An earlier calibration's readings go too, so one that gets none learns nothing from them.
         gravitySamples.removeAll()
         accelSamples.removeAll()
@@ -277,6 +284,7 @@ final class MotionMonitor: SensorMonitor {
             }
             restingGravity = (sum.0 / n, sum.1 / n, sum.2 / n)
             sessionRestingGravity = restingGravity   // the immovable anchor for this watch
+            poseKnown = true
         }
         // Clamped at BOTH ends: a dead-quiet calibration can't set an impossibly low bar, and a vibrating one can't set an
         // unreachable bar (F-06). Fewer than two readings learn nothing, and the default stands (part 2).
@@ -421,6 +429,13 @@ final class MotionMonitor: SensorMonitor {
 
     private func evaluate(gravity g: CMAcceleration, accelMagnitude mag: Double) {
         lastGravity = (g.x, g.y, g.z)   // remembered for re-baselining on rearm()
+        // A calibration that got no reading learned no pose: this session's first reading is it; acceleration is still
+        // judged (BACKLOG 276's f3e8).
+        if !poseKnown {
+            restingGravity = (g.x, g.y, g.z)
+            sessionRestingGravity = restingGravity
+            poseKnown = true
+        }
 
         // Maintain trace ring buffer regardless of trip state.
         traceBuffer.append(mag)
@@ -452,6 +467,10 @@ final class MotionMonitor: SensorMonitor {
     }
 
     func recentTrace() -> [Double] { traceBuffer }
+
+    /// Its readings emptied, whether or not its sampling can start (BACKLOG 276's astra-2): `start()` empties them only
+    /// when it samples.
+    func clearReadings() { traceBuffer.removeAll() }
 
     /// The learned resting noise floor (g) — surfaced in the calibration summary.
     var calibratedNoiseFloor: Double { noiseFloor }

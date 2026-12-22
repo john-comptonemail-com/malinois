@@ -25,7 +25,7 @@ protocol MonitoringArmingHost: AnyObject {
     func armingSetArmAnywayAsked(_ asked: Bool)
 
     // Exact existing beginArming fragments, in their original order around the flow's GA-lift choice.
-    func armingPrepareWatch()
+    func armingPrepareWatch(origin: MonitoringArmingFlow.ArmOrigin)
     /// `origin`: only the owner's ARM tap checks iCloud (BACKLOG 265's group 3, part 3).
     func armingPresentGuidedAccessCheck(origin: MonitoringArmingFlow.ArmOrigin)
     // Publish .arming then persist the inherited countdown marker, synchronously.

@@ -24,10 +24,12 @@ extension MonitoringCloudCoordinator {
 
     /// Pure (unit-tested): the automatic purge runs at most about daily on SUCCESS, and a
     /// failed attempt retries after a short backoff instead of waiting the full day (R3-9)
-    /// — but never a hot loop: every attempt, failed included, backs off at least an hour.
+    /// — but never a hot loop: every attempt, failed included, backs off at least an hour. A saved time later than now
+    /// (the clock moved back, or a damaged or edited store) is no recent run, as in the test alert's rule: the purge is
+    /// due, and its stamps replace it (f6q1).
     nonisolated static func autoPurgeDue(lastSuccess: Date?, lastAttempt: Date?, now: Date) -> Bool {
-        if let lastSuccess, now.timeIntervalSince(lastSuccess) < 20 * 3600 { return false }
-        if let lastAttempt, now.timeIntervalSince(lastAttempt) < 3600 { return false }
+        if let elapsed = lastSuccess.map({ now.timeIntervalSince($0) }), elapsed >= 0 && elapsed < 20 * 3600 { return false }
+        if let elapsed = lastAttempt.map({ now.timeIntervalSince($0) }), elapsed >= 0 && elapsed < 3600 { return false }
         return true
     }
 

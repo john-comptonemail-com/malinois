@@ -150,6 +150,17 @@ final class Item248RoundSTests: XCTestCase {
 
     private func texts(_ input: ArmCheck.Input) -> [String] { ArmCheck.lines(input).map(\.text) }
 
+    /// A healthy phone in Siren mode with Alarm on suspected attack on: no warning, and the alarm's grey line last (since
+    /// 1.16, BACKLOG 276's mythos-8, the end look's round), its failed send after it or not as the build's iCloud answered.
+    private func assertNoWarningButTheAlarmsLine(_ input: ArmCheck.Input, file: StaticString = #filePath,
+                                                 line: UInt = #line) {
+        let lines = ArmCheck.lines(input)
+        XCTAssertEqual(lines.filter { $0.level != .grey }.map(\.text), [], "no warning on this phone", file: file, line: line)
+        XCTAssertEqual(lines.count, 1, "one line: \(lines.map(\.text))", file: file, line: line)
+        XCTAssertTrue(lines.last?.text.hasPrefix(Item276AlarmWordsTests.sirenModeLine) == true,
+                      "the alarm's grey line: \(lines.map(\.text))", file: file, line: line)
+    }
+
     // MARK: - The screens (round l's)
 
     private func arming(_ rig: Rig) -> some View {
@@ -189,7 +200,10 @@ final class Item248RoundSTests: XCTestCase {
 
     /// A repeat arm on a healthy Pro phone, Require Guided Access on and Guided Access off: Start countdown is greyed
     /// out, so the list does not say "Nothing to fix."; once Guided Access is on, it does. Red: the list read only its
-    /// own lines, and said "Nothing to fix." above the greyed-out button.
+    /// own lines, and said "Nothing to fix." above the greyed-out button. Since 1.16's feature 4 (BACKLOG 276's
+    /// mythos-8, the end look's round), Siren mode with Alarm on suspected attack on shows the alarm's grey line, with
+    /// its failed send or without it as the Simulator's iCloud has answered: no warning, so the list may still say
+    /// "Nothing to fix.".
     func testARepeatArmWaitingForGuidedAccessDoesNotSayNothingToFix() async throws {
         let (rig, calls) = try await makeVerifiedRig(guidedAccessOn: false)
         let screen = try layOut(arming(rig))
@@ -197,7 +211,7 @@ final class Item248RoundSTests: XCTestCase {
         rig.engine.beginArming()
         let setUp = await waitUntil(timeout: 3) { calls.setupsFinished >= 1 }
         XCTAssertTrue(setUp, "the arm's alert setup answered")
-        XCTAssertEqual(texts(rig.engine.armCheckInput), [], "no line: nothing else to warn about on this phone")
+        assertNoWarningButTheAlarmsLine(rig.engine.armCheckInput)
         XCTAssertTrue(rig.engine.armingBlockedByGuidedAccess, "Start countdown waits for Guided Access")
         let laidOut = await waitUntil(timeout: 5) {
             [ArmCheck.heading, "Start countdown"].allSatisfy { screen.recorder.frames[$0] != nil }
@@ -213,7 +227,8 @@ final class Item248RoundSTests: XCTestCase {
         rig.engine.cancelArming()
     }
 
-    /// Guard: Require Guided Access on and Guided Access already on, a healthy phone's list says "Nothing to fix.".
+    /// Guard: Require Guided Access on and Guided Access already on, a healthy phone's list says "Nothing to fix.", the
+    /// alarm's grey line beside it since 1.16 (BACKLOG 276's mythos-8, the end look's round).
     func testWithGuidedAccessOnTheListStillSaysNothingToFix() async throws {
         let (rig, calls) = try await makeVerifiedRig(guidedAccessOn: true)
         let screen = try layOut(arming(rig))
@@ -221,7 +236,7 @@ final class Item248RoundSTests: XCTestCase {
         rig.engine.beginArming()
         let setUp = await waitUntil(timeout: 3) { calls.setupsFinished >= 1 }
         XCTAssertTrue(setUp, "the arm's alert setup answered")
-        XCTAssertEqual(texts(rig.engine.armCheckInput), [])
+        assertNoWarningButTheAlarmsLine(rig.engine.armCheckInput)
         XCTAssertFalse(rig.engine.armingBlockedByGuidedAccess)
         let said = await waitUntil(timeout: 5) { screen.recorder.shown.contains("Nothing to fix.") }
         XCTAssertTrue(said, "\"Nothing to fix.\": \(screen.recorder.shown)")
@@ -269,13 +284,14 @@ final class Item248RoundSTests: XCTestCase {
         rig.engine.disarm()
     }
 
-    /// Guard: the owner's own arm with Require Guided Access off and Guided Access off has no such warning: the arming
-    /// screen recommends Guided Access instead, as before.
-    func testTheOwnersArmWithTheRequirementOffHasNoWarning() {
+    /// The owner's own arm with Require Guided Access off and Guided Access off: since 1.16 it has the warning too, beside
+    /// the arming screen's recommendation, as every arm that goes ahead with Guided Access off does (BACKLOG 276's
+    /// mythos-17; until then this guard left it out, and the list said "Nothing to fix.").
+    func testTheOwnersArmWithTheRequirementOffIsWarnedToo() {
         let rig = makeRig(cloud: CloudExfiltrator(), guidedAccessOn: false) { $0.requireGuidedAccess = false }
         rig.engine.beginArming()
         XCTAssertFalse(rig.engine.armWasAutoRecovered, "the owner's own arm")
-        XCTAssertFalse(rig.engine.armCheckInput.unconfined)
+        XCTAssertTrue(rig.engine.armCheckInput.unconfined)
         rig.engine.cancelArming()
     }
 }

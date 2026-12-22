@@ -48,6 +48,7 @@ final class Item169ReviewTests: XCTestCase {
     /// A Pro phone verified for "owner", offline (nothing it records reaches iCloud), disarmed on Home, the PIN set and
     /// entered recently, so ARM asks for nothing.
     private func offlinePhone(store: EventStore = EventStore(), enrollment: CloudEnrollment? = nil) async throws -> Phone {
+        try KeychainTestEntitlement.require()
         XCTAssertTrue(KeychainService.setPIN("7391"))
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         let gate: CloudEnrollment

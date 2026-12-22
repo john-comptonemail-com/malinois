@@ -124,7 +124,8 @@ final class CloudEnrollmentTests: XCTestCase {
         let gate = CloudEnrollment(file: file(), authenticate: { _ in auth.prompts += 1; return auth.allowed })
         _ = await gate.enroll(account: "account-a", resolve: { "account-a" })
         auth.allowed = false
-        let rejected = await gate.authorizeAccountControl(account: "account-a")
+        let lease = try XCTUnwrap(gate.authorize(account: "account-a"))
+        let rejected = await gate.authorizeAccountControl(lease: lease)
         XCTAssertNil(rejected)
         XCTAssertEqual(auth.prompts, 2)
         XCTAssertNotNil(gate.authorize(account: "account-a"))

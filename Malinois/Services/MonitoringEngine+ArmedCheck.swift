@@ -9,6 +9,16 @@
 
 import Foundation
 
+/// The owner's ARM tap's iCloud checks under way (BACKLOG 276's mythos-16): the arm's alert setup, from the tap, and its
+/// test save, from the account lookup's answer. Its generation is the arm's alert setup's, so a later arm's checks are
+/// never taken for an earlier one's. The arming list says "Checking iCloud…" while either is out.
+struct ArmICloudChecks: Equatable {
+    let generation: Int
+    var setupOut = true
+    var saveOut = false
+    var out: Bool { setupOut || saveOut }
+}
+
 extension MonitoringEngine {
 
     /// The check, on the heartbeat's timer from go-live to the disarm, on every tier (ADR 0100's decision 1). It backs
@@ -68,6 +78,26 @@ extension MonitoringEngine {
         alertSetupOwed = !nothingOwed
     }
 
+    // MARK: - The ARM tap's iCloud checks, for the arming list (BACKLOG 276's mythos-16)
+
+    /// The arm's alert setup answered (nothing owed or owed: either way, no longer out). Its warm-up is over, so a tap
+    /// whose account lookup made no save can no longer make one: no longer counted across arms (BACKLOG 276's f5v1).
+    func noteArmICloudSetupAnswered(_ generation: Int) {
+        if !armICloudSavesMade.contains(generation) { armICloudSavesOut.remove(generation) }
+        guard armICloudChecks?.generation == generation else { return }
+        armICloudChecks?.setupOut = false
+    }
+
+    /// The arm's test save is out (`out`), from the account lookup's answer, or answered: for its own arm's checks, and,
+    /// whatever arm is the current one, among the saves out across arms (BACKLOG 276's f5w1), where the tap has counted
+    /// since its lookup began (f5v1).
+    func noteArmICloudSaveCheck(_ generation: Int, out: Bool) {
+        if out { armICloudSavesOut.insert(generation) } else { armICloudSavesOut.remove(generation) }
+        if !out { armICloudSavesMade.remove(generation) }
+        guard armICloudChecks?.generation == generation else { return }
+        armICloudChecks?.saveOut = out
+    }
+
     // MARK: - When monitoring last ran (decision 5)
 
     /// Where the check saves when monitoring last ran, beside the armed marker; the disarm and the next launch's
@@ -82,10 +112,13 @@ extension MonitoringEngine {
         UserDefaults.standard.removeObject(forKey: Self.armedLastRanKey)
     }
 
-    /// Reads and clears the saved time: nil when none was saved, as for a session armed under a version before 1.14.
+    /// Reads and clears the saved time: nil when none was saved, as for a session armed under a version before 1.14, and
+    /// when it is not a finite time, which no path writes: the interruption's record then has real times, which the log
+    /// can save.
     func consumeMonitoringRan() -> Date? {
         defer { clearMonitoringRan() }
-        return (UserDefaults.standard.object(forKey: Self.armedLastRanKey) as? Double).map(Date.init(timeIntervalSince1970:))
+        return (UserDefaults.standard.object(forKey: Self.armedLastRanKey) as? Double)
+            .flatMap { $0.isFinite ? Date(timeIntervalSince1970: $0) : nil }
     }
 
     /// When the armed session `session` last left a record of this phone's in the log: the latest start or end among

@@ -133,15 +133,15 @@ final class Item79RegressionTests: XCTestCase {
         XCTAssertFalse(EventLogView.bannerShowsSpinner(viewRetrying: false, sweepActive: false))
     }
 
-    /// Pure: between passes the count stops moving, and the banner says why. iCloud being
-    /// unavailable is the bigger news and keeps its own line.
+    /// Pure: between passes the count stops moving, and the banner says why. No account is the bigger news and keeps
+    /// its own line (since 1.16's feature 1, only no account asks the owner to sign in).
     func testTheBannerSaysWhyTheCountHasStoppedMoving() {
-        XCTAssertNil(EventLogView.bannerCaption(accountReady: true, sweepWaiting: false))
-        XCTAssertEqual(EventLogView.bannerCaption(accountReady: true, sweepWaiting: true),
+        XCTAssertNil(EventLogView.bannerCaption(account: .available, sweepWaiting: false))
+        XCTAssertEqual(EventLogView.bannerCaption(account: .available, sweepWaiting: true),
                        "Uploads are paused for a moment. The rest will continue automatically.")
-        XCTAssertEqual(EventLogView.bannerCaption(accountReady: false, sweepWaiting: true),
-                       EventLogView.bannerCaption(accountReady: false, sweepWaiting: false))
-        XCTAssertEqual(EventLogView.bannerCaption(accountReady: false, sweepWaiting: false)?.hasPrefix("Sign in to iCloud"), true)
+        XCTAssertEqual(EventLogView.bannerCaption(account: .noAccount, sweepWaiting: true),
+                       EventLogView.bannerCaption(account: .noAccount, sweepWaiting: false))
+        XCTAssertEqual(EventLogView.bannerCaption(account: .noAccount, sweepWaiting: false)?.hasPrefix("Sign in to iCloud"), true)
     }
 
     // MARK: - The sweep finishes the job (option 2)

@@ -8,6 +8,9 @@
   the only way out of the app" holds with Face ID and Touch ID off for ending Guided Access, which the setup now
   advises; with them allowed, an enrolled face or finger ends it too (ADR 0057). Its design, with a fourth part (the
   Side Button), is stated as it stands by ADR 0072 (2026-11-04, BACKLOG 153); this record keeps its decision.
+  Corrected 2026-12-19 (BACKLOG 276, feature 8's part A): Voice Control is not the only accessibility feature Guided
+  Access leaves running, AssistiveTouch is another (SECURITY.md); part 3 stands as decided, and the documents advise
+  leaving accessibility settings at their defaults while armed.
 - **Date:** 2026-10-18
 
 ## Context
@@ -35,8 +38,8 @@ arm, and before the first arm under Guided Access, both on one screen when they 
 5. The screen scrolls at any text size with its button kept in view, and shows the REC badge while a camera runs
    (guideline 2.5.14), as the arming screens do.
 6. The arming card, the countdown's reminder and the warning's tip stay as they are.
-7. Part 3 (1.8.1): turning Voice Control off, the one accessibility feature Guided Access leaves running, which can
-   be told to close Malinois. Due at every arm the owner starts until acknowledged, with or without Guided Access,
+7. Part 3 (1.8.1): turning Voice Control off, an accessibility feature Guided Access leaves running (not the only
+   one, found 2026-12-19), which can be told to close Malinois. Due at every arm the owner starts until acknowledged, with or without Guided Access,
    since it is set before arming. Its acknowledgment is never seeded at launch, so every install sees it once,
    installs updating from 1.8 included; one that acknowledged parts 1 and 2 sees it alone. The title, the button and
    the footnote stay: the arming card keeps its Voice Control line.

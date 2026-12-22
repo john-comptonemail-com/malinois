@@ -38,7 +38,10 @@ final class Item248RoundM8Tests: XCTestCase {
         let cloud = try await makeCloud()
         _ = await cloud.userRecordName()   // account-a named
         let status = Gate()
+        let checks = Counter()
         cloud.accountStatusAnswerForTesting = {
+            checks.count += 1
+            guard checks.count == 1 else { return .available }   // since 1.16, the fresh check after it is set aside
             await status.wait()
             return .temporarilyUnavailable   // account-a's answer, late
         }
@@ -52,6 +55,8 @@ final class Item248RoundM8Tests: XCTestCase {
         let shown = record(cloud)
         status.open()
         await checking.value
+        let fresh = await waitUntil(timeout: 3) { checks.count >= 2 }   // since 1.16 (ADR 0116; astra-d10)
+        XCTAssertTrue(fresh, "an answer set aside is followed by a fresh check")
         XCTAssertTrue(cloud.accountState.isReady, "account-a's late answer is set aside: \(cloud.accountState)")
         XCTAssertTrue(shown.states.allSatisfy(\.isReady), "account-a's late answer never shown: \(shown.states)")
     }
@@ -121,6 +126,9 @@ final class Item248RoundM8Tests: XCTestCase {
         XCTAssertTrue(verified, "a verified installation")
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "account-a" }
+        // Available from iOS's answer first: since 1.16 a lookup no longer sets it (ADR 0116).
+        cloud.accountStatusForTesting = .available
+        await cloud.refreshAccountState()
         cloud.accountStatusForTesting = nil
         cloud.readSubmitForTesting = { _ in }
         cloud.readDeadlineForTesting = 0.2

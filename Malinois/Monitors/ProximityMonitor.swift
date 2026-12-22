@@ -37,6 +37,36 @@ final class ProximityMonitor: SensorMonitor {
     /// a transition can't be judged without one — so nothing trips until it is seeded.
     private var lastNear: Bool?
 
+    /// Whether this device has the sensor (BACKLOG 276's mythos-19): iOS turns proximity monitoring on only where there is
+    /// one (Apple: "If the value … remains false, proximity monitoring isn't available"), and no iPad has one. Read back
+    /// once, the first time it is asked, and the switch left as it was. In the simulator, which stands for an iPhone here,
+    /// yes.
+    static var isAvailable: Bool {
+        #if DEBUG
+        if let availableForTesting { return availableForTesting }
+        #endif
+        #if targetEnvironment(simulator)
+        return true
+        #else
+        return readBack
+        #endif
+    }
+
+    /// iOS's answer, read once.
+    private static let readBack: Bool = {
+        let device = UIDevice.current
+        let wasOn = device.isProximityMonitoringEnabled
+        device.isProximityMonitoringEnabled = true
+        let available = device.isProximityMonitoringEnabled
+        device.isProximityMonitoringEnabled = wasOn
+        return available
+    }()
+
+    #if DEBUG
+    /// A test's answer to whether this device has the sensor (mythos-19).
+    static var availableForTesting: Bool?
+    #endif
+
     /// How long to wait before reading the resting state. `proximityState` is only meaningful
     /// once monitoring is enabled and is not reliably populated in the same turn, so reading it
     /// immediately can record "far" for a phone that is in fact face down — which would then

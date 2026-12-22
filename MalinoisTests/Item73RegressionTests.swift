@@ -367,18 +367,32 @@ final class Item73RegressionTests: XCTestCase {
     /// The Sound monitor's start seeds a ~1.5 s warm-up during which nothing trips — right for a
     /// resume after the siren, when the room may have changed, and pointless at go-live, where
     /// calibration has just set the baseline from three seconds of samples. The watch that
-    /// follows a calibration hears at once; a later restart warms up as before.
+    /// follows a calibration that heard the room hears at once; a later restart warms up as before, and so does
+    /// the watch after a calibration that heard nothing, which learned no room (BACKLOG 276's f3e7).
     func testTheSoundMonitorHearsAtOnceAfterCalibration() {
         XCTAssertEqual(AudioMonitor.warmupSampleCount(afterCalibration: true), 0)
         XCTAssertEqual(AudioMonitor.warmupSampleCount(afterCalibration: false), 15)
         let monitor = AudioMonitor()
+        let microphone = TestFlag(true)
+        monitor.recordingForTesting = { microphone.value }
+        monitor.currentLevelForTesting = { -55 }
+        monitor.deactivateAudioSessionForTesting = {}
         monitor.beginCalibration()
+        let sample = monitor.queuedMeterTickForTesting(calibration: true)
+        for _ in 0..<3 { sample() }
         monitor.endCalibration()
         monitor.start()
         XCTAssertEqual(monitor.warmupSamplesRemainingForTesting, 0, "fresh baseline: no warm-up at go-live")
         monitor.stop()
         monitor.start()
         XCTAssertEqual(monitor.warmupSamplesRemainingForTesting, 15, "a restart with no calibration warms up, as before")
+        monitor.stop()
+        microphone.value = false
+        monitor.beginCalibration()
+        for _ in 0..<3 { monitor.queuedMeterTickForTesting(calibration: true)() }
+        monitor.endCalibration()
+        monitor.start()
+        XCTAssertEqual(monitor.warmupSamplesRemainingForTesting, 15, "a calibration that heard nothing learned no room")
         monitor.stop()
     }
 

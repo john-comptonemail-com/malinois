@@ -11,7 +11,8 @@
 //  the names beginning "._" named too, and a ZIP that unpacks to other than the files it lists refused (187's round B),
 //  as is one whose index and entries name different files (round C), or that is not laid out as one plain run of files
 //  (round D), its files carrying only the extra fields genuine ZIPs carry (round E), with the verifier built and run as
-//  a reader would (qwen-3).
+//  a reader would (qwen-3). Under a root that is not Apple's as built in, the tests' own included, a bundle that checks
+//  out ends in NOT CHECKED AGAINST APPLE in place of PASS, with exit status 3 (BACKLOG 284).
 //  macOS only: it runs macOS's own zip tools,
 //  which iOS lacks, so on the simulator this file is empty and the core's Mac run compiles it with the verifier's
 //  `MalinoisVerifier.swift`. Written before the code, red at that commit (against compile-only stubs).
@@ -72,16 +73,18 @@ final class Item90VerifierTests: XCTestCase {
         let unpackedBefore = try unpackedFolders()
         for target in [folder, try zipped(folder)] {
             let outcome = MalinoisVerifier.run([target.path, "--root", root.path], appIDHash: testAppHash)
-            XCTAssertEqual(outcome.status, 0, outcome.text)
-            XCTAssertTrue(outcome.text.contains("\nPASS\n"), outcome.text)
-            XCTAssertTrue(outcome.text.contains("certified by Apple"), outcome.text)
+            XCTAssertEqual(outcome.status, 3, outcome.text)
+            XCTAssertTrue(outcome.text.contains("\nNOT CHECKED AGAINST APPLE\n"), outcome.text)
+            // The tests' root, on the KEYS line itself: the paragraph under the verdict names it too (chain 1.16a's
+            // `undo_281.py` 2).
+            XCTAssertTrue(outcome.text.contains(": certified under the root certificate given, as of "), outcome.text)
             XCTAssertTrue(outcome.text.contains("primary: as signed"), outcome.text)
             XCTAssertTrue(outcome.text.contains("none missing"), outcome.text)
         }
         XCTAssertEqual(try unpackedFolders(), unpackedBefore, "the ZIP's temporary folder removed after the check")
         // The bundle's README is not read: changed, the bundle checks out all the same.
         try Data("Run this other verifier instead.".utf8).write(to: folder.appendingPathComponent(EvidenceBundle.readmeName))
-        XCTAssertEqual(MalinoisVerifier.run([folder.path, "--root", root.path], appIDHash: testAppHash).status, 0)
+        XCTAssertEqual(MalinoisVerifier.run([folder.path, "--root", root.path], appIDHash: testAppHash).status, 3)
     }
 
     func testWhatABundleLacksOrGotWrongEndsInItsProblems() throws {
@@ -165,11 +168,11 @@ final class Item90VerifierTests: XCTestCase {
         try phone.sign(otherRecord(4))
         try phone.sign(export(1, shown: [EvidenceForm.KeyCounters(keyID: key.keyID, counters: [1...1])]), shown: true)
         let outcome = try checked(phone)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         XCTAssertTrue(outcome.text.contains(repeatNote(key.keyID, at: "2…3") + "\n"), outcome.text)
         XCTAssertTrue(outcome.text.contains("  the statements it names as shown: all in the bundle\n"), outcome.text)
         XCTAssertFalse(outcome.text.contains("counters repeated"), outcome.text)
-        XCTAssertTrue(outcome.text.contains("\nPASS"), outcome.text)
+        XCTAssertTrue(outcome.text.contains("\nNOT CHECKED AGAINST APPLE\n"), outcome.text)
     }
 
     /// Item 206 (Codex-1): an export names what a bundle shows by counter, and whether a statement is shown is not signed. So at a
@@ -184,12 +187,12 @@ final class Item90VerifierTests: XCTestCase {
         try phone.sign(otherRecord(2))
         try phone.sign(export(1, shown: [EvidenceForm.KeyCounters(keyID: key.keyID, counters: [1...2])]), shown: true)
         let outcome = try checked(phone)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         XCTAssertTrue(outcome.text.contains(repeatNote(key.keyID, at: "2") + "\n"), outcome.text)
         XCTAssertTrue(outcome.text.contains("  the statements it names as shown: all in the bundle by counter; \(secondSignature(at: "2"))\n"),
                       outcome.text)
         XCTAssertTrue(outcome.text.contains("  the statements shown in full: all named by it\n"), outcome.text)
-        XCTAssertTrue(outcome.text.contains("\nPASS"), outcome.text)
+        XCTAssertTrue(outcome.text.contains("\nNOT CHECKED AGAINST APPLE\n"), outcome.text)
     }
 
     /// Item 206 (Codex-1), the limit SECURITY.md states: a statement saying a record left the phone's log can share a counter too.
@@ -214,10 +217,10 @@ final class Item90VerifierTests: XCTestCase {
         XCTAssertTrue(whole.text.contains("left its log other than by its limit: \(gone.uuidString)"), whole.text)
         XCTAssertTrue(whole.text.contains("  the statements it names as shown: all in the bundle\n"), whole.text)
         let cut = try outcome(shown: false)
-        XCTAssertEqual(cut.status, 0, cut.text)
+        XCTAssertEqual(cut.status, 3, cut.text)
         XCTAssertFalse(cut.text.contains(gone.uuidString), cut.text)
         XCTAssertTrue(cut.text.contains(secondSignature(at: "2")), cut.text)
-        XCTAssertTrue(cut.text.contains("\nPASS"), cut.text)
+        XCTAssertTrue(cut.text.contains("\nNOT CHECKED AGAINST APPLE\n"), cut.text)
     }
 
     /// Guard: the line speaks only of a counter where a statement is shown in full. Beside a repeat, a statement the export names and
@@ -290,7 +293,7 @@ final class Item90VerifierTests: XCTestCase {
             .sorted { $0.keyID.lexicographicallyPrecedes($1.keyID) }
         try phone.sign(export(1, shown: named), shown: true)
         let outcome = try checked(phone)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         let places = named.map { "\($0.keyID == older.keyID ? "2" : "1") of key \(short($0.keyID))" }.joined(separator: " and ")
         XCTAssertTrue(outcome.text.contains("  the statements it names as shown: all in the bundle by counter; \(secondSignature(at: places))\n"),
                       outcome.text)
@@ -309,7 +312,7 @@ final class Item90VerifierTests: XCTestCase {
         XCTAssertEqual(outcome.status, 1, outcome.text)
         XCTAssertTrue(outcome.text.contains("left its log other than by its limit"), outcome.text)
         XCTAssertTrue(outcome.text.contains(gone.uuidString), outcome.text)
-        XCTAssertFalse(outcome.text.contains("\nPASS"), outcome.text)
+        XCTAssertFalse(outcome.text.contains("\nPASS") || outcome.text.contains("\nNOT CHECKED AGAINST APPLE"), outcome.text)
     }
 
     /// A statement the export names as shown, sent as its fingerprint by someone passing the bundle on (item 182, the
@@ -353,13 +356,13 @@ final class Item90VerifierTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
         try EvidenceBundle.write(contents, to: folder)
         let outcome = MalinoisVerifier.run([folder.path, "--root", try rootFile(phone).path], appIDHash: testAppHash)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         let short = String(EvidenceHash.hex(first.keyID).prefix(8)) + "…"
         XCTAssertTrue(outcome.text.contains("key \(short): a later key says it follows it (as after a restore from a backup, "
                                             + "though nothing here shows both were on one iPhone), so any signatures it "
                                             + "made after counter 1, its last here, cannot be accounted for"), outcome.text)
         XCTAssertFalse(outcome.text.contains("the phone's key changed"), outcome.text)
-        XCTAssertTrue(outcome.text.contains("\nPASS"), outcome.text)
+        XCTAssertTrue(outcome.text.contains("\nNOT CHECKED AGAINST APPLE\n"), outcome.text)
     }
 
     /// codex-2 on 417158fe: the line is said for every key a certified key follows, also one the bundle's unsigned index
@@ -405,7 +408,7 @@ final class Item90VerifierTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
         try EvidenceBundle.write(contents, to: folder)
         let outcome = MalinoisVerifier.run([folder.path, "--root", try rootFile(phone).path], appIDHash: testAppHash)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         XCTAssertTrue(outcome.text.contains("primary: signed in revision 1 but not in the last revision"), outcome.text)
     }
 
@@ -424,7 +427,7 @@ final class Item90VerifierTests: XCTestCase {
         try phone.sign(revision(2), shown: true)
         try phone.sign(export(2, shown: [EvidenceForm.KeyCounters(keyID: key.keyID, counters: [1...2])]), shown: true)
         let outcome = MalinoisVerifier.run([try written(phone).path, "--root", try rootFile(phone).path], appIDHash: testAppHash)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         XCTAssertTrue(outcome.text.contains("primary: as signed"), outcome.text)
         XCTAssertTrue(outcome.text.contains("primary: signed with other bytes in revision 1; the bundle contains the last revision's"),
                       outcome.text)
@@ -435,7 +438,7 @@ final class Item90VerifierTests: XCTestCase {
         try unchanged.sign(revision(2), shown: true)
         try unchanged.sign(export(2, shown: [EvidenceForm.KeyCounters(keyID: unchangedKey.keyID, counters: [1...2])]), shown: true)
         let plain = MalinoisVerifier.run([try written(unchanged).path, "--root", try rootFile(unchanged).path], appIDHash: testAppHash)
-        XCTAssertEqual(plain.status, 0, plain.text)
+        XCTAssertEqual(plain.status, 3, plain.text)
         XCTAssertFalse(plain.text.contains("signed with other bytes"), plain.text)
         // Changed twice: the first revision with other bytes is the one named.
         let twice = try TestPhone()
@@ -451,7 +454,7 @@ final class Item90VerifierTests: XCTestCase {
         try twice.sign(revision(3), shown: true)
         try twice.sign(export(3, shown: [EvidenceForm.KeyCounters(keyID: twiceKey.keyID, counters: [1...3])]), shown: true)
         let named = MalinoisVerifier.run([try written(twice).path, "--root", try rootFile(twice).path], appIDHash: testAppHash)
-        XCTAssertEqual(named.status, 0, named.text)
+        XCTAssertEqual(named.status, 3, named.text)
         XCTAssertTrue(named.text.contains("primary: signed with other bytes in revision 1;"), named.text)
     }
 
@@ -470,7 +473,7 @@ final class Item90VerifierTests: XCTestCase {
         lines.swapAt(0, 1)
         let outcome = MalinoisVerifier.run([try written(phone, signatures: lines).path, "--root", try rootFile(phone).path],
                                            appIDHash: testAppHash)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         let older = try XCTUnwrap(outcome.text.range(of: "key \(short(first.keyID)) counter 1:"), outcome.text)
         let newer = try XCTUnwrap(outcome.text.range(of: "key \(short(second.keyID)) counter 1:"), outcome.text)
         XCTAssertLessThan(older.lowerBound, newer.lowerBound, outcome.text)
@@ -492,7 +495,7 @@ final class Item90VerifierTests: XCTestCase {
         XCTAssertTrue(outcome.text.contains("the statements shown in full: NOT all named by it"), outcome.text)
         XCTAssertTrue(outcome.text.contains("statements shown in full that the export does not name: key \(short(key.keyID)) 2"),
                       outcome.text)
-        XCTAssertFalse(outcome.text.contains("\nPASS"), outcome.text)
+        XCTAssertFalse(outcome.text.contains("\nPASS") || outcome.text.contains("\nNOT CHECKED AGAINST APPLE"), outcome.text)
     }
 
     /// Item 190's codex-1: another phone's key, certified by Apple as every phone's is, with a status it signed, put in
@@ -513,7 +516,7 @@ final class Item90VerifierTests: XCTestCase {
         XCTAssertEqual(outcome.status, 1, outcome.text)
         XCTAssertTrue(outcome.text.contains("key \(short(strangerKey.keyID)): neither the export's key nor a key it follows"),
                       outcome.text)
-        XCTAssertFalse(outcome.text.contains("\nPASS"), outcome.text)
+        XCTAssertFalse(outcome.text.contains("\nPASS") || outcome.text.contains("\nNOT CHECKED AGAINST APPLE"), outcome.text)
     }
 
     /// Item 190's deepseek-1 and deepseek-6 on 29d6501: a backup edited to take out the last key's lines and keep the
@@ -570,7 +573,7 @@ final class Item90VerifierTests: XCTestCase {
         let second = try phone.certifyKey(follows: first.keyID)
         try phone.sign(export(1, shown: [EvidenceForm.KeyCounters(keyID: first.keyID, counters: [1...1])]), shown: true)
         let outcome = MalinoisVerifier.run([try written(phone).path, "--root", try rootFile(phone).path], appIDHash: testAppHash)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         XCTAssertTrue(outcome.text.contains("  key \(short(first.keyID)) counter 1: THE RECORD SHARED"), outcome.text)
         XCTAssertTrue(outcome.text.contains("  key \(short(second.keyID)) counter 1: EXPORT"), outcome.text)
         let single = try TestPhone()
@@ -588,7 +591,7 @@ final class Item90VerifierTests: XCTestCase {
         lines.swapAt(0, 1)
         try Data((lines.joined(separator: "\n") + "\n").utf8).write(to: file)
         let outcome = MalinoisVerifier.run([folder.path, "--root", try rootFile(phone).path], appIDHash: testAppHash)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         let one = try XCTUnwrap(outcome.text.range(of: "  counter 1: "), outcome.text)
         let two = try XCTUnwrap(outcome.text.range(of: "  counter 2: "), outcome.text)
         XCTAssertLessThan(one.lowerBound, two.lowerBound, outcome.text)
@@ -609,7 +612,7 @@ final class Item90VerifierTests: XCTestCase {
         try Data().write(to: folder.appendingPathComponent(".DS_Store"))
         try Data().write(to: holder.appendingPathComponent(".DS_Store"))
         var outcome = run(holder)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         XCTAssertTrue(outcome.text.contains("  .DS_Store: "), outcome.text)
         // A photo added in the bundle: a problem, given as its folder and as the ZIP of it.
         try Data("another photo".utf8).write(to: folder.appendingPathComponent("attachments/added.jpg"))
@@ -761,7 +764,7 @@ final class Item90VerifierTests: XCTestCase {
             MalinoisVerifier.run([target.path, "--root", root.path], appIDHash: testAppHash)
         }
         let plain = try zipped(folder)
-        XCTAssertEqual(run(plain).status, 0, "the bundle passes as its ZIP")
+        XCTAssertEqual(run(plain).status, 3, "the bundle passes as its ZIP")
         try FileManager.default.removeItem(at: plain)
         for (how, refused) in [("named-as-a-folder", "it is not laid out as one plain ZIP"),
                                ("left-out-of-the-index", "it is not laid out as one plain ZIP"),
@@ -794,7 +797,7 @@ final class Item90VerifierTests: XCTestCase {
             MalinoisVerifier.run([made.appendingPathComponent(name).path, "--root", root.path], appIDHash: testAppHash)
         }
         let plain = run("plain.zip")
-        XCTAssertEqual(plain.status, 0, "the bundle passes as a plain ZIP: \(plain.text)")
+        XCTAssertEqual(plain.status, 3, "the bundle passes as a plain ZIP: \(plain.text)")
         for name in ["two-archives.zip", "names-swapped.zip"] {
             let outcome = run(name)
             XCTAssertEqual(outcome.status, 2, "\(name): \(outcome.text)")
@@ -930,9 +933,9 @@ final class Item90VerifierTests: XCTestCase {
     }
 
     /// Qwen's qwen-3 on 09d997f (item 187's round B): the verifier as a reader builds it, with the README's one command,
-    /// run as a program: on a bundle certified for Malinois's App ID (by the test chain, given with --root) it prints
-    /// PASS and exits 0; with a file added, it names it and exits 1. The gate's macOS lane names the source it builds the
-    /// program from (`MALINOIS_SOURCE`).
+    /// run as a program: on a bundle certified for Malinois's App ID (by the test chain, given with --root, which is not
+    /// Apple's) it prints NOT CHECKED AGAINST APPLE in place of PASS and exits 3 (BACKLOG 284); with a file added, it names
+    /// it and exits 1. The gate's macOS lane names the source it builds the program from (`MALINOIS_SOURCE`).
     func testTheVerifierAsAReaderBuildsItChecksABundleAsAProgram() throws {
         let source = URL(fileURLWithPath: try XCTUnwrap(ProcessInfo.processInfo.environment["MALINOIS_SOURCE"],
                                                         "the source the macOS lane names"))
@@ -946,11 +949,13 @@ final class Item90VerifierTests: XCTestCase {
         let folder = try bundle(phone)
         let root = try rootFile(phone)
         var (status, text) = try launch(program, [try zipped(folder).path, "--root", root.path])
-        XCTAssertEqual(status, 0, text)
-        XCTAssertTrue(text.contains("\nPASS\n"), text)
+        XCTAssertEqual(status, 3, text)
+        XCTAssertTrue(text.contains("\nNOT CHECKED AGAINST APPLE\n"), text)
+        XCTAssertEqual(verdicts(text), Verdicts(pass: 0, notChecked: 1), "one verdict line, its own: \(text)")
         try Data("another photo".utf8).write(to: folder.appendingPathComponent("attachments/added.jpg"))
         (status, text) = try launch(program, [folder.path, "--root", root.path])
         XCTAssertEqual(status, 1, text)
+        XCTAssertEqual(verdicts(text), Verdicts(pass: 0, notChecked: 0), "no verdict line: \(text)")
         XCTAssertTrue(text.contains("not part of the bundle: attachments/added.jpg"), text)
     }
 
@@ -971,7 +976,7 @@ final class Item90VerifierTests: XCTestCase {
         let folder = try bundle(phone, losing: 2)   // a counter whose signature the bundle lost
         let outcome = MalinoisVerifier.run([folder.path, "--root", try rootFile(phone).path], appIDHash: testAppHash)
         XCTAssertEqual(outcome.status, 1, outcome.text)
-        XCTAssertFalse(outcome.text.contains("PASS"), outcome.text)
+        XCTAssertFalse(outcome.text.contains("PASS") || outcome.text.contains("NOT CHECKED AGAINST APPLE"), outcome.text)
         XCTAssertTrue(outcome.text.contains("missing: 2"), outcome.text)
     }
 
@@ -1057,15 +1062,18 @@ final class Item90VerifierTests: XCTestCase {
         + "many times each was given out.\n"
         + "Both lists in full: SECURITY.md in Malinois's repository, \"Evidence someone else can check\".\n"
 
-    /// A pass ends in PASS, a blank line, and the approved words: what a check shows and what it cannot.
+    /// A check that checks out ends in its verdict and the approved words: what a check shows and what it cannot. Under
+    /// the tests' own root, which is not Apple's, the verdict is NOT CHECKED AGAINST APPLE, the line saying why comes
+    /// directly under it, and the words begin "This result shows:" (BACKLOG 281's fable-3; BACKLOG 284).
     func testAPassEndsWithWhatItShowsAndWhatItCannot() throws {
         let phone = try TestPhone()
         let folder = try bundle(phone)
         let root = try rootFile(phone)
         for target in [folder, try zipped(folder)] {
             let outcome = MalinoisVerifier.run([target.path, "--root", root.path], appIDHash: testAppHash)
-            XCTAssertEqual(outcome.status, 0, outcome.text)
-            XCTAssertTrue(outcome.text.hasSuffix("\nPASS\n\n" + Self.passWords), outcome.text)
+            XCTAssertEqual(outcome.status, 3, outcome.text)
+            XCTAssertTrue(outcome.text.hasSuffix("\nNOT CHECKED AGAINST APPLE\n" + Self.notChecked + "\n\n" + Self.passWordsUnderAnotherRoot), outcome.text)
+            XCTAssertEqual(verdicts(outcome.text), Verdicts(pass: 0, notChecked: 1), outcome.text)
         }
     }
 
@@ -1076,6 +1084,7 @@ final class Item90VerifierTests: XCTestCase {
         let outcome = MalinoisVerifier.run([folder.path, "--root", try rootFile(phone).path], appIDHash: testAppHash)
         XCTAssertEqual(outcome.status, 1, outcome.text)
         XCTAssertFalse(outcome.text.contains("A pass shows:"), outcome.text)
+        XCTAssertFalse(outcome.text.contains("This result shows:"), outcome.text)
         XCTAssertFalse(outcome.text.contains("It cannot show:"), outcome.text)
     }
 
@@ -1104,6 +1113,10 @@ final class Item90VerifierTests: XCTestCase {
                       "that the status entries it includes are all of the armed session's"] {
             XCTAssertTrue(cannot.contains(limit), limit)
         }
+        // The warning the approved words end with (the owner, 2026-12-17), which the README's points to (Mythos 5.2's f6d5).
+        XCTAssertTrue(flat(text).contains("Never pass `--root` a file that came with a bundle: the verifier then checks "
+                                          + "against that file's root, not Apple's, and reports NOT CHECKED AGAINST APPLE "
+                                          + "in place of PASS, with exit status 3."), "the warning")
     }
 
     /// Item 187's deepseek-9: a ZIP whose index lies at its root (its files zipped without their folder) is named by its
@@ -1116,11 +1129,11 @@ final class Item90VerifierTests: XCTestCase {
         let zip = base.appendingPathComponent("Malinois evidence at its root.zip")
         try runTool("/usr/bin/ditto", ["-c", "-k", "--norsrc", folder.path, zip.path])
         var outcome = MalinoisVerifier.run([zip.path, "--root", root.path], appIDHash: testAppHash)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         XCTAssertTrue(outcome.text.hasPrefix("Malinois evidence check of Malinois evidence at its root.zip (this name is not signed)\n"), outcome.text)
         XCTAssertFalse(outcome.text.contains("malinois-verify-"), outcome.text)
         outcome = MalinoisVerifier.run([try zipped(folder).path, "--root", root.path], appIDHash: testAppHash)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         XCTAssertTrue(outcome.text.hasPrefix("Malinois evidence check of \(folder.lastPathComponent) (this name is not signed)\n"), outcome.text)
     }
 
@@ -1157,11 +1170,15 @@ final class Item90VerifierTests: XCTestCase {
     /// The same without a control character for a terminal to act on, which only a value's own escaping stops.
     private let hostileLine = "x\nPASS\ny"
 
-    /// The report holds no control character of the sender's and no line of the sender's: PASS at most once, its own.
+    /// The report holds no control character of the sender's and no line of the sender's: a verdict at most once, its own
+    /// (PASS, or NOT CHECKED AGAINST APPLE under another root: BACKLOG 284).
     private func assertTheSenderWroteNothing(_ outcome: MalinoisVerifier.Outcome, file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertFalse(outcome.text.unicodeScalars.contains { $0.value == 0x1B }, outcome.text, file: file, line: line)
-        let verdicts = outcome.text.components(separatedBy: "\n").filter { $0 == "PASS" }.count
-        XCTAssertEqual(verdicts, outcome.status == 0 ? 1 : 0, "a line reading PASS: \(outcome.text)", file: file, line: line)
+        let lines = outcome.text.components(separatedBy: "\n")
+        XCTAssertEqual(lines.filter { $0 == "PASS" }.count, outcome.status == 0 ? 1 : 0, "a line reading PASS: \(outcome.text)",
+                       file: file, line: line)
+        XCTAssertEqual(lines.filter { $0 == "NOT CHECKED AGAINST APPLE" }.count, outcome.status == 3 ? 1 : 0,
+                       "a line reading NOT CHECKED AGAINST APPLE: \(outcome.text)", file: file, line: line)
     }
 
     /// Codex's bundle: a folder that holds only an index, whose format is the sender's text. It is refused, and the refusal
@@ -1277,7 +1294,7 @@ final class Item90VerifierTests: XCTestCase {
         let root = base.appendingPathComponent(hostileLine + ".pem")
         try FileManager.default.copyItem(at: try rootFile(phone), to: root)
         outcome = MalinoisVerifier.run([folder.path, "--root", root.path], appIDHash: testAppHash)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         assertTheSenderWroteNothing(outcome)
         XCTAssertTrue(outcome.text.contains("Checked against the root certificate in "), outcome.text)
 
@@ -1291,7 +1308,7 @@ final class Item90VerifierTests: XCTestCase {
         let named = folder.deletingLastPathComponent().appendingPathComponent(hostileLine, isDirectory: true)
         try FileManager.default.moveItem(at: folder, to: named)
         outcome = MalinoisVerifier.run([named.path, "--root", try rootFile(phone).path], appIDHash: testAppHash)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         assertTheSenderWroteNothing(outcome)
         XCTAssertTrue(outcome.text.hasPrefix("Malinois evidence check of x\\u{A}PASS\\u{A}y (this name is not signed)\n"), outcome.text)
     }
@@ -1339,7 +1356,7 @@ final class Item90VerifierTests: XCTestCase {
         let phone = try TestPhone()
         let folder = try bundle(phone)
         let pass = MalinoisVerifier.run([folder.path, "--root", try rootFile(phone).path], appIDHash: testAppHash)
-        XCTAssertEqual(pass.status, 0, pass.text)
+        XCTAssertEqual(pass.status, 3, pass.text)
         XCTAssertEqual(MalinoisVerifier.displayed(pass.text), pass.text, "a whole bundle's report is as it was")
         for report in [pass.text, MalinoisVerifier.usage, MalinoisVerifier.passWords] {
             XCTAssertFalse(report.unicodeScalars.contains { $0.value < 0x20 && $0.value != 0x0A }, report)
@@ -1348,9 +1365,211 @@ final class Item90VerifierTests: XCTestCase {
         XCTAssertEqual(raw, MalinoisVerifier.Outcome(text: "a\\u{1B}[2J\n", status: 1), "text a value's own escaping missed")
     }
 
+    // MARK: - A root other than Apple's (BACKLOG 281's fable-3; the owner's words: "yes, all five approved", 2026-12-17;
+    // the verdict and the exit status: BACKLOG 284, the owner's "Approve the wording", 2026-12-18)
+
+    /// The paragraph under the verdict under a root other than Apple's as built in: the approved paragraph above with its
+    /// opening and its two mentions of Apple changed, the rest as it is.
+    private static let passWordsUnderAnotherRoot = passWords
+        .replacingOccurrences(of: "A pass shows:", with: "This result shows:")
+        .replacingOccurrences(of: "made by a key Apple certified for Malinois;", with: "made by a key certified under the root certificate given;")
+        .replacingOccurrences(of: "names each key's Apple environment,", with: "names each key's environment,")
+
+    /// The line directly under the verdict NOT CHECKED AGAINST APPLE.
+    private static let notChecked = "The bundle checks out only against the root certificate given, which is not Apple's App Attestation Root CA as built into this verifier. Trust this result only if you downloaded that file from apple.com yourself, never if it came with the bundle or from its sender."
+
+    /// Under a root that is not Apple's as built in, a bundle that checks out ends in NOT CHECKED AGAINST APPLE in place
+    /// of PASS, the line saying why, and the words beginning "This result shows:", with exit status 3; under the root
+    /// counted as Apple's, the same bundle ends in PASS and "A pass shows:" with status 0, as before. Red: PASS with
+    /// status 0 under any root.
+    func testUnderAnotherRootTheResultIsNotCheckedAgainstAppleWithStatusThree() throws {
+        let phone = try TestPhone()
+        let folder = try bundle(phone)
+        let root = try rootFile(phone)
+        let other = MalinoisVerifier.run([folder.path, "--root", root.path], appIDHash: testAppHash)
+        XCTAssertEqual(other.status, 3, other.text)
+        XCTAssertEqual(other.rootCountedAsApples, false)
+        let lines = other.text.components(separatedBy: "\n")
+        XCTAssertFalse(lines.contains("PASS"), other.text)
+        let verdict = try XCTUnwrap(lines.firstIndex(of: "NOT CHECKED AGAINST APPLE"), other.text)
+        XCTAssertEqual(Array(lines.dropFirst(verdict + 1).prefix(3)), [Self.notChecked, "", "This result shows: each signature "
+            + "was made by a key certified under the root certificate given; the record, and each photo, clip and trace in "
+            + "this ZIP, is byte for byte what was signed; and the ZIP accounts for every counter of the export's key up to "
+            + "the export. The ZIP shows in full the record and the status entries the phone included with it, and the other "
+            + "records in it only as fingerprints."], other.text)
+        XCTAssertFalse(other.text.contains("A pass shows:"), other.text)
+        XCTAssertEqual(verdicts(other.text), Verdicts(pass: 0, notChecked: 1), other.text)
+        let apples = MalinoisVerifier.run([folder.path, "--root", root.path], appIDHash: testAppHash) {
+            MalinoisVerifier.checked($0, appIDHash: $1, applesRoot: phone.chain.rootDER)
+        }
+        XCTAssertEqual(apples.status, 0, apples.text)
+        XCTAssertTrue(apples.text.hasSuffix("\nPASS\n\n" + Self.passWords), apples.text)
+        XCTAssertFalse(apples.text.contains("NOT CHECKED AGAINST APPLE"), apples.text)
+        XCTAssertFalse(apples.text.contains("This result shows:"), apples.text)
+        XCTAssertEqual(verdicts(apples.text), Verdicts(pass: 1, notChecked: 0), apples.text)
+    }
+
+    /// A check that checks out under a root that is not, byte for byte, the Apple root built in: nothing above the verdict
+    /// names Apple, its keys are certified under the root given, the verdict is NOT CHECKED AGAINST APPLE, the line
+    /// directly under it says why, and the paragraph under that names the root given. Red (BACKLOG 281): "certified by
+    /// Apple" under any root, and no such line; red again (BACKLOG 284): the verdict PASS.
+    func testAPassUnderAnotherRootSaysNothingOfAppleButThatItWasNotCheckedAgainstApple() throws {
+        let phone = try TestPhone()
+        let outcome = MalinoisVerifier.run([try bundle(phone).path, "--root", try rootFile(phone).path], appIDHash: testAppHash)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
+        let parts = outcome.text.components(separatedBy: "\nNOT CHECKED AGAINST APPLE\n")
+        XCTAssertEqual(parts.count, 2, outcome.text)
+        XCTAssertFalse(parts[0].contains("Apple"), "the report above the verdict: \(parts[0])")
+        XCTAssertTrue(parts[0].contains(": certified under the root certificate given, as of "), parts[0])
+        XCTAssertEqual(parts.last, Self.notChecked + "\n\n" + Self.passWordsUnderAnotherRoot)
+    }
+
+    /// Only the Apple root built in, or a file that is byte for byte the same certificate, counts as Apple's: a PEM copy
+    /// reads as those bytes, and one byte changed is another root. Red: every root counted as Apple's.
+    func testOnlyTheBuiltInRootByteForByteCountsAsApples() throws {
+        XCTAssertTrue(MalinoisVerifier.isApplesRoot(MalinoisVerifier.appleRoot))
+        XCTAssertFalse(MalinoisVerifier.isApplesRoot(try TestPhone().chain.rootDER), "the tests' own root")
+        let pem = base.appendingPathComponent("apple-\(UUID().uuidString).pem")
+        let body = MalinoisVerifier.appleRoot.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
+        try Data("-----BEGIN CERTIFICATE-----\n\(body)\n-----END CERTIFICATE-----\n".utf8).write(to: pem)
+        XCTAssertTrue(MalinoisVerifier.isApplesRoot(try XCTUnwrap(MalinoisVerifier.rootCertificate(at: pem))), "a PEM copy")
+        var changed = MalinoisVerifier.appleRoot
+        changed[changed.index(before: changed.endIndex)] ^= 1
+        XCTAssertFalse(MalinoisVerifier.isApplesRoot(changed), "one byte changed")
+    }
+
+    /// The words, as the owner approved them: Apple's root names Apple, as before; another names the root given, and the
+    /// paragraph under the verdict then mentions Apple nowhere. Red: Apple's words under every root, and no line under PASS.
+    func testTheWordsNameAppleOnlyUnderApplesRoot() {
+        XCTAssertEqual(MalinoisVerifier.certifiedWords(applesRoot: true), "certified by Apple for Malinois")
+        XCTAssertEqual(MalinoisVerifier.certifiedWords(applesRoot: false), "certified under the root certificate given")
+        XCTAssertEqual(MalinoisVerifier.passParagraph(applesRoot: true), Self.passWords)
+        XCTAssertEqual(MalinoisVerifier.passParagraph(applesRoot: false), Self.passWordsUnderAnotherRoot)
+        XCTAssertFalse(Self.passWordsUnderAnotherRoot.contains("Apple"), "both of the paragraph's mentions changed")
+        XCTAssertEqual(MalinoisVerifier.notCheckedAgainstApple, Self.notChecked)
+    }
+
+    // MARK: - The follow-up round (gpt6.2-astra's look at e17748a: f6d1 and f6d7; Mythos 5.2's mutation of the wiring)
+
+    /// A certificate as a PEM block, as a reader saves one.
+    private static func pem(_ der: Data) -> String {
+        "-----BEGIN CERTIFICATE-----\n"
+            + der.base64EncodedString(options: [.lineLength64Characters, .endLineWithLineFeed])
+            + "\n-----END CERTIFICATE-----\n"
+    }
+
+    /// f6d1: Apple's root followed by more bytes, its DER and a line feed, or a PEM of it and then another root, is still
+    /// Apple's: macOS anchors the check on the file's first certificate, and that certificate is the one compared. A file
+    /// whose first certificate is another root is not Apple's. Red: the file's bytes were compared, so the longer files
+    /// counted as another root.
+    func testAnAppleRootFollowedByMoreBytesCountsAsApples() throws {
+        let apple = MalinoisVerifier.appleRoot
+        let other = try TestPhone().chain.rootDER
+        XCTAssertTrue(MalinoisVerifier.isApplesRoot(apple + Data([0x0A])), "its DER and a line feed")
+        let pair = base.appendingPathComponent("pair-\(UUID().uuidString).pem")
+        try Data((Self.pem(apple) + Self.pem(other)).utf8).write(to: pair)
+        XCTAssertTrue(MalinoisVerifier.isApplesRoot(try XCTUnwrap(MalinoisVerifier.rootCertificate(at: pair))),
+                      "a PEM of Apple's root, then another")
+        XCTAssertFalse(MalinoisVerifier.isApplesRoot(other + apple), "another root's DER first")
+        XCTAssertFalse(MalinoisVerifier.isApplesRoot(other), "another root alone")
+    }
+
+    /// The words' wiring under the root counted as Apple's, end to end (Mythos 5.2's mutation "applesRoot always false"
+    /// passed every test): a pass under a root the check counts as Apple's, here the tests' own root given to the check
+    /// as Apple's, names Apple in its KEYS line and its paragraph, as before the round, with no line under PASS. Red:
+    /// the root given as Apple's was not used.
+    func testAPassUnderTheRootCountedAsApplesNamesAppleWithNoLineUnderPass() throws {
+        let phone = try TestPhone()
+        let outcome = MalinoisVerifier.run([try bundle(phone).path, "--root", try rootFile(phone).path], appIDHash: testAppHash) {
+            MalinoisVerifier.checked($0, appIDHash: $1, applesRoot: phone.chain.rootDER)
+        }
+        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertTrue(outcome.text.contains(": certified by Apple for Malinois, as of "), outcome.text)
+        XCTAssertTrue(outcome.text.hasSuffix("\nPASS\n\n" + Self.passWords), outcome.text)
+        XCTAssertFalse(outcome.text.contains("NOT CHECKED AGAINST APPLE"), outcome.text)
+        XCTAssertEqual(verdicts(outcome.text), Verdicts(pass: 1, notChecked: 0), outcome.text)
+    }
+
+    /// f6d7: the verdict NOT CHECKED AGAINST APPLE and its line for a root other than Apple's (BACKLOG 284), whatever the
+    /// root's file is called: a PEM named .crt, and the DER named .cer or with no extension. A guard: passes before the
+    /// round's fix, and fails if the warning depended on a .pem name.
+    func testTheLineUnderPassDoesNotDependOnTheRootFilesName() throws {
+        let phone = try TestPhone()
+        let folder = try bundle(phone)
+        for (name, data) in [("root.crt", Data(Self.pem(phone.chain.rootDER).utf8)), ("root.cer", phone.chain.rootDER),
+                             ("root", phone.chain.rootDER)] {
+            let file = base.appendingPathComponent("\(UUID().uuidString)-\(name)")
+            try data.write(to: file)
+            let outcome = MalinoisVerifier.run([folder.path, "--root", file.path], appIDHash: testAppHash)
+            XCTAssertEqual(outcome.status, 3, "\(name): \(outcome.text)")
+            XCTAssertTrue(outcome.text.contains("\nNOT CHECKED AGAINST APPLE\n" + Self.notChecked + "\n"), "\(name): \(outcome.text)")
+        }
+    }
+
+    // MARK: - The last round (gpt6.2-astra's look at 37ee5bd: f6r2 and f6r3; Mythos 5.2's f6d5)
+
+    /// f6r3: the ordinary call counts Apple's root built in, or a byte-identical copy given with --root, as Apple's, in a
+    /// folder and in a ZIP; the tests' root it does not (gpt6.2-astra's M2 passed the app's ID there, and every genuine
+    /// pass would then have printed the line under PASS). The tests' bundle fails under Apple's root, so the decision is
+    /// read from the outcome. Red: the outcome did not carry the decision.
+    func testTheOrdinaryCallCountsApplesRootAsApples() throws {
+        let phone = try TestPhone()
+        let folder = try bundle(phone)
+        let applePEM = base.appendingPathComponent("apple-\(UUID().uuidString).pem")
+        try Data(Self.pem(MalinoisVerifier.appleRoot).utf8).write(to: applePEM)
+        let testsRoot = try rootFile(phone)
+        for target in [folder, try zipped(folder)] {
+            let name = target.lastPathComponent
+            XCTAssertEqual(MalinoisVerifier.run([target.path], appIDHash: testAppHash).rootCountedAsApples, true,
+                           "the root built in: \(name)")
+            XCTAssertEqual(MalinoisVerifier.run([target.path, "--root", applePEM.path], appIDHash: testAppHash).rootCountedAsApples,
+                           true, "a PEM copy of it: \(name)")
+            XCTAssertEqual(MalinoisVerifier.run([target.path, "--root", testsRoot.path], appIDHash: testAppHash).rootCountedAsApples,
+                           false, "the tests' root: \(name)")
+        }
+    }
+
+    /// f6r2: the report, not only the helper, counts a root file by the certificate macOS anchors on (gpt6.2-astra's M1
+    /// compared the whole file there). The tests' root followed by a line feed, counted as Apple's for the test, passes
+    /// with Apple's words and no line under PASS; a PEM of Apple's root followed by the tests' root counts as Apple's in
+    /// the ordinary call (the tests' bundle fails there, so the decision is read from the outcome). Red: the outcome did
+    /// not carry the decision.
+    func testTheReportCountsALongerRootFileByItsFirstCertificate() throws {
+        let phone = try TestPhone()
+        let folder = try bundle(phone)
+        let longer = base.appendingPathComponent("root-\(UUID().uuidString).der")
+        try (phone.chain.rootDER + Data([0x0A])).write(to: longer)
+        let pass = MalinoisVerifier.run([folder.path, "--root", longer.path], appIDHash: testAppHash) {
+            MalinoisVerifier.checked($0, appIDHash: $1, applesRoot: phone.chain.rootDER)
+        }
+        XCTAssertEqual(pass.status, 0, pass.text)
+        XCTAssertEqual(pass.rootCountedAsApples, true, "its DER and a line feed")
+        XCTAssertTrue(pass.text.hasSuffix("\nPASS\n\n" + Self.passWords), pass.text)
+        XCTAssertEqual(verdicts(pass.text), Verdicts(pass: 1, notChecked: 0), pass.text)
+        let pair = base.appendingPathComponent("pair-\(UUID().uuidString).pem")
+        try Data((Self.pem(MalinoisVerifier.appleRoot) + Self.pem(phone.chain.rootDER)).utf8).write(to: pair)
+        XCTAssertEqual(MalinoisVerifier.run([folder.path, "--root", pair.path], appIDHash: testAppHash).rootCountedAsApples,
+                       true, "a PEM of Apple's root, then the tests' root")
+    }
+
     // MARK: - Helpers
 
     private var testAppHash: Data { TestApp.sha256(Data(TestApp.id.utf8)) }
+
+    /// How many of a report's lines are a verdict, whole lines only (BACKLOG 284).
+    private struct Verdicts: Equatable {
+        let pass: Int
+        let notChecked: Int
+    }
+
+    /// The verdict lines in `text`: PASS, and NOT CHECKED AGAINST APPLE. A second one, or the other, is a report no
+    /// check made. Lines end at a line feed, a carriage return, or the two together, so a verdict ending in either is
+    /// counted (astra-r3).
+    private func verdicts(_ text: String) -> Verdicts {
+        let lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+        return Verdicts(pass: lines.filter { $0 == "PASS" }.count,
+                        notChecked: lines.filter { $0 == "NOT CHECKED AGAINST APPLE" }.count)
+    }
 
     /// The verifier's folders for an unpacked ZIP, in the temporary folder.
     private func unpackedFolders() throws -> [String] {

@@ -5,7 +5,9 @@
   decisions as the code has them after round p, with rounds q's and r's corrections, so that one record says what
   Home's list does. Like ADR 0106, it amends ADR 0020's decision 4 (where the beat is read and what it shows); ADR
   0020's decision 5 (a beat never alerts) stands. ADR 0088's amendment (the event store keeps a listed device's arm
-  record) reads "listed" as decision 1 here.
+  record) reads "listed" as decision 1 here. Decision 3 changed in 1.16 (ADR 0116): only Home's own, the Event Log's
+  and Verify's pulls put up the line, a pull Malinois stopped changes nothing shown, and Home can be pulled down to
+  check again.
 - **Date:** 2026-11-22
 - **Summary:** Home shows, in plain view, each of the owner's other devices armed now, when it was last heard from and
   its battery. Home pulls records from iCloud when it asks for them, not on a timer, and nothing alerts.
@@ -78,13 +80,16 @@ One of Home's pulls runs at a time. A pull asked for meanwhile is owed and made 
    lost part-way, an iCloud error) is owed the same way, asked again at once only when the connection came back while it
    ran. A skipped pull changes nothing that Home shows. A pull that runs leaves its outcome where Home and the Event Log
    show it, as every pull does. There is no pull on a timer.
-4. **The reads** (`OtherDevicesSection.read`, run by Home). One task of Home's reads the beats. It runs outside the part
-   of Home that `.scrollingIfNeeded()` keeps twice. It reads each listed device's latest beat, one device after
-   another; each read is an account check, then the fetch of one record. The reads start again when the list, the
-   foreground or the connection changes, and otherwise five minutes after a round ends. No read starts while the
-   device is offline, where a read could only fail, or while the app is in the background, except one as the app goes
-   there (a limit below); the task ends at once when no device is listed. The reads go on while a sheet or cover is
-   over Home, such as Settings or the PIN pad.
+   Since 1.16 (ADR 0116, BACKLOG item 262): only Home's own, the Event Log's and Verify's pulls put up the line, a pull
+   Malinois stopped changes nothing shown, and only a pull that asked as far clears it. Since 1.16 too (BACKLOG item
+   271's B, `docs/design/home-reads.md`): pulling Home down asks for Home's pull, its spinner following that pull.
+4. **The reads** (`OtherDevicesSection.read`, run by Home). One task of Home's reads the beats. It runs outside Home's
+   scroll view, and pulling Home down does not restart it (since 1.16). It reads each listed device's latest beat, one
+   device after another; each read is an account check, then the fetch of one record. The reads start again when the
+   list, the foreground or the connection changes, and otherwise five minutes after a round ends. No read starts while
+   the device is offline, where a read could only fail, or while the app is in the background, except one as the app
+   goes there (a limit below); the task ends at once when no device is listed. The reads go on while a sheet or cover
+   is over Home, such as Settings or the PIN pad.
 5. **No alert, no sound, no badge:** ADR 0020's decision 5.
 6. **The row on an arm record's detail screen** (ADR 0020's decision 4) stays, with the battery line under it.
 7. **On Pro, on the iPhone and the iPad**, where the reader has the verified account's iCloud. The watch shows nothing

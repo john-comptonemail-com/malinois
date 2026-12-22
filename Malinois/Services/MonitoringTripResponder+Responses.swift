@@ -113,7 +113,7 @@ extension MonitoringTripResponder {
             // a retry due: its own capture warms the camera, and its release decides (BACKLOG 265's group 2, B's rule 1).
             if cameraShouldBeWarm && !isHandlingTrigger && !cadenceCaptureBusy && captureRetry == nil { warmActiveCamera() }
         case .runtimeError(let description):
-            Log.engine.error("Camera session runtime error: \(description, privacy: .public)")
+            Log.engine.error("Camera session runtime error: \(description, privacy: .private)")
             guard state.isActive else { return }
             // A report that names another session than the one live now was made in an earlier one and heard late: not
             // this session's error, so no notice, no entry, and none of this session's wait between repeats (ADR 0095's
@@ -536,6 +536,16 @@ extension MonitoringTripResponder {
         }
     }
 
+    /// Pure (unit-tested): what a trip's capture came to, for its alert's record (BACKLOG 276's f5v4): saved with no
+    /// camera missing, the fallback of "Both" to the front camera on a phone without multi-cam excepted, which the arm
+    /// says; failed; or none made, the camera off.
+    nonisolated static func captureOutcome(cameraOn: Bool, failure: CaptureFailureReason?, missingCameras: [String],
+                                           frontOnlyFallback: Bool, hasMedia: Bool) -> AlertCaptures.Outcome {
+        guard cameraOn else { return .none }
+        let missing = missingCameras.contains { !(frontOnlyFallback && $0 == "rear") }
+        return failure == nil && !missing && hasMedia ? .saved : .failed
+    }
+
     /// `wrongPIN`: the response to a wrong disarm PIN (item 49) — the record carries the attempt,
     /// and the capture is one front still whatever the settings say.
     func respond(triggeredSensors: [SensorType], startDate: Date, session: Int,
@@ -670,6 +680,9 @@ extension MonitoringTripResponder {
                                                   interruptedAt: lastInterruption?.at,
                                                   reason: lastInterruption?.reason)
         event.captureFailure = failure?.rawValue
+        let captureOutcome = Self.captureOutcome(cameraOn: settings.isEnabled(.camera), failure: failure,
+            missingCameras: Array(failuresByCamera.keys), frontOnlyFallback: bothRequested && !camera.supportsMultiCam,
+            hasMedia: event.mediaFilename != nil || event.secondaryMediaFilename != nil)   // for its alert (f5v4)
         // An interruption-class failure gets one bounded retry when the interruption ends
         // (item 54) — a still for this event, if the session is still armed by then. Parked
         // only while the session that failed the capture is still the live one: a retry never
@@ -725,8 +738,8 @@ extension MonitoringTripResponder {
         // 5. Re-arm the sensors NOW so the next tamper is caught immediately.
         reArm()
 
-        // 6. The escalation decision, which may sound the siren.
-        host?.tripFinishCapturedResponse()
+        // 6. The escalation decision, which may sound the siren, with what this capture came to (f5v4).
+        host?.tripFinishCapturedResponse(capture: captureOutcome)
 
         // 7. Then the camera, once, from the state now (BACKLOG 265's group 2, B's rules 3 and 4): after the escalation,
         //    so its use follows the siren's (clips become photos while a siren sounds or is due). Down in Battery saver,

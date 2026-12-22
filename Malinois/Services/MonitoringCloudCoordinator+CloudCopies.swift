@@ -122,7 +122,12 @@ extension MonitoringCloudCoordinator {
                 gone.contains(event.id) && event.cloudSyncState == .synced && enrollment.isBound(event, to: enrolled)
                     && (event.receiptEpoch ?? 0) == generation[event.id]
             }
-            guard found || requeued > 0 else { return }
+            // None queued again (each sent again meanwhile by another recovery): nothing to say (astra-d21), as no
+            // notice ever said "0 of them".
+            guard requeued > 0 else {
+                if found { Log.engine.info("Cloud copies missing (\(gone.count, privacy: .public)); none requeued") }
+                return
+            }
             cloudReuploadCount = requeued
             refreshCloudReuploadNotice()
             Log.engine.warning("Cloud copies missing (\(gone.count, privacy: .public) of \(sample.count + rest.count, privacy: .public)); requeued \(requeued, privacy: .public)")

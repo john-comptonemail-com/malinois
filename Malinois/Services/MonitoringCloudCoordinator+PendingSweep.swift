@@ -370,7 +370,12 @@ extension MonitoringCloudCoordinator {
                                                  floor: timing.sweepWaitFloor,
                                                  ceiling: timing.sweepWaitCeiling) else {
             if pass > 1 || remaining > 0 {
-                Log.engine.info("Pending sweep ended at pass \(pass, privacy: .public): \(landed, privacy: .public) landed, \(remaining, privacy: .public) left")
+                // Each part of what is left named (astra-d31; 1.16's feature 1): its sum, triggers and waits unchanged.
+                let unsynced = eventStore.events.filter { $0.cloudSyncState != .synced }
+                let toUpload = unsynced.filter { backupAllows($0) && !cloud.enrollment.holdsForGood($0) }.count
+                let line = Self.sweepEndLine(pass: pass, landed: landed, toUpload: toUpload, staying: unsynced.count - toUpload,
+                                             checks: discardChecksOwed, alerts: owedAlertRows().count)
+                Log.engine.info("\(line, privacy: .public)")
             }
             endPendingSweep()
             return

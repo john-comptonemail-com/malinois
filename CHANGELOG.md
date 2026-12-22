@@ -2,6 +2,15 @@
 
 What each App Store release of Malinois changed, newest first. The current release is under What's new in the [README](README.md).
 
+**Shipped in 1.15**
+
+- Malinois now asks for the microphone when you tap ARM, if clips with sound or the Sound tripwire need it.
+- While your screen is recorded or mirrored, the PIN keys no longer light up. A wrong PIN shows "Incorrect PIN".
+- With Pro, Home tells apart devices that share a name. In a long run of tamper alerts, one sounds about every ten minutes.
+- The Event Log notes a low volume, new headphones and a low battery while armed.
+- iCloud Photo & Video Storage starts at Keep forever on new installs, and while armed, a full Event Log no longer drops the session's first records.
+- Also: the alarm comes sooner on a Wi-Fi with no internet, a failed disarm alert is sent again, clearer messages about iCloud and the camera, and a simpler app icon.
+
 **Shipped in 1.14**
 
 - Before an armed session starts, the arming screen now lists anything that won't work in it, such as alerts or iCloud backup turned off, no network, a full iCloud, little storage or a low volume. If the Event Log can't be saved, it asks you to confirm before arming.

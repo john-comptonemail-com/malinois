@@ -12,9 +12,10 @@
 //  squeezes the text that does not fit; the layout tests check that what does not fit now scrolls,
 //  laid out at its full height (inside a scroll view SwiftUI gives text all the lines it needs).
 //  SwiftUI offers no accessibility elements to a unit test, so the text's own height cannot be
-//  read here; the simulator screenshots in the report show it. The three guards pass before and
-//  after: on a tall phone Home and the PIN setup lay out as before, and the countdown, whose
-//  helper Home and the PIN setup now share, still scrolls only when it must.
+//  read here; the simulator screenshots in the report show it. The guards pass before and after:
+//  on a tall phone the PIN setup lays out as before, and the countdown, whose helper the PIN setup
+//  shares, still scrolls only when it must. Since 1.16 (item 271's pull to refresh) Home's middle
+//  part is always a scroll view that can be pulled down; its tall-phone guard checks that.
 //
 
 import SwiftUI
@@ -55,15 +56,19 @@ final class Item82FoldableTests: XCTestCase {
                           "the Event Log and Settings buttons stay below it, on screen")
     }
 
-    /// Guard: on a tall phone Home lays out as before, scrolling only if its content is taller than
-    /// the room. Run alone, these two notices fit a 17 Pro; in the full suite an earlier test leaves
-    /// the app-wide "settings were reset" flag on, and its notice makes a third, which does not fit.
-    func testHomeScrollsOnATallPhoneOnlyWhenItsContentIsTallerThanTheRoom() throws {
+    /// Changed with item 271's pull to refresh (gpt6.3-astra's t14 on its design): on a tall phone Home's middle part is
+    /// one scroll view that can always be pulled down, at least the room's height; where its content fits, it scrolls
+    /// no further. Run alone, these two notices fit a 17 Pro; in the full suite an earlier test leaves the app-wide
+    /// "settings were reset" flag on, and its notice makes a third, which does not fit. Red: where the content fitted,
+    /// Home had no scroll view, so it could not be pulled down.
+    func testHomeOnATallPhoneIsOneScrollViewThatCanBePulledDown() throws {
         let rig = makeHomeRig()
         raiseTwoNotices(rig)
-        for middle in try scrollers(of: home(rig), in: Self.iPhone17Pro) {
-            XCTAssertGreaterThan(middle.contentHeight, middle.frame.height,
-                                 "scrolls although its content fits: \(middle.contentHeight) in \(middle.frame.height)")
+        let found = try scrollers(of: home(rig), in: Self.iPhone17Pro)
+        let pullable = found.filter(\.pullable)
+        XCTAssertEqual(pullable.count, 1, "one middle part that can be pulled down: \(found)")
+        if let middle = pullable.first {
+            XCTAssertGreaterThanOrEqual(middle.contentHeight, middle.frame.height - 0.5, "at least the room's height")
         }
     }
 
@@ -232,6 +237,8 @@ final class Item82FoldableTests: XCTestCase {
     private struct Scroller {
         let contentHeight: CGFloat
         let frame: CGRect
+        /// It can be pulled down even when its content fits: a pull to refresh, and a bounce whatever its height.
+        var pullable = false
     }
 
     /// The scroll views on screen when `view` is shown in a window of `size` (at the origin, safe
@@ -259,7 +266,8 @@ final class Item82FoldableTests: XCTestCase {
             guard let scroll = next as? UIScrollView, !scroll.isHidden, scroll.alpha > 0, scroll.bounds.height > 0
             else { continue }
             found.append(Scroller(contentHeight: scroll.contentSize.height,
-                                  frame: scroll.convert(scroll.bounds, to: window)))
+                                  frame: scroll.convert(scroll.bounds, to: window),
+                                  pullable: scroll.refreshControl != nil && scroll.alwaysBounceVertical))
         }
         return found
     }

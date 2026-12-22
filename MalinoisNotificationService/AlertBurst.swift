@@ -13,6 +13,7 @@
 //
 
 import Foundation
+import os
 
 /// When a tamper alert is one of many arriving at once (ADR 0061).
 enum AlertBurst {
@@ -85,15 +86,35 @@ enum AlertBurst {
 
     /// The record kept in `defaults` under `key` (each path's own), as it stands: one value, its arrivals and its burst
     /// together (item 171's codex-2). A record in the earlier form, a list of arrivals with the burst's last under
-    /// `burstKey`, reads the same.
+    /// `burstKey`, reads the same. An arrival, a burst's last or a last-sounded time that is not a finite number, which
+    /// only a damaged or edited record has, is read as none: the arrival dropped, the time absent.
     static func record(defaults: UserDefaults, key: String) -> Record {
-        func dates(_ value: Any?) -> [Date] { (value as? [Double] ?? []).map(Date.init(timeIntervalSince1970:)) }
-        func date(_ value: Any?) -> Date? { (value as? Double).map(Date.init(timeIntervalSince1970:)) }
+        func dates(_ value: Any?) -> [Date] { (value as? [Double] ?? []).filter(\.isFinite).map(Date.init(timeIntervalSince1970:)) }
+        func date(_ value: Any?) -> Date? { (value as? Double).flatMap { $0.isFinite ? Date(timeIntervalSince1970: $0) : nil } }
         if let stored = defaults.dictionary(forKey: key) {
             return Record(arrivals: dates(stored["arrivals"]), burstLast: date(stored["burstLast"]),
                           lastSounded: date(stored["lastSounded"]))
         }
         return Record(arrivals: dates(defaults.array(forKey: key)), burstLast: date(defaults.object(forKey: burstKey(key))))
+    }
+
+    /// The lock around each delivery's read of its path's record, its decision and its write (BACKLOG 276's neon-3): one
+    /// in each process that compiles this file, so the iPhone's alert extension and the watch's each decide one tamper
+    /// alert at a time.
+    private static let recordLock = OSAllocatedUnfairLock()
+
+    /// A tamper alert's arrival decided and written as one step, under `recordLock` (BACKLOG 276's neon-3; ADR 0113's one
+    /// decision for the record and the delivery): the path's record under `key` read, `arrive`'s decision made, and the
+    /// record after it written, with `now` read inside the lock. Two alerts handled at the same instant are then decided
+    /// one after the other, never both from the same record, and their arrivals written in their times' order, never a
+    /// later one first, which the next would read as the clock moved back. `sounds` as for `arrive`. Answers whether the
+    /// arrival comes quietly.
+    static func arriveRecorded(at now: () -> Date, sounds: Bool, defaults: UserDefaults, key: String) -> Bool {
+        recordLock.withLockUnchecked {
+            let arrival = arrive(now(), after: record(defaults: defaults, key: key), sounds: sounds)
+            commit(arrival.record, defaults: defaults, key: key)
+            return arrival.quiet
+        }
     }
 
     /// Writes `record` under `key` as one value, so no write keeps its arrivals without its burst (item 171's codex-2),

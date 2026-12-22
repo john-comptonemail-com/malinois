@@ -62,13 +62,22 @@ struct ArmingView: View {
 
     var body: some View {
         VStack(spacing: 28) {
-            // While the screen is recorded or mirrored: the line atop every step (item 243's fable-4).
-            ScreenCaptureLine()
+            // While the screen is recorded or mirrored: the line atop every step (item 243's fable-4); on the countdown
+            // and through calibration with the Guided Access line, first, whole and no larger than accessibility size 3
+            // (ADR 0118; the owner's choice, 2026-12-16).
             switch engine.state {
-            case .guidedAccessCheck: guidedAccessStep
-            case .arming:            graceStep.scrollingIfNeeded()
-            case .calibrating:       calibrationStep.scrollingIfNeeded()
-            default:                 EmptyView()
+            case .guidedAccessCheck:
+                ScreenCaptureLine()
+                guidedAccessStep
+            case .arming:
+                ArmingWarnings(engine: engine, place: ArmingWarnings.countdownPlace)
+                graceStep.scrollingIfNeeded()
+            case .calibrating:
+                ArmingWarnings(engine: engine, place: engine.showingCalibrationReview ? ArmingWarnings.cardPlace
+                                                                                       : ArmingWarnings.calibrationPlace)
+                calibrationStep.scrollingIfNeeded()
+            default:
+                EmptyView()
             }
         }
         .padding()
@@ -76,7 +85,7 @@ struct ArmingView: View {
         // Item 120, F4: on a charger (Auto) or in Instant mode the camera starts at the ARM tap, so
         // the REC badge shows on these screens too, as on the armed screen and in Test Sensors
         // (guideline 2.5.14: whenever a camera session is live), in room of its own (V4).
-        .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher)
+        .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher, backdrop: nil)
         // Item 124 (F6's related gap): while the Calibrated card shows, the engine already treats a
         // trip as live (it goes covert and records), so the card has the armed screen's Touch layer:
         // a press anywhere on the screen is a Touch trip, reported once per press. Nothing on the
@@ -86,8 +95,7 @@ struct ArmingView: View {
                 Color.clear
                     .contentShape(Rectangle())
                     .ignoresSafeArea()
-                    .gesture(DragGesture(minimumDistance: 0).updating($reviewPress) { _, down, _ in down = true })
-                    .reportedOnScreen("Touch tripwire")
+                    .touchTripwireLayer(press: $reviewPress, hold: nil)
             }
         }
         .onChange(of: reviewPress) { _, down in if down { engine.reportTouch() } }
@@ -194,7 +202,8 @@ struct ArmingView: View {
     /// Pure (unit-tested). Whether to show `unconfinedWarning`: the requirement was lifted for this
     /// arm and Guided Access is off. A blocked arm shows the "required" notice instead. The engine
     /// passes the automatic re-arm after an interruption as lifted, since it skips the requirement
-    /// on purpose (F-12; GPT-6-c.2).
+    /// on purpose (F-12; GPT-6-c.2), and an arm with "Require Guided Access" switched off, which never
+    /// asks for it (BACKLOG 276's mythos-17).
     static func showsUnconfinedWarning(liftedThisArm: Bool, guidedAccessOn: Bool) -> Bool {
         liftedThisArm && !guidedAccessOn
     }
@@ -471,6 +480,11 @@ struct ArmingView: View {
                     .foregroundStyle(.tint)
                 Text("Calibrated")
                     .font(.title2.weight(.semibold))
+                // What will not work this arm comes before the summary: a press on the card is a Touch trip, so the
+                // owner cannot scroll to what is below the screen. Up to the largest standard text size what falls
+                // below is the summary; from accessibility size 3 on the smallest phone a later notice can fall below
+                // too, in part or whole, a stated limit (gpt6.3-astra-f5b2, f5c1).
+                armTimeNotices(centered: true)
                 CalibrationSummaryView(summary: cal)
                     .padding(.horizontal, 24)
                 Text("Arming…")
@@ -486,10 +500,10 @@ struct ArmingView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
+                // Codex's V2: a camera can fail after a short countdown (its warm-up has longer), and
+                // going live warms it again, so calibration and the Calibrated card show the notices too.
+                armTimeNotices(centered: true)
             }
-            // Codex's V2: a camera can fail after a short countdown (its warm-up has longer), and
-            // going live warms it again, so calibration and the Calibrated card show the notices too.
-            armTimeNotices(centered: true)
         }
     }
 
@@ -555,15 +569,23 @@ private struct ArmCheckList: View {
     }
 
     var body: some View {
-        let lines = ArmCheck.lines(engine.armCheckInput)
+        let input = engine.armCheckInput
+        let lines = ArmCheck.lines(input)
+        // While the owner's ARM tap's iCloud checks are out (BACKLOG 276's mythos-16).
+        let checking = ArmCheck.showsICloudChecking(input)
         switch style {
         case .full:
             VStack(alignment: .leading, spacing: 10) {
                 Text(ArmCheck.heading)
                     .font(.subheadline.weight(.semibold))
                     .reportedOnScreen(ArmCheck.heading)
-                // Not above a Start countdown greyed out for Guided Access, whose notice is below it (GPT-6-c.1).
-                if ArmCheck.showsNothingToFix(lines) && !engine.armingBlockedByGuidedAccess {
+                if checking {   // in place of "Nothing to fix.", which the checks may yet make untrue
+                    Label(ArmCheck.iCloudCheckingLine, systemImage: "icloud")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .reportedOnScreen(ArmCheck.iCloudCheckingLine)
+                } else if ArmCheck.showsNothingToFix(lines) && !engine.armingBlockedByGuidedAccess {
+                    // Not above a Start countdown greyed out for Guided Access, whose notice is below it (GPT-6-c.1).
                     Label(ArmCheck.nothingToFix, systemImage: "checkmark.circle.fill")
                         .font(.subheadline)
                         .foregroundStyle(.green)
@@ -577,8 +599,15 @@ private struct ArmCheckList: View {
             .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
             .task { await followTheVolume() }
         case .countdown:
+            // The line for Guided Access off is at the countdown's top, where a change shows without a drag (ADR 0118).
             VStack(spacing: 8) {
-                MainActorForEach(lines, id: \.id) { line in row(line, centered: true).padding(.horizontal) }
+                MainActorForEach(lines.filter { $0.text != ArmingView.unconfinedWarning }, id: \.id) { line in
+                    row(line, centered: true).padding(.horizontal)
+                }
+                if checking {   // the last line, grey, while the checks are out (mythos-16)
+                    row(ArmCheck.Line(.grey, ArmCheck.iCloudCheckingLine, systemImage: "icloud"), centered: true)
+                        .padding(.horizontal)
+                }
             }
             .task { await followTheVolume() }
         }
@@ -675,6 +704,52 @@ struct TestAlertRow: View {
 
 /// The PIN that stops a crash-recovery re-arm (R-04), shown over the countdown. Its own view so a
 /// test can lay it out (item 120, V3).
+/// The two warnings at the top of the countdown, "Calibrating sensors…", the Calibrated card and the stop PIN pad of an
+/// automatic re-arm (BACKLOG 276's feature 5, ADR 0118; gpt6.3-astra-f5r9 to f5r11): the screen-recording line and the
+/// line that Guided Access is off for this arm, first, under REC, each whole at every text size and drawn no larger than
+/// accessibility size 3 (the owner's choice, 2026-12-16: "a"), so both fit the smallest phone at the largest text with
+/// room left below; the rest of the screen is drawn at the owner's size. Each line's icon sits in its first row, which
+/// leaves the words the screen's whole width.
+struct ArmingWarnings: View {
+    @ObservedObject var engine: MonitoringEngine
+    /// Which screen these are on, told to a test with the line (f5r19): a screen over another tells its own line apart.
+    let place: String
+    @Environment(\.isSceneCaptured) private var captured
+
+    /// The largest text size the two lines are drawn at, whatever the owner's setting (the owner's choice, "a").
+    static let largestTextSize = DynamicTypeSize.accessibility3
+
+    static let countdownPlace = "the countdown"
+    static let calibrationPlace = "Calibrating sensors"
+    static let cardPlace = "the Calibrated card"
+    static let stopPadPlace = "the stop pad"
+
+    /// What the line tells a test, never drawn.
+    nonisolated static func lineReport(_ place: String) -> String { "Guided Access line: " + place }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            if captured {
+                Text("\(Image(systemName: "record.circle")) \(ScreenCapture.line)")
+                    .font(.footnote)
+                    .reportedOnScreen(ScreenCapture.line)
+            }
+            if engine.armCheckInput.unconfined {
+                Text("\(Image(systemName: "exclamationmark.triangle.fill")) \(ArmingView.unconfinedWarning)")
+                    .font(.caption)
+                    .reportedOnScreen(ArmingView.unconfinedWarning)
+                    .reportedFact(Self.lineReport(place))
+                    .id(place)   // a new place, as at the card, is a new line, told to a test where it is
+            }
+        }
+        .foregroundStyle(.orange)
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)   // whole, never cut short
+        .frame(maxWidth: .infinity)
+        .dynamicTypeSize(...Self.largestTextSize)
+    }
+}
+
 struct RecoveryCancelPINView: View {
     @EnvironmentObject private var engine: MonitoringEngine
     var onDone: () -> Void
@@ -686,13 +761,20 @@ struct RecoveryCancelPINView: View {
         // instead of being pushed off the top and bottom (Codex's W1). Every PIN pad scrolls so since
         // 1.8 (item 126); one pad throughout, so the digits typed and the lockout survive the camera
         // starting.
-        PINEntryView(title: "Enter PIN to stop re-arming") {
-            onDone()
-            engine.disarm()
-        } onCancel: {
-            onDone()
-        } onFailure: {
-            engine.noteWrongPIN(on: .stopReArm)   // a status entry naming the pad (ADR 0109)
+        // The two warnings in a region of their own at the top, the pad below them scrolling in the room left, every key,
+        // the lockout and Cancel reached there, the countdown running on (ADR 0118; gpt6.3-astra-f5r10).
+        VStack(spacing: 0) {
+            ArmingWarnings(engine: engine, place: ArmingWarnings.stopPadPlace)
+                .padding(.horizontal)
+                .padding(.top, 8)
+            PINEntryView(title: "Enter PIN to stop re-arming", showsCaptureLine: false) {
+                onDone()
+                engine.disarm()
+            } onCancel: {
+                onDone()
+            } onFailure: {
+                engine.noteWrongPIN(on: .stopReArm)   // a status entry naming the pad (ADR 0109)
+            }
         }
         .background(Color.black.ignoresSafeArea())
         .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher)

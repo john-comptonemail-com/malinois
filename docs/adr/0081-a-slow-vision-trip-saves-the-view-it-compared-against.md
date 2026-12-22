@@ -3,7 +3,9 @@
 - **Status:** accepted. The design `docs/design/vision-reference-still.md`, APPROVED 2026-11-12 (the owner: "D1-D3 and
   V1-V3 (a), wording approved"; BACKLOG items 239 and 240, ruled that day: slow-check trips only, the still on the
   phone and in the ZIP only, in 1.13). Written before the build, with its path inventory (docs/self-review-checklist.md).
-  Amended 2026-11-14 (BACKLOG item 242's round q; below): in clip mode the still is turned as the clip is.
+  Amended 2026-11-14 (BACKLOG item 242's round q; below): in clip mode the still is turned as the clip is. Decision 6's
+  size limit changed in 1.16 (ADR 0117, decision 5): the still counts toward it and is never removed by it; it goes
+  only with its record.
 - **Date:** 2026-11-12
 
 ## Context

@@ -20,6 +20,9 @@
 - **Superseded in part by ADR 0095** (1.14's round f, BACKLOG item 252): section 2's window again, for records made from
   1.14 on: the status entries that name the same armed session as the shared record; ADR 0093's rule for records made
   before.
+- **Superseded in part by ADR 0119** (1.16, BACKLOG item 284): section 6's verdict and exit status for a bundle that
+  checks out under a root given with `--root` that is not Apple's as built in: NOT CHECKED AGAINST APPLE in place of
+  PASS, with exit status 3.
 - **Date:** 2026-11-01
 - **Summary:** The bundle's layout, the check that accounts for every counter of every key, and the verifier's report,
   as ADRs 0067 and 0068 and their amendments built them.

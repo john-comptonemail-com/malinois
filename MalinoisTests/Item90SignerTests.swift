@@ -931,6 +931,7 @@ final class Item90SignerTests: XCTestCase {
     /// The limit's removals reach the disk before the log that drops them, so a kill between the two cannot make one look
     /// like a record that left another way (as the reports owed do, codex-22).
     func testTheLimitsRemovalsReachTheDiskBeforeTheLogThatDropsThem() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182Removals")
         defer { TestIsolation.tearDown() }
         let removals = try removalsURL()
@@ -954,6 +955,7 @@ final class Item90SignerTests: XCTestCase {
     }
 
     func testTheLimitsRemovalsAreReadBackAtLaunchButNotForRecordsTheLogStillHolds() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182RemovalsLaunch")
         defer { TestIsolation.tearDown() }
         let held = event(1), removed = event(2), copied = event(3)
@@ -969,6 +971,7 @@ final class Item90SignerTests: XCTestCase {
     }
 
     func testRemovalsTheSignerAccountedForLeaveTheFile() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182RemovalsForget")
         defer { TestIsolation.tearDown() }
         let x = UUID(), y = UUID()
@@ -1184,6 +1187,7 @@ final class Item90SignerTests: XCTestCase {
     /// A launch before the first unlock leaves the removals' file alone (it cannot be read yet: taken for damaged, it would
     /// be set aside), and the unlock reads it.
     func testASealedLaunchLeavesTheRemovalsAloneAndTheUnlockReadsThem() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182RemovalsSealed")
         defer { TestIsolation.tearDown() }
         let removed = UUID()
@@ -1353,6 +1357,7 @@ final class Item90SignerTests: XCTestCase {
     /// The list is the Keychain's, for this device only and readable after the first unlock, never synced: no backup
     /// restores it onto another iPhone, and none hands it to whoever edits the backup.
     func testTheKeychainKeepsTheListForThisDeviceOnly() throws {
+        try KeychainTestEntitlement.require()
         let store = KeychainEvidenceKeyList()
         KeychainService.deleteEvidenceKeyListForTesting()
         defer { KeychainService.deleteEvidenceKeyListForTesting() }
@@ -1408,6 +1413,7 @@ final class Item90SignerTests: XCTestCase {
     /// ended before the log's write). The journal's recovery writes the log at launch; the removals' file still names
     /// the removal after it, for this launch and the next.
     func testTheJournalsRecoveryAtLaunchKeepsTheRemovalsOnDisk() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182RemovalsRecovery")
         defer { TestIsolation.tearDown() }
         let removed = try removeOneByTheLimitAndSettle()
@@ -1422,6 +1428,7 @@ final class Item90SignerTests: XCTestCase {
 
     /// codex-3, at the unlock: a launch before the first unlock, then the unlock's reload, whose recovery writes the log.
     func testTheJournalsRecoveryAtTheUnlockKeepsTheRemovalsOnDisk() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182RemovalsRecoveryUnlock")
         defer { TestIsolation.tearDown() }
         let removed = try removeOneByTheLimitAndSettle()
@@ -1523,6 +1530,7 @@ final class Item90SignerTests: XCTestCase {
     /// codex-1: a removals' file whose check does not hold (an ID added to a file the store wrote, or a file made with
     /// another phone's key) is set aside, never read as removals.
     func testARemovalsFileWhoseCheckDoesNotHoldIsSetAside() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182RemovalsUnchecked")
         defer { TestIsolation.tearDown() }
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
@@ -1545,6 +1553,7 @@ final class Item90SignerTests: XCTestCase {
     /// codex-1 on eaac8b96 (the owner's "a"): the removals' check covers what each removed row was: a file whose row's
     /// kind or start was changed (an edited backup) is set aside, never read as removals.
     func testTheRemovalsCheckCoversWhatEachRemovedRowWas() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182RemovalsIdentityChecked")
         defer { TestIsolation.tearDown() }
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
@@ -1645,6 +1654,7 @@ final class Item90SignerTests: XCTestCase {
 
     /// codex-1: without this phone's key (a restore onto another iPhone), the removals' file cannot be checked: set aside.
     func testWithoutThePhonesKeyTheRemovalsFileIsSetAside() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182RemovalsNoKey")
         defer { TestIsolation.tearDown() }
         try writeRemovals([UUID()])
@@ -1657,6 +1667,7 @@ final class Item90SignerTests: XCTestCase {
     /// codex-1: the store writes the removals checked with this phone's key, the next launch reads them, and the key is
     /// kept for this device only, readable after the first unlock, never synced.
     func testTheRemovalsAreWrittenCheckedWithAKeyKeptForThisDeviceOnly() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182RemovalsKey")
         defer { TestIsolation.tearDown() }
         KeychainService.deleteLimitRemovalsKeyForTesting()   // made afresh by the store's first write
@@ -1675,6 +1686,7 @@ final class Item90SignerTests: XCTestCase {
     /// codex-3, at the unlock: a removal whose record the log holds (a kill before the log's write) is no removal, after
     /// the recovery as at launch.
     func testTheUnlockDropsRemovalsWhoseRecordsTheLogHolds() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182RemovalsUnlockHeld")
         defer { TestIsolation.tearDown() }
         let held = event(1)
@@ -3664,6 +3676,7 @@ extension Item90SignerTests {
     /// codex-1 (the owner's "a"): the limit keeps what each row it removed was (its start and kind), on disk with the
     /// removals, and the next launch reads it back.
     func testTheLimitsRemovalsKeepWhatEachRemovedRowWas() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182RemovalIdentity")
         defer { TestIsolation.tearDown() }
         let store = EventStore(switchesForTesting: switches)
@@ -3678,6 +3691,7 @@ extension Item90SignerTests {
     /// codex-1 (the owner's "a"): a launch reads back from the removals' file what each removed row was, with neither the
     /// log nor the journal holding the row (the test above meets its row again through the journal's recovery).
     func testTheRemovalsFileReadsBackWhatEachRemovedRowWas() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182RemovalsReadBack")
         defer { TestIsolation.tearDown() }
         let key = try XCTUnwrap(KeychainService.limitRemovalsKey(create: true))
@@ -3855,6 +3869,7 @@ extension Item90SignerTests {
     /// retired at a kill, is not a write that never landed: the next launch does not bring it back, keeps its removal for
     /// the signer, and retires its line.
     func testTheJournalsRecoveryDoesNotBringBackARowTheLimitRemoved() throws {
+        try KeychainTestEntitlement.require()
         TestIsolation.setUp(folderPrefix: "Item182RecoverySkipsRemoved")
         defer { TestIsolation.tearDown() }
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)

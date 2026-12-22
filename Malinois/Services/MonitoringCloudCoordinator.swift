@@ -45,6 +45,7 @@ final class MonitoringCloudCoordinator {
     var onCloudRestoreInProgressChange: @MainActor (Bool) -> Void = { _ in }
     var onCurrentLaunchPullChange: @MainActor (LaunchPullKind) -> Void = { _ in }
     var onLastCloudPullChange: @MainActor (CloudPullOutcome?) -> Void = { _ in }
+    var onLogReadForChange: @MainActor (String?) -> Void = { _ in }
     var onPendingSweepActiveChange: @MainActor (Bool) -> Void = { _ in }
     var onPendingSweepWaitingChange: @MainActor (Bool) -> Void = { _ in }
 
@@ -65,6 +66,8 @@ final class MonitoringCloudCoordinator {
     var onFileRefusalsChange: @MainActor (Bool) -> Void = { _ in }
     /// The log's changes, which take a refused file's event off the list (part 1).
     var refusedFilesWatch: AnyCancellable?
+    /// Losing the verification clears the orange line and its count at once (1.16's feature 1).
+    var verificationWatch: AnyCancellable?
     /// The owed "disarmed" alerts, oldest first (BACKLOG 265's group 3, part 2): the settings store's list once read, with
     /// any owed before the read joined at its end.
     var owedDisarmAlerts: [UUID] = []
@@ -84,6 +87,16 @@ final class MonitoringCloudCoordinator {
     var currentLaunchPull: LaunchPullKind = .checking { willSet { onCurrentLaunchPullChange(newValue) } }
     /// How the last pull of the event log from iCloud went (item 227's Codex-1); nil until a pull has run.
     var lastCloudPull: CloudPullOutcome? { willSet { onLastCloudPullChange(newValue) } }
+    /// The largest depth a pull that puts up the line asked for since one that deep ran to the end: only a pull that
+    /// asks as far clears the line (1.16's feature 1).
+    var unfinishedDepth: Int?
+    /// Each pull's number, in the order they began, and the newest number of a finished read at each depth: an older
+    /// read's failure is not shown over a later one that finished as deep (1.16's feature 1, s10).
+    var pullSequence = 0
+    var finishedReads: [Int: Int] = [:]
+    /// The verified account a read of iCloud ran to the end for since the launch (Q7): failures, notices and another
+    /// account named leave it; only that account's log counts as read (the end look's c1).
+    var logReadFor: String? { willSet { onLogReadForChange(newValue) } }
     var pendingSweepActive = false { willSet { onPendingSweepActiveChange(newValue) } }
     var pendingSweepWaiting = false { willSet { onPendingSweepWaitingChange(newValue) } }
 
@@ -138,6 +151,10 @@ final class MonitoringCloudCoordinator {
         // (item 252's round j4: gemini-4-neon-j.1, gpt6.2-astra-j.2).
         eventStore.onSignerNamedItsLines = { [weak self] in self?.pruneCloudBindingsIfReadable() }
         refusedFilesWatch = eventStore.$events.sink { [weak self] events in self?.pruneRefusedFiles(in: events) }
+        // A change from verified to not, not each "not verified" set again on an installation never verified.
+        verificationWatch = cloud.enrollment.$verified.removeDuplicates().dropFirst().sink { [weak self] verified in
+            if !verified { self?.verificationLost() }
+        }
     }
 
     /// A refused file's event leaves the list once its row is synced, its own upload having gone through in full, or once
@@ -205,6 +222,8 @@ final class MonitoringCloudCoordinator {
     var cloudPresenceForTesting: (([String]) async -> Set<String>?)?
     var cloudAccountForTesting: String?
     var cloudFetchForTesting: ((Int) async -> (events: [Event], complete: Bool))?
+    /// How many launch pulls have ended, deferred or run (1.16's feature 1): what a test waits on.
+    var launchPullsEndedForTesting = 0
     /// With `cloudFetchForTesting`: how many records its fetch found and could not read (item 227).
     var cloudUnreadableForTesting = 0
     var beatSendForTesting: ((HeartbeatBeat) async -> Bool)?

@@ -23,6 +23,16 @@ extension View {
         #endif
     }
 
+    /// Tells a test that lays out this screen where this part of it is laid out, under `key`, without adding a shown text
+    /// (BACKLOG item 271's B: Home's middle part, so a test can check it is centred when it fits). Nothing in Release.
+    func reportedFrame(_ key: String) -> some View {
+        #if DEBUG
+        modifier(OnScreenFrame(key: key))
+        #else
+        self
+        #endif
+    }
+
     /// Tells a test that lays out this screen a fact about it that is not drawn, under `fact`, read as a shown text is
     /// (BACKLOG item 253's T4: whether a PIN pad's caller lets it offer Face ID or Touch ID, which a simulator cannot
     /// show). Nothing in Release.
@@ -82,6 +92,12 @@ final class OnScreenRecorder {
     private(set) var shown: [String] = []
     private(set) var frames: [String: CGRect] = [:]
     private(set) var actions: [String: @MainActor () -> Void] = [:]
+    /// Every label ever offered, withdrawn or not: a key drawn for an instant and taken away is still here (BACKLOG
+    /// 276's feature 5, item 272: no key shows while Face ID answers).
+    private(set) var offeredEver: Set<String> = []
+    /// Every offer in the order it was made, so a test can read what was offered after a moment it marks, where
+    /// `offeredEver` spans the screen's whole life (gpt6.3-astra-f5b7: the keys after each exit of a pad's visit).
+    private(set) var offeredInOrder: [String] = []
     private(set) var shared: [[Any]] = []
 
     func appeared(_ text: String) { shown.append(text) }
@@ -92,7 +108,11 @@ final class OnScreenRecorder {
 
     func placed(_ text: String, at frame: CGRect) { frames[text] = frame }
 
-    func offered(_ label: String, _ action: @escaping @MainActor () -> Void) { actions[label] = action }
+    func offered(_ label: String, _ action: @escaping @MainActor () -> Void) {
+        actions[label] = action
+        offeredEver.insert(label)
+        offeredInOrder.append(label)
+    }
 
     func withdrew(_ label: String) { actions[label] = nil }
 
@@ -102,6 +122,18 @@ final class OnScreenRecorder {
 extension EnvironmentValues {
     /// Set only by a test that lays out a screen; nil in the app.
     @Entry var onScreenRecorder: OnScreenRecorder?
+}
+
+/// Where a part of the screen is laid out, under `key`, and nothing shown (`reportedFrame`).
+private struct OnScreenFrame: ViewModifier {
+    let key: String
+    @Environment(\.onScreenRecorder) private var recorder
+
+    func body(content: Content) -> some View {
+        content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frame in
+            recorder?.placed(key, at: frame)
+        }
+    }
 }
 
 private struct OnScreenReport: ViewModifier {

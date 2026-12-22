@@ -25,7 +25,7 @@ import UIKit
 final class CloudExfiltrator: ObservableObject {
 
     enum AccountState: Equatable {
-        case unknown, available, noAccount, restricted, error(String)
+        case unknown, available, noAccount, restricted, temporarilyUnavailable, error(String)
 
         var displayName: String {
             switch self {
@@ -33,6 +33,8 @@ final class CloudExfiltrator: ObservableObject {
             case .available:  return "iCloud ready"
             case .noAccount:  return "No iCloud account"
             case .restricted: return "iCloud restricted"
+            // iOS's "temporarily unavailable" (1.16's feature 1, Q2's approved words): a display only.
+            case .temporarilyUnavailable: return "iCloud needs attention - check iCloud in iOS Settings"
             // Fixed string (eighth review, L5): the raw CloudKit message rendered on the
             // unauthenticated Home screen; the detail still goes to the log where it's set.
             case .error: return "iCloud error - check iCloud in iOS Settings"
@@ -84,14 +86,17 @@ final class CloudExfiltrator: ObservableObject {
     private var resolvedAccount: String?
     /// The newest account status check's number (ADR 0104): each check takes the next as it begins, and iOS's notice
     /// that the account changed moves it on too, so only the newest check's answer is applied (GPT-6-m6.3).
-    private var newestStatusCheck = 0
+    var newestStatusCheck = 0   // internal, as the three below, for CloudExfiltrator+AccountState.swift
     /// How many times the account's resolution has been discarded (`invalidateAccountResolution`), and that count when a
     /// lookup last named an account (ADR 0104): a status check is set aside once a lookup has named an account after a
     /// discard made since the check began, even when a later "no account" has cleared that name (GPT-6-m7.7); a naming
     /// with no such discard before it (a repeat of the account held, or a first naming from no name) leaves the answer
     /// to apply (GPT-6-m8.1, m8.4).
-    private var accountInvalidations = 0
-    private var namedAtInvalidation = 0
+    var accountInvalidations = 0
+    var namedAtInvalidation = 0
+    /// The status check running now, with the discard count when it began, so a naming lookup joins it only while its
+    /// answer can still apply (1.16's feature 1).
+    var runningStatusCheck: (check: Int, invalidations: Int)?
     // NotificationCenter's token is only registered/removed here; it has no actor-bound state.
     nonisolated(unsafe) private var accountObserver: NSObjectProtocol?
     private var activeOperations: [UUID: CKOperation] = [:]
@@ -134,11 +139,12 @@ final class CloudExfiltrator: ObservableObject {
 
     /// Resolves identity afresh without prompting. Every database entry point needs this lease.
     func acquireCloudLease() async -> CloudEnrollment.Lease? {
-        guard let account = await userRecordName() else { return nil }
-        return enrollment.authorize(account: account)
+        await resolveIdentity().lease
     }
 
-    /// Explicit foreground enrollment; the policy verifies identity again before durable grant.
+    /// Explicit foreground enrollment; the policy verifies identity again before durable grant. Each lookup's name is
+    /// applied as it arrives (`resolveIdentity`; item 277), so another account named at any step is on the hold before
+    /// the next wait, whatever the attempt comes to.
     func enrollCloudAccess() async -> VerificationOutcome {
         guard let account = await userRecordName() else { return .unavailable }
         let enrolled = await enrollment.enroll(account: account, resolve: { [weak self] in
@@ -147,10 +153,8 @@ final class CloudExfiltrator: ObservableObject {
         guard enrolled else { return .notVerified }
         // The grant is written. Its follow-up waits while iCloud names another account, so nothing it writes is tied to
         // no account under that account's hold; a lookup that fails holds it back no more than a launch's would.
-        switch await resolveIdentity() {
-        case .named(let last):
-            _ = enrollment.authorize(account: last)   // another account's hold, as a lease's lookup sets it (ADR 0039)
-            return .verified(followUp: last == account)
+        switch await resolveIdentity().lookup {
+        case .named(let last): return .verified(followUp: last == account)
         case .noAccount, .stale: return .verified(followUp: false)
         default: return .verified(followUp: true)
         }
@@ -208,10 +212,11 @@ final class CloudExfiltrator: ObservableObject {
     /// Replaces one save attempt's CloudKit operation (item 116): everything before it runs as
     /// shipped, and a thrown error takes the shipped retry path. The Simulator has no container.
     var saveAttemptForTesting: (@MainActor ([CKRecord]) async throws -> Void)?
-    /// Takes the save's operation in place of the database (item 152's lead 2): the test drives its blocks as
-    /// CloudKit would, progress included, and sees the cancel. Everything else runs as shipped.
+    /// Takes the save's operation in place of the database (item 152's lead 2), or a clean-up's deletion given no
+    /// database (gpt6.3-astra's f2e1 on 1.16's feature 2): the test drives its blocks as CloudKit would, progress
+    /// included, and sees the cancel. Everything else runs as shipped.
     var submitForTesting: (@MainActor (CKModifyRecordsOperation) -> Void)?
-    /// A test's stall and asset cap, in place of the production 20 s and 600 s.
+    /// A test's stall and asset cap, in place of the production 20 s and 600 s; the stall bounds a clean-up's deletion too.
     var saveDeadlinesForTesting: (stall: TimeInterval, assetCap: TimeInterval)?
     /// Replace the account's subscriptions as CloudKit lists them, one subscription's save, and a removal (item 165's
     /// A3, Codex's codex-19 and codex-21): the Simulator has no container. The lease and the choice of what to save run
@@ -399,7 +404,7 @@ final class CloudExfiltrator: ObservableObject {
     // build later gets a clean first attempt instead of inheriting the old build's failure
     // via UserDefaults, which survives app updates (V-02).
     private var _container: CKContainer?
-    private var container: CKContainer? {
+    var container: CKContainer? {   // internal for CloudExfiltrator+AccountState.swift
         if let _container { return _container }
         #if targetEnvironment(simulator)
         markCloudUnavailable()
@@ -557,71 +562,15 @@ final class CloudExfiltrator: ObservableObject {
     /// lookup's "no account" does; a temporary answer or an error only goes on record as a transient failure, every
     /// lease in flight, every save under way and the verified state standing, as the lookup's transient failure does
     /// since item 152's lead 1. Home's and Settings' refresh used to revoke everything on either.
-    private func applyAccountStatus(_ state: AccountState) {
+    /// Since 1.16 (feature 1): "temporarily unavailable" is a state of its own, a display only; `notingTransient` false for
+    /// a check a naming lookup or iCloud's error 36 asked for, which notes nothing for the sweep.
+    func applyAccountStatus(_ state: AccountState, notingTransient: Bool = true) {
         accountState = state
-        if state.isDefinitiveAbsence { invalidateAccountResolution() } else if !state.isReady { noteTransientFailure(TransientFailure(retryAfter: nil)) }
-    }
-
-    /// Reads iOS's account status and applies it (item 155's A2). Only the newest check's answer is applied, so an older
-    /// one that answers late changes nothing (GPT-6-m6.3); an answer begun before the account's resolution was discarded
-    /// is set aside once a lookup has named an account since (ADR 0039), even if a later lookup's "no account" has
-    /// cleared that name (GPT-6-m7.7), and applied when only a lookup's own "no account" came between (m6.1). ADR 0104.
-    func refreshAccountState() async {
-        newestStatusCheck += 1
-        let check = newestStatusCheck
-        let invalidations = accountInvalidations
-        #if DEBUG
-        if let accountStatusForTesting {
-            applyAccountStatus(accountStatusForTesting)
-            return
+        if state.isDefinitiveAbsence {
+            invalidateAccountResolution()
+        } else if !state.isReady, notingTransient {
+            noteTransientFailure(TransientFailure(retryAfter: nil))
         }
-        #endif
-        do {
-            guard let status = try await accountStatusAnswer() else {
-                applyAccountStatus(.noAccount)   // no container
-                return
-            }
-            guard statusAnswerApplies(check: check, invalidations: invalidations) else { return }
-            let state: AccountState
-            switch status {
-            case .available:            state = .available
-            case .noAccount:            state = .noAccount
-            case .restricted:           state = .restricted
-            case .couldNotDetermine:    state = .error("could not determine")
-            case .temporarilyUnavailable: state = .error("temporarily unavailable")
-            @unknown default:           state = .error("unknown")
-            }
-            applyAccountStatus(state)
-        } catch {
-            guard statusAnswerApplies(check: check, invalidations: invalidations) else { return }
-            // A status error, the deadline included, is a temporary answer: nothing is revoked (item 155's A2).
-            applyAccountStatus(.error(error.localizedDescription))
-        }
-    }
-
-    /// Whether a status check's answer still applies when it comes: only the newest check's does, and not one begun
-    /// before the account's resolution was discarded if a lookup has named an account since (ADR 0039), even if a later
-    /// lookup's "no account" has cleared that name (GPT-6-m7.7). A lookup's own "no account" alone leaves the answer to
-    /// apply (GPT-6-m6.1). `invalidations` is the count when the check began.
-    private func statusAnswerApplies(check: Int, invalidations: Int) -> Bool {
-        check == newestStatusCheck && namedAtInvalidation <= invalidations
-    }
-
-    /// iOS's account status: the container's answer within its deadline, or a test's; nil with no container.
-    private func accountStatusAnswer() async throws -> CKAccountStatus? {
-        #if DEBUG
-        if let accountStatusAnswerForTesting { return try await accountStatusAnswerForTesting() }
-        #endif
-        guard let container else { return nil }
-        return try await Self.awaitWithDeadline(
-            Self.accountStatusDeadline,
-            onDeadline: { Log.cloud.error("accountStatus stalled past \(Self.accountStatusDeadline, privacy: .public)s — treating as an error state") },
-            timeoutError: CKError(.networkFailure),
-            start: { resume in
-                container.accountStatus { status, error in
-                    if let error { resume(.failure(error)) } else { resume(.success(status)) }
-                }
-            })
     }
 
     // MARK: - Per-event upload serialization (1.2 coordinator; ADR 0003)
@@ -856,6 +805,11 @@ final class CloudExfiltrator: ObservableObject {
         }
 
         if let metaError = meta.error {
+            // Error 36 (1.16's feature 1): a temporary result, no refusal named and an earlier reason untouched; iOS is
+            // asked again, and the row waits for a later sweep.
+            if Self.iCloudAnswered36(metaError) {   // iOS already asked at the save (c4)
+                return ExfilOutcome(syncState: .localOnly, metaFailureWasInterference: nil, wentLoudEarly: wentLoudEarly)
+            }
             return ExfilOutcome(syncState: .localOnly,
                                 metaFailureWasInterference: Self.failureSuggestsInterference(metaError),
                                 metaFailureWasQuota: Self.failureIsQuota(metaError), wentLoudEarly: wentLoudEarly)
@@ -1121,9 +1075,10 @@ final class CloudExfiltrator: ObservableObject {
         }
     }
 
-    /// Item 87: the signed-in iCloud account's user record name (opaque, this app's own), or nil.
+    /// Item 87: the signed-in iCloud account's user record name (opaque, this app's own), or nil. The name is applied as
+    /// it arrives, as every lookup's is (`resolveIdentity`).
     func userRecordName() async -> String? {
-        if case .named(let name) = await resolveIdentity() { return name }
+        if case .named(let name) = await resolveIdentity().lookup { return name }
         return nil
     }
 
@@ -1132,18 +1087,25 @@ final class CloudExfiltrator: ObservableObject {
     /// record as a network-class transient failure for the pending sweep's follow-up, leaving every lease in flight,
     /// every save under way and the verified state as they are. The account-changed notice still invalidates. A name
     /// that is not the verified account's is told (`anotherAccountNamed`), whatever this run named before (GPT-6-m3.4).
-    /// `notingTransient` false: a beat's lookup, whose failure goes on no record for the sweep, as `pushBeat`'s own
-    /// failures never did (BACKLOG 265's group 3, P-2).
-    private func resolveIdentity(notingTransient: Bool = true) async -> IdentityLookup {
+    /// A name is applied to the enrollment once, here, before the caller's next wait, whoever asked (item 277): the hold
+    /// of another account, the live verification and the lease, which a caller that wants one takes from the result and
+    /// never asks for again with the bare name. `notingTransient` false: a beat's lookup, whose failure goes on no record
+    /// for the sweep, as `pushBeat`'s own failures never did (BACKLOG 265's group 3, P-2).
+    private func resolveIdentity(notingTransient: Bool = true) async
+        -> (lookup: IdentityLookup, lease: CloudEnrollment.Lease?) {
         let generation = identityGeneration
         let lookup = await lookUpIdentity()
-        guard generation == identityGeneration else { return .stale }
+        guard generation == identityGeneration else { return (.stale, nil) }
+        var lease: CloudEnrollment.Lease?
         switch lookup {
         case .named(let name):
             if let resolvedAccount, resolvedAccount != name { invalidateAccountResolution() }
             resolvedAccount = name
             namedAtInvalidation = accountInvalidations   // a status check begun before this is older (GPT-6-m7.7)
-            accountState = .available
+            // Only iOS's status check sets the state the screens read (1.16's feature 1): a name while it is not
+            // "available" asks iOS again, never turning it green itself (the Air's case, TestFlight 94).
+            if accountState != .available { askIOSAfterNaming() }
+            lease = enrollment.authorize(account: name)
             if enrollment.isVerifiedAccount(name) == false { anotherAccountNamed() }
         case .noAccount:
             invalidateAccountResolution()
@@ -1151,20 +1113,30 @@ final class CloudExfiltrator: ObservableObject {
             if notingTransient { noteTransientFailure(TransientFailure(retryAfter: retryAfter)) }
         case .notReady:
             if notingTransient { noteTransientFailure(TransientFailure(retryAfter: nil)) }
+            askIOSAgain()   // iCloud's error 36: iOS is asked again, and only its answer changes the row (1.16)
         case .stale:
             break
         }
-        return lookup
+        return (lookup, lease)
     }
 
     /// A lease, or why not (item 152's lead 1): a transient identity failure is this caller's own network-class
     /// failure, which an evidence push reports as its verdict (`exfiltrate`).
-    private func leaseAttempt() async -> (lease: CloudEnrollment.Lease?, transient: Bool, interference: Bool) {
-        let lookup = await resolveIdentity()
-        if case .named(let name) = lookup { return (enrollment.authorize(account: name), false, false) }
+    private func leaseAttempt() async -> (lease: CloudEnrollment.Lease?, transient: Bool, interference: Bool?) {
+        let (lookup, lease) = await resolveIdentity()
+        if case .named = lookup { return (lease, false, false) }
         if case .transient(let interference, _) = lookup { return (nil, true, interference) }
-        if case .notReady = lookup { return (nil, true, false) }
+        // Error 36 (1.16's feature 1): a temporary result, no refusal named; the row waits for a later sweep.
+        if case .notReady = lookup { return (nil, true, nil) }
         return (nil, false, false)
+    }
+
+    /// A pull's lease, and whether Malinois stopped it (1.16's feature 1): a lookup made stale by iOS's notice, iCloud's
+    /// error 36, or its task cancelled is a stop, which changes nothing shown; any other failure is the pull's own.
+    func leaseForPull() async -> (lease: CloudEnrollment.Lease?, stopped: Bool) {
+        let (lookup, lease) = await resolveIdentity()
+        if case .named = lookup { return (lease, false) }
+        return (nil, lookup == .stale || lookup == .notReady || Task.isCancelled)
     }
 
     /// The lookup itself: the test seam's answer, or iCloud's.
@@ -1718,7 +1690,9 @@ final class CloudExfiltrator: ObservableObject {
                Event.backupOffKind, Event.backupOnKind,   // item 115
                Event.visionStoodDownKind, Event.visionInterruptedKind,   // BACKLOG 265's group 3, part 4
                Event.iCloudUnreachableKind, Event.signalLossCappedKind, Event.lapsesCappedKind,   // 5(b), 6; group 6's 7
-               Event.volumeLowKind, Event.batteryLow20Kind, Event.batteryLow10Kind].contains(kind)   // group 6's part 8
+               Event.countdownLapsesCappedKind,   // BACKLOG 276's neon-6
+               Event.volumeLowKind, Event.batteryLow20Kind, Event.batteryLow10Kind,   // group 6's part 8
+               Event.sirenNotSoundedKind, Event.sirenNotSoundedNoCauseKind].contains(kind)   // BACKLOG 276's mythos-14, f5w5
                 || Event.isProtectionChangeKind(kind)   // item 91; the seven settings since 1.8.2's step 22
                 || Event.clockChangeSeconds(kind: kind) != nil   // item 113
                 || Event.resumedSeconds(kind: kind) != nil   // item 153's MAL-06
@@ -1750,6 +1724,9 @@ final class CloudExfiltrator: ObservableObject {
         var events: [Event]
         var complete: Bool
         var unreadable: Int
+        /// Malinois stopped it (1.16's feature 1): a cancelled task, a lease or lookup made stale, error 36, with no real
+        /// failure before it.
+        var stopped = false
 
         /// A fetch that read nothing: no account lease, no database, or the account changed while it ran.
         static let readNothing = FetchResult(events: [], complete: false, unreadable: 0)
@@ -1762,11 +1739,11 @@ final class CloudExfiltrator: ObservableObject {
 
     /// The fetch below, with its own result (item 241's A1). The shared fields show it from its start (not complete,
     /// failed) and take its result at its end, every way out, for their readers that run straight after.
-    func fetchRecentEventsReporting(limit: Int = fetchPageSize) async -> FetchResult {
+    func fetchRecentEventsReporting(limit: Int = fetchPageSize, lease: CloudEnrollment.Lease? = nil) async -> FetchResult {
         lastFetchComplete = false
         lastFetchFailed = true
         lastFetchUnreadable = 0
-        let result = await fetchRecentEventsResult(limit: limit)
+        let result = await fetchRecentEventsResult(limit: limit, lease: lease)
         lastFetchComplete = result.complete
         lastFetchFailed = !result.complete
         lastFetchUnreadable = result.unreadable
@@ -1795,23 +1772,36 @@ final class CloudExfiltrator: ObservableObject {
     /// query is isolated below: a missing index on one type must not take the others down
     /// with it, and during the migration the 1.0 types are exactly the ones most likely to be
     /// missing from a freshly-deployed container.
-    private func fetchRecentEventsResult(limit: Int) async -> FetchResult {
+    private func fetchRecentEventsResult(limit: Int, lease given: CloudEnrollment.Lease?) async -> FetchResult {
         #if DEBUG
         let heldByATest = readSubmitForTesting != nil
         #else
         let heldByATest = false
         #endif
-        guard let lease = await acquireCloudLease(), heldByATest || database != nil else { return .readNothing }
-        let metaV2 = await fetch(Self.metaRecordTypeV2,
-                                 limit: limit, lease: lease, decode: Self.event(from:))
-        let metaV1 = await fetch(Self.metaRecordType,
-                                 limit: limit, lease: lease, decode: Self.event(from:))
+        // The caller's lease, or one of its own (1.16's feature 1: one lookup per pull, its stop read where it happens).
+        var leaseNow = given
+        if leaseNow == nil {
+            let attempt = await leaseForPull()
+            guard let granted = attempt.lease else {
+                return FetchResult(events: [], complete: false, unreadable: 0, stopped: attempt.stopped)
+            }
+            leaseNow = granted
+        }
+        guard let lease = leaseNow, heldByATest || database != nil else { return .readNothing }
+        // The status entries first (1.16's feature 1, task 2's end look, v1): a sender's sweep uploads an interruption
+        // before its arm (`sweepOrder`), so an arm this read sees comes with its interruption, read after it.
         let stateV2 = await fetch(Self.stateRecordTypeV2,
                                   limit: limit, lease: lease, decode: Self.stateEvent(from:))
         let stateV1 = await fetch(Self.stateRecordType,
                                   limit: limit, lease: lease, decode: Self.stateEvent(from:))
-        guard enrollment.isCurrent(lease) else { return .readNothing }
-        let failed = [metaV2, metaV1, stateV2, stateV1].contains { !$0.ok }
+        let metaV2 = await fetch(Self.metaRecordTypeV2,
+                                 limit: limit, lease: lease, decode: Self.event(from:))
+        let metaV1 = await fetch(Self.metaRecordType,
+                                 limit: limit, lease: lease, decode: Self.event(from:))
+        guard enrollment.isCurrent(lease) else { return FetchResult(events: [], complete: false, unreadable: 0, stopped: true) }
+        // A real failure in any type is a failure; with none, a type Malinois stopped makes the fetch a stop (1.16).
+        let failed = [metaV2, metaV1, stateV2, stateV1].contains { !$0.ok && !$0.stopped }
+        let stopped = !failed && [metaV2, metaV1, stateV2, stateV1].contains { $0.stopped }
         let unreadable = [metaV2, metaV1, stateV2, stateV1].reduce(0) { $0 + $1.unreadable }   // item 227's Codex-1
         let evidence = metaV2.events + metaV1.events
         let stateChanges = stateV2.events + stateV1.events
@@ -1823,7 +1813,8 @@ final class CloudExfiltrator: ObservableObject {
         let permitted = events.filter { enrollment.authorizeRecord($0.id, lease: lease) }
         // An ID already belonging to another account (or unbound local evidence) is
         // not permission to replace its metadata during restore: such a fetch is not complete.
-        return FetchResult(events: permitted, complete: !failed && permitted.count == events.count, unreadable: unreadable)
+        return FetchResult(events: permitted, complete: !failed && !stopped && permitted.count == events.count,
+                           unreadable: unreadable, stopped: stopped)
     }
 
     /// How many records to ask for per round trip, at most: CloudKit may return fewer. A fetch stops between pages once
@@ -1849,12 +1840,13 @@ final class CloudExfiltrator: ObservableObject {
     private func fetch(_ recordType: String,
                        limit: Int,
                        lease: CloudEnrollment.Lease,
-                       decode: (CKRecord) -> Event?) async -> (events: [Event], ok: Bool, unreadable: Int) {
-        guard enrollment.isCurrent(lease) else { return ([], false, 0) }
+                       decode: (CKRecord) -> Event?) async -> (events: [Event], ok: Bool, unreadable: Int, stopped: Bool) {
+        guard enrollment.isCurrent(lease) else { return ([], false, 0, true) }
         let query = CKQuery(recordType: recordType, predicate: NSPredicate(value: true))
         query.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
         var out: [Event] = []
-        var sawRecordFailure = false
+        var sawRecordFailure = false   // a real failure, never error 36's (1.16's feature 1)
+        var sawPausedRecord = false
         var unreadable = 0   // records it found and could not read (item 227's Codex-1)
         var cursor: CKQueryOperation.Cursor?
         do {
@@ -1867,9 +1859,16 @@ final class CloudExfiltrator: ObservableObject {
                 try requireCurrent(lease)
                 let (matches, next) = try await queryPage(query, from: cursor, lease: lease)
                 try requireCurrent(lease)
-                sawRecordFailure = sawRecordFailure || Self.queryPageSawFailure(matches)
                 for (_, result) in matches {
-                    guard case .success(let record) = result else { continue }   // counted in `sawRecordFailure`
+                    guard case .success(let record) = result else {
+                        // Each record's answer read before the page is judged (1.16's feature 1): error 36 is a stop
+                        // and asks iOS again; any other failure is the fetch's own.
+                        if case .failure(let error) = result {
+                            if Self.iCloudAnswered36(error) { sawPausedRecord = true } else { sawRecordFailure = true }
+                            askIOSIfICloudAnswered36(error)
+                        }
+                        continue
+                    }
                     if let event = decode(record) { out.append(event) } else { unreadable += 1 }
                 }
                 cursor = next
@@ -1877,12 +1876,17 @@ final class CloudExfiltrator: ObservableObject {
             if sawRecordFailure {
                 Log.cloud.error("Fetch of \(recordType, privacy: .public): per-record failure(s) in the results — reporting the fetch incomplete")
             }
-            return (out, !sawRecordFailure, unreadable)
+            return (out, !sawRecordFailure && !sawPausedRecord, unreadable, sawPausedRecord && !sawRecordFailure)
         } catch {
+            askIOSIfICloudAnswered36(error)
             Log.cloud.error("Fetch of \(recordType, privacy: .public) failed after \(out.count, privacy: .public) record(s): \(Log.ref(error), privacy: .public) \(error, privacy: .private)")
             // Partial results are kept: half a restore is worth more than none, and the `false`
             // tells the push path to report `.failed` so iOS knows to try again.
-            return enrollment.isCurrent(lease) ? (out, false, unreadable) : ([], false, 0)
+            // Stopped, not failed, when Malinois stopped it as it failed, read now (1.16's feature 1): its task cancelled,
+            // its lease no longer current, error 36; an earlier real failure stays one.
+            let stopped = !sawRecordFailure && (error is CancellationError || Self.iCloudAnswered36(error)
+                || Task.isCancelled || !enrollment.isCurrent(lease))
+            return enrollment.isCurrent(lease) ? (out, false, unreadable, stopped) : ([], false, 0, true)
         }
     }
 
@@ -2044,9 +2048,10 @@ final class CloudExfiltrator: ObservableObject {
     /// stale count for nothing. A lookup that named the account reads the two records one by one (`beatResult`).
     func pushBeatReporting(_ beat: HeartbeatBeat) async -> BeatResult {
         let lease: CloudEnrollment.Lease
-        switch await resolveIdentity(notingTransient: false) {   // P-2: nothing on record for the sweep
-        case .named(let name):
-            guard let granted = enrollment.authorize(account: name) else { return .nothing }
+        let resolved = await resolveIdentity(notingTransient: false)   // P-2: nothing on record for the sweep
+        switch resolved.lookup {
+        case .named:
+            guard let granted = resolved.lease else { return .nothing }   // the name applied once, in the lookup
             lease = granted
         case .transient(let interference, _):
             guard enrollment.sessionIsOfTheVerifiedAccount(beat.session) else { return .nothing }
@@ -2326,6 +2331,13 @@ final class CloudExfiltrator: ObservableObject {
 
     #if DEBUG
     var retentionAccessForTesting: RetentionAccess?
+
+    /// The purge walk itself (`eventIDsOfMetaRecords`), for a test whose `readSubmitForTesting` answers its query
+    /// pages: the Simulator has no container, so `retentionAccess` never reaches the walk there (BACKLOG 284).
+    func eventIDsOfMetaRecordsForTesting(olderThan cutoff: Date, type: String,
+                                         lease: CloudEnrollment.Lease) async -> (ids: [UUID], ok: Bool) {
+        await eventIDsOfMetaRecords(olderThan: cutoff, type: type, lease: lease)
+    }
     #endif
 
     private func retentionAccess() async -> RetentionAccess? {
@@ -2337,10 +2349,7 @@ final class CloudExfiltrator: ObservableObject {
             serverDate: { await self.newestServerCreationDate(type: $0, in: database, lease: lease) },
             mediaEvents: { await self.eventIDsOfMetaRecords(olderThan: $0, type: $1, lease: lease) },
             beatRecords: { await self.fetchBeats(named: $0, timesOnly: $1, in: database, lease: lease) },
-            delete: { ids in
-                let answer = await self.delete(ids, from: database, lease: lease)
-                return RetentionAccess.DeleteAnswer(absent: answer.deleted, failed: answer.failed, deleted: answer.deletedNow)
-            },
+            delete: { ids in RetentionAccess.DeleteAnswer(await self.delete(ids, from: database, lease: lease)) },
             isCurrent: { self.enrollment.isCurrent(lease) },
             permitsSession: { self.enrollment.authorizeSession(session: $0.id, startedAt: $0.start, lease: lease) })
     }
@@ -2392,24 +2401,6 @@ final class CloudExfiltrator: ObservableObject {
             try requireCurrent(lease)
             return answer
         } catch { return nil }
-    }
-
-    /// CloudKit invokes its callbacks off the main actor; the observed system date is
-    /// guarded independently of operation completion and deadline cancellation.
-    private final class RetentionClockObservation: @unchecked Sendable {
-        private let lock = NSLock()
-        private var date: Date?
-
-        func record(_ candidate: Date?) {
-            guard let candidate, candidate.timeIntervalSince1970.isFinite else { return }
-            lock.lock(); defer { lock.unlock() }
-            date = max(date ?? candidate, candidate)
-        }
-
-        func snapshot() -> Date? {
-            lock.lock(); defer { lock.unlock() }
-            return date
-        }
     }
 
     // MARK: - Full-media retention (32.R2)
@@ -2464,7 +2455,8 @@ final class CloudExfiltrator: ObservableObject {
     /// protection floor; unavailable time fails closed, and stale time only delays cleanup.
     /// No other records are deleted: meta facts, thumbnails, and arm/disarm
     /// audit records are kept in every retention mode. Old events are found by paging the
-    /// (indexed) meta records oldest-first, and their photo records are addressed by their
+    /// (indexed) meta records oldest-first, each known by its record's name, never by a field
+    /// inside it (BACKLOG 280), and their photo records are addressed by their
     /// deterministic names — the same no-query, no-schema-dependency trick as retrieval
     /// (ADR 0002), so this touches nothing that could fail silently in Production.
     /// `stillWanted`: whether the owner's setting still asks for this purge, asked before each batch of deletions (item
@@ -2524,13 +2516,14 @@ final class CloudExfiltrator: ObservableObject {
             deletedNow.formUnion(result.deleted)
             deleteFailed = deleteFailed || result.failed
         }
-        Log.cloud.info("Retention purge: \(deleted, privacy: .public) photo record(s) deleted across \(eventIDs.count, privacy: .public) event(s)")
+        Log.cloud.info("Retention purge: \(deletedNow.count, privacy: .public) photo record(s) deleted, of \(eventsDeleted(), privacy: .public) event(s); \(deleted, privacy: .public) absent with those already gone; \(eventIDs.count, privacy: .public) event(s) examined")
         return CloudPurgeResult(eventsExamined: eventIDs.count, recordsDeleted: deleted,
                                 failed: anyQueryFailed || deleteFailed || !access.isCurrent(), eventsDeleted: eventsDeleted())
     }
 
     /// Event IDs of one meta type's records created before `cutoff`, paged oldest-first so
-    /// the walk stops at the cutoff instead of reading the whole database.
+    /// the walk stops at the cutoff instead of reading the whole database; each event known by
+    /// its record's name alone (`purgeWalkEvents`, BACKLOG 280).
     /// `ok` demands a clean walk: a per-record failure is an event whose media this round
     /// cannot purge — skipping it is right (under-deletion is the safe direction), but the
     /// purge must then report FAILED rather than claim "Deleted" (R3-3).
@@ -2548,23 +2541,14 @@ final class CloudExfiltrator: ObservableObject {
                 let (matches, next) = try await queryPage(query, from: cursor, lease: lease)
                 try requireCurrent(lease)
                 sawRecordFailure = sawRecordFailure || Self.queryPageSawFailure(matches)
-                for (recordID, result) in matches {
-                    guard case .success(let record) = result else { continue }
-                    // A record with no creationDate must not end the whole walk (seventh
-                    // review, #7): skip it out loud — under-deletion stays the safe
-                    // direction, but observably so.
-                    guard let created = record.creationDate else {
-                        Log.cloud.error("Purge walk: record without creationDate skipped")
-                        continue
-                    }
-                    guard created < cutoff else { break paging }
-                    if let idString = Self.customField("eventID", of: record) as? String,
-                       let id = UUID(uuidString: idString) {
-                        ids.append(id)
-                    } else if let id = Self.eventID(fromMetaRecordName: recordID.recordName) {
-                        ids.append(id)
-                    }
-                }
+                // Each event known by its record's name alone, a record without creationDate skipped out loud, the
+                // first past the cutoff ending the walk (`purgeWalkEvents`; BACKLOG 280).
+                let walked = Self.purgeWalkEvents(matches.compactMap { match -> PurgeWalkRecord? in
+                    guard case .success(let record) = match.1 else { return nil }
+                    return Self.purgeWalkRecord(of: record)
+                }, cutoff: cutoff)
+                ids += walked.ids
+                if walked.reachedCutoff { break paging }
                 cursor = next
             } while cursor != nil
             if sawRecordFailure {
@@ -2578,7 +2562,7 @@ final class CloudExfiltrator: ObservableObject {
     }
 
     /// The event UUID out of a meta record name — "meta-v2-<uuid>" / "meta-<uuid>".
-    /// Pure (unit-tested); the fallback when a record's eventID field is unreadable.
+    /// Pure (unit-tested); the purge walk's only source of an old record's event (BACKLOG 280).
     nonisolated static func eventID(fromMetaRecordName name: String) -> UUID? {
         for prefix in ["meta-v2-", "meta-"] where name.hasPrefix(prefix) {
             return UUID(uuidString: String(name.dropFirst(prefix.count)))
@@ -2660,9 +2644,11 @@ final class CloudExfiltrator: ObservableObject {
     /// Batch delete under the same honesty rule as saves. A record already gone
     /// (`unknownItem`) counts as absent; anything else unconfirmed makes the batch FAILED,
     /// and a stalled operation is bounded by the save deadline rather than hanging the
-    /// purge (sixth review F1's shape, applied here while reworking F5).
-    private func delete(_ ids: [CKRecord.ID], from database: CKDatabase,
-                        lease: CloudEnrollment.Lease) async -> (deleted: Int, failed: Bool, deletedNow: Set<CKRecord.ID>) {
+    /// purge (sixth review F1's shape, applied here while reworking F5). When the time runs out, what iCloud answered
+    /// deleted before then counts, under the same account (gpt6.3-astra's f2e1 on 1.16's feature 2). `database` is nil
+    /// only in a test, whose `submitForTesting` takes the operation.
+    func delete(_ ids: [CKRecord.ID], from database: CKDatabase?,
+                lease: CloudEnrollment.Lease) async -> (deleted: Int, failed: Bool, deletedNow: Set<CKRecord.ID>) {
         guard enrollment.isCurrent(lease) else { return (0, true, []) }
         let op = CKModifyRecordsOperation(recordsToSave: nil, recordIDsToDelete: ids)
         op.qualityOfService = .utility
@@ -2675,7 +2661,7 @@ final class CloudExfiltrator: ObservableObject {
         defer { activeOperations[token] = nil }
         do {
             let answer = try await Self.awaitWithDeadline(
-                Self.saveAttemptDeadline,
+                saveDeadlines.stall,
                 onDeadline: { [weak op] in
                     Log.cloud.error("Purge delete stalled — cancelling the operation")
                     op?.cancel()
@@ -2694,13 +2680,21 @@ final class CloudExfiltrator: ObservableObject {
                                                        failures: failures, expecting: ids)
                         resume(.success((deleted: absent.count, failed: failed, deletedNow: results.deletedNow)))
                     }
+                    #if DEBUG
+                    if database == nil, let submitForTesting { submitForTesting(op); return }
+                    #endif
+                    guard let database else { resume(.failure(CKError(.notAuthenticated))); return }
                     submit(op, to: database, lease: lease) { resume(.failure(CKError(.notAuthenticated))) }
                 })
             try requireCurrent(lease)
             return answer
         } catch {
-            // Deadline (or a refused start): nothing was confirmed — the purge reports it.
-            return (deleted: 0, failed: true, deletedNow: [])
+            // The time ran out, the start was refused, or the account changed or the task was cancelled after the answer:
+            // the batch failed. What iCloud answered deleted before then counts, under the same account; a name with no
+            // answer counts for nothing (f2e1).
+            guard enrollment.isCurrent(lease) else { return (deleted: 0, failed: true, deletedNow: []) }
+            let deletedNow = results.deletedNow   // first, so the names absent below include every one of these
+            return (deleted: results.snapshot().absent.count, failed: true, deletedNow: deletedNow)
         }
     }
 
@@ -2984,7 +2978,11 @@ final class CloudExfiltrator: ObservableObject {
 
         func add(_ subscription: CKSubscription) { lock.withLock { subscriptions.append(subscription) } }
 
-        func snapshot() -> [CKSubscription] { lock.withLock { subscriptions } }
+        /// The listing's answer, as before 1.16: the subscriptions listed; a subscription's own error 36 is told to a test
+        /// alert apart, at once (`ThirtySixSeen`), and fails nothing (the end look's c2, c12).
+        func answer(_ result: Result<Void, Error>) -> Result<[CKSubscription], Error> {
+            lock.withLock { result.map { subscriptions } }
+        }
     }
 
     /// Thread-safe collector for a query page's matches, in the order CloudKit gives them (item 180's A2): CloudKit
@@ -3185,6 +3183,7 @@ final class CloudExfiltrator: ObservableObject {
                 return
             } catch {
                 try requireCurrent(lease)
+                askIOSIfICloudAnswered36(error)   // at receipt, for every record this path saves (the end look's c4)
                 guard attempt < maxAttempts,
                       let delay = Self.retryDelay(for: error, attempt: attempt) else {
                     // Giving up. When the reason is transient, say so for the pending sweep,
@@ -3362,7 +3361,7 @@ final class CloudExfiltrator: ObservableObject {
         }
         guard let lease = await acquireCloudLease() else { return false }
         if enabled { return await ensureSubscription(lease: lease) }
-        guard let control = await enrollment.authorizeAccountControl(account: lease.account),
+        guard let control = await enrollment.authorizeAccountControl(lease: lease),
               enrollment.isCurrent(lease), enrollment.isCurrent(control),
               let account = await userRecordName(), account == lease.account,
               enrollment.isCurrent(control) else { return false }
@@ -3460,7 +3459,7 @@ final class CloudExfiltrator: ObservableObject {
     /// then the tamper and disarm subscriptions saved where `subscriptionsToSave` says. A test runs them after its own
     /// listing (ADR 0102). Answers whether every step finished, under a lease still current.
     private func ensureSubscriptions(existing: [CKSubscription], lease: CloudEnrollment.Lease,
-                                     stillWanted: @MainActor () -> Bool) async -> Bool {
+                                     stillWanted: @MainActor () -> Bool, seen: ThirtySixSeen? = nil) async -> Bool {
         guard stillWanted() else { return false }   // asked again after the fetch, and before each save (codex-19)
         let existingIDs = Set(existing.map(\.subscriptionID))
         // The 1.0 subscription watched the plaintext meta type, which nothing writes to any
@@ -3469,7 +3468,7 @@ final class CloudExfiltrator: ObservableObject {
         // routine arm from spending a network round trip on a no-op every time.
         var allSucceeded = true
         if existingIDs.contains(Self.legacySubscriptionID) {
-            allSucceeded = await deleteSubscriptions([Self.legacySubscriptionID], lease: lease)
+            allSucceeded = await deleteSubscriptions([Self.legacySubscriptionID], lease: lease, seen: seen)
         }
         // One operation per subscription, on purpose: the disarm subscription's record type
         // may not be deployed yet (BACKLOG 59's Production prerequisite), and its failure must
@@ -3477,7 +3476,7 @@ final class CloudExfiltrator: ObservableObject {
         // combined result; either subscription's failure remains visible and retryable.
         for subscription in Self.subscriptionsToSave(existing: Self.storedSubscriptions(existing)) {
             guard stillWanted() else { return false }
-            let saved = await saveSubscription(subscription, lease: lease)
+            let saved = await saveSubscription(subscription, lease: lease, seen: seen)
             allSucceeded = saved && allSucceeded
         }
         return allSucceeded && enrollment.isCurrent(lease)
@@ -3486,7 +3485,7 @@ final class CloudExfiltrator: ObservableObject {
     /// The account's subscriptions, as CloudKit lists them, on an operation of its own within the read deadline (item
     /// 180's A2 and codex-4); a test's stand-in for the listing meets the deadline too. A listing that fails in part
     /// fails as a whole, as `allSubscriptions()` did.
-    private func allSubscriptions(lease: CloudEnrollment.Lease) async throws -> [CKSubscription] {
+    private func allSubscriptions(lease: CloudEnrollment.Lease, seen: ThirtySixSeen? = nil) async throws -> [CKSubscription] {
         #if DEBUG
         if let existing = existingSubscriptionsForTesting {
             return try await withinReadDeadline { try await existing() }
@@ -3496,13 +3495,17 @@ final class CloudExfiltrator: ObservableObject {
         let listed = ListedSubscriptions()
         return try await operationRead(operation, lease: lease) { resume in
             operation.perSubscriptionResultBlock = { @Sendable _, result in
-                if case .success(let subscription) = result { listed.add(subscription) }
+                switch result {
+                case .success(let subscription): listed.add(subscription)
+                case .failure(let error): seen?.note(error)   // a test's observation (Q8), the listing unchanged
+                }
             }
-            operation.fetchSubscriptionsResultBlock = { @Sendable result in resume(result.map { listed.snapshot() }) }
+            operation.fetchSubscriptionsResultBlock = { @Sendable result in resume(listed.answer(result.map { _ in () })) }
         }
     }
 
-    private func saveSubscription(_ subscription: CKQuerySubscription, lease: CloudEnrollment.Lease) async -> Bool {
+    private func saveSubscription(_ subscription: CKQuerySubscription, lease: CloudEnrollment.Lease,
+                                  seen: ThirtySixSeen? = nil) async -> Bool {
         #if DEBUG
         if let save = subscriptionSaveForTesting { return enrollment.isCurrent(lease) ? await save(subscription) : false }
         #endif
@@ -3541,6 +3544,7 @@ final class CloudExfiltrator: ObservableObject {
             try requireCurrent(lease)
             return true
         } catch {
+            seen?.note(error)   // a test's error 36 (Q8)
             Log.cloud.error("Subscription setup failed (\(subscription.subscriptionID, privacy: .public)): \(Log.ref(error), privacy: .public) \(error, privacy: .private)")
             return false
         }
@@ -3568,6 +3572,7 @@ final class CloudExfiltrator: ObservableObject {
         private let lock = NSLock()
         private var absent: Set<String> = []
         private var failed: Set<String> = []
+        private var firstThirtySix: Error?
 
         func record(_ id: String, _ result: Result<Void, Error>) {
             lock.lock(); defer { lock.unlock() }
@@ -3576,8 +3581,12 @@ final class CloudExfiltrator: ObservableObject {
             case .failure(let error):
                 if (error as? CKError)?.code == .unknownItem { absent.insert(id) }
                 else { failed.insert(id) }
+                if CloudExfiltrator.iCloudAnswered36(error) { firstThirtySix = firstThirtySix ?? error }
             }
         }
+
+        /// An ID's error 36, if one came (1.16's feature 1, Q8): the removal's failure, read before the IDs are judged.
+        var thirtySix: Error? { lock.withLock { firstThirtySix } }
 
         /// Whether the deletion is confirmed for `expecting`: no operation error but a partial one, no per-ID failure among
         /// them, and each one deleted or already absent. Another ID's failure in the same operation does not count.
@@ -3592,7 +3601,8 @@ final class CloudExfiltrator: ObservableObject {
     /// absent (`unknownItem`); a real per-ID failure among them, an unanswered one or a non-partial operation error leaves
     /// the removal unconfirmed.
     @discardableResult
-    private func deleteSubscriptions(_ ids: [String], counting: [String]? = nil, lease: CloudEnrollment.Lease) async -> Bool {
+    private func deleteSubscriptions(_ ids: [String], counting: [String]? = nil, lease: CloudEnrollment.Lease,
+                                     seen: ThirtySixSeen? = nil) async -> Bool {
         #if DEBUG
         if let remove = subscriptionRemovalForTesting { return enrollment.isCurrent(lease) ? await remove(ids) : false }
         #endif
@@ -3617,7 +3627,7 @@ final class CloudExfiltrator: ObservableObject {
                     if results.complete(operationError: operationError, expecting: counting ?? ids) {
                         resume(.success(()))
                     } else {
-                        resume(.failure(operationError ?? CKError(.internalError)))
+                        resume(.failure(results.thirtySix ?? operationError ?? CKError(.internalError)))
                     }
                 }
                 #if DEBUG
@@ -3629,6 +3639,7 @@ final class CloudExfiltrator: ObservableObject {
             try requireCurrent(lease)
             return true
         } catch {
+            seen?.note(error)   // a test's error 36 (Q8)
             Log.cloud.error("Subscription removal failed: \(Log.ref(error), privacy: .public) \(error, privacy: .private)")
             return false
         }
@@ -3728,6 +3739,7 @@ extension CloudExfiltrator {
             return (enrollment.isCurrent(lease) ? .landed : .nothing, name)
         } catch {
             guard enrollment.isCurrent(lease) else { return (.nothing, name) }
+            askIOSIfICloudAnswered36(error)   // the end look's c4
             if Self.failureSuggestsInterference(error) || (error as? CKError)?.code == .internalError { return (.noAnswer, name) }
             // A reset is flagged for today's recovery, as a record's save flags it (-34).
             if Self.indicatesEncryptedDataReset(error) { encryptedDataResetDetected = true }
@@ -3885,40 +3897,44 @@ extension CloudExfiltrator {
         defer { assertion.end() }
         let stillWanted = automaticSetupWanted(alertsWanted)
         guard stillWanted() else { return (.notTried(ArmCheck.alertsOffLine), nil) }
-        let account: String
-        switch await resolveIdentity() {   // a timeout is no answer, not no account (gpt-6.2-astra-m.18)
-        case .named(let name): account = name
+        let resolved = await resolveIdentity()   // a timeout is no answer, not no account (gpt-6.2-astra-m.18)
+        switch resolved.lookup {
+        case .named: break
         case .noAccount: return (.notTried(ArmCheck.iCloudUnavailableLine), nil)
         case .transient(let interference, _):   // a timeout says no answer; a server's wait, a refusal (GPT-6-m2.11)
             return (interference ? .noAnswer : .refused, nil)
-        case .notReady: return (.refused, nil)
+        case .notReady: return (Self.attentionTest, nil)   // error 36: Q2's words (Q8 A)
         case .stale: return (.accountChanged, nil)
         }
-        guard let lease = enrollment.authorize(account: account) else {
+        guard let lease = resolved.lease else {   // the name applied once, in the lookup (item 277)
             return (.notTried(ArmCheck.iCloudNotVerifiedLine), nil)
         }
         testRecordRemoval = (id, lease)   // this test's own, for the records owed (GPT-6-m2.9)
         guard backupOn() else { return (.notTried(ArmCheck.backupOffNoAlertsLine), nil) }
+        // Whether a step met error 36 (Q8 A): read at each step before its reply is reduced; the real setup's own answer
+        // is told as before.
+        let seen = ThirtySixSeen()
         let existing: [CKSubscription]
         do {
-            existing = try await allSubscriptions(lease: lease)
+            existing = try await allSubscriptions(lease: lease, seen: seen)
             try requireCurrent(lease)
         } catch {
             guard enrollment.isCurrent(lease) else { return (.accountChanged, nil) }
             setupAnswered(false)
-            return (.setupFailed, false)
+            return (Self.iCloudAnswered36(error) || seen.met ? Self.attentionTest : .setupFailed, false)
         }
-        guard await ensureSubscriptions(existing: existing, lease: lease, stillWanted: stillWanted) else {
+        guard await ensureSubscriptions(existing: existing, lease: lease, stillWanted: stillWanted, seen: seen) else {
             guard enrollment.isCurrent(lease) else { return (.accountChanged, nil) }
             guard stillWanted() else { return (.notTried(ArmCheck.alertsOffLine), nil) }
             setupAnswered(false)
-            return (.setupFailed, false)
+            return (seen.met ? Self.attentionTest : .setupFailed, false)
         }
         setupAnswered(true)
         if Self.testSubscriptionWanted(existing: Self.storedSubscriptions(existing)) {
             guard stillWanted() else { return (.notTried(ArmCheck.alertsOffLine), true) }
-            guard await saveSubscription(Self.makeTestSubscription(), lease: lease) else {
-                return (enrollment.isCurrent(lease) ? .ownAlertFailed : .accountChanged, true)
+            guard await saveSubscription(Self.makeTestSubscription(), lease: lease, seen: seen) else {
+                guard enrollment.isCurrent(lease) else { return (.accountChanged, true) }
+                return (seen.met ? Self.attentionTest : .ownAlertFailed, true)
             }
         }
         guard backupOn() else { return (.notTried(ArmCheck.backupOffNoAlertsLine), true) }
@@ -3928,8 +3944,13 @@ extension CloudExfiltrator {
             try await saveTestRecord(record, lease: lease)
         } catch {
             guard enrollment.isCurrent(lease) else { return (.accountChanged, true) }
+            if Self.iCloudAnswered36(error) {   // Q2's words (Q8 A), and iOS asked again (c4)
+                askIOSAgain()
+                return (Self.attentionTest, true)
+            }
             if Self.failureIsQuota(error) { return (.full, true) }
-            guard Self.failureSuggestsInterference(error) else { return (.refused, true) }
+            // Refused after an earlier step met error 36: Q2's words (Q8 A's priority, the follow-up look's g4).
+            guard Self.failureSuggestsInterference(error) else { return (seen.met ? Self.attentionTest : .refused, true) }
             // No answer: the record may have landed and alerted the other devices, so it is listed for removal, as an
             // earlier test's is (GPT-6-m4.3).
             listTestRecordForRemoval(record.recordID.recordName)
@@ -4197,6 +4218,9 @@ extension CloudExfiltrator {
         /// subscription's refusal in the same operation does not count.
         func error(operationError: Error?, expecting: [String]) -> Error? {
             lock.lock(); defer { lock.unlock() }
+            // Error 36 anywhere is the answer (1.16's feature 1, Q8), read before the rest reduces it.
+            if let thirtySix = failed.values.first(where: CloudExfiltrator.iCloudAnswered36) { return thirtySix }
+            if let operationError, CloudExfiltrator.iCloudAnswered36(operationError) { return operationError }   // c13
             if let operationError, (operationError as? CKError)?.code != .partialFailure { return operationError }
             for id in expecting {
                 if let error = failed[id] { return error }

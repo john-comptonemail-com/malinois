@@ -20,7 +20,7 @@ import Foundation
 protocol CapturePipelineHost: AnyObject {
     /// True once the session has ended — an until-clear clip stops being held open.
     var captureSessionIsOver: Bool { get }
-    /// Whether the screen may be flashed for a front capture: not during PIN entry, and not
+    /// Whether the screen may be flashed for a front capture: not while the disarm PIN pad is up, and not
     /// while the tamper alert is already on screen — the first (pre-alert) capture got the
     /// lit shot, and a re-flash would tell the thief a photo is being taken right now.
     var mayFlashScreen: Bool { get }
@@ -592,13 +592,17 @@ final class EvidenceCapturePipeline {
         } catch {
             if endedByDisarm { return BothOutcome(front: nil, rear: nil, failure: .disarmed) }
             host?.noteBothCamerasFailed()   // the engine asks for the front alone until the next arm (B's rule 5)
-            host?.report(cameraNotice: "Multi-cam capture unavailable - recorded the front camera only. (\((error as NSError).localizedDescription))")
+            // Home hears what the front camera did once it has done it, never ahead of it (BACKLOG 276's f3e3).
             Log.engine.error("Multi-cam warm-up failed, falling back to front only: \(Log.ref(error), privacy: .public) \(error, privacy: .private)")
             let rearFailure = CaptureFailureReason.forWarmUpFailure(error)
             let fallback = await captureSingle(from: .front, mode: mode, illumination: illumination)
             var failures = ["rear": rearFailure]
             if let reason = fallback.failure { failures["front"] = reason }
-            if !endedByDisarm { host?.report(cameraNotice: "Rear camera unavailable - see the event for capture details.") }
+            // Only when the front's capture gave something: one that gave nothing leaves the front camera's own notice,
+            // which says what failed (BACKLOG 276's neon-8).
+            if !endedByDisarm, fallback.capture != nil {
+                host?.report(cameraNotice: "Rear camera unavailable - see the event for capture details.")
+            }
             return BothOutcome(front: fallback.capture, rear: nil, failure: fallback.failure,
                                failuresByCamera: failures)
         }

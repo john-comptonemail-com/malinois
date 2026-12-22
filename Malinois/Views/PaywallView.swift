@@ -15,6 +15,9 @@ import SwiftUI
 import StoreKit
 
 struct PaywallView: View {
+    /// Where the support screen's REC row is, for a test (BACKLOG 276's C′), from Home and from Settings.
+    static let badgePlace = "the support screen"
+
     @EnvironmentObject private var entitlements: ProEntitlements
     @Environment(\.dismiss) private var dismiss
 
@@ -98,6 +101,8 @@ struct PaywallView: View {
                 if status == .pro { dismiss() }   // purchased/restored → close (trial alone doesn't)
             }
         }
+        // Its own row, above Restore, from Home or Settings, from the root's signal (C′).
+        .recordingRowAboveBar(reportedAs: Self.badgePlace)
     }
 
     private var purchaseBar: some View {
@@ -152,6 +157,7 @@ struct PaywallView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(b.title).font(.subheadline.weight(.semibold))
                 Text(b.detail).font(.caption).foregroundStyle(.secondary)
+                    .reportedOnScreen(b.detail)   // as drawn, for a test (BACKLOG 276's f5w14)
             }
             Spacer(minLength: 0)
         }
@@ -168,7 +174,9 @@ struct PaywallView: View {
               detail: "Uploading starts as soon as a tamper fires, the record before the photo, so evidence can outlast a power-off."),
         .init(feature: .crossDevicePush, icon: "iphone.radiowaves.left.and.right",
               title: "Alerts on your other devices",
-              detail: "Your other iPhone, iPad and Apple Watch get a tamper alert when they can be reached."),
+              detail: "Your other iPhone, iPad and Apple Watch get a tamper alert when they can be reached. On an "
+                + "iPhone or iPad, install Malinois, set a PIN, verify iCloud access and allow notifications; on the "
+                + "watch, open it once."),   // BACKLOG 286's mythos-2
         .init(feature: .multiCam, icon: "camera.on.rectangle",
               title: "Both cameras at once",
               detail: "Capture the face and the room together."),

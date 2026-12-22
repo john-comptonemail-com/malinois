@@ -14,8 +14,13 @@ extension MonitoringCloudCoordinator {
     /// entitlement has resolved (Pro-gated like every cloud path, through `syncFromCloud`), after
     /// the upload sweep, and says so on Home while it runs. Verify iCloud access runs it too, asking
     /// for at least `minimumLimit` (item 143, `cloudAccessVerified()`).
-    func restoreFromCloudAtLaunch(minimumLimit: Int = 0) async {
+    /// Since 1.16 (feature 1, cut back): `verify` names Verify iCloud access's pull, whose real failure puts up Home's
+    /// orange line (Q5 A); the launch's never does.
+    func restoreFromCloudAtLaunch(minimumLimit: Int = 0, verify: Bool = false) async {
         guard entitlements.proActive else { return }
+        #if DEBUG
+        defer { launchPullsEndedForTesting += 1 }
+        #endif
         guard !cloudRestoreInProgress else {
             // One at a time: a deeper pull asked for meanwhile is owed and runs after it, as Home's and the sweep's are.
             if minimumLimit > 0 { deeperRestoreOwed = max(deeperRestoreOwed ?? 0, minimumLimit) }
@@ -37,7 +42,7 @@ extension MonitoringCloudCoordinator {
         }
         let limit = max(minimumLimit, Self.launchSyncLimit(localEventCount: eventStore.events.count, restoreOwed: restoring,
                                                            cap: EventStore.maxEvents, page: CloudExfiltrator.fetchPageSize))
-        let pull = await pullFromCloud(limit: limit)
+        let pull = await pullFromCloud(limit: limit, asker: verify ? .verify : .launch)
         if restoring, pull.complete { eventStore.completeRestore() }
         if pull.added > 0 { Log.engine.info("Launch restore pulled \(pull.added, privacy: .public) event(s) from iCloud") }
         await checkCloudCopies()   // item 87: were this phone's copies deleted meanwhile?
@@ -45,7 +50,7 @@ extension MonitoringCloudCoordinator {
         if let owed = deeperRestoreOwed, owed > limit || !pull.complete {
             deeperRestoreOwed = nil
             cloudRestoreInProgress = false
-            await restoreFromCloudAtLaunch(minimumLimit: owed)
+            await restoreFromCloudAtLaunch(minimumLimit: owed, verify: true)   // a deeper one is Verify's
         } else {
             deeperRestoreOwed = nil
         }
@@ -65,7 +70,7 @@ extension MonitoringCloudCoordinator {
         // (item 65, finding 10). Wait for the answer — bounded, iOS's patience is finite.
         await awaitEntitlementResolution(bound: timing.pushResolveWait)
         // This pull's own result, not the shared fields another pull may have set meanwhile (item 241's A1).
-        let pull = await pullFromCloud(limit: CloudExfiltrator.fetchPageSize)
+        let pull = await pullFromCloud(limit: CloudExfiltrator.fetchPageSize, asker: .alert)   // never the line (1.16)
         return Self.pushResult(pro: entitlements.proActive, fetchFailed: !pull.complete, added: pull.added)
     }
 
@@ -400,7 +405,7 @@ extension MonitoringCloudCoordinator {
     /// stopping early there means silently returning less evidence than iCloud actually holds.
     /// Which of the records count on Home as new is the store's call (`mergeFromCloud`).
     func syncFromCloud(limit: Int = CloudExfiltrator.fetchPageSize) async -> Int {
-        await pullFromCloud(limit: limit).added
+        await pullFromCloud(limit: limit, asker: .eventLog).added
     }
 
     /// Home's pull (ADR 0107; rounds o and p): another device's arm and disarm records are silent, no subscription
@@ -422,7 +427,7 @@ extension MonitoringCloudCoordinator {
         repeat {
             homePullOwed = false
             homePullReconnected = false
-            ranToTheEnd = await pullFromCloud(limit: CloudExfiltrator.fetchPageSize).complete
+            ranToTheEnd = await pullFromCloud(limit: CloudExfiltrator.fetchPageSize, asker: .home).complete
         } while (homePullOwed || (homePullReconnected && !ranToTheEnd)) && connectivity.isOnline
         // One that did not run to the end (the connection lost part-way, an iCloud error) is owed too: made when the
         // connection returns or at Home's next request, at once only when the connection came back while it ran, so a
@@ -443,52 +448,149 @@ extension MonitoringCloudCoordinator {
         await pullForHome()
     }
 
+    /// The Event Log's opening read (1.16's feature 1, cut back): its own screen task, cancelled when the Event Log
+    /// closes, which makes its pull a stop.
+    func eventLogOpened() async { await eventLogRead() }
+
+    /// The Event Log's pull-down and Retry: their own read, beside an opening read under way (s1). The screen's busy flag
+    /// covers these two only.
+    func eventLogPullDown() async { await eventLogRead() }
+
+    /// The pending sweep, its rules unchanged, then the read as far as the log can hold, only on an observed connection
+    /// (NWPath's first report, online), checked after the sweep, just before the read: offline nothing is read or said
+    /// (s7).
+    private func eventLogRead() async {
+        await retryPendingSync()
+        guard connectivity.observedOnline, !Task.isCancelled else { return }
+        _ = await syncFromCloud(limit: EventStore.maxEvents)
+    }
+
+    /// Pure (unit-tested): the pending sweep's last line, each part of what is left named (astra-d31): rows it may still
+    /// upload, rows that stay on this iPhone (held for good, or kept by the backup switch), owed checks of discarded
+    /// captures, and owed "disarmed" alerts.
+    nonisolated static func sweepEndLine(pass: Int, landed: Int, toUpload: Int, staying: Int, checks: Int,
+                                         alerts: Int) -> String {
+        let left = toUpload + staying + checks + alerts
+        return "Pending sweep ended at pass \(pass): \(landed) landed, \(left) left (\(toUpload) to upload, \(staying) that "
+            + "stay on this iPhone, \(checks) discard checks, \(alerts) owed alerts)"
+    }
+
     /// `syncFromCloud`, and whether the fetch reached iCloud and ran to the end: an owed restore
     /// is settled only then (item 89, C1).
-    private func pullFromCloud(limit: Int) async -> (added: Int, complete: Bool) {
-        guard entitlements.proActive else { return (0, false) }
-        let lease: CloudEnrollment.Lease?
+    private func pullFromCloud(limit: Int, asker: PullAsker) async -> (added: Int, complete: Bool, end: PullEnd) {
+        guard entitlements.proActive else { return (0, false, .stopped) }
+        pullSequence += 1
+        let sequence = pullSequence
+        var lease: CloudEnrollment.Lease?
         #if DEBUG
-        if cloudFetchForTesting != nil, !requiresCloudLeaseForTesting { lease = nil } else {
-            guard let granted = await cloud.acquireCloudLease() else { return pullCouldNotStart() }
+        let needsLease = cloudFetchForTesting == nil || requiresCloudLeaseForTesting
+        #else
+        let needsLease = true
+        #endif
+        if needsLease {
+            let attempt = await cloud.leaseForPull()
+            guard let granted = attempt.lease else {
+                return pullCouldNotStart(asker, limit: limit, stopped: attempt.stopped, sequence: sequence)
+            }
             lease = granted
         }
-        #else
-        guard let granted = await cloud.acquireCloudLease() else { return pullCouldNotStart() }
-        lease = granted
-        #endif
-        let fetch = await fetchFromCloud(limit: limit)
-        if let lease, !cloud.enrollment.isCurrent(lease) { return pullCouldNotStart() }   // the account changed meanwhile
-        // How the pull went, for Home and the Event Log (item 227's Codex-1; the owner's D6 (a)): every pull's, the
-        // latest kept.
-        lastCloudPull = CloudPullOutcome(complete: fetch.complete, unreadable: fetch.unreadable)
-        guard !fetch.events.isEmpty else { return (0, fetch.complete) }
+        let fetch = await fetchFromCloud(limit: limit, lease: lease)
+        // The account changed meanwhile: a stop; a late result under a lease no longer current is set aside.
+        if let lease, !cloud.enrollment.isCurrent(lease) {
+            return pullCouldNotStart(asker, limit: limit, stopped: true, sequence: sequence)
+        }
+        let end: PullEnd = fetch.complete ? .finished : fetch.stopped ? .stopped : .unfinished
+        noteOutcome(asker, limit: limit, end: end, unreadable: fetch.unreadable, sequence: sequence)
+        // Q7: a read of iCloud completed this launch, for the account this installation is verified for (c1).
+        if end == .finished, let account = cloud.enrollment.enrolledAccount, logReadFor != account { logReadFor = account }
+        // A stop merges nothing (1.16's feature 1, task 2's end look, v1): its batch is partial, and a partial batch can
+        // list a device whose interruption it did not read, with no line to say the read was incomplete. A stop's
+        // records come again with the next pull.
+        guard end != .stopped, !fetch.events.isEmpty else { return (0, fetch.complete, end) }
         let added = eventStore.mergeFromCloud(fetch.events)
         if added > 0 { eventCount = eventStore.events.count }
-        return (added, fetch.complete)
+        return (added, fetch.complete, end)
+    }
+
+    /// Who asked for a pull (1.16's feature 1; item 262's ruling A, Q5 A): the pulls the owner is there for put up the
+    /// orange line; the launch's and an alert's never do.
+    enum PullAsker {
+        case home, eventLog, verify, launch, alert
+
+        var putsUpTheLine: Bool { self == .home || self == .eventLog || self == .verify }
+    }
+
+    /// How a pull ended: it ran to the end, a step failed, or Malinois stopped it (a screen closed, iOS's account notice,
+    /// error 36), which changes nothing shown.
+    enum PullEnd { case finished, unfinished, stopped }
+
+    /// The outcome Home and the Event Log show (item 227's Codex-1), since 1.16 (feature 1): a finished pull clears an
+    /// unfinished outcome only if it asked as far; any finished pull gives its count of records it cannot read, a
+    /// shorter one leaving the deeper retry up (the end look of ruling (b), h2); an unfinished one is shown, with what
+    /// it counted before it stopped, only when its asker puts up the line, and not over a read for the same account
+    /// begun after it that finished as deep (s10); a stop changes nothing.
+    private func noteOutcome(_ asker: PullAsker, limit: Int, end: PullEnd, unreadable: Int, sequence: Int) {
+        switch end {
+        case .finished:
+            finishedReads[limit] = max(finishedReads[limit] ?? 0, sequence)
+            if let depth = unfinishedDepth, limit < depth {
+                if let shown = lastCloudPull, shown.unreadable != unreadable {
+                    lastCloudPull = CloudPullOutcome(complete: shown.complete, unreadable: unreadable)
+                }
+                return
+            }
+            unfinishedDepth = nil
+            lastCloudPull = CloudPullOutcome(complete: true, unreadable: unreadable)
+        case .unfinished:
+            guard asker.putsUpTheLine else { return }
+            if finishedReads.contains(where: { $0.key >= limit && $0.value > sequence }) { return }
+            unfinishedDepth = max(unfinishedDepth ?? 0, limit)
+            lastCloudPull = CloudPullOutcome(complete: false, unreadable: unreadable)
+        case .stopped:
+            return
+        }
     }
 
     /// A Pro pull whose account check failed (item 241's A1, Codex-1), or whose account changed while it ran, its lease
-    /// gone stale (glm-5.3-14): with the account still verified, as a failure that passes leaves it, the pull did not run
-    /// to the end, and Home and the Event Log say so; an account that is not there, or not this installation's, has lines
-    /// of its own, and no pull's outcome is shown, not the one before's either.
-    private func pullCouldNotStart() -> (added: Int, complete: Bool) {
-        lastCloudPull = cloud.enrollment.verified ? CloudPullOutcome(complete: false, unreadable: 0) : nil
-        return (0, false)
+    /// gone stale (glm-5.3-14): with the account verified this launch, a failure that passes is the pull's own, said if
+    /// its asker puts up the line, and a stop changes nothing. Without a live verification (a relaunch before the first
+    /// lookup, after iOS's notice, another account named, signed out) no pull's outcome is shown, not the one before's
+    /// either: Home's row and Settings explain the account (1.16's feature 1, the owner's ruling (b), simplify; the
+    /// waiting case is the design's limit 8, as in 1.15).
+    private func pullCouldNotStart(_ asker: PullAsker, limit: Int, stopped: Bool,
+                                   sequence: Int) -> (added: Int, complete: Bool, end: PullEnd) {
+        guard cloud.enrollment.verified else {
+            verificationLost()
+            return (0, false, .stopped)
+        }
+        let end: PullEnd = stopped ? .stopped : .unfinished
+        noteOutcome(asker, limit: limit, end: end, unreadable: 0, sequence: sequence)
+        return (0, false, end)
+    }
+
+    /// The verification lost (the coordinator's watch on it, or a pull finding it gone): the orange line, its count and
+    /// its depth go at once, whatever an older pull later reports (1.16's feature 1).
+    func verificationLost() {
+        if lastCloudPull != nil { lastCloudPull = nil }
+        unfinishedDepth = nil
+        finishedReads = [:]
     }
 
     /// iCloud's newest records, whether the fetch ran to the end, and how many records it found and could not read (item
     /// 227's Codex-1): this fetch's own, never another's that ran meanwhile (item 241's A1); or, under the test seam, the
     /// closure's.
-    private func fetchFromCloud(limit: Int) async -> (events: [Event], complete: Bool, unreadable: Int) {
+    private func fetchFromCloud(limit: Int, lease: CloudEnrollment.Lease?) async
+        -> (events: [Event], complete: Bool, unreadable: Int, stopped: Bool) {
         #if DEBUG
         if let fetch = cloudFetchForTesting {
             let answer = await fetch(limit)
-            return (answer.events, answer.complete, cloudUnreadableForTesting)
+            // A stand-in's unfinished answer under a cancelled task is a stop, read at this step as the real fetch reads
+            // its own (1.16's feature 1).
+            return (answer.events, answer.complete, cloudUnreadableForTesting, !answer.complete && Task.isCancelled)
         }
         #endif
-        let fetch = await cloud.fetchRecentEventsReporting(limit: limit)
-        return (fetch.events, fetch.complete, fetch.unreadable)
+        let fetch = await cloud.fetchRecentEventsReporting(limit: limit, lease: lease)
+        return (fetch.events, fetch.complete, fetch.unreadable, fetch.stopped)
     }
 
     /// Where one downloaded capture belongs on the event — decided by IDENTITY (its
@@ -674,14 +776,14 @@ extension MonitoringCloudCoordinator {
     /// (BACKLOG 34.B1) — the retrieval half of the Pro backup promise, Pro-gated like every
     /// cloud path. The store takes ownership exactly as it does for a fresh capture: UUID
     /// filename, evidence-grade protection, derived thumbnail. Also recovers media the
-    /// byte cap evicted locally — the cloud copy outlives the local eviction by design. The
+    /// byte cap evicted locally, while iCloud still has it (a clean-up can have deleted it: ADR 0117). The
     /// files join the record as it is when they land: a fetch can replace a mirror while the
     /// download runs, and writing back the copy read before it undid that (item 96). Camera
     /// placement also uses that current record, after staging and storage have finished, so
     /// newly learned labels and captures from another download cannot be overwritten.
-    /// What lands counts toward the media byte limit (item 129, F4): the store runs the limit's
-    /// pass as each file is attached, and on a phone over the limit it frees synced media oldest
-    /// first, which can be the download itself; the iCloud copy stays, so it can be downloaded again.
+    /// What lands counts toward the media byte limit (item 129, F4): it is added only if it fits within the limit with the
+    /// files the log names (BACKLOG 233 (b)), and a later pass can free it as a copy iCloud has, which can be downloaded
+    /// again while iCloud still has it.
     /// A capture iCloud gave that cannot be kept here (it fails to stage or to store) leaves the download incomplete,
     /// as an unchecked slot does: the rest is still to get (item 167's A2).
     /// A capture of a record this phone signed joins it only as signed (item 190's A4, its download half; item 192's
@@ -913,12 +1015,13 @@ extension MonitoringCloudCoordinator {
     /// before the check began, an encrypted-data reset runs today's recovery (-34), and anything else notes nothing. Then,
     /// after a confirmed save or a save with no answer, when the record may exist, its record is deleted once, by its exact
     /// name, under the same lease and with backup on (RULED 11 A; -43). The arming flow waits for none of it.
-    func checkICloudTakesASave(lease: CloudEnrollment.Lease) {
+    func checkICloudTakesASave(lease: CloudEnrollment.Lease, answered: @escaping @MainActor () -> Void = {}) {
         let begun = refusalsNoted
         let lifetime = retainHostForFiniteWork()
         Task {
             defer { lifetime.keepAlive() }
             let (answer, name) = await cloud.checkICloudTakesASave(lease: lease)
+            answered()   // for the arming list, whatever the answer (BACKLOG 276's mythos-16)
             guard cloud.enrollment.isCurrent(lease) else { return }   // an account changed meanwhile: no answer
             switch answer {
             case .landed:

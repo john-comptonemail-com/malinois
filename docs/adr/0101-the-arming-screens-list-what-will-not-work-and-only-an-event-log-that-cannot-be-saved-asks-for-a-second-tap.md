@@ -15,6 +15,28 @@
   requirement on purpose and whose countdown is the only screen with the list that it shows (corrected again the same
   day: calibration and the Calibrated card follow it; GPT-6-s.5 of the short look at round s). The decisions are
   unchanged.
+- **Corrected 2026-12-15** (1.16's feature 5; BACKLOG 273 (3) and 276's mythos-15 and -17, and f5e1 and f5e12 of the
+  end look at `fb2b26f` by gpt6.3-astra): the list's heading is "Check before you arm" (the owner, 2026-12-11: "wording
+  approved"); the line for Guided Access off for this arm is given to every arm that goes ahead with Guided Access off,
+  one with Require Guided Access switched off included, where the list said "Nothing to fix.", and the countdown gives
+  it whenever Guided Access is off, one turned off during the countdown included; and decision 6's reason says what the
+  phone shows while armed since 1.16. The decisions are unchanged.
+- **Superseded in part 2026-12-16** by ADR 0118 (1.16's feature 5, task 1's build; the owner: "a, and yes to the three
+  choices"): decision 1's "Calibration and the Calibrated card keep item 120's notices" no longer holds alone. The line
+  for Guided Access off for this arm follows one rule on the countdown, "Calibrating sensors…", the Calibrated card and
+  the stop PIN pad of an automatic re-arm, Guided Access read again as calibration starts and just before the sensors
+  start. The sensors start before the card appears, the pad over it or not; a change in the last moment before one of
+  those screens ends may never be drawn. Decision 6's reason is qualified: with Malinois on screen.
+- **Corrected again 2026-12-15** (feature 5's task 2; BACKLOG 276's mythos-16, -18 and -19; the owner: "words
+  approved"): two orange lines join decision 2's, a battery at 20% or less and not charging, and Proximity on a device
+  without the sensor; and while the owner's ARM tap's iCloud checks are out, on Pro with backup on, the first screen
+  says "Checking iCloud…" in place of "Nothing to fix.", and the countdown's list ends with it in grey. The decisions
+  are unchanged.
+- **Corrected 2026-12-16** (feature 5's task 2, the round after gpt6.3-astra's end look at `1b9f7b6`, its f5w1, and the
+  last round after the follow-up look at `f8e7bcb`, its f5v1 and f5v11): "Checking iCloud…" also shows while an
+  earlier ARM tap's test save is out or may still be made, that arm cancelled or not: from that tap's account lookup's
+  start until the lookup ends with no save made or the save answers. The save's answer can still be a full iCloud,
+  which shows at once, so no arm says "Nothing to fix." before it. The decisions are unchanged.
 
 ## Context
 
@@ -35,11 +57,11 @@ not Time Sensitive, the Scheduled Summary or sounds, which decide whether a show
 
 ## Decision
 
-1. **One list, "Check before you leave", on the first arming screen**, between "How to disarm" and Start countdown, in
-   place of the screen's notices: red lines first, then orange, then grey, and "Nothing to fix." when no line is a
-   problem and Start countdown is not waiting for Guided Access. The countdown repeats the lines without the heading; it
-   is the only screen with the list that an automatic re-arm after a crash shows. Calibration and the Calibrated card
-   keep item 120's notices.
+1. **One list, "Check before you arm" ("Check before you leave" until 1.16), on the first arming screen**, between "How
+   to disarm" and Start countdown, in place of the screen's notices: red lines first, then orange, then grey, and
+   "Nothing to fix." when no line is a problem and Start countdown is not waiting for Guided Access. The countdown
+   repeats the lines without the heading; it is the only screen with the list that an automatic re-arm after a crash
+   shows. Calibration and the Calibrated card keep item 120's notices.
 2. **The lines** (a pure function, `ArmCheck.lines`, of what the phone knows at the arm), in this order:
    - red: an event log that cannot be read, and one whose writes fail, in Home's words;
    - orange: under 1 GB of free storage (as iOS counts it; a look that fails warns of nothing); the journal, while the
@@ -69,11 +91,14 @@ not Time Sensitive, the Scheduled Summary or sounds, which decide whether a show
    Since 1.15 (ADR 0112, BACKLOG item 265's group 3) a test's refusal no longer outlasts a launch, and a photo's or
    clip's refusal is a refused upload, never named as a full iCloud.
 5. **The low-volume warning shows wherever a siren can sound:** Siren mode, or Alarm on suspected attack in any mode.
-   The arming screens read the volume once a second, so the line follows the buttons.
+   The arming screens read the volume once a second, so that the line follows the buttons. On an iPhone it was seen to
+   stay after the volume was turned up (1.16's TestFlight build): SECURITY.md states it.
 6. **Home's notification line**, on a device that shows other devices' alerts (Pro, Cross-device alerts on), also says
    when Time Sensitive is off for Malinois, when its notifications go to the Scheduled Summary and when their sounds are
    off, in that order, after a refusal or a failed registration, which say it alone. The phone being armed leaves its
-   own notification settings off its list: it shows no notification while armed. Its Time Sensitive line says alerts
+   own notification settings off its list: while armed, with Malinois on screen, it shows no banner and plays no sound
+   for another device's alert, which since 1.16 goes to its Notification Center alone, from the countdown on (BACKLOG 276's mythos-15;
+   until 1.16 it showed none). Its Time Sensitive line says alerts
    won't break through a Focus that doesn't allow Malinois (the owner's words, 2026-11-20), and the line, and Home's
    invitation to allow notifications, follow the switch and the plan as they are now; Settings reads the notifications
    again after an answer, and Home when Settings closes.

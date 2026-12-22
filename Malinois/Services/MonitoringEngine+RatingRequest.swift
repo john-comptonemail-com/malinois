@@ -25,8 +25,9 @@ extension MonitoringEngine {
 
     /// Called by `disarm()` for a watch that went live at `start`. A calm one, with no incident in it but the owner's own
     /// handling at the pad (which the disarm has just marked as the owner's) and other devices' copies, is counted, and
-    /// from the third on flags Home's request (`ratingRequestPending`). A watch with an incident does not count; it
-    /// resets nothing, and it leaves no request waiting (codex-16 on 1.8.2: one flagged by an earlier calm watch, which
+    /// from the third on flags Home's request (`ratingRequestPending`); the count saved goes no higher than one past
+    /// the third, so a damaged store's count never overflows. A watch with an incident does not count; it resets
+    /// nothing, and it leaves no request waiting (codex-16 on 1.8.2: one flagged by an earlier calm watch, which
     /// Guided Access kept Home from making, lapses too; `beginArming` clears it as well).
     func noteDisarmForRatingRequest(watchStartedAt start: Date) {
         let tampered = eventStore.events.contains {
@@ -37,7 +38,7 @@ extension MonitoringEngine {
             return
         }
         let defaults = UserDefaults.standard
-        let calm = defaults.integer(forKey: Self.calmDisarmsKey) + 1
+        let calm = min(defaults.integer(forKey: Self.calmDisarmsKey), Self.calmDisarmsBeforeRatingRequest) + 1
         defaults.set(calm, forKey: Self.calmDisarmsKey)
         if Self.ratingRequestDue(calmDisarms: calm) { ratingRequestPending = true }
     }

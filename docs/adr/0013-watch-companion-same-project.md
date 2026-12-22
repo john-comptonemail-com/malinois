@@ -45,7 +45,9 @@ project-file lines (item 46). The owner runs the test suite as one command.
    (moot while Early Access runs, ADR 0009).
 5. **Version and build number are one setting.** Both targets read `MARKETING_VERSION` and
    `CURRENT_PROJECT_VERSION` from one committed build-settings file, so the Build match commit
-   stays one line and a mismatch cannot be uploaded. Done at the target-add step.
+   stays one line and a mismatch cannot be uploaded. Done at the target-add step. (Not built as written: ADR 0042's
+   decision 4 set the version and build number in each target, with a check that they match, a test until 1.15 and
+   since then one of the release gate's checks.)
 6. **The floor is watchOS 10**, originally paired with the app's iOS 17 floor. From 1.9 the iPhone minimum is
    iOS 18; the watchOS 10 minimum remains unchanged.
 

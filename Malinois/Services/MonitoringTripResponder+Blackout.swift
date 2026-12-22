@@ -36,6 +36,7 @@ extension MonitoringTripResponder {
             }
             event.endDate = Date()
             eventStore.updateAndReopenForReupload(event)   // the same for the blackout still (item 155's A1), in one write (S1)
+            host?.tripNoteSignalLossFrame(saved: event.mediaFilename != nil)   // for its alert's record (BACKLOG 276's f5v4)
             #if DEBUG
             await captureStoredForTesting?(event.id)
             #endif

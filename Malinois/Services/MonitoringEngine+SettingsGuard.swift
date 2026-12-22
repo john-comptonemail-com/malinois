@@ -34,6 +34,7 @@ extension MonitoringEngine {
         // of a skipped re-arm (part 7).
         cloudCoordinator.loadOwedDisarmAlerts()
         showSavedReArmSkippedNotice()
+        showSavedInterruptedSessionNotice()   // and Home's line that an armed session was interrupted (mythos-12)
         if waited { sweepIfSomethingWaits() }
     }
 

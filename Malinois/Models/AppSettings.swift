@@ -401,7 +401,9 @@ final class AppSettings: ObservableObject, Codable {
         // would then silently reset EVERY setting, not just this one. `try?` absorbs both a
         // missing key and a retired value, falling back to the only remaining mode.
         triggerMode = (try? c.decode(TriggerMode.self, forKey: .triggerMode)) ?? .any
-        gracePeriodSeconds = try c.decode(Int.self, forKey: .gracePeriodSeconds)
+        // Within 0 to 120 seconds (Settings writes 5 to 120). Only a damaged store has a value out of it; the countdown
+        // reads a negative as zero, and a value near the largest integer would overflow its conversion back to seconds.
+        gracePeriodSeconds = min(max(try c.decode(Int.self, forKey: .gracePeriodSeconds), 0), 120)
         captureMode = try c.decodeIfPresent(CaptureMode.self, forKey: .captureMode) ?? .photo
         // Defaults for settings saved before these options existed.
         // Front is the default (ADR 0012); a stored Rear/Auto from before the gate is kept only

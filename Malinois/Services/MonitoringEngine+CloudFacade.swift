@@ -529,9 +529,9 @@ extension MonitoringEngine {
     /// entitlement has resolved (Pro-gated like every cloud path, through `syncFromCloud`), after
     /// the upload sweep, and says so on Home while it runs. Verify iCloud access runs it too, asking
     /// for at least `minimumLimit` (item 143, `cloudAccessVerified()`).
-    func restoreFromCloudAtLaunch(minimumLimit: Int = 0) async {
+    func restoreFromCloudAtLaunch(minimumLimit: Int = 0, verify: Bool = false) async {
         await withCloudLifetime { coordinator in
-            await coordinator.restoreFromCloudAtLaunch(minimumLimit: minimumLimit)
+            await coordinator.restoreFromCloudAtLaunch(minimumLimit: minimumLimit, verify: verify)
         }
     }
 
@@ -633,6 +633,20 @@ extension MonitoringEngine {
         cloudCoordinator.reExfiltrateOwnerAttributed(ids)
     }
 
+    /// The Event Log's opening read, on the screen's own task, and its pull-down and Retry, each its own read, only on an
+    /// observed connection (1.16's feature 1; `MonitoringCloudCoordinator.eventLogOpened`, `eventLogPullDown`).
+    func eventLogOpened() async {
+        await withCloudLifetime { coordinator in await coordinator.eventLogOpened() }
+    }
+
+    func eventLogPullDown() async {
+        await withCloudLifetime { coordinator in await coordinator.eventLogPullDown() }
+    }
+
+    #if DEBUG
+    var launchPullsEndedForTesting: Int { cloudCoordinator.launchPullsEndedForTesting }
+    #endif
+
     /// Pulls mirrored evidence down from iCloud and folds it into the local log (BACKLOG 9b).
     ///
     /// This is the app's first-ever CloudKit **read**. Two deliberate constraints, both from
@@ -642,12 +656,13 @@ extension MonitoringEngine {
     ///
     /// Pro-gated like every other cloud path — a free user's evidence never left the device,
     /// so there is nothing to pull back.
-    @discardableResult
+    ///
     /// `limit` is per record type, in records the pull can read. The default is a hundred, which is right for a push
     /// wake-up: it exists to pull down the event that just fired, not to reconcile the whole log. A
     /// **restore** — pull-to-refresh after a reinstall — asks for the local cap instead, because
     /// stopping early there means silently returning less evidence than iCloud actually holds.
     /// Which of the records count on Home as new is the store's call (`mergeFromCloud`).
+    @discardableResult
     func syncFromCloud(limit: Int = CloudExfiltrator.fetchPageSize) async -> Int {
         await withCloudLifetime { coordinator in
             await coordinator.syncFromCloud(limit: limit)
@@ -661,6 +676,15 @@ extension MonitoringEngine {
         await withCloudLifetime { coordinator in
             await coordinator.pullForHome()
         }
+    }
+
+    /// Home's pull to refresh (item 271's B; `docs/design/home-reads.md`): Home's own pull, awaited, so the spinner
+    /// follows it and ends at once when that pull is owed (one running, or offline); iOS's status asked beside it and
+    /// never awaited, so a slow answer cannot prolong the spinner (gpt6.3-astra's t11). It restarts no reader (t8): a
+    /// cancelled beat lookup's late answer could undo the verification the pull's own lookup renewed.
+    func refreshHome() async {
+        Task { await cloud.refreshAccountState() }
+        await pullForHome()
     }
 
     /// The pull Home is owed, if one is, once the connection returns (round p, GPT-6-o.2).
@@ -719,14 +743,14 @@ extension MonitoringEngine {
     /// (BACKLOG 34.B1) — the retrieval half of the Pro backup promise, Pro-gated like every
     /// cloud path. The store takes ownership exactly as it does for a fresh capture: UUID
     /// filename, evidence-grade protection, derived thumbnail. Also recovers media the
-    /// byte cap evicted locally — the cloud copy outlives the local eviction by design. The
+    /// byte cap evicted locally, while iCloud still has it (a clean-up can have deleted it: ADR 0117). The
     /// files join the record as it is when they land: a fetch can replace a mirror while the
     /// download runs, and writing back the copy read before it undid that (item 96). Camera
     /// placement also uses that current record, after staging and storage have finished, so
     /// newly learned labels and captures from another download cannot be overwritten.
-    /// What lands counts toward the media byte limit (item 129, F4): the store runs the limit's
-    /// pass as each file is attached, and on a phone over the limit it frees synced media oldest
-    /// first, which can be the download itself; the iCloud copy stays, so it can be downloaded again.
+    /// What lands counts toward the media byte limit (item 129, F4): it is added only if it fits within the limit with the
+    /// files the log names (BACKLOG 233 (b)), and a later pass can free it as a copy iCloud has, which can be downloaded
+    /// again while iCloud still has it.
     /// A capture iCloud gave that cannot be kept here (it fails to stage or to store) leaves the download incomplete,
     /// as an unchecked slot does: the rest is still to get (item 167's A2).
     /// A capture of a record this phone signed joins it only as signed (item 190's A4, its download half; item 192's

@@ -173,10 +173,26 @@ final class Item57WatchAlertsTests: XCTestCase {
                        "iCloud didn't answer: The check took longer than 20 seconds. Open Malinois on the watch again later.")
     }
 
-    /// The watch's app delegate reads both through the deadline (codex-5).
+    /// The watch's app delegate reads both through the deadline (codex-5), by `WatchCloudCheck.run`, which skips the
+    /// listing while the account needs attention, and reads iOS's answer and the listing's error through the rule
+    /// `Item274AccountPauseTests` checks (1.16's feature 1).
     func testTheWatchReadsItsCloudStatusThroughTheDeadline() throws {
         let delegate = try text("MalinoisWatch/WatchAppDelegate.swift")
-        XCTAssertTrue(delegate.contains("WatchCloudCheck.account {"))
-        XCTAssertTrue(delegate.contains("WatchCloudCheck.subscriptions {"))
+        XCTAssertTrue(delegate.contains("WatchCloudCheck.run(account:"))
+        XCTAssertTrue(delegate.contains("WatchCloudCheck.account(fromStatus:"))
+        XCTAssertTrue(delegate.contains("WatchCloudCheck.subscriptions(failedWith:"))
+        // A thrown status error read through the rule (end-look finding -15), and only the newest check's answer shown
+        // (the cut-back's end look, c6): the watch app has no test target of its own.
+        XCTAssertTrue(delegate.contains("WatchCloudCheck.account(statusError: error)"))
+        XCTAssertTrue(delegate.contains("guard generation == cloudRefreshGeneration else { return }"))
+        // In this order (the cut-back's follow-up look, g5's M3): the count advances and is taken before the check
+        // starts, and both writes follow the guard.
+        let order = ["cloudRefreshGeneration += 1", "let generation = cloudRefreshGeneration", "WatchCloudCheck.run(account:",
+                     "guard generation == cloudRefreshGeneration else { return }", "state.account = checked.account",
+                     "state.subscriptions = checked.subscriptions"]
+        let places = order.map { delegate.range(of: $0)?.lowerBound }
+        XCTAssertFalse(places.contains(nil), "each step is there: \(zip(order, places).filter { $0.1 == nil }.map(\.0))")
+        let found = places.compactMap { $0 }
+        XCTAssertEqual(found, found.sorted(), "the count before the check, both writes after the guard")
     }
 }

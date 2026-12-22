@@ -13,7 +13,7 @@ import XCTest
 
 @MainActor
 final class Item265TestRecordRemovalTests: XCTestCase {
-    private static let keys = [TestAlert.lastStartKey, CloudExfiltrator.lastTestRecordKey,
+    nonisolated private static let keys = [TestAlert.lastStartKey, CloudExfiltrator.lastTestRecordKey,
                                CloudExfiltrator.testRecordsToRemoveKey]
 
     override func setUp() {

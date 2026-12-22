@@ -201,6 +201,9 @@ final class BiometricRequest: BiometricRequesting {
 
     /// Ends the current request: its answer, when it comes, is ignored, and its sheet is ended.
     func cancel() {
+        #if DEBUG
+        if current != nil { PINScreenAuthentication.requestsEndedForTesting += 1 }
+        #endif
         current = nil
         context?.invalidate()
         context = nil

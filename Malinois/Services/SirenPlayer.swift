@@ -117,28 +117,66 @@ final class SirenPlayer {
 
     var isPlaying: Bool { player?.isPlaying ?? false }
 
-    /// True after an activation run exhausted its attempts with the alarm still owed —
-    /// the failures-say-so-out-loud hook the engine surfaces on Home after the incident
-    /// (eighth-review M5). Cleared the moment playback actually starts: a start the player
-    /// refuses counts as a failed attempt (item 167's A3).
-    private(set) var activationExhausted = false
+    /// What the siren did in the alert under way (BACKLOG 276's f5w2 to f5w5), from the first request to sound until the
+    /// engine takes it at the alert's end (`takeAlertOutcome`) or a stop: whether it was asked for, whether it ever
+    /// played, how many starts failed, whether every failed start was iOS refusing the audio because something else had
+    /// it, and whether the engine's release of the microphone came late, when Malinois's own camera may have had the
+    /// audio. It replaces 1.15's flag of one run of six failed tries, which an alert could end before, a later failed
+    /// restart could set after the siren had played, and the network's return never read (eighth-review M5's notice).
+    private struct AlertRecord {
+        var asked = false
+        var played = false
+        var failedStarts = 0
+        var everyFailureWasTheAudioTaken = true
+        var ownMicrophoneLate = false
+    }
+    private var alertRecord = AlertRecord()
 
-    /// Consumes the exhaustion flag: reports whether it was set and clears it, so one real
-    /// failure is noted exactly once (fourth-pass SR-1 — the flag was only ever cleared by
-    /// a later SUCCESSFUL play, so a single exhaustion re-raised the "siren couldn't sound"
-    /// notice at the end of every later session in which the siren never sounded, quiet
-    /// sessions with no alert included).
-    func consumeActivationExhausted() -> Bool {
-        defer { activationExhausted = false }
-        return activationExhausted
+    /// What the siren did in the alert under way, as the engine takes it when the alert ends (BACKLOG 276's f5w2 to f5w5,
+    /// f5v3): nothing to note, it sounded, or it was asked for, never played and failed to start, with whether the cause
+    /// is known.
+    enum AlertOutcome: Equatable, Sendable {
+        case nothing
+        case sounded
+        case didNotSound(causeKnown: Bool)
+    }
+
+    /// Pure (unit-tested): an alert's outcome. The siren sounded when it was asked for and played in the alert, whatever
+    /// restarts failed after (f5w4); it did not sound when it was asked for, never played and a start failed, however few
+    /// the tries; the cause is known only when every failed start was iOS refusing the audio because something else had
+    /// it, and Malinois's own microphone was released in time (f5w5). Asked for, with no start failed and none played (the
+    /// alert ended first), or never asked for: nothing to note.
+    nonisolated static func alertOutcome(asked: Bool, played: Bool, failedStarts: Int, everyFailureWasTheAudioTaken: Bool,
+                                         ownMicrophoneLate: Bool) -> AlertOutcome {
+        guard asked else { return .nothing }
+        if played { return .sounded }
+        guard failedStarts > 0 else { return .nothing }
+        return .didNotSound(causeKnown: everyFailureWasTheAudioTaken && !ownMicrophoneLate)
+    }
+
+    /// Takes the alert's outcome and forgets the record: the engine, at each end of an alert (its own time, the disarm,
+    /// the network's return), before it stops the siren (f5w2). Taken once (fourth-pass SR-1): one alert's silence is
+    /// never reported again at the end of a later one.
+    func takeAlertOutcome() -> AlertOutcome {
+        defer { alertRecord = AlertRecord() }
+        return Self.alertOutcome(asked: alertRecord.asked, played: alertRecord.played,
+                                 failedStarts: alertRecord.failedStarts,
+                                 everyFailureWasTheAudioTaken: alertRecord.everyFailureWasTheAudioTaken,
+                                 ownMicrophoneLate: alertRecord.ownMicrophoneLate)
+    }
+
+    /// The engine's release of the microphone came late: Malinois's own camera may have the audio, so a refused start in
+    /// this alert names no cause (f5w5).
+    func noteOwnMicrophoneLate() { alertRecord.ownMicrophoneLate = true }
+
+    /// Pure (unit-tested): whether `error` is iOS refusing the audio session because something else has it: its
+    /// insufficient-priority answer (OSStatus 561017449, '!pri'), which Apple's documentation describes as another app
+    /// controlling the audio, the Phone app among them.
+    nonisolated static func isAudioTaken(_ error: Error) -> Bool {
+        (error as NSError).code == AVAudioSession.ErrorCode.insufficientPriority.rawValue
     }
 
     #if DEBUG
-    /// Test-only (Debug-only, ninth review R2-F2's class): latches the exhaustion flag,
-    /// standing in for an activation run failing against a held audio session (the real
-    /// path needs audio contention timed against activation — not unit-constructible, see
-    /// BACKLOG 42's device-leg note), so SR-1's consume-once rule can be regression-tested.
-    func setActivationExhaustedForTesting() { activationExhausted = true }
     /// The re-check's interval in the tests (item 243's glm-5.3-6), in place of `recheckInterval`.
     nonisolated(unsafe) static var recheckIntervalForTesting: TimeInterval?
     /// Test-only: the playing player's volume, nil when none plays.
@@ -147,7 +185,14 @@ final class SirenPlayer {
     private(set) var startLevelForTesting: Float?
     /// Test-only (item 162's A1): the clock the ramp is measured on; the uptime unless a test moves it.
     var uptimeForTesting: (() -> TimeInterval)?
-    /// Test-only (codex-4): the next this many activation attempts fail, as against a held audio session.
+    /// Test-only (BACKLOG 276's f5f5, f5d27): a fade the siren was given, to `level` over `seconds`.
+    struct Fade: Equatable { let level: Float; let seconds: TimeInterval }
+    /// Test-only (f5f5): every fade the siren was given since it was made.
+    private(set) var fadesForTesting: [Fade] = []
+    /// Test-only (f5d24): the quiet hold a ramp's timer was last set for.
+    private(set) var rampHoldForTesting: TimeInterval?
+    /// Test-only (codex-4): the next this many activation attempts fail with iOS's insufficient-priority answer, as when a
+    /// call or another app has the audio.
     var activationFailuresForTesting = 0
     /// Test-only (item 167's A3): the next this many starts answer false, as `AVAudioPlayer.play()` does for a start that
     /// failed without throwing.
@@ -286,6 +331,7 @@ final class SirenPlayer {
     ///   (ADR 0062); false keeps the playback setting, which plays wherever the iPhone's sound goes.
     func start(rampUp: Bool = false, onSpeaker: Bool = false) {
         shouldBeSounding = true
+        alertRecord.asked = true   // this alert asked for the siren (f5w2 to f5w5)
         startRecheck()
         self.onSpeaker = onSpeaker
         noteSoundRequest()
@@ -298,6 +344,7 @@ final class SirenPlayer {
     /// ramping quietly, or stopped by an interruption. `onSpeaker` as for `start`.
     func goFullVolume(onSpeaker: Bool = false) {
         shouldBeSounding = true
+        alertRecord.asked = true   // this alert asked for the siren (f5w2 to f5w5)
         startRecheck()
         self.onSpeaker = onSpeaker
         noteSoundRequest()
@@ -327,11 +374,15 @@ final class SirenPlayer {
         let request = request ?? nextPlaybackRequest()
         rampTimer?.invalidate(); rampTimer = nil
         player?.stop(); player = nil
+        // A ramp starts when it is asked for: a restart while its first attempt waits to retry comes back quiet, where the
+        // ramp is, not at full volume (Gemini 4 Neon's neon-16).
+        if rampUp && attempt == 1 { rampStartedAt = uptime }
         do {
             #if DEBUG
             if activationFailuresForTesting > 0 {
                 activationFailuresForTesting -= 1
-                throw CocoaError(.featureUnsupported)   // stands in for a held audio session
+                // Stands in for an audio session a call or another app has: iOS's insufficient-priority answer.
+                throw NSError(domain: NSOSStatusErrorDomain, code: AVAudioSession.ErrorCode.insufficientPriority.rawValue)
             }
             #endif
             let session = AVAudioSession.sharedInstance()
@@ -339,9 +390,12 @@ final class SirenPlayer {
             sessionActive = true
             let p = try loadPlayer()
             p.numberOfLoops = -1     // loop until stopped
+            // One reading of the clock for the level and the rest of the ramp (BACKLOG 276's f5f5): a ramped start whose
+            // first attempt succeeds late, at a retry, opens where the ramp is by then, not at its first level.
             let now = uptime
+            let rampedFor = rampUp ? max(0, now - (rampStartedAt ?? now)) : nil   // since the ramp was asked for
             let elapsed = rampUp ? nil : Self.rampElapsed(anchor: anchor, now: now)   // a ramp this restart continues
-            let level: Float = rampUp ? Self.rampStartVolume : elapsed.map(Self.rampLevel(afterSeconds:)) ?? 1.0
+            let level: Float = (rampedFor ?? elapsed).map(Self.rampLevel(afterSeconds:)) ?? 1.0
             #if DEBUG
             startLevelForTesting = level
             #endif
@@ -349,22 +403,24 @@ final class SirenPlayer {
             p.prepareToPlay()
             guard startPlaying(p) else { throw PlaybackRefused() }
             player = p
-            activationExhausted = false
+            alertRecord.played = true   // it sounded in this alert, whatever restarts fail later (f5w4)
             playsWithSpeakerSetting = setting.speaker
             if !setting.granted { reportIfElsewhere() }   // the speaker granted plays from the speaker (ADR 0062)
             if rampUp {
-                rampStartedAt = now
-                scheduleRamp()
+                // From when it was asked for, through scheduled retries (gpt6.3-astra-f5e6), on the same reading.
+                rampStartedAt = rampStartedAt ?? now
+                scheduleRamp(after: rampedFor ?? 0)
             } else if let elapsed {
                 scheduleRamp(after: elapsed)   // the rest of the ramp, from where it was
             } else {
                 rampStartedAt = nil
             }
         } catch {
+            // Each failed start is the alert's (f5w3), with whether iOS refused the audio because something else had it
+            // (f5w5): the alert's record, which the engine reads when the alert ends, however few the tries.
+            alertRecord.failedStarts += 1
+            if !Self.isAudioTaken(error) { alertRecord.everyFailureWasTheAudioTaken = false }
             guard attempt < Self.maxActivationAttempts, shouldBeSounding else {
-                // Exhausted with the alarm still owed (not merely stopped mid-retry):
-                // remember it, so the silence is reported instead of just logged (M5).
-                if shouldBeSounding { activationExhausted = true }
                 // OSStatus 561017449 ('!pri', insufficientPriority) means something else owns
                 // the audio session — most often a still-running capture session holding the
                 // microphone for clip recording.
@@ -401,22 +457,36 @@ final class SirenPlayer {
     }
 
     /// Schedules the rest of a ramp `elapsed` seconds in: what is left of the quiet hold, then the rise; or, already in
-    /// the rise, what is left of it from the level reached (item 162's A1).
+    /// the rise, what is left of it from the level reached (item 162's A1); or, at or past its end, nothing: the siren
+    /// opened at full volume, and no fade of no length or less is given (BACKLOG 276's f5f5).
     private func scheduleRamp(after elapsed: TimeInterval = 0) {
         rampTimer?.invalidate()
         let hold = Self.rampHoldSeconds - elapsed
         guard hold > 0 else {
-            player?.setVolume(Self.audible(1.0), fadeDuration: Self.rampHoldSeconds + Self.rampFadeSeconds - elapsed)
+            let rise = Self.rampHoldSeconds + Self.rampFadeSeconds - elapsed
+            if rise > 0 { fade(rise) }
             rampTimer = nil
             return
         }
+        #if DEBUG
+        rampHoldForTesting = hold
+        #endif
         rampTimer = Timer.commonMode(interval: hold, repeats: false) { [weak self] _ in
             Task { @MainActor in
-                guard let self, let p = self.player else { return }
-                p.setVolume(Self.audible(1.0), fadeDuration: Self.rampFadeSeconds)
+                guard let self, self.player != nil else { return }
+                self.fade(Self.rampFadeSeconds)
                 self.rampTimer = nil
             }
         }
+    }
+
+    /// The rise to full volume over `seconds`, from the level the player is at.
+    private func fade(_ seconds: TimeInterval) {
+        guard let player else { return }
+        #if DEBUG
+        fadesForTesting.append(Fade(level: 1, seconds: seconds))
+        #endif
+        player.setVolume(Self.audible(1.0), fadeDuration: seconds)
     }
 
     // MARK: - Where it plays (1.8.2's step 26, ADR 0062)
@@ -541,6 +611,7 @@ final class SirenPlayer {
 
     func stop() {
         shouldBeSounding = false                     // an interruption ending must NOT revive it
+        alertRecord = AlertRecord()                  // the alert is over: the engine took its record first (f5w2)
         recheckTimer?.invalidate(); recheckTimer = nil   // nor the re-check (item 243's glm-5.3-6)
         rampTimer?.invalidate(); rampTimer = nil     // never let a ramp outlive its player
         rampStartedAt = nil

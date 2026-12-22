@@ -131,6 +131,10 @@ struct VisionDetector {
         // and which seeds from the first watched frame instead.
         sessionBaseline = []   // `hasBaseline` is `!sessionBaseline.isEmpty`
         rolling = []
+        // And the noise it learned and the last frame it saw: a calibration that gets no frame judges with a fresh
+        // detector's noise, and no rebaseline takes a scene from before it (BACKLOG 276's f3e1).
+        noise = Self.minNoise
+        lastFrame = nil
     }
 
     mutating func calibrate(_ frame: VisionFrame) {
@@ -167,6 +171,9 @@ struct VisionDetector {
         sessionBaseline = lf
         rolling = lf
     }
+
+    /// Empties the trace (BACKLOG 276's astra-2): an armed session's records carry only its own readings.
+    mutating func clearReadings() { trace.removeAll() }
 
     // MARK: - Watching
 

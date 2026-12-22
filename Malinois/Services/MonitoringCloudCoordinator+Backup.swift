@@ -14,13 +14,15 @@ extension MonitoringCloudCoordinator {
     /// Backup, a computer's) can copy them (item 168's deepseek-2).
     static let backupOffNotice = "iCloud backup is off: Malinois won't upload new events."
 
-    /// Home's notice when the launch check finds this phone's iCloud copies gone and queues them again (item 87). With
-    /// iCloud backup off they upload only once it is turned back on; the notice said "uploading" (claude-1, found while
-    /// checking Fable's fable-5 on 75). Pure (unit-tested).
+    /// Home's notice when the check of iCloud's copies finds this phone's records gone and queues `requeued` of them again
+    /// (item 87), in the owner's approved words (item 273's (1), 2026-12-11), singular for one. With iCloud backup off
+    /// they upload only once it is turned back on (claude-1 on 75). Pure; never asked for none (`checkCloudCopies`).
     nonisolated static func cloudReuploadNotice(requeued: Int, backupOn: Bool) -> String {
-        let found = "iCloud no longer held this phone's records, as happens when iCloud data is deleted in iOS Settings. "
-        return backupOn ? found + "This phone is uploading \(requeued) of them again."
-            : found + "\(requeued) of them will upload again when iCloud backup is turned back on."
+        let one = requeued == 1
+        let found = "\(requeued) of this iPhone's events \(one ? "was" : "were") missing from iCloud, for example because "
+            + "Malinois's iCloud data was deleted in iOS Settings. "
+        return found + (backupOn ? "Malinois is uploading \(one ? "it" : "them") again."
+            : "\(one ? "It" : "They") will upload again when you turn iCloud backup back on.")
     }
 
     /// Whether iCloud backup lets this record upload. While backup is off nothing does, except the entry recording

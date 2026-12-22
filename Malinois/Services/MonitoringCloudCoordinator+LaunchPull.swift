@@ -15,11 +15,12 @@ extension MonitoringCloudCoordinator {
     /// only the retry and a plain pull before, so the line and the restore waited for a relaunch. The pull still asks
     /// for everything the log can hold, as the button's did, where the launch rule alone would ask a log that already
     /// has records (a newly selected account) for a hundred readable records of each type. An owed reinstall record is
-    /// written first (item 148's 5), so it binds to the verified account and the retry can upload it.
+    /// written first (item 148's 5), so it binds to the verified account and the retry can upload it; while new records
+    /// would not bind to it (another account named since the grant, say), it stays owed (item 277).
     func cloudAccessVerified() async {
-        writeOwedReinstallRecord()
+        if cloud.enrollment.newEventsBindToVerifiedAccount { writeOwedReinstallRecord() }
         await retryPendingSync()
-        await restoreFromCloudAtLaunch(minimumLimit: EventStore.maxEvents)
+        await restoreFromCloudAtLaunch(minimumLimit: EventStore.maxEvents, verify: true)   // its failure is said (Q5 A)
     }
 
     /// Pure (unit-tested). How much the launch pull asks iCloud for: everything the local cap

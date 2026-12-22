@@ -917,14 +917,17 @@ final class EvidenceCapturePipelineTests: XCTestCase {
     // MARK: - Both cameras
 
     /// When the multi-cam session cannot come up, the capture falls back to the front camera
-    /// alone and says so.
+    /// alone, and Home is told what the front camera did, never ahead of it (BACKLOG 276's f3e3).
     func testBothCamerasFallBackToFrontOnlyWhenMultiCamFails() async {
         let rig = makeRig { $0.warmUpError = CameraController.CameraError.captureFailed }
         let both = await rig.pipeline.captureBoth(mode: .photo, illumination: .off)
         XCTAssertNil(both.front, "the fallback's own warm-up fails too on this camera")
         XCTAssertNil(both.rear)
         XCTAssertEqual(both.failure, .cameraUnavailable, "the fallback's reason is the record's reason")
-        XCTAssertTrue(rig.host.notices.first??.contains("Multi-cam capture unavailable") == true)
+        XCTAssertFalse(rig.host.notices.contains { $0?.contains("recorded the front camera only") == true },
+                       "no notice claims a front recording before the front camera has made one: \(rig.host.notices)")
+        XCTAssertEqual(rig.host.notices.last ?? nil,
+                       "Camera unavailable - an evidence capture failed. Check camera permission in iOS Settings.")
         XCTAssertEqual(rig.camera.bothStills, 0)
 
         // A camera whose multi-cam alone is unavailable is not fakeable here (one error knob

@@ -27,7 +27,7 @@ final class Item265RequestDouble: BiometricRequesting {
 
 @MainActor
 final class Item265FaceIDReadTests: XCTestCase {
-    private static let enrolled = Data("faces".utf8)
+    nonisolated private static let enrolled = Data("faces".utf8)
     static let lastingWords = "Face ID unlock can't be checked on this iPhone right now. Enter your PIN. Turning Face ID "
         + "unlock off and on in Settings may set it up again."
 
@@ -65,7 +65,8 @@ final class Item265FaceIDReadTests: XCTestCase {
 
     /// "Interaction not allowed" with the protected data available: sealed for now, the unlock on, the binding not
     /// cleared, no offer and no caption. Red: off and deleted.
-    func testASealedReadLeavesTheUnlockAlone() {
+    func testASealedReadLeavesTheUnlockAlone() throws {
+        try KeychainTestEntitlement.require()
         KeychainService.recordEnrolledBiometricState(Self.enrolled)
         let settings = optedIn(errSecInteractionNotAllowed)
         XCTAssertEqual(check(settings), .sealed)
@@ -85,7 +86,8 @@ final class Item265FaceIDReadTests: XCTestCase {
 
     /// Any other failure while the protected data is available is lasting: no offer, the setting on, the binding not
     /// deleted, W26 on the pad; Settings' switch turned off and on then binds afresh. Red: off and deleted.
-    func testALastingFailureShowsItsCaptionAndDeletesNothing() {
+    func testALastingFailureShowsItsCaptionAndDeletesNothing() throws {
+        try KeychainTestEntitlement.require()
         KeychainService.recordEnrolledBiometricState(Self.enrolled)
         let settings = optedIn(errSecIO)
         XCTAssertEqual(check(settings), .lasting)

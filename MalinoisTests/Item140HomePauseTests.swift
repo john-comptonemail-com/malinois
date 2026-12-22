@@ -88,6 +88,8 @@ final class Item140HomePauseTests: XCTestCase {
         let prompts = Prompts()
         let rig = await makeRig(file: Self.file(), prompts: prompts)
         rig.cloud.accountIdentityForTesting = { "account-a" }
+        rig.cloud.accountStatusForTesting = .available   // iOS's answer: since 1.16 only it sets the state (ADR 0116)
+        await rig.cloud.refreshAccountState()
         let enrolled = await rig.cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled)
         XCTAssertEqual(prompts.count, 1)

@@ -397,7 +397,8 @@ final class Item265CopiesCheckTests: XCTestCase {
     private func checkPhone(count: Int, receipts: Bool = false) async throws -> (Item265Phone, [Event]) {
         let phone = try await Item265Rig.phone()
         let pulled = await Item265Rig.waitUntil(timeout: 5) {
-            phone.engine.lastCloudPull != nil && !phone.engine.cloudRestoreInProgress
+            // Since 1.16 an unfinished launch pull shows no outcome (ADR 0116): the count of launch pulls ended.
+            phone.engine.launchPullsEndedForTesting > 0 && !phone.engine.cloudRestoreInProgress
         }
         XCTAssertTrue(pulled, "the launch's pull ended")
         let records = (0..<count).map { record(minutesAgo: Double($0 + 1), receipts: receipts) }

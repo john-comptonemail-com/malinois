@@ -12,8 +12,9 @@
 //  actor and lets Swift prove they touch nothing of the main thread's: each only makes a `BuiltOnMain` that carries
 //  its item. The item's content, which may read the screen's state and call its methods, is built in that view's
 //  body, which SwiftUI evaluates on the main thread. A builder that shows its item through SwiftUI's own views only
-//  can be `@Sendable` itself, as the pickers' are, and a fixed list needs no loop, as the PIN pad's keys. The rule is
-//  held by MalinoisTests' Item246RoundUTests over the whole app's code.
+//  can be `@Sendable` itself, as the pickers' are, and a fixed list needs no loop, as the PIN pad's keys. Since 1.15
+//  the release gate's static rules check the rule over the whole app's code (`render-builders-sendable`,
+//  tools/release/lib/static_rules.py).
 //
 
 import SwiftUI

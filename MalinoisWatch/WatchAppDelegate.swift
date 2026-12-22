@@ -224,27 +224,36 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         state.notifications = granted ? .allowed : .denied
     }
 
+    /// Each cloud check's number, so only the newest one's answer is shown.
+    private var cloudRefreshGeneration = 0
+
     /// The iCloud account the alerts come through, then the account's subscriptions: the watch's one
     /// server call, which reads no event records and says whether the tamper alert is set up. Each read
-    /// has a deadline (item 180's codex-5), so a stalled one leaves the screen saying it could not check.
+    /// has a deadline (item 180's codex-5), so a stalled one leaves the screen saying it could not check. While
+    /// iOS says the account is temporarily unavailable the listing is not sent (1.16's feature 1).
     private func refreshCloud() async {
-        state.account = await WatchCloudCheck.account {
-            switch try? await Self.container().accountStatus() {
-            case .available: return .available
-            case .noAccount, .restricted: return .unavailable
-            default: return .unknown
+        cloudRefreshGeneration += 1
+        let generation = cloudRefreshGeneration
+        let checked = await WatchCloudCheck.run(account: {
+            do {
+                return WatchCloudCheck.account(fromStatus: try await Self.container().accountStatus())
+            } catch {
+                return WatchCloudCheck.account(statusError: error)   // error 36 needs attention (1.16)
             }
-        }
-        state.subscriptions = await WatchCloudCheck.subscriptions { [log] in
+        }, subscriptions: { [log] in
             do {
                 let subscriptions = try await Self.container().privateCloudDatabase.allSubscriptions()
                 let found = subscriptions.contains { $0.subscriptionID == WatchAlertStatus.tamperSubscriptionID }
                 return found ? .found : .missing
             } catch {
                 log.error("Subscription check failed: \(Self.reference(error), privacy: .public) \(error, privacy: .private)")
-                return .unreadable(error.localizedDescription)
+                return WatchCloudCheck.subscriptions(failedWith: error)
             }
-        }
+        })
+        // Only the newest check's answer is shown: an older one ending later changes nothing (the end look's c6).
+        guard generation == cloudRefreshGeneration else { return }
+        state.account = checked.account
+        state.subscriptions = checked.subscriptions
     }
 
     /// The container the alerts' records and subscription live in.

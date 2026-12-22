@@ -54,8 +54,8 @@ extension EventStore {
 
     /// Pure retention policy, with newest-first input, in three pools: incidents, this phone's own status entries, and
     /// other devices' status entries. The incident pool discards, oldest first within each class, the owner's own
-    /// disarm records ("You (disarm)"), then mirrored copies, including its newest mirror, then floods, synced evidence
-    /// and finally pending evidence (ADR 0114). Each status pool discards its oldest entries: other devices' have a pool
+    /// disarm records ("You (disarm)"), then mirrored copies, their sustained-activity copies first (ADR 0117), including
+    /// its newest mirror, then floods, synced evidence and finally pending evidence (ADR 0114). Each status pool discards its oldest entries: other devices' have a pool
     /// of their own, so they never displace this phone's own. The arm record of a device Home lists as armed is never
     /// taken. The newest first-hand row in each pool is protected, an in-flight flood anchor included, so a first-hand
     /// pool retains at least one row even with a zero cap. A row whose upload is running is never taken and counts as
@@ -81,6 +81,9 @@ extension EventStore {
                 }
             }
             if incidents { pass { $0.isOwnerDisarm && !$0.isMirrored } }
+            // Another device's sustained-activity copies before its other copies: a long handling's first copies stay
+            // longest (ADR 0117).
+            if incidents { pass { $0.isMirrored && $0.isFlood } }
             pass { $0.isMirrored }
             if incidents {
                 pass { $0.isFlood }
@@ -105,13 +108,17 @@ extension EventStore {
     /// Media whose upload is running is neither counted nor taken, so no newer pending media goes
     /// in its place; the store prunes again when the upload ends.
     /// `neverUploaded`: events whose files Malinois never uploads, past their armed session's allowance (ADR 0114): never
-    /// synced media, and their discard always a loss, flood media's too.
+    /// synced media, and their discard always a loss, flood media's too. `discardedBeforeUpload`: every file it takes that
+    /// is not synced, a flood record's too, so its event says the limit removed it (BACKLOG 281's fable-1).
+    /// `stillBytes`: the slow Vision trips' stills of the events not uploading now, counted toward `budget` and never
+    /// removed: a still goes only with its record (ADR 0117). Each entry's `bytes` are its photos and clips alone, so an
+    /// event left with only its still is no candidate, and when only stills are over the budget nothing more goes.
     nonisolated static func mediaEvictionOrder(
         sizes allSizes: [(id: UUID, isFlood: Bool, isSynced: Bool, bytes: Int64)],
-        budget: Int64, inFlight: Set<UUID> = [], neverUploaded: Set<UUID> = []
+        budget: Int64, inFlight: Set<UUID> = [], neverUploaded: Set<UUID> = [], stillBytes: Int64 = 0
     ) -> (evict: Set<UUID>, discardedBeforeUpload: Set<UUID>) {
         let sizes = allSizes.filter { !inFlight.contains($0.id) }
-        var total = sizes.reduce(Int64(0)) { $0 + $1.bytes }
+        var total = sizes.reduce(Int64(0)) { $0 + $1.bytes } + max(0, stillBytes)
         guard total > budget else { return ([], []) }
         var evict: Set<UUID> = []
         func pass(_ matches: ((id: UUID, isFlood: Bool, isSynced: Bool, bytes: Int64)) -> Bool) {
@@ -126,11 +133,18 @@ extension EventStore {
         pass { $0.isFlood }
         pass { $0.isSynced && !neverUploaded.contains($0.id) }
         pass { _ in true }     // storage emergency: pending media, oldest first
-        // Flood media is deliberately expendable and synced media is treated as a cloud-backed cache.
-        // Unsynced genuine captures need the caller's receipt/presence decision before loss is recorded.
+        // Synced media is treated as a cloud-backed cache. An unsynced file, flood media's too, needs the caller's
+        // receipt/presence decision before its loss is recorded on its event.
         let discarded = Set(sizes.filter {
-            evict.contains($0.id) && ((!$0.isSynced && !$0.isFlood) || neverUploaded.contains($0.id))
+            evict.contains($0.id) && (!$0.isSynced || neverUploaded.contains($0.id))
         }.map { $0.id })
         return (evict, discarded)
+    }
+
+    /// Whether the event limit counts `event` with the synced records: one marked synced, except a record past its armed
+    /// session's allowance that still has a photo or clip here, which exists nowhere else and goes with the records
+    /// waiting to upload, by age (ADR 0117). Its upload state and the missed-upload entry do not change.
+    nonisolated static func countsAsSyncedAtTheEventLimit(_ event: Event) -> Bool {
+        event.cloudSyncState == .synced && !(event.filesStayOnThisPhone == true && !event.storedCameraNames.isEmpty)
     }
 }

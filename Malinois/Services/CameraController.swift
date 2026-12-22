@@ -273,6 +273,10 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     nonisolated(unsafe) private var admissionCount = 0
     /// The lens the camera last ran (`EvidenceCamera.visionLens`).
     nonisolated(unsafe) private var lastRunLens: CameraChoice?
+    /// `micUnavailableForClips` and `visionTapActive`: written on `sessionQueue` as a setup commits, read by the engine on
+    /// the main actor (BACKLOG 276's neon-1).
+    nonisolated(unsafe) private var micUnavailableValue = false
+    nonisolated(unsafe) private var visionTapValue: Bool?
 
     nonisolated func moveAdmissionCount() -> Int {
         ownershipLock.withLock { admissionCount &+= 1; return admissionCount }
@@ -292,7 +296,9 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     /// lit for a clip's start. `refusals` records each output the guard refused, with its reason. `multiCamSupported` has
     /// the controller count the device as able to run both cameras, so that an engine warm-up of Both reaches the camera's
     /// queue; `beforeQueueCountCheck` runs on the camera's queue before each of an engine warm-up's checks of the count, as
-    /// a stop or a newer decision landing while the request waits there would (the end look's -13).
+    /// a stop or a newer decision landing while the request waits there would (the end look's -13). `multiCamRebuilt`
+    /// stands in for the two-camera setup's configuration, which the Simulator cannot make: it answers whether the setup
+    /// was rebuilt, and nothing of Apple's is touched (BACKLOG 276's neon-9).
     struct TestHooks {
         var cameraRuns = false
         var facts: (@Sendable (Slot, CaptureGuard.Facts) -> CaptureGuard.Facts)?
@@ -302,6 +308,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
         var refusals: [(Slot, CaptureGuard.Refusal)] = []
         var multiCamSupported = false
         var beforeQueueCountCheck: (@Sendable () -> Void)?
+        var multiCamRebuilt: Bool?
     }
     let testHooks = Mutex<TestHooks>(TestHooks())
     #endif
@@ -382,8 +389,11 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     nonisolated(unsafe) private var configuredForClips = false
     /// Whether the configured session carries the mic input (a clip session may not, item 69).
     nonisolated(unsafe) private var configuredWithMic = false
-    /// See `EvidenceCamera.micUnavailableForClips`.
-    nonisolated(unsafe) private(set) var micUnavailableForClips = false
+    /// See `EvidenceCamera.micUnavailableForClips`. Under `ownershipLock`, as `visionLens` is (BACKLOG 276's neon-1).
+    nonisolated private(set) var micUnavailableForClips: Bool {
+        get { ownershipLock.withLock { micUnavailableValue } }
+        set { ownershipLock.withLock { micUnavailableValue = newValue } }
+    }
     /// Shared by the engine and the session queue. Lock both reads and writes so an arm or
     /// readiness change cannot race camera configuration; the engine also reads it to pause audio.
     private let clipAudioLock = NSLock()
@@ -408,8 +418,11 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     /// alongside the movie file output is **not** a refused `addOutput` — it is an output that
     /// attaches and then delivers nothing, because the movie output won the connection. That
     /// looks identical from the app's side to "the camera is cold", which is the wrong thing
-    /// to tell the owner about a tripwire they enabled.
-    nonisolated(unsafe) private(set) var visionTapActive: Bool?
+    /// to tell the owner about a tripwire they enabled. Under `ownershipLock`, as `visionLens` is (BACKLOG 276's neon-1).
+    nonisolated private(set) var visionTapActive: Bool? {
+        get { ownershipLock.withLock { visionTapValue } }
+        set { ownershipLock.withLock { visionTapValue = newValue } }
+    }
     /// True once the microphone input has been surgically removed for a sounding siren
     /// (BACKLOG 17). The next clip configuration must rebuild rather than conclude the
     /// session is already correct — otherwise every clip for the rest of the session records
@@ -817,9 +830,8 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
 
     // MARK: - Multi-cam warm-up
 
-    /// Configures and starts the multi-cam session (front + rear). Returns true if it
-    /// started a cold session (so the caller can let exposure settle). Throws if the
-    /// device can't support the requested multi-cam configuration.
+    /// Configures and starts the multi-cam session (front + rear). Answers whether to let exposure settle: it rebuilt
+    /// the setup or started it cold. Throws if the device can't support the requested multi-cam configuration.
     @discardableResult
     nonisolated func warmUpMultiCam(forClips: Bool) async throws -> CameraWarmUp {
         try await warmUpMultiCam(forClips: forClips, admission: nil)
@@ -836,13 +848,16 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
                     guard self.owns(epoch) else { throw CameraError.timedOut }
                     try self.checkAdmission(admission)
                     if self.session.isRunning { self.session.stopRunning() }
-                    let wasRunning = self.mcSession.isRunning
-                    try self.configureMultiCam(forClips: forClips)
+                    let wasRunning = self.runs(self.mcSession)
+                    let rebuilt = try self.configureMultiCam(forClips: forClips)
                     guard self.owns(epoch) else { throw CameraError.timedOut }
                     try self.checkAdmission(admission)
-                    if !self.mcSession.isRunning { self.mcSession.startRunning() }
-                    // Vision's tap sits on the front lens of the two-camera setup (`attachVisionTapToMultiCam`).
-                    cont.resume(returning: CameraWarmUp(settle: !wasRunning, state: self.stateAfterStart(of: self.mcSession, lens: .front)))
+                    if !self.runs(self.mcSession) { self.mcSession.startRunning() }
+                    // Settle on a rebuild OR a cold start, as the single camera's warm-up does: a setup rebuilt while it
+                    // ran starts its exposure again too (BACKLOG 276's neon-9). Vision's tap sits on the front lens of the
+                    // two-camera setup (`attachVisionTapToMultiCam`).
+                    cont.resume(returning: CameraWarmUp(settle: rebuilt || !wasRunning,
+                                                        state: self.stateAfterStart(of: self.mcSession, lens: .front)))
                 } catch {
                     cont.resume(throwing: error)
                 }
@@ -1013,6 +1028,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
         // gutted session, timing out every capture for the rest of the armed session (42.H1).
         isConfigured = false
         visionTapActive = nil
+        micUnavailableForClips = false   // set again below only when a clip's microphone cannot attach (BACKLOG 276's f3e9)
         session.inputs.forEach { session.removeInput($0) }
         session.outputs.forEach { session.removeOutput($0) }
         session.sessionPreset = .high
@@ -1128,7 +1144,11 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
 
     // MARK: - Multi-cam configuration
 
-    private func configureMultiCam(forClips: Bool) throws {
+    /// Answers whether it rebuilt the setup; false when the setup was used as it is.
+    private func configureMultiCam(forClips: Bool) throws -> Bool {
+        #if DEBUG
+        if let rebuilt = testHooks.withLock({ $0.multiCamRebuilt }) { return rebuilt }
+        #endif
         guard AVCaptureMultiCamSession.isMultiCamSupported else { throw CameraError.unavailable }
         guard Self.multiCamNeedsReconfiguration(isConfigured: mcConfigured,
                                                 configuredForClips: mcForClips, wantClips: forClips,
@@ -1139,7 +1159,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
             // cleared the owner's Vision warning (the end look's -1).
             visionTapActive = Self.tapStateOnReuse(wanted: visionTapEnabled, outputInSetup: mcSession.outputs.contains(visionOutput),
                                                    connectionActive: visionOutput.connection(with: .video)?.isActive ?? false)
-            return
+            return false
         }
 
         // …and the same in the other direction, or the multi-cam attach is refused instead.
@@ -1219,6 +1239,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
         mcConfigured = true
         mcForClips = forClips
         mcConfiguredVision = visionTapEnabled
+        return true
     }
 
     /// Clears the frame counters **on the queue that owns them**.
@@ -1946,6 +1967,15 @@ extension CameraController: AVCaptureFileOutputRecordingDelegate {
         sessionQueue.sync {
             movieExpectedURLs[.single] = url
             recordingFinished(slot: .single, at: url, failure: failure)
+        }
+    }
+
+    /// Test-only (BACKLOG 276's neon-1): the two flags the engine reads, written on the camera's queue as a setup's
+    /// commit writes them.
+    nonisolated func writeFlagsOnTheQueueForTesting(visionTapActive tap: Bool?, micUnavailableForClips mic: Bool) {
+        sessionQueue.sync {
+            visionTapActive = tap
+            micUnavailableForClips = mic
         }
     }
 

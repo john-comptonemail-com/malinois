@@ -38,7 +38,10 @@ protocol MonitoringTripHost: AnyObject {
     func tripExtendAlertWindow()
     func tripExtendConfiguredFloodAlert()
     func tripEscalateFlood()
-    func tripFinishCapturedResponse()
+    /// The response after the trip's capture, with what that capture came to, for the alert's record (BACKLOG 276's f5v4).
+    func tripFinishCapturedResponse(capture: AlertCaptures.Outcome)
+    /// A signal loss's frame, taken, saved or not (f5v4).
+    func tripNoteSignalLossFrame(saved: Bool)
     /// The one decision about the camera when a capture lets it go, or at a trip response's end (BACKLOG 265's group 2,
     /// B's rule 3; ADR 0111).
     func tripDecideCameraAtRelease()

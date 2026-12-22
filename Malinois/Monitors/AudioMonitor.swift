@@ -36,8 +36,10 @@ final class AudioMonitor: SensorMonitor {
     private(set) var healthy = true
     private var meterTimer: Timer?
 
-    private var baselineDB: Double = -50      // dBFS
-    private var rollingDB: Double = -50
+    /// The room level (dBFS) a fresh monitor starts from, and each calibration until its samples set one.
+    nonisolated static let defaultBaselineDB: Double = -50
+    private var baselineDB: Double = AudioMonitor.defaultBaselineDB
+    private var rollingDB: Double = AudioMonitor.defaultBaselineDB
     private var hasTripped = false
 
     /// After start(), snap the rolling baseline to the current ambient for a
@@ -188,6 +190,7 @@ final class AudioMonitor: SensorMonitor {
         makeRecorderIfNeeded()
         calibrating = true
         calibrationSamples.removeAll()
+        baselineDB = Self.defaultBaselineDB   // no earlier session's room (BACKLOG 276's f3e7)
         meterTimer?.invalidate()   // never assign over a live timer: the old one would tick for the life of the process (item 65, finding 17)
         meterTimer = Timer.commonMode(interval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.sampleCalibration() }
@@ -201,20 +204,27 @@ final class AudioMonitor: SensorMonitor {
         // data, not a quiet room: learning it would set a baseline the room itself then trips.
         guard recorderIsRecording else { return }
         healthTracker.noteCalibrationSample()
+        // And a recorder just restarted says it records before it has measured anything, reading that same floor: the
+        // recorder seen working, but no reading of the room. Skipped as the live path skips it (item 243's glm-5.3-4), so
+        // a calibration of only such readings heard nothing and learns the room at go-live (BACKLOG 276's f3f1).
+        guard Self.isSample(level) else { return }
         calibrationSamples.append(level)
     }
 
     func endCalibration() {
         calibrating = false
         meterTimer?.invalidate(); meterTimer = nil
-        if !calibrationSamples.isEmpty {
+        let heard = !calibrationSamples.isEmpty
+        if heard {
             // Median (resists a loud transient during the window) AND a ceiling (F-06):
             // calibrating in a loud room can't set an unreachable bar. The calibrated
             // quiet is the anchor everything else clamps to, so it must be bounded too.
             baselineDB = Self.clampedCalibratedBaseline(Self.median(calibrationSamples) ?? baselineDB)
         }
         rollingDB = baselineDB
-        baselineFresh = true   // the watch that follows hears at once (item 73, review 1 R3)
+        // The armed session that follows hears at once (item 73, review 1 R3) when the calibration heard the room; one that
+        // heard nothing learned no room, and the warm-up at its start learns it (BACKLOG 276's f3e7).
+        baselineFresh = heard
     }
 
     /// Ceiling on the calibrated quiet (dBFS). Above this, we assume the room was noisy
@@ -422,8 +432,9 @@ struct SoundHealthTracker: Equatable, Sendable {
         return .unavailable
     }
 
-    /// The microphone gave calibration a sample: the review shows it working, so a failure from here is an outage,
-    /// even before the watch's first live sample (item 197's codex-3).
+    /// The recorder was seen recording during calibration, whether or not its reading was the room's yet (BACKLOG 276's
+    /// f3f1): the review shows it working, so a failure from here is an outage, even before the armed session's first
+    /// live reading (item 197's codex-3).
     mutating func noteCalibrationSample() { hasRecorded = true }
 
     /// A planned pause: the outage clock restarts when metering resumes.

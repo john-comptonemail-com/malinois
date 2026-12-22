@@ -2,7 +2,9 @@
 
 - **Status:** accepted (the owner's rulings on BACKLOG item 265's group 6, 2026-12-05: "all as you recommend, wording
   approved", every question A; "a", "A, with a look" and "A" on gpt6.2-astra's three design looks, part 5 moved to 1.16
-  by the last; each revision's words approved, "wording approved"; the design `docs/design/arming-share-settings.md`)
+  by the last; each revision's words approved, "wording approved"; the design `docs/design/arming-share-settings.md`);
+  decision 6's light amended 2026-12-14 (1.16), and decision 7's countdown lapses 2026-12-15 (1.16; the amendments
+  below)
 - **Date:** 2026-12-05
 - **Summary:** the ARM tap asks for the microphone when the armed session needs it, as for the camera, never under
   Guided Access, and the screens say when either is unanswered; Motion's noise starts from the default at each
@@ -97,3 +99,24 @@ battery low while armed. A screen shared with other apps on an iPad read as "ano
 - Pointers, not amendments: ADR 0011 (decision 3), ADR 0042 (the watch's screen), ADR 0056, ADR 0060 (decision 2 and
   its consequences), ADR 0062 (the output entry reuses its name rule), ADR 0068 and ADR 0070 (the verifier's report),
   ADR 0095 (a kill after the fifth lapse).
+
+## Amendment (2026-12-14, 1.16): no screen light while the pad is up
+
+BACKLOG item 276's neon-2, from Gemini 4 Neon's part of 1.15's full review (item 275), in 1.16's scope as ruled (a) on
+2026-12-11. Decision 6's light changes: no screen light is asked for a front-camera capture while the disarm pad is
+up, and none is made up later. The armed screen never drew the white light over the pad, so a capture more than 20
+seconds after the last key raised the screen to full and waited for a light that never came. A light already on when
+the pad opens (a lit clip) stays, as decided in 1.15. A fresh warning's two deadlines are as decided. Tests:
+`Item276ReadingsTests`.
+
+## Amendment (2026-12-15, 1.16): the countdown's lapses under a cap of five
+
+BACKLOG item 276's neon-6, from Gemini 4 Neon's part of 1.15's full review (item 275), in 1.16's scope as ruled (a) on
+2026-12-11. Decision 7's countdown lapse, its own, is no longer without a limit: the times Malinois leaves the screen
+before the sensors run (the countdown, or calibration before its card) are counted in a run across countdowns, as a
+cancelled countdown's run is since 1.8.2. A run's first five are recorded and alerted as before; the sixth writes one
+entry (its words in `Event.swift`); later ones write and send nothing, unless Malinois is closed or the iPhone restarts
+during one, which the next launch records. A run ends when an armed session goes live, or at a lapse ten minutes or
+more after its last, or one dated before it; it is saved, so a relaunch goes on with it. An armed session's own count
+of five is unchanged. The limit: a clock moved so that the iPhone dates a lapse earlier than the run's last, or ten
+minutes or more after it, starts a new run, as it does for cancels. Tests: `Item276CountdownLapseCapTests`.

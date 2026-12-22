@@ -1161,7 +1161,8 @@ final class EventTests: XCTestCase {
 
     /// The byte cap treats synced media as a local cache (the cloud holds it; B1 can bring
     /// it back) and pending media as evidence: synced goes first, pending only in a genuine
-    /// storage emergency — and every pending discard is reported so the event can record
+    /// storage emergency — and every unsynced discard, a flood file's too (BACKLOG 281's fable-1),
+    /// is reported so the event can record
     /// that its capture was lost BEFORE upload, not silently read as synced later. The synced
     /// file is the newest: "oldest first" alone would take the pending one, so only the
     /// synced-first rule spares it (test-suite audit, EV38).
@@ -1175,13 +1176,13 @@ final class EventTests: XCTestCase {
         // Budget 100: flood + synced free enough — the pending capture survives.
         let mild = EventStore.mediaEvictionOrder(sizes: sizes, budget: 100)
         XCTAssertEqual(mild.evict, [floodOld, syncedNewest], "the cloud holds the synced media; the pending capture stays")
-        XCTAssertTrue(mild.discardedBeforeUpload.isEmpty,
-                      "nothing pending was lost, so nothing is reported")
+        XCTAssertEqual(mild.discardedBeforeUpload, [floodOld],
+                       "the unsynced flood file is reported for its event's mark; the synced one is a cache")
         // Budget 0: storage emergency — pending goes too, and IS reported.
         let emergency = EventStore.mediaEvictionOrder(sizes: sizes, budget: 0)
         XCTAssertEqual(emergency.evict, [floodOld, syncedNewest, pendingMid])
-        XCTAssertEqual(emergency.discardedBeforeUpload, [pendingMid],
-                       "only the pending genuine capture is an evidentiary loss")
+        XCTAssertEqual(emergency.discardedBeforeUpload, [floodOld, pendingMid],
+                       "every unsynced file taken is reported, the flood file's and the pending capture's")
     }
 
     /// Within the incident pool: flood first, then synced, then pending. The separate

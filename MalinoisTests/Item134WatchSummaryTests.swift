@@ -75,7 +75,7 @@ private final class Rig {
 }
 
 /// Defaults that record every write, in order, with its value (the method of Codex's X2 probe).
-private final class RecordingDefaults: UserDefaults, @unchecked Sendable {
+private final class RecordingDefaults: UserDefaults {
     struct Write {
         let key: String
         let value: Any?
@@ -519,7 +519,7 @@ final class Item134WatchSummaryTests: XCTestCase {
         let now = try local(10, 19, 9, 0)
         let suite = "MalinoisItem134Record-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(RecordingDefaults(suiteName: suite))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         let inbox = WatchRelayInbox(defaults: defaults, now: { now }, post: { _ in })
         let fresh = alert(.disarm, at: now.addingTimeInterval(-30))
         let old = [alert(at: now.addingTimeInterval(-3 * 86_400)), alert(at: now.addingTimeInterval(-86_400))]
@@ -692,7 +692,7 @@ final class Item134WatchSummaryTests: XCTestCase {
         let now = try local(10, 19, 9, 0)
         let suite = "MalinoisItem134Interrupted-\(UUID().uuidString)"
         let defaults = try XCTUnwrap(RecordingDefaults(suiteName: suite))
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         let limit = WatchAlertStatus.rememberedRelayLimit
         let live = (0...limit).map { alert(at: now.addingTimeInterval(Double($0) - Double(limit))) }
         let before = Array(live.prefix(limit)).map(\.notificationIdentifier)

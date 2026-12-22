@@ -33,6 +33,9 @@ struct SetAsideLogRow: View {
 /// A set-aside log's own screen (item 122's decision 1 (a)): the records it could read, read only; nothing goes back into
 /// the log, so what the phone signed about them stays true.
 struct SetAsideLogView: View {
+    /// Where the Delete PIN pad's REC row is, for a test (BACKLOG 276's C′).
+    static let deletePadBadgePlace = "the set-aside log's Delete PIN pad"
+
     let log: SetAsideLog
     @EnvironmentObject private var eventStore: EventStore
     @EnvironmentObject private var engine: MonitoringEngine
@@ -114,6 +117,7 @@ struct SetAsideLogView: View {
             } onFailure: {
                 engine.noteWrongPIN(on: .deleteSetAside)   // a status entry naming the pad (ADR 0109)
             }
+            .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher, reportedAs: Self.deletePadBadgePlace)
         }
         // Only the background: Control Centre or a call's banner over Malinois closes nothing, as on Home.
         .onChange(of: scenePhase) { _, phase in

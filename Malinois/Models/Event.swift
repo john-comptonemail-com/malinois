@@ -212,6 +212,12 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
         [mediaFilename, secondaryMediaFilename, visionReferenceFilename].compactMap { $0 }
     }
 
+    /// The names of this record's photo or clip and its second camera's file in the media folder: what the size limit
+    /// removes, never the Vision still, which goes only with its record (ADR 0117).
+    var storedCameraNames: [String] {
+        [mediaFilename, secondaryMediaFilename].compactMap { $0 }
+    }
+
     /// Whether this record could be a missed upload if the event limit removed it: a first-hand
     /// record not fully backed up and not marked to stay on this phone, since 1.8.2 status entries
     /// and interruptions as well as incidents (item 169's codex-1). Flood records, other devices'
@@ -586,9 +592,15 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
             return "Signal lost again while armed: later signal losses in this armed session sound the siren but are not recorded or sent to your other devices or this iPhone's paired Apple Watch"
         case Self.volumeLowKind?:   return "Media volume below half while armed: the siren may be hard to hear"   // part 8, W19
         case Self.batteryLow20Kind?: return "Battery at or below 20% while armed"   // W21
+        case Self.sirenNotSoundedKind?:   // BACKLOG 276's mythos-14; the owner, 2026-12-15: "words approved"
+            return "The siren couldn't sound during an alert: a call or another app was using the audio"
+        case Self.sirenNotSoundedNoCauseKind?:   // BACKLOG 276's f5w5; the owner, 2026-12-16: "yes, words approved"
+            return "The siren couldn't sound during an alert"
         case Self.batteryLow10Kind?: return "Battery at or below 10% while armed: the iPhone may shut down soon"   // W22
         case Self.lapsesCappedKind?:   // BACKLOG 265's group 6, part 7; W18
             return "Malinois left the screen again while armed: later times in this armed session are not recorded or sent to your other devices or this iPhone's paired Apple Watch, unless Malinois is closed or the iPhone restarts during one"
+        case Self.countdownLapsesCappedKind?:   // BACKLOG 276's neon-6; the owner, 2026-12-15: "yes, wording approved"
+            return "Malinois left the screen again while arming: later times are not recorded or sent to your other devices or this iPhone's paired Apple Watch until a new count starts, unless Malinois is closed or the iPhone restarts during one. A new count starts when Malinois arms, or when the iPhone dates a departure earlier than the last one or at least ten minutes later."
         default:         break
         }
         if let kind = stateChange, let words = Self.protectionChangeSummary(kind: kind) { return words }
@@ -975,10 +987,24 @@ struct Event: Identifiable, Codable, Equatable, Hashable {
     static let signalLossCappedKind = "signalLossCapped"
     /// The armed session's sixth lapse: later ones write no record (BACKLOG 265's group 6, part 7).
     static let lapsesCappedKind = "lapsesCapped"
+    /// The sixth lapse of a run of countdowns, those with no armed session live between them and each less than ten minutes
+    /// after the last: later ones write no record (BACKLOG 276's neon-6).
+    static let countdownLapsesCappedKind = "countdownLapsesCapped"
     /// The media volume iOS reported below half in an armed session where a siren can sound (part 8).
     static let volumeLowKind = "volumeLow"
     /// The battery at or below 20%, and at or below 10%, while armed and unplugged (part 8).
     static let batteryLow20Kind = "batteryLow20"
+    /// An alert ended with the siren asked for, never playing and failing to start, every failed start iOS refusing the
+    /// audio because a call or another app had it (BACKLOG 276's mythos-14 and f5w5).
+    static let sirenNotSoundedKind = "sirenNotSounded"
+    /// An alert ended with the siren asked for, never playing and failing to start, for a cause not known: the player or
+    /// the siren's sound refused, another error, causes that differed, or Malinois's own camera maybe having the audio
+    /// (BACKLOG 276's f5w5).
+    static let sirenNotSoundedNoCauseKind = "sirenNotSoundedNoCause"
+    /// Whether `kind` is one of the siren's two entries (BACKLOG 276's mythos-14 and f5w5).
+    static func isSirenNotSounded(_ kind: String?) -> Bool {
+        kind == sirenNotSoundedKind || kind == sirenNotSoundedNoCauseKind
+    }
     static let batteryLow10Kind = "batteryLow10"
     private static let outputConnectedPrefix = "outputConnected."
 

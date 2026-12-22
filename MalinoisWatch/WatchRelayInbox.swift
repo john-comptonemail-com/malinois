@@ -513,7 +513,8 @@ enum WatchRelayOwed {
         var dropped = false
         change(defaults) { owed in
             guard let index = owed.firstIndex(where: { $0.message.notificationIdentifier == identifier }) else { return }
-            owed[index].refusedPosts += 1
+            // Bounded first, so a count this list never writes (a damaged list) cannot overflow.
+            owed[index].refusedPosts = min(owed[index].refusedPosts, tries - 1) + 1
             guard owed[index].refusedPosts >= tries else { return }
             owed.remove(at: index)
             dropped = true

@@ -69,7 +69,7 @@ struct FirstArmBriefingView: View {
             .padding(.vertical, 12)
             .background(.bar)
         }
-        .recordingBadge(whileLive: recording)
+        .recordingBadge(whileLive: recording, backdrop: nil)
         .interactiveDismissDisabled()
     }
 

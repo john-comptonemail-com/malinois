@@ -144,6 +144,7 @@ extension MonitoringEngine {
         let sessionAllowed = cloudAllowed
         if reason == .blackout { blackoutEscalated = true }
         escalation = reason
+        if !alertActive { alertCaptures = AlertCaptures() }   // a new alert: its captures are its own (BACKLOG 276's f5v4)
         alertActive = true
         endCaptureLightForTheWarning()   // a lit clip's white screen would cover it (codex-1)
         refreshBrightness()
@@ -180,6 +181,7 @@ extension MonitoringEngine {
         // let the path return (we stand down), then jam for real — silently.
         blackoutEscalated = false
         alertActive = false
+        noteSirenOutcome()   // the alert's end: the siren's record, as at its own time and the disarm (BACKLOG 276's f5w2)
         siren.stop()
         resumeAudioAfterSiren()
         refreshBrightness()
@@ -207,9 +209,9 @@ extension MonitoringEngine {
     func logBlackoutRecord() -> Event {
         var event = Event(startDate: Date(), endDate: Date(),
                           triggeredSensors: [],
-                          motionTrace: monitors[.motion]?.recentTrace() ?? [],
-                          audioTrace: monitors[.audio]?.recentTrace() ?? [],
-                          visionTrace: monitors[.vision]?.recentTrace(),
+                          motionTrace: tripRecentTrace(for: .motion) ?? [],   // this armed session's (BACKLOG 276's astra-2)
+                          audioTrace: tripRecentTrace(for: .audio) ?? [],
+                          visionTrace: tripRecentTrace(for: .vision),
                           cloudSyncState: .pending,
                           capturedOffline: !connectivity.isOnline,
                           thermalState: Self.thermalStateName(thermalState()))   // item 38, choice 3

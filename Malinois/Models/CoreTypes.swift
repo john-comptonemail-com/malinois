@@ -237,12 +237,36 @@ enum CloudSyncState: String, Codable {
     /// synced", which reads as checked now.
     static let syncedWhenSetAside = "Synced when set aside"
 
+    /// The badge of a record past its armed session's allowance once its record is in iCloud: its record went up, with a
+    /// thumbnail when the capture made one, and its photo or clip never does (ADR 0117; the owner's approved words,
+    /// 2026-12-14).
+    static let recordSynced = "Record synced"
+
+    /// The badge's colour, one decision for the Event Log's row and the event's screen.
+    enum BadgeTint: Equatable {
+        case green, orange, red, grey
+    }
+
     /// The words of a record's iCloud badge, in the Event Log and on its screen: `displayName`, or "Local only" while its
     /// upload is held. A record of a set-aside log never uploads and no hold applies to it (item 213): "Synced when set
-    /// aside" if it was backed up before the log was set aside, "Local only" otherwise, never "Syncing…".
-    func badge(held: Bool, setAside: Bool) -> String {
+    /// aside" if it was backed up before the log was set aside, "Local only" otherwise, never "Syncing…". `recordOnly`: a
+    /// record past its armed session's allowance (`Event.filesStayOnThisPhone`), on this iPhone or another device's copy:
+    /// "Record synced" once in iCloud, never "iCloud synced" (ADR 0117).
+    func badge(held: Bool, setAside: Bool, recordOnly: Bool = false) -> String {
         if setAside { return self == .synced ? Self.syncedWhenSetAside : CloudSyncState.localOnly.displayName }
-        return held ? CloudSyncState.localOnly.displayName : displayName
+        if held { return CloudSyncState.localOnly.displayName }
+        return self == .synced && recordOnly ? Self.recordSynced : displayName
+    }
+
+    /// The badge's colour, for the same record as `badge(held:setAside:recordOnly:)`: grey for a set-aside or held record
+    /// and for "Record synced", which is not everything in iCloud; green, orange or red by the sync state otherwise.
+    func tint(held: Bool, setAside: Bool, recordOnly: Bool = false) -> BadgeTint {
+        if setAside || held { return .grey }
+        switch self {
+        case .synced:    return recordOnly ? .grey : .green
+        case .pending:   return .orange
+        case .localOnly: return .red
+        }
     }
 
     /// Whether a record's iCloud badge shows: always in the event log; on a set-aside log's screens, not for a record the

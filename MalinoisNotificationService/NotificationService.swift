@@ -29,13 +29,12 @@ final class NotificationService: UNNotificationServiceExtension {
     }
 
     /// A tamper alert as this extension shows it, and the path's record kept under `key` in `defaults` after it: one
-    /// decision, the same for the record and the delivery (ADR 0113).
-    static func deliver(_ content: UNNotificationContent, now: Date, defaults: UserDefaults,
+    /// decision, the same for the record and the delivery (ADR 0113), made under the burst record's lock with `now` read
+    /// inside it (`AlertBurst.arriveRecorded`; BACKLOG 276's neon-3).
+    static func deliver(_ content: UNNotificationContent, now: @autoclosure () -> Date, defaults: UserDefaults,
                         key: String) -> UNNotificationContent {
-        let before = AlertBurst.record(defaults: defaults, key: key)
-        let arrival = AlertBurst.arrive(now, after: before, sounds: content.sound != nil)
-        AlertBurst.commit(arrival.record, defaults: defaults, key: key)
-        return leveled(content, quiet: arrival.quiet)
+        leveled(content, quiet: AlertBurst.arriveRecorded(at: now, sounds: content.sound != nil, defaults: defaults,
+                                                          key: key))
     }
 
     /// A tamper alert as decided: quietly, in words that say so, or Time Sensitive in the words and sound as sent.

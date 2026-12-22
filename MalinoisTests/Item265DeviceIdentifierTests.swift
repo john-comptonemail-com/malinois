@@ -51,6 +51,7 @@ final class Item265DeviceIdentifierTests: XCTestCase {
         KeychainService.deleteDeviceIdentifierForTesting()
         defer { KeychainService.deleteDeviceIdentifierForTesting() }
         XCTAssertNil(KeychainService.deviceIdentifier(create: false), "none until asked for")
+        try KeychainTestEntitlement.require()
         let made = try XCTUnwrap(KeychainService.deviceIdentifier(create: true))
         XCTAssertEqual(KeychainService.deviceIdentifier(create: true), made, "an add only: the same one again")
         XCTAssertEqual(DeviceIdentity.current(), made, "what a record sends")

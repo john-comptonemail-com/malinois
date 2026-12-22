@@ -100,6 +100,10 @@ final class CloudEnrollment: ObservableObject {
     private var resolvedAccount: String?
     private var authenticating = false
     private var captureHeld = false
+    /// Whether the hold in memory, or its lifting, is not in the file yet: its save failed (item 277).
+    private var noteUnsaved = false
+    /// The newest name iCloud gave while this file could not be read (item 277; `applyNameGivenWhileUnread`).
+    private var namedWhileUnread: String?
     /// Bindings owed (item 123; the owner's "a"): a record's binding that could not be written when the record was made (a
     /// full disk), with the account it was to be bound to then, written with the next write that succeeds; never bound to
     /// an account verified after it.
@@ -108,6 +112,10 @@ final class CloudEnrollment: ObservableObject {
     /// answer at its writing (true: to stay, tied to no account; ADR 0097's decision 3): bound at the file's first read,
     /// before anything that read starts can change the account, to no account or to the account the file names then.
     private var owedBindingsUnread: [UUID: Bool] = [:]
+    /// Whether a save of this file is still outstanding, that is unconfirmed: a record's binding retained for the next
+    /// write, or the hold or its lifting whose last save failed, even when the file already says the same (item 277's
+    /// task 2; its end look's n6). Every save writes what is retained here, so the first one that succeeds ends it.
+    private var saveOutstanding: Bool { noteUnsaved || !owedBindings.isEmpty }
 
     /// - Parameters:
     ///   - file: where the grant is kept (tests pass their own).
@@ -128,36 +136,65 @@ final class CloudEnrollment: ObservableObject {
         _ = load()
     }
 
-    /// Only a positively resolved identity may issue an operation lease. Background callers never prompt.
+    /// What an account name iCloud gave does, applied once per answer by the identity lookup that received it, whoever
+    /// asked (item 277): the hold of another account (`noteAccount`), the account resolved for leases, the live
+    /// verification, and a lease when the name is the account this installation is verified for. Only a positively
+    /// resolved identity may issue an operation lease. A save the hold needed that fails gives no lease. A name given while
+    /// this file cannot be read is applied at its first read. Background callers never prompt.
     func authorize(account: String) -> Lease? {
-        guard !account.isEmpty, load() else { invalidateAccount(); return nil }
+        guard !account.isEmpty, load() else {
+            invalidateAccount()
+            if !account.isEmpty { namedWhileUnread = account }
+            return nil
+        }
         if resolvedAccount != account {
             generation = UUID()
             resolvedAccount = account
         }
-        if var next = state, let granted = next.account {
-            if granted != account {
-                captureHeld = true
-                if next.observedDifferentAccount != account {
-                    next.observedDifferentAccount = account
-                    // A restrictive observation must survive a failed save in memory so
-                    // a later successful event write cannot silently drop the hold.
-                    state?.observedDifferentAccount = account
-                    guard commit(next) else { return nil }
-                }
-            } else if next.observedDifferentAccount != nil || captureHeld {
-                next.observedDifferentAccount = nil
-                guard commit(next) else { return nil }
-                captureHeld = false
-            }
-        }
+        guard noteAccount(account) else { return nil }
         verified = state?.account == account
         guard verified else {
             notice = "iCloud is paused. Verify this installation and account in Settings; your local evidence is kept."
             return nil
         }
-        notice = "This installation is verified for iCloud. Evidence from an unknown or different account stays local."
+        notice = Self.verifiedNotice
         return Lease(account: account, generation: generation)
+    }
+
+    /// The hold for a name iCloud gave (ADR 0076, section 2): records made from now on are tied to no account while
+    /// another account than the verified one is named, and to the verified one again once it is named. Either applies in
+    /// memory at once; a save that fails is made again at the next naming of that account, besides going with the next
+    /// write that succeeds (item 277). False when a save it needed failed: the caller gets no lease from it.
+    private func noteAccount(_ account: String) -> Bool {
+        guard var next = state, let granted = next.account else { return true }
+        if granted != account {
+            captureHeld = true
+            if next.observedDifferentAccount != account || noteUnsaved {
+                next.observedDifferentAccount = account
+                // A restrictive observation must survive a failed save in memory so
+                // a later successful event write cannot silently drop the hold.
+                state?.observedDifferentAccount = account
+                noteUnsaved = true
+                guard commit(next) else { return false }
+            }
+        } else if next.observedDifferentAccount != nil || captureHeld || noteUnsaved {
+            next.observedDifferentAccount = nil
+            // The verified account named again ties the records made from now on to it, even if this save fails: the
+            // next write that succeeds carries the lifting (item 277, e4); a relaunch before one finds the hold again.
+            state?.observedDifferentAccount = nil
+            captureHeld = false
+            noteUnsaved = true
+            guard commit(next) else { return false }
+        }
+        return true
+    }
+
+    /// A name iCloud gave while this file could not be read (item 277), the newest only: its hold is applied at the
+    /// file's first read, after the bindings owed by then, which follow the file as it reads (ADR 0097).
+    private func applyNameGivenWhileUnread() {
+        guard let named = namedWhileUnread else { return }
+        namedWhileUnread = nil
+        _ = noteAccount(named)
     }
 
     /// Recheck after every suspension before using a result or starting the next cloud operation.
@@ -165,12 +202,21 @@ final class CloudEnrollment: ObservableObject {
         verified && lease.generation == generation && lease.account == resolvedAccount && state?.account == lease.account
     }
 
-    /// Invalidates in-flight work immediately. A transient identity failure does not erase a durable grant.
+    /// Invalidates in-flight work immediately. A transient identity failure does not erase a durable grant. The
+    /// verified notice goes with the verification, so Settings does not say it beside "Cloud access paused" (1.16's
+    /// feature 1, the end look of ruling (b), h3); a lookup that names the account again says it again.
     func invalidateAccount() {
         generation = UUID()
         resolvedAccount = nil
         verified = false
+        if notice == Self.verifiedNotice { notice = "" }
     }
+
+    /// What a save of this file that fails says (a full disk, usually).
+    static let storageNotice = "Cloud verification could not be saved. Free device storage and retry; local evidence is kept."
+
+    /// What Settings says under "Cloud access verified".
+    static let verifiedNotice = "This installation is verified for iCloud. Evidence from an unknown or different account stays local."
 
     /// What a verification that fails with Guided Access on says (item 135): iOS holds the Face ID / passcode sheet
     /// until Guided Access ends (BACKLOG 44), so `deviceAuthentication` refuses at once.
@@ -187,9 +233,19 @@ final class CloudEnrollment: ObservableObject {
               await resolve() == account,
               !Task.isCancelled, generation == attempt,
               var next = state else {
-            // Read now, not when the tap came: Guided Access may have started during the attempt (item 135).
-            notice = guidedAccess() ? Self.guidedAccessNotice
-                : "Verification did not complete. Local monitoring remains available; retry while disarmed."
+            // Each name the attempt received was applied as it arrived (item 277), so a failed attempt applies nothing
+            // of its own. Its words only while access is not verified: a lookup may have named the verified account.
+            if !verified {
+                // Read now, not when the tap came: Guided Access may have started during the attempt (item 135). While
+                // a save is outstanding, the storage message comes first: its remedy is the one to follow (item 277's
+                // task 2). That save is tried once more first, writing only what memory already has for the next write,
+                // so the message says what storage does now: space freed since, the attempt's own words (the end look's
+                // n1). The file was read before the attempt (`load()` above stops a damaged one), so none is written over.
+                if saveOutstanding, let retained = state { _ = commit(retained) }
+                notice = saveOutstanding ? Self.storageNotice
+                    : guidedAccess() ? Self.guidedAccessNotice
+                    : "Verification did not complete. Local monitoring remains available; retry while disarmed."
+            }
             return false
         }
         next.account = account
@@ -199,13 +255,14 @@ final class CloudEnrollment: ObservableObject {
         resolvedAccount = account
         generation = UUID()
         verified = true
-        notice = "This installation is verified for iCloud. Evidence from an unknown or different account stays local."
+        notice = Self.verifiedNotice
         return true
     }
 
-    /// Account-wide alert removal always needs a new system authentication, even for an enrolled installation.
-    func authorizeAccountControl(account: String) async -> Lease? {
-        guard !Task.isCancelled, !authenticating, let lease = authorize(account: account) else { return nil }
+    /// Account-wide alert removal always needs a new system authentication, even for an enrolled installation. It checks
+    /// the lease it is given and applies no account name of its own (item 277).
+    func authorizeAccountControl(lease: Lease) async -> Lease? {
+        guard !Task.isCancelled, !authenticating, isCurrent(lease) else { return nil }
         authenticating = true
         defer { authenticating = false }
         guard await authenticate("Turn off Malinois cross-device alerts for this entire iCloud account."),
@@ -523,11 +580,13 @@ final class CloudEnrollment: ObservableObject {
             fileDamaged = false
             captureHeld = stored.observedDifferentAccount != nil
             writeBindingsOwedSinceAnUnreadFile()
+            applyNameGivenWhileUnread()
             return true
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
             state = State()
             fileDamaged = false
             writeBindingsOwedSinceAnUnreadFile()
+            applyNameGivenWhileUnread()
             return true
         } catch {
             // Damaged when its bytes were read (ADR 0113), else not readable now. Said once, not again at each read: a
@@ -548,10 +607,11 @@ final class CloudEnrollment: ObservableObject {
             try persist(JSONEncoder().encode(next), file)
             state = next
             owedBindings.removeAll()
+            noteUnsaved = false   // every write carries the hold as it stands in memory, or ends it on purpose
             return true
         } catch {
             invalidateAccount()
-            notice = "Cloud verification could not be saved. Free device storage and retry; local evidence is kept."
+            notice = Self.storageNotice
             return false
         }
     }

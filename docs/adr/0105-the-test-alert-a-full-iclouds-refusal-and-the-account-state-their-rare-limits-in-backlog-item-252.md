@@ -6,7 +6,8 @@
   m9. Its rare compound limits are kept in BACKLOG item 252, their one home (the owner, 2026-11-21: "a, with round n"),
   as SECURITY.md's have been since the owner's rule of 2026-11-20. How an iCloud refusal goes, which ADR 0101's decision
   4 began, is stated here too, and how the screens follow the account state. Each defect, the review that found it and
-  the ruling: BACKLOG item 252 and `docs/verification/1.14-development.md`.
+  the ruling: BACKLOG item 252 and `docs/verification/1.14-development.md`. Decision 5 changed in 1.16 (ADR 0116): a
+  lookup that names an account no longer sets the account state.
 - **Corrected 2026-11-23** (the owner's schema step): Production refuses to deploy a record type with no field, which
   Development accepts ("Cannot promote schema with empty type"). The type's schema carries one field that nothing
   writes, `unused` (Int(64)), as the tamper and disarm types have carried `occurredAt` unused since 1.6 (67); the
@@ -109,6 +110,9 @@ overwritten by an older one, or dropped because a lookup had given the same answ
      account" has cleared the name (GPT-6-m7.7); with none named after an invalidation, as when the lookup's own "no
      account" came first, or when the only naming was a repeat of the account held or the first naming from no name, it
      is applied (m8.1, m8.4).
+     Since 1.16 (ADR 0116, BACKLOG item 274): a lookup that names an account no longer sets the state; while the state
+     is not "available" it asks iOS again, joining a running check only while that check's answer can still apply, and
+     an answer set aside is followed by a fresh check unless a newer one runs.
 6. **Bounds.** One test a minute per device, by the clock no setting moves within a run and by the wall clock across
    launches. A test asks the alerts switch after each wait, as an automatic setup does, and a countdown ends it for
    good, even one cancelled since, and its sending at once; an answer that comes after changes nothing of a newer

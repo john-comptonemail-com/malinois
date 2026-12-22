@@ -96,6 +96,7 @@ final class Item235PurgeEntryTests: XCTestCase {
     /// The daily automatic retention writes none of this entry: its first deletion under a period writes its own kind
     /// (ADR 0114, which replaces D4 (a)'s "none"; BACKLOG 265's group 5). Red before group 5: no entry of either kind.
     func testTheAutomaticRetentionWritesItsOwnEntryNotThisOne() async throws {
+        try KeychainTestEntitlement.require()
         let defaults = UserDefaults.standard
         let keys = ["com.malinois.cloudRetention.lastRun", "com.malinois.cloudRetention.lastAttempt"]
         keys.forEach { defaults.removeObject(forKey: $0) }

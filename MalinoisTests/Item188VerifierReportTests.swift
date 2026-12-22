@@ -4,7 +4,8 @@
 //
 //  BACKLOG item 188 (item 192's step 1; ADR 0073, decisions 5 and 6): the Mac verifier's report of an unkept statement.
 //  The counters a key's own unkept statement names below its own counter are reported as made by App Attest and not
-//  kept by the phone, as information: a bundle whose only gaps are named so ends in PASS. And 1.10's verifier, built as a
+//  kept by the phone, as information: a bundle whose only gaps are named so checks out (under the tests' own root, not
+//  Apple's, that is NOT CHECKED AGAINST APPLE with exit status 3; BACKLOG 284). And 1.10's verifier, built as a
 //  reader builds it from the source of its release (`v1.10-b82`), refuses a "/2" bundle as in another format, and still
 //  checks a "/1" one. macOS only, as the verifier's other tests: the core's Mac run compiles it with the verifier's code
 //  and names the earlier source; on the simulator this file is empty. Written before the code, red at that commit
@@ -37,8 +38,8 @@ final class Item188VerifierReportTests: XCTestCase {
         let phone = try TestPhone()
         let outcome = MalinoisVerifier.run([try bundle(phone, naming: true).path, "--root", try rootFile(phone).path],
                                            appIDHash: testAppHash)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
-        XCTAssertTrue(outcome.text.contains("\nPASS\n"), outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
+        XCTAssertTrue(outcome.text.contains("\nNOT CHECKED AGAINST APPLE\n"), outcome.text)
         XCTAssertTrue(outcome.text.contains("  counter 3: unkept statement, signed "), outcome.text)
         XCTAssertTrue(outcome.text.contains(" by Malinois 1.11 (83): counter 2 was made by App Attest and not kept by the phone\n"),
                       outcome.text)
@@ -55,7 +56,7 @@ final class Item188VerifierReportTests: XCTestCase {
         try phone.sign(unkept([2...3]), shown: true)                                                  // 4
         try phone.sign(export(1, shown: [EvidenceForm.KeyCounters(keyID: key.keyID, counters: [1...1, 4...4])]), shown: true)  // 5
         let outcome = MalinoisVerifier.run([try written(phone).path, "--root", try rootFile(phone).path], appIDHash: testAppHash)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)
         XCTAssertTrue(outcome.text.contains(": counters 2\u{2026}3 were made by App Attest and not kept by the phone\n"), outcome.text)
         XCTAssertTrue(outcome.text.contains("; made by App Attest and not kept by the phone: 2\u{2026}3; none missing\n"), outcome.text)
     }

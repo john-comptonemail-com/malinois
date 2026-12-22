@@ -6,8 +6,8 @@
 //  forced brightness to 0 and disabled the idle timer). A quick TAP is logged as
 //  an interaction attempt (the TouchMonitor tripwire); a press-and-HOLD reveals
 //  the disarm PIN pad. Using a hold (not a hidden corner) makes disarming
-//  reliable, and — because a hold is distinct from a tap — the reveal gesture
-//  doesn't trip the sensor or flash the screen.
+//  reliable. A press logs its Touch trip when it starts, the hold's own start
+//  included; the reveal itself does not flash the screen.
 //
 //  Disarm sequence for the owner:
 //    1. Press and hold anywhere for 5 seconds. The engine raises the brightness
@@ -41,55 +41,37 @@ struct ArmedView: View {
             Color.black.ignoresSafeArea()
 
             if engine.disarmEntryActive {
-                PINEntryView(title: "Enter PIN to disarm", onSuccess: {
-                    engine.disarm()   // restores brightness + returns to Home; records the first disarm (item 107)
-                }, onCancel: {
-                    engine.endDisarmEntry()   // back to covert black
-                }, onActivity: { engine.noteDisarmActivity() },
-                onFailure: { engine.noteWrongDisarmPIN() })   // a wrong PIN is on the record (item 49)
                 // Item 126: the armed time and, while a camera runs, the REC badge sit in rows of their
                 // own above the pad, so at any text size neither lies over its title (both were laid
                 // over the top of the pad, which scrolls at the largest sizes). The screen's own REC
                 // badge below steps aside for the pad's while the pad is up. So does the full-screen
                 // warning: a warning that is up while the pad is open shows in a row of its own under
-                // the armed time (codex-4 on 0920241, the owner's option 1).
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    VStack(spacing: 0) {
-                        armedDurationBadge
-                        padWarning
-                    }
+                // the armed time (codex-4 on 0920241, the owner's option 1). The pad is laid out below
+                // the rows, so it scrolls under none of them: in a top inset, its scroll view painted
+                // into the inset (gpt6.3-astra-f5b1).
+                VStack(spacing: 0) {
+                    armedDurationBadge
+                    padWarning
+                    PINEntryView(title: "Enter PIN to disarm", onSuccess: {
+                        engine.disarm()   // restores brightness + returns to Home; records the first disarm (item 107)
+                    }, onCancel: {
+                        engine.endDisarmEntry()   // back to covert black
+                    }, onActivity: { engine.noteDisarmActivity() },
+                    onFailure: { engine.noteWrongDisarmPIN() })   // a wrong PIN is on the record (item 49)
                 }
                 .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher)
                 .transition(.opacity)
             } else {
-                // Full-screen black layer: a quick tap logs a touch trip; a
-                // press-and-hold reveals the disarm pad (and raises brightness so
-                // the pad is visible). A hold is separate from a tap, so revealing
-                // the pad never trips the sensor.
+                // Full-screen black layer: a press logs a touch trip when it starts (contacts
+                // that start together count once), the start of a press-and-hold too; the
+                // hold reveals the disarm pad (and raises brightness so the pad is visible).
                 Color.black
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
-                    .reportedOnScreen("Touch tripwire")
-                    // The reveal is a real 5-second press, enforced by SwiftUI's own gesture
-                    // machinery: it fires ONLY if the finger stays down that long, and no
-                    // event is needed to "cancel" it. The previous hand-rolled version
-                    // scheduled the reveal on press-down and relied on a release callback to
-                    // cancel it — so any missed release opened the pad on a mere tap, which
-                    // also silenced the alarm (an open pad suppresses a fresh alert).
-                    // `maximumDistance` is deliberately huge: the default (10pt) cancels on
-                    // the slightest drift, which made a 5-second hold nearly impossible.
-                    .gesture(
-                        LongPressGesture(minimumDuration: holdSeconds,
-                                         maximumDistance: .greatestFiniteMagnitude)
-                            .onEnded { _ in withAnimation { engine.beginDisarmEntry() } }
-                    )
-                    // Runs alongside purely to observe the press itself: `fingerDown` turns on at
-                    // press-DOWN and off at release or cancellation, and the change below logs the
-                    // touch trip and closes the attribution window. Neither can reveal the pad.
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 0)
-                            .updating($fingerDown) { _, down, _ in down = true }
-                    )
+                    // `fingerDown` turns on at press-DOWN and off at release or cancellation, and
+                    // the change below logs the touch trip and closes the attribution window.
+                    .touchTripwireLayer(press: $fingerDown,
+                                        hold: (holdSeconds, { withAnimation { engine.beginDisarmEntry() } }))
             }
         }
         .onChange(of: fingerDown) { _, down in down ? notePressDown() : notePressUp() }
@@ -224,33 +206,111 @@ struct ArmedView: View {
 }
 
 extension View {
-    /// The REC badge at the top trailing corner while `live` says a camera session runs, in a row of
-    /// its own above the screen's content so it never covers text, at any text size (item 120: the
-    /// arming screens and the recovery PIN, F4, V3, V4; item 126: the disarm pad). The covert armed
-    /// screen and Test Sensors, which have no text beneath it, overlay theirs.
-    func recordingBadge(whileLive live: AnyPublisher<Bool, Never>) -> some View {
-        modifier(RecordingBadgeRow(live: live))
+    /// The REC badge at the top trailing corner while `live` says a camera session runs, in a row of its own above the
+    /// screen, which is laid out in the room below it, so nothing on the screen is drawn under the badge at any text
+    /// size or scroll position (item 120: the arming screens and the recovery PIN, F4, V3, V4; item 126: the disarm pad;
+    /// gpt6.3-astra-f5b1: in a top inset, a scroll view painted into it). The covert armed screen, which has no text
+    /// beneath it, overlays its own; a screen with a navigation bar has the row above its bar (`recordingRowAboveBar`).
+    /// `backdrop` fills the screen behind the row, as a dark screen's own background did under the inset; nil, for a
+    /// screen on the system's background: what is behind it shows there.
+    /// `place`, when given, is told to a test that lays the screen out with the badge ("REC: " and the place), never
+    /// drawn: a screen over another tells its own badge apart from the one beneath (gpt6.3-astra-f5e10). `live` nil: the
+    /// root's signal (`recordingSignal`), for a screen with no engine of its own (BACKLOG 276's C′).
+    func recordingBadge(whileLive live: AnyPublisher<Bool, Never>? = nil, reportedAs place: String? = nil,
+                        backdrop: Color? = .black) -> some View {
+        modifier(RecordingBadgeRow(live: live, place: place, backdrop: backdrop))
+    }
+
+    /// The REC badge of a screen with a navigation bar (BACKLOG 276's feature 5, C′; gpt6.3-astra-f5r8): in a row of its
+    /// own ABOVE the screen, its bar included, while a camera session runs, the screen laid out in the room below and
+    /// cut at its top edge, so the badge is never over its title, Done, Share or Restore at any text size, and the
+    /// screen, its navigation and its sheets stay as they are when the badge comes and goes. Nothing else is cut: the
+    /// screen runs on under the home indicator, and with the row down under the status bar, as it does without the row.
+    /// `live` nil: the root's signal. `place` is told to a test ("REC: " and the place), never drawn.
+    func recordingRowAboveBar(reportedAs place: String, whileLive live: AnyPublisher<Bool, Never>? = nil) -> some View {
+        modifier(RecordingRowAboveBar(live: live, place: place))
+    }
+}
+
+extension EnvironmentValues {
+    /// The camera's live signal, set once at the app's root from the engine's camera, which production shares with Test
+    /// Sensors: the REC rows of the screens that have no engine of their own read it (BACKLOG 276's C′). Nil: no row.
+    @Entry var recordingSignal: AnyPublisher<Bool, Never>?
+}
+
+private struct RecordingRowAboveBar: ViewModifier {
+    let live: AnyPublisher<Bool, Never>?
+    let place: String
+    @Environment(\.recordingSignal) private var rootSignal
+    @State private var running = false
+
+    func body(content: Content) -> some View {
+        VStack(spacing: 0) {
+            if running {
+                RecordingIndicator()
+                    .padding(.trailing, 16)
+                    .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .transition(.opacity)
+                    .reportedFact("REC: " + place)
+            }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(TopEdgeCut(cuts: running))
+        }
+        .animation(.easeInOut(duration: 0.2), value: running)
+        .onReceive(live ?? rootSignal ?? Empty().eraseToAnyPublisher()) { running = $0 }
+    }
+}
+
+/// What a screen under a REC row may draw: while the row is up, nothing above the screen's own top edge, so nothing is
+/// drawn under the row; never a cut on its other edges, so its background, a form and a bar run on under the home
+/// indicator to the window's edges as they do without the row. With the row down, nothing is cut. A shape, not a
+/// modifier that comes and goes, so the screen stays the same view while the row comes and goes.
+private struct TopEdgeCut: Shape {
+    /// Whether the row is up, and the screen's top edge cut.
+    let cuts: Bool
+
+    func path(in rect: CGRect) -> Path {
+        let reach = max(rect.width, rect.height)   // the screen's own size past each open edge, past any safe area
+        let top = cuts ? rect.minY : rect.minY - reach
+        return Path(CGRect(x: rect.minX - reach, y: top, width: rect.width + 2 * reach, height: rect.maxY + reach - top))
     }
 }
 
 private struct RecordingBadgeRow: ViewModifier {
-    let live: AnyPublisher<Bool, Never>
+    let live: AnyPublisher<Bool, Never>?
+    let place: String?
+    let backdrop: Color?
+    @Environment(\.recordingSignal) private var rootSignal
     @State private var running = false
 
     func body(content: Content) -> some View {
-        content
-            .safeAreaInset(edge: .top, alignment: .trailing, spacing: 0) {
-                ZStack {
-                    if running {
+        // The row above the screen, the screen below it: the screen stays the same view while the row comes and goes,
+        // so a pad's digits and a scroll position survive the camera's changes.
+        VStack(spacing: 0) {
+            if running {
+                Group {
+                    if let place {
                         RecordingIndicator()
                             .padding(.trailing, 16)
                             .padding(.bottom, 4)
-                            .transition(.opacity)
+                            .reportedFact("REC: " + place)
+                    } else {
+                        RecordingIndicator()
+                            .padding(.trailing, 16)
+                            .padding(.bottom, 4)
                     }
                 }
-                .animation(.easeInOut(duration: 0.2), value: running)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .transition(.opacity)
             }
-            .onReceive(live) { running = $0 }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background { backdrop?.ignoresSafeArea() }
+        .animation(.easeInOut(duration: 0.2), value: running)
+        .onReceive(live ?? rootSignal ?? Empty().eraseToAnyPublisher()) { running = $0 }
     }
 }
 
@@ -339,4 +399,35 @@ struct AlertMessageView: View {
 
     /// The largest text size the warning uses, whatever the owner's setting.
     static let largestTextSize = DynamicTypeSize.xxLarge
+}
+
+// MARK: - The Touch tripwire's layer (the armed screen's, and the Calibrated card's in ArmingView)
+
+extension View {
+    /// The Touch tripwire's layer: its gestures, and the label a test finds the layer by ("Touch tripwire", drawn in
+    /// Debug builds only), attached in one place, so that the label is where the gestures are (BACKLOG 253's T2).
+    /// `press` is the screen's own `@GestureState`, on while a finger is down; the screen logs the Touch trip when it
+    /// turns on. A function and not a `ViewModifier`: a modifier storing that state would have storage of its own, and
+    /// the screen would hear no press.
+    ///
+    /// With `hold` (the armed screen): the label, then a press of `hold.seconds` that opens the disarm pad, enforced by
+    /// SwiftUI's own gesture machinery, so that it fires only if the finger stays down that long and no release has to
+    /// be seen to cancel it; its `maximumDistance` has no bound, since the default ten points cancels on the slightest
+    /// drift. The press gesture runs alongside it only to see each press, and never opens the pad. Without `hold` (the
+    /// Calibrated card): the press gesture, then the label.
+    @ViewBuilder
+    func touchTripwireLayer(press: GestureState<Bool>,
+                            hold: (seconds: Double, opensThePad: @MainActor () -> Void)?) -> some View {
+        if let hold {
+            reportedOnScreen("Touch tripwire")
+                .gesture(
+                    LongPressGesture(minimumDuration: hold.seconds, maximumDistance: .greatestFiniteMagnitude)
+                        .onEnded { _ in hold.opensThePad() }
+                )
+                .simultaneousGesture(DragGesture(minimumDistance: 0).updating(press) { _, down, _ in down = true })
+        } else {
+            gesture(DragGesture(minimumDistance: 0).updating(press) { _, down, _ in down = true })
+                .reportedOnScreen("Touch tripwire")
+        }
+    }
 }

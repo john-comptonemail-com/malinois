@@ -222,6 +222,13 @@ final class Item258RoundTTests: XCTestCase {
     func testVisionWithCameraOffSaysItWontMonitor() {
         let rig = makeRig { $0.enabledSensors = [.touch, .motion, .vision]; $0.cameraReadiness = .instant }
         XCTAssertEqual(visionLinesShown(rig), [cameraOffLine], "\(texts(rig))")
+        // Beside it, the alarm's whole line, last (BACKLOG 276's mythos-8; gpt6.3-astra-f4x6): Siren mode's own words, and
+        // the failed send's sentence when this phone's list names an upload.
+        let input = rig.engine.armCheckInput
+        let upload = input.pro && input.backupOn && !input.cloudUnavailable
+        let row = upload ? Item276AlarmWordsTests.sirenModeLine + " " + Item276AlarmWordsTests.failedSendSentence
+                         : Item276AlarmWordsTests.sirenModeLine
+        XCTAssertEqual(ArmCheck.lines(input).last, ArmCheck.Line(.grey, row, systemImage: "speaker.wave.2"), "\(texts(rig))")
     }
 
     /// Vision and Camera on, Battery mode Auto, on battery: the camera is not kept warm, so Vision does not monitor
@@ -339,6 +346,7 @@ final class Item258RoundTTests: XCTestCase {
     /// Item 169's phone: Pro, verified for "owner", offline, disarmed on Home, the PIN set and entered recently, so ARM
     /// asks for nothing.
     private func offlinePhone() async throws -> Phone {
+        try KeychainTestEntitlement.require()
         XCTAssertTrue(KeychainService.setPIN("7391"))
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         let gate = CloudEnrollment(file: root.appendingPathComponent("enrollment-258/state.json"), authenticate: { _ in true })

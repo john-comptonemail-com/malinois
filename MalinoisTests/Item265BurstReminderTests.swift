@@ -16,16 +16,16 @@ import XCTest
 @MainActor
 final class Item265BurstReminderTests: XCTestCase {
     private let base = Date(timeIntervalSince1970: 1_800_000_000)
-    private var suites: [String] = []
 
-    override func tearDown() {
-        suites.forEach { UserDefaults.standard.removePersistentDomain(forName: $0) }
-        super.tearDown()
-    }
-
+    /// A suite of defaults of the test's own, removed by name when the test ends, and checked gone after (f6d9: the
+    /// tests passed with the removal left out). Teardown blocks run last in, first out: the check, registered first,
+    /// runs after the removal.
     private func defaults() throws -> UserDefaults {
         let suite = "Item265Burst-\(UUID().uuidString)"
-        suites.append(suite)
+        addTeardownBlock {   // a removed domain reads as empty
+            XCTAssertTrue(UserDefaults.standard.persistentDomain(forName: suite)?.isEmpty ?? true, "the suite removed")
+        }
+        addTeardownBlock { UserDefaults.standard.removePersistentDomain(forName: suite) }
         return try XCTUnwrap(UserDefaults(suiteName: suite))
     }
 

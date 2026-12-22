@@ -147,7 +147,36 @@ final class Item248RoundLTests: XCTestCase {
         return condition()
     }
 
-    private func texts(_ input: ArmCheck.Input) -> [String] { ArmCheck.lines(input).map(\.text) }
+    /// The list's words, the alarm's own siren line left out (its symbol): these tests are of the other lines, and since
+    /// 1.16 that line shows in every mode with the switch on, with tests of its own (`Item276AlarmWordsTests`, which reads
+    /// it whole beside every warning, and the display rule's here).
+    private func texts(_ input: ArmCheck.Input) -> [String] { otherLines(input).map(\.text) }
+
+    /// The list's lines but the alarm's own siren line (BACKLOG 276's mythos-8).
+    private func otherLines(_ input: ArmCheck.Input) -> [ArmCheck.Line] {
+        ArmCheck.lines(input).filter { $0.systemImage != "speaker.wave.2" }
+    }
+
+    /// The alarm's whole line, last and grey, as the approved display rule gives it for `input`: its mode's words, and the
+    /// failed send's sentence on Pro with backup on where iCloud exists; nil with the switch off. The tests that read the
+    /// other lines check it beside them too (gpt6.3-astra-f4x6).
+    private func alarmRow(_ input: ArmCheck.Input) -> ArmCheck.Line? {
+        guard input.alarmOn else { return nil }
+        let own = input.mode == .siren ? Item276AlarmWordsTests.sirenModeLine : Item276AlarmWordsTests.armingLine
+        let upload = input.pro && input.backupOn && !input.cloudUnavailable
+        return ArmCheck.Line(.grey, upload ? own + " " + Item276AlarmWordsTests.failedSendSentence : own,
+                             systemImage: "speaker.wave.2")
+    }
+
+    /// Checks the list's last line is the alarm's whole line for `input` (or, with the switch off, no alarm line at all).
+    private func assertTheAlarmsRowLast(_ input: ArmCheck.Input, file: StaticString = #filePath, line: UInt = #line) {
+        let lines = ArmCheck.lines(input)
+        if let row = alarmRow(input) {
+            XCTAssertEqual(lines.last, row, "the alarm's whole line, last", file: file, line: line)
+        } else {
+            XCTAssertFalse(lines.contains { $0.systemImage == "speaker.wave.2" }, "no alarm line", file: file, line: line)
+        }
+    }
 
     private func input(_ change: (inout ArmCheck.Input) -> Void) -> ArmCheck.Input {
         var input = ArmCheck.Input()
@@ -157,10 +186,13 @@ final class Item248RoundLTests: XCTestCase {
 
     // MARK: - The list's lines, state by state (ADR 0101)
 
-    /// Guard: a phone with nothing to warn about has no line, and the list says "Nothing to fix.".
+    /// Guard: a phone with nothing to warn about has no line but the alarm's grey one (since 1.16 in every mode with the
+    /// switch on, BACKLOG 276's mythos-8), and the list says "Nothing to fix.". Red at feature 4's task 2: no line; at its
+    /// end look's round: the words before the round.
     func testWithNothingWrongTheListSaysNothingToFix() {
         let lines = ArmCheck.lines(ArmCheck.Input())
-        XCTAssertEqual(lines, [])
+        let siren = Item276AlarmWordsTests.sirenModeLine + " " + Item276AlarmWordsTests.failedSendSentence
+        XCTAssertEqual(lines, [ArmCheck.Line(.grey, siren, systemImage: "speaker.wave.2")])
         XCTAssertTrue(ArmCheck.showsNothingToFix(lines))
         XCTAssertFalse(ArmCheck.asksArmAnyway(ArmCheck.Input()), "nothing asks again")
     }
@@ -179,7 +211,7 @@ final class Item248RoundLTests: XCTestCase {
     /// An event log whose writes fail is in red, in Home's words, and asks again. Red: no list, and nothing asks.
     func testAnEventLogThatIsNotSavingIsInRedAndAsksArmAnyway() {
         let failing = input { $0.logNotSaving = true }
-        XCTAssertEqual(ArmCheck.lines(failing).map(\.level), [.red])
+        XCTAssertEqual(otherLines(failing).map(\.level), [.red])
         XCTAssertEqual(texts(failing), [HomeView.logNotice])
         XCTAssertTrue(ArmCheck.asksArmAnyway(failing))
     }
@@ -263,6 +295,13 @@ final class Item248RoundLTests: XCTestCase {
     /// An alert setup that did not finish is on the list (N9; item 253's N2), unless another line already says why the
     /// other devices are not alerted: no network, no account, no verification, or the switch off. Red: no list.
     func testAnAlertSetupNotYetDoneIsOnTheListOnlyWhenNothingElseExplainsIt() {
+        let cases: [(inout ArmCheck.Input) -> Void] = [
+            { $0.alertSetupOwed = true }, { $0.alertSetupOwed = true; $0.online = false },
+            { $0.alertSetupOwed = true; $0.accountUnavailable = true },
+            { $0.alertSetupOwed = true; $0.verified = false; $0.newEventsBound = false },
+            { $0.alertSetupOwed = true; $0.alertsOn = false }, { $0.alertSetupOwed = true; $0.cloudUnavailable = true }
+        ]
+        for change in cases { assertTheAlarmsRowLast(input(change)) }   // beside each, the alarm's whole line (f4x6)
         XCTAssertEqual(texts(input { $0.alertSetupOwed = true }), [ArmCheck.alertSetupOwedLine])
         XCTAssertEqual(texts(input { $0.alertSetupOwed = true; $0.online = false }),
                        [ArmCheck.noNetworkUploadsLine, ArmCheck.noNetworkAlarmLine])
@@ -279,6 +318,10 @@ final class Item248RoundLTests: XCTestCase {
     /// on signal loss (its second, whatever the tier, with the alarm on: ADR 0100's decision 4; item 255's M8).
     /// Red: no list.
     func testWithNoNetworkUploadsAndTheSignalLossAlarmWait() {
+        let cases: [(inout ArmCheck.Input) -> Void] = [
+            { $0.online = false }, { $0.online = false; $0.alarmOn = false }, { $0.online = false; $0.pro = false }
+        ]
+        for change in cases { assertTheAlarmsRowLast(input(change)) }   // beside each, the alarm's whole line (f4x6)
         XCTAssertEqual(texts(input { $0.online = false }), [ArmCheck.noNetworkUploadsLine, ArmCheck.noNetworkAlarmLine])
         XCTAssertEqual(texts(input { $0.online = false; $0.alarmOn = false }),
                        [ArmCheck.noNetworkUploadsLine, ArmCheck.alarmOffLine])
@@ -292,15 +335,20 @@ final class Item248RoundLTests: XCTestCase {
     }
 
     /// In Alert and Stealth with the alarm on, the siren on signal loss is the last line, in grey (N12), and the list
-    /// still says "Nothing to fix."; in Siren mode, or with the alarm off, no such line. Red: no list.
+    /// still says "Nothing to fix."; with the alarm off, no such line. Red: no list. Since 1.16 (BACKLOG 276's mythos-8),
+    /// on Pro with backup on, the line names a failed send too, and Siren mode has a line of its own; red at feature 4's
+    /// task 2 and at its end look's round.
     func testInAlertAndStealthTheSirenOnSignalLossIsTheLastLineInGrey() {
+        let failedSend = " " + Item276AlarmWordsTests.failedSendSentence
+        let full = Item276AlarmWordsTests.armingLine + failedSend
         for mode in [ResponseMode.alert, .stealth] {
             let lines = ArmCheck.lines(input { $0.mode = mode })
-            XCTAssertEqual(lines, [ArmCheck.Line(.grey, ArmCheck.sirenInEveryModeLine, systemImage: "speaker.wave.2")],
-                           "\(mode)")
+            XCTAssertEqual(lines, [ArmCheck.Line(.grey, full, systemImage: "speaker.wave.2")], "\(mode), on Pro with backup on")
             XCTAssertTrue(ArmCheck.showsNothingToFix(lines), "a grey line is no problem")
         }
-        XCTAssertEqual(texts(input { $0.mode = .siren }), [])
+        XCTAssertEqual(ArmCheck.lines(input { $0.mode = .siren }),
+                       [ArmCheck.Line(.grey, Item276AlarmWordsTests.sirenModeLine + failedSend, systemImage: "speaker.wave.2")],
+                       "Siren mode on Pro with backup on: its own line, then a failed send's sentence (BACKLOG 276's mythos-8)")
         XCTAssertEqual(texts(input { $0.mode = .alert; $0.alarmOn = false }), [ArmCheck.alarmOffLine])
     }
 
@@ -310,7 +358,7 @@ final class Item248RoundLTests: XCTestCase {
     func testTheArmingScreensNoticesKeepTheirWordsInTheList() {
         XCTAssertEqual(texts(input { $0.volumeLow = true }), [ArmCheck.lowVolumeLine])
         XCTAssertEqual(texts(input { $0.cameraNotice = "the camera's notice" }), ["the camera's notice"])
-        let blocked = ArmCheck.lines(input { $0.cameraAskBlocked = true; $0.cameraNotice = "the camera's notice" })
+        let blocked = otherLines(input { $0.cameraAskBlocked = true; $0.cameraNotice = "the camera's notice" })
         XCTAssertEqual(blocked, [ArmCheck.Line(.orange, ArmCheck.cameraAskLine, systemImage: "camera.badge.ellipsis",
                                                title: ArmCheck.cameraAskTitle)])
         XCTAssertEqual(texts(input { $0.audioNotice = "the microphone's notice" }), ["the microphone's notice"])
@@ -332,7 +380,7 @@ final class Item248RoundLTests: XCTestCase {
         XCTAssertEqual(texts(everything), [
             HomeView.logUnreadableNotice, HomeView.logNotice, ArmCheck.lowStorageLine, HomeView.settingsResetNotice,
             ArmCheck.iCloudFullLine, ArmCheck.lowVolumeLine, "camera", "microphone",
-            ArmingView.unconfinedWarning, "passcode", ArmCheck.sirenInEveryModeLine
+            ArmingView.unconfinedWarning, "passcode"
         ])
         let levels = ArmCheck.lines(everything).map(\.level)
         XCTAssertEqual(levels, levels.sorted(), "red, then orange, then grey")
@@ -346,8 +394,7 @@ final class Item248RoundLTests: XCTestCase {
     /// group 4.
     func testTheSetupLineTakesItsPlaceAmongTheOrangeLines() {
         let owed = input { $0.settingsWereReset = true; $0.alertSetupOwed = true; $0.volumeLow = true; $0.mode = .stealth }
-        XCTAssertEqual(texts(owed), [HomeView.settingsResetNotice, ArmCheck.alertSetupOwedLine, ArmCheck.lowVolumeLine,
-                                     ArmCheck.sirenInEveryModeLine])
+        XCTAssertEqual(texts(owed), [HomeView.settingsResetNotice, ArmCheck.alertSetupOwedLine, ArmCheck.lowVolumeLine])
         let levels = ArmCheck.lines(owed).map(\.level)
         XCTAssertEqual(levels, levels.sorted(), "orange, then grey")
     }
@@ -698,10 +745,12 @@ final class Item248RoundLTests: XCTestCase {
         rig.engine.cancelArming()
     }
 
-    /// With nothing to warn about, the list says "Nothing to fix.". Red: no list.
+    /// With nothing to warn about, the list says "Nothing to fix.". Red: no list. Nothing to warn about includes Guided
+    /// Access on: since 1.16 an arm with it off is warned about whatever the requirement (BACKLOG 276's mythos-17).
     func testTheFirstArmingScreenSaysNothingToFixWhenNothingIsWrong() async throws {
         let (rig, _, _, calls) = try await makeVerifiedRig { $0.responseMode = .siren }
         rig.engine.freeStorageForTesting = { 50_000_000_000 }
+        rig.engine.simulateGuidedAccessForTesting(on: true)
         let screen = try layOut(arming(rig))
         defer { screen.close() }
         rig.engine.beginArming()

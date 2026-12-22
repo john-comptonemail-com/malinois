@@ -35,7 +35,8 @@ held back while the pad is in use is dropped.
    (`DisarmEntryCoordinator.scheduleQuietEnd`); the engine shows the warning only when no keypress is recent
    (`presentOwedAlertIfDue`).
    Since 1.15 (ADR 0115, BACKLOG item 265's group 6): the warning waits at most 30 s after the pad opened, whatever keys
-   are pressed, on the uptime clock; the capture light still waits 20 s after each key.
+   are pressed, on the uptime clock; the capture light waited 20 s after each key, and since 1.16 is not asked for at
+   all while the pad is up (ADR 0115's amendment).
 3. A correct PIN clears it with the rest of the watch. A warning already up when it comes due is kept alive instead,
    by the rule's "extend". Stealth owes none.
 4. Unchanged: the capture flash is still skipped while the owner types and is not made up later (a later flash would

@@ -7,11 +7,13 @@
 //  App Attestation root, and reports what it checked: each key Apple certified, every signature in the phone's order,
 //  each key's counters (those a key's own unkept statement names said to be made by App Attest and not kept by the
 //  phone, as information: item 188), the export, the shared record's revisions and its attachments, and any other file,
-//  in the bundle or beside its folder, which is a problem (item 187); then PASS, or the problems.
+//  in the bundle or beside its folder, which is a problem (item 187); then the verdict, or the problems.
 //  It knows a key is Malinois's by the SHA-256 of Malinois's App ID, as every Malinois attestation carries it, so the
 //  team ID is never in this source; Apple's root is built in, and a reader may give a copy of their own (the owner's
-//  rulings of 2026-10-31). A ZIP's listing is read before it is unpacked, and a link, a path outside it or more bytes
-//  than a phone keeps of media is refused. What a bundle, a ZIP or a path says reaches the report only as text (`shown`,
+//  rulings of 2026-10-31). Under a root that is not, byte for byte, the one built in, a bundle that checks out says
+//  nothing of Apple and gets no PASS: its verdict is NOT CHECKED AGAINST APPLE, with exit status 3 (BACKLOG 284). A
+//  ZIP's listing is read before it is unpacked, and a link, a path outside it or more bytes than a phone keeps of media
+//  is refused. What a bundle, a ZIP or a path says reaches the report only as text (`shown`,
 //  `displayed`; item 197's codex-2). Needs macOS's trust service: run it as an ordinary program.
 //
 
@@ -52,11 +54,17 @@ enum MalinoisVerifier {
 
         """
 
-    /// What a run printed, and its exit status: 0 the bundle checks out, 1 the report names problems, 2 nothing was
-    /// checked (the arguments, the root or the bundle could not be read).
+    /// What a run printed, and its exit status: 0 the bundle checks out against Apple's root as built in (PASS), 1 the
+    /// report names problems, 2 nothing was checked (the arguments, the root or the bundle could not be read), 3 the
+    /// bundle checks out only against a root certificate given that is not Apple's as built in (NOT CHECKED AGAINST
+    /// APPLE).
     struct Outcome: Equatable, Sendable {
         let text: String
         let status: Int32
+        /// Whether the report counted the root it checked against as Apple's, nil when nothing was checked: the
+        /// decision itself, which a test reads where only a genuine Apple-certified pass would show it in words
+        /// (BACKLOG 281).
+        var rootCountedAsApples: Bool? = nil
     }
 
     /// Checks the bundle the command line names (`arguments`, without the program's name) for the app whose App ID has
@@ -66,10 +74,16 @@ enum MalinoisVerifier {
     static func run(_ arguments: [String], appIDHash: Data = appIDHash,
                     check: ([String], Data) -> Outcome = checked) -> Outcome {
         let outcome = check(arguments, appIDHash)
-        return Outcome(text: displayed(outcome.text), status: outcome.status)
+        return Outcome(text: displayed(outcome.text), status: outcome.status, rootCountedAsApples: outcome.rootCountedAsApples)
     }
 
     static func checked(_ arguments: [String], appIDHash: Data) -> Outcome {
+        checked(arguments, appIDHash: appIDHash, applesRoot: appleRoot)
+    }
+
+    /// As `checked(_:appIDHash:)`, with the root the report counts as Apple's given: the built-in one, or in a test the
+    /// tests' own, so that the words under Apple's root are checked end to end (BACKLOG 281's f6d1 round).
+    static func checked(_ arguments: [String], appIDHash: Data, applesRoot: Data) -> Outcome {
         guard let (path, rootPath) = parse(arguments) else { return Outcome(text: usage, status: 2) }
         var root = (der: appleRoot, name: "Apple's App Attestation Root CA, built in")
         if let rootPath {
@@ -83,14 +97,14 @@ enum MalinoisVerifier {
         guard FileManager.default.fileExists(atPath: target.path, isDirectory: &isFolder) else {
             return Outcome(text: "There is no file or folder at \(shown(path)): nothing was checked.\n", status: 2)
         }
-        if isFolder.boolValue { return check(target, given: target, root: root, appIDHash: appIDHash) }
+        if isFolder.boolValue { return check(target, given: target, root: root, appIDHash: appIDHash, apple: applesRoot) }
         let unpacked = FileManager.default.temporaryDirectory.appendingPathComponent("malinois-verify-\(UUID().uuidString)",
                                                                                      isDirectory: true)
         defer { try? FileManager.default.removeItem(at: unpacked) }
         if let reason = unpack(target, into: unpacked) {
             return Outcome(text: "\(shown(path)) was not unpacked: \(shown(reason)). Nothing was checked.\n", status: 2)
         }
-        return check(unpacked, given: target, root: root, appIDHash: appIDHash)
+        return check(unpacked, given: target, root: root, appIDHash: appIDHash, apple: applesRoot)
     }
 
     /// Why a ZIP must not be unpacked, from its listing by `zipinfo -l`: an entry that is a link, that names a path from
@@ -257,8 +271,9 @@ enum MalinoisVerifier {
         return bundle.map { ($0, root) }
     }
 
-    /// A certificate's DER from a PEM or DER file; nil when it is neither, or not a certificate.
-    private static func rootCertificate(at file: URL) -> Data? {
+    /// A certificate's DER from a PEM or DER file; nil when it is neither, or not a certificate. Not private: its tests
+    /// read a root as the verifier reads it.
+    static func rootCertificate(at file: URL) -> Data? {
         guard let bytes = try? Data(contentsOf: file) else { return nil }
         let text = String(bytes: bytes, encoding: .utf8) ?? ""   // DER is not text
         let der = text.contains("-----BEGIN CERTIFICATE-----") ? Self.der(pem: text) : bytes
@@ -342,24 +357,62 @@ enum MalinoisVerifier {
 
     /// What a pass shows and what it cannot, printed under PASS and only there (item 192's step 3, the owner's words of
     /// 2026-11-04: "approved"; item 198, 2026-11-05, and item 206, 2026-11-06: "wording approved"): SECURITY.md's "Evidence
-    /// someone else can check", in short.
-    static let passWords =
-        "A pass shows: each signature was made by a key Apple certified for Malinois; the record, and each photo, clip "
+    /// someone else can check", in short. Under Apple's root as built in; `passParagraph(applesRoot:)` gives both.
+    static let passWords = passParagraph(applesRoot: true)
+
+    /// The paragraph under the verdict: `passWords` under PASS, Apple's root as built in; under another root, under NOT
+    /// CHECKED AGAINST APPLE, it begins "This result shows:", its keys are certified under the root given, and the KEYS
+    /// line's environment is not called Apple's (the owner's approved words of 2026-12-17 and 2026-12-18; BACKLOG 284).
+    static func passParagraph(applesRoot: Bool) -> String {
+        (applesRoot ? "A pass shows:" : "This result shows:") + " each signature was made by a key "
+        + (applesRoot ? "Apple certified for Malinois" : "certified under the root certificate given")
+        + "; the record, and each photo, clip "
         + "and trace in this ZIP, is byte for byte what was signed; and the ZIP accounts for every counter of the export's "
         + "key up to the export. The ZIP shows in full the record and the status entries the phone included with it, and "
         + "the other records in it only as fingerprints.\n"
         + "It cannot show: which iPhone made the ZIP or whose (any Malinois on any iPhone signs the same way), that the "
         + "phone's clock was right, what the event means, whether a record ever left the phone, whether the status entries "
         + "included are all of its armed session's, that the phone was not compromised, that the app that signed "
-        + "was the App Store's (the KEYS line names each key's Apple environment, and from iOS 27 its kind of build), or "
+        + "was the App Store's (the KEYS line names each key's " + (applesRoot ? "Apple environment" : "environment")
+        + ", and from iOS 27 its kind of build), or "
         + "that every signature at a counter the phone's count went back over is here: a check sees the counters, not how "
         + "many times each was given out.\n"
         + "Both lists in full: SECURITY.md in Malinois's repository, \"Evidence someone else can check\".\n"
+    }
+
+    /// How the KEYS line names a key that checks out: Apple's certification only under Apple's root as built in
+    /// (BACKLOG 281's fable-3; the owner's words, 2026-12-17).
+    static func certifiedWords(applesRoot: Bool) -> String {
+        applesRoot ? "certified by Apple for Malinois" : "certified under the root certificate given"
+    }
+
+    /// The verdict in place of PASS when the bundle checks out against a root certificate given that is not, byte for
+    /// byte, Apple's as built in (`isApplesRoot`), with exit status `notCheckedStatus` (the owner's words, 2026-12-18;
+    /// BACKLOG 284).
+    static let notCheckedVerdict = "NOT CHECKED AGAINST APPLE"
+
+    /// Printed directly under `notCheckedVerdict` (the owner's words, 2026-12-18).
+    static let notCheckedAgainstApple = "The bundle checks out only against the root certificate given, which is not Apple's App Attestation Root CA as built into this verifier. Trust this result only if you downloaded that file from apple.com yourself, never if it came with the bundle or from its sender."
+
+    /// The exit status of a bundle that checks out only against such a root: neither a pass (0) nor problems (1).
+    static let notCheckedStatus: Int32 = 3
+
+    /// Whether the certificate macOS anchors the check on, the first in `der`, is byte for byte the Apple root built
+    /// into this verifier (`apple`; the tests' own in a test): only then does a report name Apple's certification
+    /// (BACKLOG 281's fable-3). A file of Apple's root followed by more bytes is Apple's; one whose first certificate is
+    /// another root is not (f6d1).
+    static func isApplesRoot(_ der: Data, apple: Data = appleRoot) -> Bool {
+        guard let anchor = SecCertificateCreateWithData(nil, der as CFData) else { return false }
+        return SecCertificateCopyData(anchor) as Data == apple
+    }
 
     /// Checks the bundle in `folder`, the folder given or the one a ZIP unpacked to, naming what was given (`given`)
     /// wherever the report names it: the bundle by its folder's name or, when its index lies at the root of a ZIP, by
-    /// the ZIP's own name, never by the folder the ZIP unpacked to (item 187's deepseek-9).
-    private static func check(_ folder: URL, given: URL, root: (der: Data, name: String), appIDHash: Data) -> Outcome {
+    /// the ZIP's own name, never by the folder the ZIP unpacked to (item 187's deepseek-9). Under a root other than
+    /// Apple's as built in, the keys and the words name the root given, and a bundle that checks out gets NOT CHECKED
+    /// AGAINST APPLE, the line saying why and status 3 in place of PASS and status 0 (BACKLOG 284).
+    private static func check(_ folder: URL, given: URL, root: (der: Data, name: String), appIDHash: Data,
+                              apple: Data) -> Outcome {
         guard let bundle = bundleFolder(in: folder) else {
             return Outcome(text: "\(shown(given.path)) contains no Malinois evidence bundle (no \(EvidenceBundle.indexName)): nothing was checked.\n",
                            status: 2)
@@ -378,13 +431,17 @@ enum MalinoisVerifier {
         }
         var text = "Malinois evidence check of \(name) (this name is not signed)\n"   // W14 (BACKLOG 265's group 6, part 3)
         text += "Checked against \(root.name). Times are this Mac's, with their offset from UTC.\n"
-        let problems = describe(report, beside: beside, into: &text)
+        let applesRoot = isApplesRoot(root.der, apple: apple)
+        let problems = describe(report, beside: beside, applesRoot: applesRoot, into: &text)
         if problems.isEmpty {
-            text += "\nPASS\n\n" + passWords   // what a pass shows and what it cannot (item 192's step 3)
-            return Outcome(text: text, status: 0)
+            // The verdict, then what a check shows and what it cannot (item 192's step 3): PASS and status 0 under Apple's
+            // root as built in; under another, NOT CHECKED AGAINST APPLE, the line saying why, and status 3.
+            let verdict = applesRoot ? "PASS\n" : notCheckedVerdict + "\n" + notCheckedAgainstApple + "\n"
+            text += "\n" + verdict + "\n" + passParagraph(applesRoot: applesRoot)
+            return Outcome(text: text, status: applesRoot ? 0 : notCheckedStatus, rootCountedAsApples: applesRoot)
         }
         text += "\nPROBLEMS (\(problems.count)):\n" + problems.map { "  - \($0)\n" }.joined()
-        return Outcome(text: text, status: 1)
+        return Outcome(text: text, status: 1, rootCountedAsApples: applesRoot)
     }
 
     /// What lies beside the bundle's folder in the folder given (`folder`, or the folder a ZIP unpacked to), each by its
@@ -408,18 +465,19 @@ enum MalinoisVerifier {
     /// what a whole bundle shows. The record's block follows the line naming it, labelled once the whole check is known
     /// (BACKLOG 265's group 6, part 3 (c)).
     private static func describe(_ report: EvidenceBundle.Report, beside: (unlisted: [String], ignored: [String]),
-                                 into text: inout String) -> [String] {
+                                 applesRoot: Bool, into text: inout String) -> [String] {
         text += "The record shared: \(report.record.uuidString)\n"
         var rest = ""
-        let problems = describeChecks(report, beside: beside, into: &rest)
+        let problems = describeChecks(report, beside: beside, applesRoot: applesRoot, into: &rest)
         text += recordBlock(report, passed: problems.isEmpty) + rest
         return problems
     }
 
     /// Everything the report says after the record's block: its keys, signatures, counters, export, revisions,
-    /// attachments, the phone's notes and any other file, and the problems found there.
+    /// attachments, the phone's notes and any other file, and the problems found there. A key that checks out is named
+    /// in `certifiedWords(applesRoot:)`'s words.
     private static func describeChecks(_ report: EvidenceBundle.Report, beside: (unlisted: [String], ignored: [String]),
-                                       into text: inout String) -> [String] {
+                                       applesRoot: Bool, into text: inout String) -> [String] {
         var problems: [String] = []
         text += "\nKEYS\n"
         for check in report.keys {
@@ -428,7 +486,7 @@ enum MalinoisVerifier {
                 text += "  key \(short(check.keyID)): NOT certified\n"
                 continue
             }
-            text += "  key \(short(key.keyID)): certified by Apple for Malinois, as of \(time(key.judgedAt)); "
+            text += "  key \(short(key.keyID)): \(certifiedWords(applesRoot: applesRoot)), as of \(time(key.judgedAt)); "
                 + "\(key.environment.rawValue) environment\(channel(key.category, key.bundleVersion)); "
                 + "its statement made \(time(ms: key.statement.signedAt)) by Malinois \(shown(key.statement.app))"
                 + (key.statement.follows.map { ", following key \(short($0))" } ?? "") + "\n"

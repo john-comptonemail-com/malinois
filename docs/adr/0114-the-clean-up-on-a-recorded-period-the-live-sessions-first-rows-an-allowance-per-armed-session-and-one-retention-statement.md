@@ -2,7 +2,13 @@
 
 - **Status:** accepted (the owner's rulings on BACKLOG item 265's group 5, 2026-12-05: "all as you recommend, wording
   approved", every question A and question 6's size 1 GB; "A" on gpt6.2-astra's design look; the revision's words
-  approved, "wording approved"; the design `docs/design/event-log-retention.md`)
+  approved, "wording approved"; the design `docs/design/event-log-retention.md`). Decisions 4 and 5 changed in 1.16
+  (ADR 0117, decisions 1 and 3): another device's sustained-activity copies go first among its copies, a record past
+  its allowance that still has its file goes with the records waiting to upload, and the allowance's entry waits for
+  new events to go to the verified account; the size limit no longer removes a Vision still, so the limit below of an
+  evicted still on a marked Vision event no longer arises from it. Two more of the limits below no longer hold since
+  1.16: deletions iCloud confirmed in a batch that then timed out now count, and an older check that queues nothing
+  again after an encrypted-data reset no longer replaces the notice with one saying 0 records upload again.
 - **Date:** 2026-12-05
 - **Summary:** a new install starts at Keep forever, and the automatic clean-up acts only on the period the log
   recorded, with one entry at its first deletion under each period; the live armed session's first rows stay on a full

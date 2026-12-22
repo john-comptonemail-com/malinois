@@ -109,12 +109,16 @@ final class Item265FirstRunVerificationTests: XCTestCase {
         XCTAssertFalse(verified.engine.firstRunVerificationWanted)
     }
 
-    /// The step's words, approved with the design (2026-12-04).
+    /// The step's words, approved with the design (2026-12-04), and since 1.16 the other devices' setup (BACKLOG 276's
+    /// mythos-1; the owner, 2026-12-15: "words approved"), in build 96's words (BACKLOG 286's mythos-2; the owner,
+    /// 2026-12-20: "Approve as written").
     func testTheStepsWordsAreTheApprovedOnes() {
         XCTAssertEqual(FirstRunVerification.title, "Back up to iCloud and alert your other devices")
         XCTAssertEqual(FirstRunVerification.text, "With Pro, Malinois uploads evidence to your private iCloud and alerts "
             + "your other Apple devices through iCloud only after you verify iCloud access on this iPhone. Malinois won't "
-            + "upload anything recorded before you verify.")
+            + "upload anything recorded before you verify. For the alerts on your other devices: on an iPhone or iPad, "
+            + "install Malinois, set a PIN, verify iCloud access there too and allow notifications; on an Apple Watch, "
+            + "open it once.")
         XCTAssertEqual(FirstRunVerification.underTheButton, "Uses Face ID, Touch ID, or your device passcode.")
         XCTAssertEqual(FirstRunVerification.noAccountLine,
                        "iCloud isn't available on this iPhone right now. When it is, verify in Settings → iCloud.")
@@ -506,7 +510,8 @@ final class Item265FirstRunVerificationTests: XCTestCase {
         XCTAssertEqual(TrialWelcomeView.proRows[0].2, "Once you verify iCloud access, uploading starts as soon as a tamper "
             + "fires, so evidence can outlast the phone being switched off or lost.")
         XCTAssertEqual(TrialWelcomeView.proRows[1].2, "Once you verify iCloud access, your other devices get a tamper alert "
-            + "through iCloud when they can be reached.")
+            + "through iCloud when they can be reached. On an iPhone or iPad, install Malinois, set a PIN, verify iCloud "
+            + "access there too and allow notifications; on an Apple Watch, open it once.")
     }
 
     /// Control (-35): an installation never verified, signed out of iCloud, with a paired watch: the arm check shows the
@@ -545,4 +550,133 @@ private final class Item265Count {
 @MainActor
 private final class Item265Names {
     var names: [String] = []
+}
+
+// MARK: - Item 277's task 2 (route (c)): the storage message in a failed Verify, on the first run's step
+
+/// Whether the grant's saves fail, for item 277's task 2.
+private final class Item277SaveSwitch: @unchecked Sendable {
+    var failing = false
+}
+
+extension Item265FirstRunVerificationTests {
+    /// A verified for A; on the first run's step Verify names B, every save of the grant's file fails, and the device
+    /// check is declined: the step shows the storage message, not the failed Verify's words (item 277's task 2, e3).
+    /// Red: "Verification did not complete…". The step's own view, opened directly: its offer excludes a phone verified
+    /// before (the end look's n7), which the step test of a phone never verified meets as a phone does.
+    func testTheFirstRunStepShowsTheStorageMessageAfterAVerifyWhoseSaveFailed() async throws {
+        let file = try XCTUnwrap(EventStore.rootOverrideForTesting)
+            .appendingPathComponent("grant-" + UUID().uuidString).appendingPathComponent("state.json")
+        let first = CloudEnrollment(file: file, authenticate: { _ in true })
+        let granted = await first.enroll(account: "account-a", resolve: { "account-a" })
+        XCTAssertTrue(granted, "a control: verified for account-a")
+        let saves = Item277SaveSwitch()
+        let enrollment = CloudEnrollment(file: file, authenticate: { _ in false }, persist: { data, url in
+            if saves.failing { throw CocoaError(.fileWriteOutOfSpace) }
+            try CloudEnrollment.write(data, to: url)
+        }, guidedAccess: { false })
+        let phone = try await Item265Rig.phone(enrollment: enrollment)
+        let recorder = OnScreenRecorder()
+        try await onScreen(FirstRunVerificationView {}.environmentObject(phone.engine), recorder) {
+            let offered = await Item265Rig.waitUntil(timeout: 10) {
+                recorder.actions[FirstRunVerification.verifyButton] != nil
+            }
+            XCTAssertTrue(offered, "the button: \(recorder.shown)")
+            phone.cloud.accountIdentityForTesting = { "account-b" }
+            saves.failing = true
+            recorder.actions[FirstRunVerification.verifyButton]?()
+            let said = await Item265Rig.waitUntil(timeout: 5) { recorder.shown.contains(CloudEnrollment.storageNotice) }
+            XCTAssertTrue(said, "the storage message on the step: \(recorder.shown)")
+            saves.failing = false
+        }
+    }
+}
+
+// MARK: - Item 277's task 2, its end look (gpt6.3-astra on 871b68ac): the step as a phone meets it (n7), Settings' caption (n9)
+
+extension Item265FirstRunVerificationTests {
+    /// A grant's file never written: an installation never verified, its saves failing while `saves` says, its device
+    /// check declined.
+    private func neverVerifiedFailing(_ saves: Item277SaveSwitch) throws -> (CloudEnrollment, URL) {
+        let file = try XCTUnwrap(EventStore.rootOverrideForTesting)
+            .appendingPathComponent("grant-" + UUID().uuidString).appendingPathComponent("state.json")
+        let enrollment = CloudEnrollment(file: file, authenticate: { _ in false }, persist: { data, url in
+            if saves.failing { throw CocoaError(.fileWriteOutOfSpace) }
+            try CloudEnrollment.write(data, to: url)
+        }, guidedAccess: { false })
+        return (enrollment, file)
+    }
+
+    /// The step as a phone meets it (the end look's n7): never verified, a wrong PIN on the recovery pad whose record's
+    /// binding fails to save, then the step offered; Verify declined: the storage message on the step. Once a save
+    /// succeeds, writing that binding, the next Verify declined shows the failed Verify's own words. A guard: passes at
+    /// the fix (the test before grants A first, which the step's offer excludes).
+    func testTheFirstRunStepOfAPhoneNeverVerifiedShowsTheStorageMessageWhileABindingIsUnsaved() async throws {
+        let saves = Item277SaveSwitch()
+        let (enrollment, file) = try neverVerifiedFailing(saves)
+        let phone = try await Item265Rig.phone(enrollment: enrollment)
+        saves.failing = true
+        phone.engine.noteWrongPIN(on: .resume)   // the recovery pad's wrong PIN (RootView)
+        let record = try XCTUnwrap(phone.store.events.first { $0.stateChange == WrongPINPad.resume.kind })
+        XCTAssertTrue(enrollment.holdsForGood(record), "a control: its binding in memory")
+        XCTAssertFalse(CloudEnrollment(file: file).holdsForGood(record), "a control: not in the file")
+        XCTAssertTrue(phone.engine.firstRunVerificationWanted, "a control: the step is offered")
+        let recorder = OnScreenRecorder()
+        try await onScreen(FirstRunVerificationView {}.environmentObject(phone.engine), recorder) {
+            let offered = await Item265Rig.waitUntil(timeout: 10) {
+                recorder.actions[FirstRunVerification.verifyButton] != nil
+            }
+            XCTAssertTrue(offered, "the button: \(recorder.shown)")
+            recorder.actions[FirstRunVerification.verifyButton]?()
+            let said = await Item265Rig.waitUntil(timeout: 5) { recorder.shown.contains(CloudEnrollment.storageNotice) }
+            XCTAssertTrue(said, "the storage message on the step: \(recorder.shown)")
+            saves.failing = false
+            phone.engine.noteWrongPIN(on: .resume)
+            XCTAssertTrue(CloudEnrollment(file: file).holdsForGood(record), "a control: the next save wrote the binding")
+            recorder.actions[FirstRunVerification.verifyButton]?()
+            let own = "Verification did not complete. Local monitoring remains available; retry while disarmed."
+            let then = await Item265Rig.waitUntil(timeout: 5) { recorder.shown.contains(own) }
+            XCTAssertTrue(then, "the failed Verify's own words once nothing is unsaved: \(recorder.shown)")
+        }
+    }
+
+    /// Settings' caption as the screen shows it, Settings reading the engine's own enrollment (the end look's n9): never
+    /// verified, a wrong PIN on Settings' pad whose record's binding fails to save; a lookup then names A, its words
+    /// replacing the storage message in the caption, so only the failed Verify can bring it back; Verify declined: the
+    /// storage message under "Cloud access paused". Once a save succeeds, writing that binding, the next Verify declined
+    /// shows the failed Verify's own words there. A guard: passes at the fix (the end look's mutation 1 made it fail only
+    /// once the caption no longer said the storage message before the tap).
+    func testSettingsCaptionShowsTheStorageMessageAfterAVerifyWhileABindingIsUnsaved() async throws {
+        let saves = Item277SaveSwitch()
+        let (enrollment, file) = try neverVerifiedFailing(saves)
+        CloudEnrollment.sharedForTesting = enrollment   // Settings reads the shared one: the engine's, here
+        let phone = try await Item265Rig.phone(enrollment: enrollment)
+        XCTAssertTrue(CloudEnrollment.shared === phone.cloud.enrollment, "a control: one enrollment")
+        saves.failing = true
+        phone.engine.noteWrongPIN(on: .settings)
+        let record = try XCTUnwrap(phone.store.events.first { $0.stateChange == WrongPINPad.settings.kind })
+        XCTAssertFalse(CloudEnrollment(file: file).holdsForGood(record), "a control: its binding not in the file")
+        _ = await phone.cloud.userRecordName()
+        let paused = enrollment.notice
+        XCTAssertTrue(paused.hasPrefix("iCloud is paused."), "a control: the name's words replaced it: \(paused)")
+        let recorder = OnScreenRecorder()
+        try await onScreen(settingsScreen(phone), recorder) {
+            let offered = await Item265Rig.waitUntil(timeout: 10) {
+                recorder.actions[SettingsView.verifyAction] != nil && recorder.shown.contains(paused)
+            }
+            XCTAssertTrue(offered, "the button, the caption saying the name's words: \(recorder.shown)")
+            XCTAssertFalse(recorder.shown.contains(CloudEnrollment.storageNotice), "a control: not the storage message yet")
+            recorder.actions[SettingsView.verifyAction]?()
+            let said = await Item265Rig.waitUntil(timeout: 5) { recorder.shown.contains(CloudEnrollment.storageNotice) }
+            XCTAssertTrue(said, "the storage message in Settings' caption: \(recorder.shown)")
+            saves.failing = false
+            phone.engine.noteWrongPIN(on: .settings)
+            XCTAssertTrue(CloudEnrollment(file: file).holdsForGood(record), "a control: the next save wrote the binding")
+            let own = "Verification did not complete. Local monitoring remains available; retry while disarmed."
+            recorder.actions[SettingsView.verifyAction]?()
+            let then = await Item265Rig.waitUntil(timeout: 5) { recorder.shown.contains(own) }
+            XCTAssertTrue(then, "the failed Verify's own words in the caption once nothing is unsaved: \(recorder.shown)")
+            XCTAssertFalse(recorder.shown.contains(CloudEnrollment.storageNotice), "the storage message gone from it")
+        }
+    }
 }

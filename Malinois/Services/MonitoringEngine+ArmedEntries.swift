@@ -115,6 +115,18 @@ extension MonitoringEngine {
         return (UIDevice.current.batteryLevel, UIDevice.current.batteryState)
     }
 
+    /// The battery at 20% or less and not charging now, for the arming list (BACKLOG 276's mythos-18): the rule of the 20%
+    /// entry, read before the armed session begins. A level iOS does not know (monitoring off) is no answer.
+    var batteryLowNow: Bool {
+        let battery = batteryNow
+        return Self.batteryLowAtArm(level: battery.level, state: battery.state)
+    }
+
+    /// Pure (unit-tested): whether the arming list warns of the battery: a level iOS knows, at 20% or less, unplugged.
+    nonisolated static func batteryLowAtArm(level: Float, state: UIDevice.BatteryState) -> Bool {
+        level >= 0 && level <= 0.20 && state == .unplugged
+    }
+
     /// Pure (unit-tested): the entry a battery reading earns, from a level iOS knows in a state it reports as unplugged:
     /// the 10% entry at or below 10%, the 20% entry at or below 20% unless either was written.
     nonisolated static func batteryEntryKind(level: Float, state: UIDevice.BatteryState, logged: Set<String>) -> String? {

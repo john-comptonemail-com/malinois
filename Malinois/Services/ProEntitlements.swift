@@ -89,12 +89,13 @@ final class ProEntitlements: ObservableObject {
     }
 
     /// Whole days left in the trial (nil unless a trial is currently active) — for the
-    /// "N days of Pro left" messaging.
+    /// "N days of Pro left" messaging. Never more than the trial's length: a start past any calendar, which only a
+    /// damaged store has, reads as a clock moved back and shows a full trial.
     var trialDaysRemaining: Int? {
         guard status == .trial, let start = Self.storedTrialStart else { return nil }
         let end = start.addingTimeInterval(Double(Self.trialDays) * 86_400)
         let secs = end.timeIntervalSince(Date())
-        return secs > 0 ? Int((secs / 86_400).rounded(.up)) : 0
+        return secs > 0 ? Int((min(secs, Double(Self.trialDays) * 86_400) / 86_400).rounded(.up)) : 0
     }
 
     private var updatesTask: Task<Void, Never>?

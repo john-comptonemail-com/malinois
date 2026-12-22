@@ -71,6 +71,8 @@ struct RootView: View {
                     trialWelcomeAfterStep = next.step && next.trialWelcome
                     showTrialWelcome = !next.step && next.trialWelcome
                 }
+                // Its own row here, as Change PIN has its own around the same view (C′).
+                .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher, reportedAs: PINSetupView.badgePlace)
             case .app:
                 switch engine.state {
                 case .disarmed:
@@ -121,7 +123,14 @@ struct RootView: View {
                 OnboardingState.hasSeenGuidedAccessPrompt = true
                 showGuidedAccessPrompt = false
             }
+            // It comes at a disarm, over Home, while the camera may still be stopping: its own badge
+            // (gpt6.3-astra-f5e2).
+            .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher,
+                            reportedAs: GuidedAccessPromptView.badgePlace)
         }
+        // The camera's live signal for the REC rows of the screens with no engine of their own: Welcome, the trial
+        // welcome and the support screen, wherever they open (BACKLOG 276's C′).
+        .environment(\.recordingSignal, engine.camera.isRecordingActivePublisher)
     }
 
     /// Offer the Guided Access walkthrough once, after the owner has actually watched a session

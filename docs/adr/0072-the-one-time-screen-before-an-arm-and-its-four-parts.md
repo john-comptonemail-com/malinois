@@ -4,6 +4,10 @@
   2026-11-04: "approved, b") and for the screen's minute (item 152's hardening note (b), the owner's option A). It
   states ADR 0050's design with that record's three amendments and the Side Button part (item 153, item 192's step
   5), as it stands in 1.11; ADR 0050 keeps its decision. Built on `claude/1.11` (red `aca8c5ed`, `14223498`).
+  Corrected 2026-12-19 (BACKLOG 276, feature 8's part A): the context's two settings are not the only ones Malinois
+  cannot read that decide how far Guided Access holds; AssistiveTouch, if on, keeps working under it and can lock the
+  phone (SECURITY.md). The screen's parts stand as decided; the documents advise leaving accessibility settings at
+  their defaults while armed.
 - **Date:** 2026-11-04
 
 ## Context

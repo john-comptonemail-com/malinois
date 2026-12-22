@@ -26,8 +26,8 @@ protocol DisarmEntryHost: AnyObject {
     /// pause just that sensor while the pad is open, and restore it (Pro-aware) when it closes.
     func pauseProximityForEntry()
     func resumeProximityAfterEntry()
-    /// The pad opened or closed, or the flash/alert suppression changed (its quiet window ended) — repaint the screen,
-    /// and show a warning the quiet window held back (item 167's A1).
+    /// The pad opened or closed, or a fresh warning's wait ended (its quiet window; the flash waits on the pad alone since
+    /// BACKLOG 276's neon-2) — repaint the screen, and show a warning the quiet window postponed (item 167's A1).
     func disarmPresentationChanged()
 }
 
@@ -109,8 +109,9 @@ final class DisarmEntryCoordinator {
         return sinceOpening < timing.disarmWarningCap
     }
 
-    /// Whether the front camera's white light waits (part 6 (a)): the pad open and a key pressed in the last 20
-    /// seconds, with no 30-second end; a light not given then is not made up later.
+    /// Whether the owner is typing (part 6 (a)): the pad open and a key pressed in the last 20 seconds, with no 30-second
+    /// end. A fresh warning waits on it (`warningSuppressed`); the front camera's white light is not asked for at all
+    /// while the pad is up (BACKLOG 276's neon-2), and one not given then is not made up later.
     var lightSuppressed: Bool {
         guard isActive, let sinceKey = seconds(since: lastKeyAt) else { return false }
         return sinceKey < timing.disarmActivityGrace
@@ -132,8 +133,9 @@ final class DisarmEntryCoordinator {
     var inFlow: Bool { isActive || isCandidateActive }
 
     /// Whether the owner appears to be *actively* entering their PIN right now — the pad is
-    /// open AND a key was pressed within the grace (A-02): the white light's rule, `lightSuppressed`. A fresh warning
-    /// has its own, which also ends 30 seconds after the pad opened (`warningSuppressed`; BACKLOG 265's group 6, part 6).
+    /// open AND a key was pressed within the grace (A-02): `lightSuppressed`, the typing window. A fresh warning waits on
+    /// it, and also ends 30 seconds after the pad opened (`warningSuppressed`; BACKLOG 265's group 6, part 6); the white
+    /// light is asked for at no time while the pad is up (BACKLOG 276's neon-2).
     var presentationSuppressed: Bool { lightSuppressed }
 
     /// Pure (unit-tested). Opening the pad is not the same as using it: the pad stays up for
@@ -168,7 +170,8 @@ final class DisarmEntryCoordinator {
     /// pad-openness gating A-02 removed — one 20 s window, a logged 5 s hold to enter, not
     /// renewable without another hold, suppressing only the flash and a fresh alert start, which
     /// shows once the window ends or the pad closes (item 167's A1); evidence capture and push
-    /// are never suppressed.)
+    /// are never suppressed. Since 1.16 the flash is not asked for at all while the pad is up, window
+    /// or not (BACKLOG 276's neon-2).)
     func begin() {
         padNumber += 1
         setActive(true)
@@ -186,7 +189,8 @@ final class DisarmEntryCoordinator {
     /// pad still can't be held open forever.
     func noteActivity() {
         guard isActive else { return }
-        // Reflects "a key was just pressed" — what suppresses the alert and flash (A-02).
+        // Reflects "a key was just pressed": what a fresh warning waits on (A-02). The flash waits on the pad being up, not
+        // on keys (BACKLOG 276's neon-2 and f3f10).
         // Updated even past the ceiling: the ceiling governs the pad's lifetime, not typing.
         lastKeyAt = uptimeNow()
         scheduleQuietEnd()

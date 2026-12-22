@@ -66,6 +66,10 @@ protocol SensorMonitor: AnyObject {
     /// an empty array.
     func recentTrace() -> [Double]
 
+    /// Empties what `recentTrace()` returns. The engine calls it on every monitor at each start of Test sensors and of
+    /// each arm's calibration, so no reading of an earlier test or armed session reaches a record (BACKLOG 276's astra-2).
+    func clearReadings()
+
     /// A live reading for the dry-run / test view — the current value plus the
     /// trip threshold. Nil for sensors with nothing continuous to show (e.g. touch).
     func liveReading() -> SensorReading?
@@ -80,6 +84,8 @@ extension SensorMonitor {
     func rearmAndRebaseline() { rearm() }
     func resumeAfterSuspension() {}
     func recentTrace() -> [Double] { [] }
+    /// A monitor with no readings has none to empty; Sound empties its own at each stop and start.
+    func clearReadings() {}
     func liveReading() -> SensorReading? { nil }
 }
 

@@ -46,7 +46,7 @@ final class Item265VerifierRecordTests: XCTestCase {
                      member("primaryCamera", .string("front")), member("mediaDiscarded", .bool(false)),
                      member("motionJoltBarMicroG", .int(94243)), member("motionSensitivity", .string("medium"))]
         let outcome = try check(facts: facts)
-        XCTAssertEqual(outcome.status, 0, outcome.text)
+        XCTAssertEqual(outcome.status, 3, outcome.text)   // the tests' own root, not Apple's (BACKLOG 284)
         XCTAssertTrue(outcome.text.contains("The record shared: \(shared.uuidString)\n\nTHE RECORD, as revision 1 signed it "
                                             + "(the revision the export names; times are the phone's, shown in this Mac's zone)\n"),
                       outcome.text)

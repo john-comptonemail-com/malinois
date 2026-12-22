@@ -69,6 +69,31 @@ final class MonitoringEngineTests: XCTestCase {
         XCTAssertFalse(controller.clipAudio)
     }
 
+    /// Run under Thread Sanitizer (Gemini 4 Neon's neon-1, BACKLOG 276): the camera's two flags the engine reads on the
+    /// main thread, whether the Vision tap came up and whether clips lack the microphone, are written on the camera's
+    /// queue as a setup commits. Read and written under the controller's lock, they race with nothing. Red only under
+    /// ThreadSanitizer, in the gate's pass, which runs this class: a plain run cannot see a race.
+    nonisolated func testTheCamerasTwoFlagsAreReadUnderItsLock() {
+        let controller = CameraController()
+        DispatchQueue.concurrentPerform(iterations: 4) { worker in
+            for iteration in 0..<2_000 {
+                if worker == 0 {
+                    controller.writeFlagsOnTheQueueForTesting(visionTapActive: iteration.isMultiple(of: 2),
+                                                              micUnavailableForClips: iteration.isMultiple(of: 3))
+                } else {
+                    _ = controller.visionTapActive
+                    _ = controller.micUnavailableForClips
+                }
+            }
+        }
+        controller.writeFlagsOnTheQueueForTesting(visionTapActive: true, micUnavailableForClips: true)
+        XCTAssertEqual(controller.visionTapActive, true, "the engine reads the last value written")
+        XCTAssertTrue(controller.micUnavailableForClips)
+        controller.writeFlagsOnTheQueueForTesting(visionTapActive: nil, micUnavailableForClips: false)
+        XCTAssertNil(controller.visionTapActive)
+        XCTAssertFalse(controller.micUnavailableForClips)
+    }
+
     func testStaleTriggerResponseDoesNotShutDownReplacementCapture() async {
         await assertStaleCapturePreservesReplacement(path: "trigger")
     }
@@ -590,17 +615,68 @@ final class MonitoringEngineTests: XCTestCase {
                        "not owed (stopped/disarmed) — extensions must not resurrect it")
     }
 
-    /// Fourth-pass SR-1: the exhaustion flag is consumed when noted. One real failure must
-    /// not resurrect the "siren couldn't sound" notice after every later quiet session —
-    /// pre-fix, the flag was cleared only by a later SUCCESSFUL play, so it survived
-    /// arm/disarm cycles indefinitely.
-    func testActivationExhaustionIsConsumedOnce() {
-        let siren = SirenPlayer()
-        XCTAssertFalse(siren.consumeActivationExhausted(), "clean player: nothing to report")
-        siren.setActivationExhaustedForTesting()
-        XCTAssertTrue(siren.consumeActivationExhausted(), "the exhaustion is reported once")
-        XCTAssertFalse(siren.consumeActivationExhausted(),
-                       "and never again — a quiet later session must not re-raise the notice")
+    /// BACKLOG 276's f5w2 to f5w5: an alert's outcome. Silent only when the siren was asked for, never played and a start
+    /// failed, however few the tries; the cause only when every failed start was the audio taken and the microphone was
+    /// released in time. (Fourth-pass SR-1's take-once rule is `takeAlertOutcome`'s, which forgets the record it takes.)
+    func testTheSirensOutcomeRule() {
+        typealias Siren = SirenPlayer
+        XCTAssertEqual(Siren.alertOutcome(asked: true, played: false, failedStarts: 1, everyFailureWasTheAudioTaken: true,
+                                          ownMicrophoneLate: false), .didNotSound(causeKnown: true))
+        XCTAssertEqual(Siren.alertOutcome(asked: true, played: false, failedStarts: 2, everyFailureWasTheAudioTaken: false,
+                                          ownMicrophoneLate: false), .didNotSound(causeKnown: false), "another cause")
+        XCTAssertEqual(Siren.alertOutcome(asked: true, played: false, failedStarts: 2, everyFailureWasTheAudioTaken: true,
+                                          ownMicrophoneLate: true), .didNotSound(causeKnown: false), "maybe Malinois's camera")
+        XCTAssertEqual(Siren.alertOutcome(asked: true, played: true, failedStarts: 6, everyFailureWasTheAudioTaken: true,
+                                          ownMicrophoneLate: false), .sounded, "it played in this alert (BACKLOG 276's f5v3)")
+        XCTAssertEqual(Siren.alertOutcome(asked: true, played: true, failedStarts: 0, everyFailureWasTheAudioTaken: true,
+                                          ownMicrophoneLate: false), .sounded, "it played at once")
+        XCTAssertEqual(Siren.alertOutcome(asked: true, played: false, failedStarts: 0, everyFailureWasTheAudioTaken: true,
+                                          ownMicrophoneLate: false), .nothing, "no failed start")
+        XCTAssertEqual(Siren.alertOutcome(asked: false, played: false, failedStarts: 0, everyFailureWasTheAudioTaken: true,
+                                          ownMicrophoneLate: false), .nothing, "never asked for")
+        XCTAssertTrue(Siren.isAudioTaken(NSError(domain: NSOSStatusErrorDomain, code: 561_017_449)), "'!pri'")
+        XCTAssertFalse(Siren.isAudioTaken(CocoaError(.featureUnsupported)), "another error")
+    }
+
+    /// Home's siren notice for each cause and each capture (BACKLOG 276's f5v4): its second sentence only when the alert's
+    /// capture ran normally, each whole notice its first sentence and that one; and the alert's record of its captures:
+    /// normal only once one saved and none failed.
+    func testTheSirenNoticeSaysTheCaptureRanNormallyOnlyWhenItDid() {
+        typealias Engine = MonitoringEngine
+        let second = " The alert and evidence capture ran normally."
+        XCTAssertEqual(Engine.sirenNotice(causeKnown: true, captureRanNormally: true), Engine.sirenNoticeWithCause)
+        XCTAssertEqual(Engine.sirenNotice(causeKnown: true, captureRanNormally: false), Engine.sirenNoticeWithCauseAlone)
+        XCTAssertEqual(Engine.sirenNotice(causeKnown: false, captureRanNormally: true), Engine.sirenNoticeNoCause)
+        XCTAssertEqual(Engine.sirenNotice(causeKnown: false, captureRanNormally: false), Engine.sirenNoticeNoCauseAlone)
+        XCTAssertEqual(Engine.sirenNoticeWithCauseAlone + second, Engine.sirenNoticeWithCause)
+        XCTAssertEqual(Engine.sirenNoticeNoCauseAlone + second, Engine.sirenNoticeNoCause)
+        var captures = AlertCaptures()
+        XCTAssertFalse(captures.ranNormally, "none made")
+        captures.note(.none)
+        XCTAssertFalse(captures.ranNormally, "the camera off")
+        captures.note(.saved)
+        XCTAssertTrue(captures.ranNormally, "one saved")
+        captures.note(.failed)
+        XCTAssertFalse(captures.ranNormally, "one failed")
+        var owed = AlertCaptures()
+        owed.note(.saved)
+        var fresh = AlertCaptures()
+        fresh.merge(owed)
+        XCTAssertTrue(fresh.ranNormally, "a put-off warning's capture joins its alert")
+        typealias Responder = MonitoringTripResponder
+        XCTAssertEqual(Responder.captureOutcome(cameraOn: false, failure: nil, missingCameras: [], frontOnlyFallback: false,
+                                                hasMedia: false), .none, "the camera off")
+        XCTAssertEqual(Responder.captureOutcome(cameraOn: true, failure: nil, missingCameras: [], frontOnlyFallback: false,
+                                                hasMedia: true), .saved)
+        XCTAssertEqual(Responder.captureOutcome(cameraOn: true, failure: .captureFailed, missingCameras: [],
+                                                frontOnlyFallback: false, hasMedia: false), .failed)
+        XCTAssertEqual(Responder.captureOutcome(cameraOn: true, failure: nil, missingCameras: [], frontOnlyFallback: false,
+                                                hasMedia: false), .failed, "no photo or clip")
+        XCTAssertEqual(Responder.captureOutcome(cameraOn: true, failure: nil, missingCameras: ["rear"],
+                                                frontOnlyFallback: false, hasMedia: true), .failed, "a camera missing")
+        XCTAssertEqual(Responder.captureOutcome(cameraOn: true, failure: nil, missingCameras: ["rear"],
+                                                frontOnlyFallback: true, hasMedia: true), .saved,
+                       "the front alone where \"Both\" has no multi-cam, as the arm says")
     }
 
     /// The suite reaches the real siren: suspected jamming sounds it at full volume whatever the

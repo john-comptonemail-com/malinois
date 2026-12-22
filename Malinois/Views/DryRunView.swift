@@ -11,10 +11,12 @@
 import SwiftUI
 
 struct DryRunView: View {
+    /// Where Test Sensors' REC row is, for a test (BACKLOG 276's C′), from Home and from Welcome.
+    static let badgePlace = "Test Sensors"
+
     @EnvironmentObject private var engine: MonitoringEngine
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var entitlements: ProEntitlements
-    @EnvironmentObject private var camera: CameraController
     @Environment(\.dismiss) private var dismiss
 
     private var testedSensors: [SensorType] {
@@ -57,6 +59,8 @@ struct DryRunView: View {
                         MainActorForEach(testedSensors) { sensor in
                             if sensor == .touch {
                                 touchPad
+                            } else if sensor == .proximity && !ProximityMonitor.isAvailable {
+                                proximityUnavailableRow   // an iPad (BACKLOG 276's mythos-19)
                             } else if SensorType.proTripwires.contains(sensor) && !entitlements.proActive {
                                 // The audio tripwire is Pro; on the free tier the monitor is
                                 // clamped off, so show why it won't react instead of a dead
@@ -94,10 +98,9 @@ struct DryRunView: View {
                 }
             }
         }
-        // 2.5.14: the test warms the camera for the vision row, so the indicator shows here too.
-        .overlay(alignment: .top) {
-            if camera.isRecordingActive { RecordingIndicator().transition(.opacity) }
-        }
+        // 2.5.14: the test warms the camera for the vision row, so the indicator shows here too, in a row of its own above
+        // Recalibrate and Done, from the engine's camera, which production shares with this screen (C′; f5d21).
+        .recordingRowAboveBar(reportedAs: Self.badgePlace, whileLive: engine.camera.isRecordingActivePublisher)
         .onAppear { engine.startDryRun() }
         .onDisappear { engine.stopDryRun() }
     }
@@ -155,6 +158,26 @@ struct DryRunView: View {
 
 /// One sensor's live value, bar, and trip threshold — highlighted red when it's
 /// currently over the trip point (or just fired in the test).
+extension DryRunView {
+    /// Proximity's row on a device without the sensor, in place of its count and reading (BACKLOG 276's mythos-19; the
+    /// owner, 2026-12-15: "words approved").
+    static let proximityUnavailable = "Not available on this device"
+
+    fileprivate var proximityUnavailableRow: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(SensorType.proximity.displayName, systemImage: SensorType.proximity.iconName)
+                .font(.subheadline.weight(.semibold))
+            Text(Self.proximityUnavailable)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .reportedOnScreen(Self.proximityUnavailable)
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
+    }
+}
+
 struct SensorReadingRow: View {
     let sensor: SensorType
     let reading: SensorReading?

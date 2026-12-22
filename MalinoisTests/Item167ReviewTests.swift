@@ -655,14 +655,16 @@ final class Item167ReviewTests: XCTestCase {
         XCTAssertTrue(pump(until: { siren.isPlaying }, timeout: 3), "retried, and sounding")
     }
 
-    /// item 167's A3: a siren whose every start answers false uses up its attempts and is noted for the owner's notice.
+    /// item 167's A3: a siren whose every start answers false uses up its attempts and is noted for the owner's notice:
+    /// since 1.16 the alert's outcome, which names no cause for a player that refused (BACKLOG 276's f5w5).
     func testASirenThatNeverStartsIsNotedForTheOwner() {
         let siren = SirenPlayer()
         siren.playFailuresForTesting = 100
         siren.start()
         defer { siren.stop() }
-        XCTAssertTrue(pump(until: { siren.activationExhausted }, timeout: 5), "noted, for the owner's notice")
-        XCTAssertFalse(siren.isPlaying, "and silent")
+        settle(2.6)   // six starts, 0.4 s apart
+        XCTAssertFalse(siren.isPlaying, "silent")
+        XCTAssertEqual(siren.takeAlertOutcome(), .didNotSound(causeKnown: false), "noted, for the owner's notice")
     }
 
     // MARK: - codex-6 on 0920241: a refused start's audio session

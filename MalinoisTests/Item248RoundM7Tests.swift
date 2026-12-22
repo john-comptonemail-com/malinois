@@ -120,24 +120,24 @@ final class Item248RoundM7Tests: XCTestCase {
     // MARK: - An answer begun before another account was named (guard)
 
     /// Guard: a status check begun before a lookup named another account is set aside when it answers "no account", as
-    /// ADR 0039 has it: it is older than the account now named.
+    /// ADR 0039 has it: it is older than the account now named. Since 1.16 (ADR 0116) the lookup no longer makes the state
+    /// "available" itself: the check it asks for, begun after the naming, answers, here "available".
     func testAStatusAnswerBegunBeforeAnotherAccountWasNamedIsSetAside() async throws {
         let cloud = try await makeCloud()
         _ = await cloud.userRecordName()   // account-a named
-        let status = Gate()
-        cloud.accountStatusAnswerForTesting = {
-            await status.wait()
-            return .noAccount
-        }
+        let answers = StatusAnswers(at: nil)   // waiting until released (Item276CutBackTests)
+        cloud.accountStatusAnswerForTesting = { try await answers.answer() }
         let checking = Task { await cloud.refreshAccountState() }
-        let asked = await waitUntil(timeout: 3) { status.waiting }
+        let asked = await waitUntil(timeout: 3) { answers.holding == 1 }
         XCTAssertTrue(asked, "the status check waits on iOS")
+        answers.next = .available   // the check the naming asks for, begun after it
         cloud.accountIdentityForTesting = { "account-b" }
-        _ = await cloud.userRecordName()   // another account named meanwhile
         let shown = record(cloud)
-        status.open()
+        _ = await cloud.userRecordName()   // another account named meanwhile
+        answers.release(first: true, with: .noAccount)
         await checking.value
-        XCTAssertTrue(cloud.accountState.isReady, "the older no account is set aside: \(cloud.accountState)")
+        let answered = await waitUntil(timeout: 3) { cloud.accountState.isReady }
+        XCTAssertTrue(answered, "the older no account is set aside: \(cloud.accountState)")
         XCTAssertFalse(shown.states.contains(.noAccount), "the older no account never shown: \(shown.states)")
     }
 
@@ -209,6 +209,9 @@ final class Item248RoundM7Tests: XCTestCase {
         XCTAssertTrue(verified, "a verified installation")
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "account-a" }
+        // Available from iOS's answer first: since 1.16 a lookup no longer sets it (ADR 0116).
+        cloud.accountStatusForTesting = .available
+        await cloud.refreshAccountState()
         cloud.accountStatusForTesting = nil
         cloud.readSubmitForTesting = { _ in }
         cloud.readDeadlineForTesting = 0.2

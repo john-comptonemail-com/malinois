@@ -24,7 +24,7 @@ extension MonitoringArmingFlow {
         logRiskAcceptedThisArm = false   // "Arm anyway" answers for one arm (ADR 0101)
         armAnywayOwedAfterBriefing = false
         armAnywayAsked = false
-        host?.armingPrepareWatch()
+        host?.armingPrepareWatch(origin: origin)
         // First arm only (BACKLOG 68): waive the Guided Access requirement for a brand-new
         // user's very first arm, automatically and logged, so nothing stands between install and
         // seeing the app work. `liftGuidedAccessRequirementForThisArm` no-ops if Guided Access is
@@ -149,6 +149,9 @@ extension MonitoringArmingFlow {
 
     func startCalibration() {
         host?.armingEnterCalibration()
+        // Guided Access read again as calibration starts: a change whose notice never came shows on "Calibrating
+        // sensors…" (BACKLOG 276's feature 5, the design's 4.4; f5d13).
+        refreshGuidedAccess()
         calibrationProgress = 0
         host?.armingBeginMonitorCalibration()
         let start = Date()
@@ -177,6 +180,8 @@ extension MonitoringArmingFlow {
 
     func finishCalibrationAndArm() {
         host?.armingFinishMonitorCalibration()
+        // And again just before the sensors start, which is before the card appears (the design's 4.4; f5d13).
+        refreshGuidedAccess()
         // Start watching NOW, before the review — the "calibration complete" screen
         // is for the owner's benefit and must not be an unprotected gap. The sensors
         // run during the review; a tamper is handled (handleTrip allows it, and
@@ -238,7 +243,7 @@ extension MonitoringArmingFlow {
            now.timeIntervalSince1970 - ((run["told"] as? TimeInterval) ?? record.startDate.timeIntervalSince1970)
                < Self.cancelToldGap {
             let told = (run["told"] as? TimeInterval) ?? record.startDate.timeIntervalSince1970
-            record.cancelCount = (record.cancelCount ?? 1) + 1
+            record.cancelCount = min(record.cancelCount ?? 1, Int.max - 1) + 1   // a damaged count stays at the largest
             record.endDate = now
             eventStore.update(record)
             eventStore.waitForQueuedWrites(atMost: Self.cancelWriteWait)   // no journal line of its own (codex-2)

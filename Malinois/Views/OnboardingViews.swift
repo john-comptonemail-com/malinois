@@ -203,6 +203,9 @@ enum FirstSessionCard {
 
 /// The welcome screen (item 240): what Malinois does, whose device it is for, and two ways on.
 struct WelcomeView: View {
+    /// Where Welcome's REC row is, for a test (BACKLOG 276's C′).
+    static let badgePlace = "Welcome"
+
     var onSeeItWork: () -> Void
     var onSetAPIN: () -> Void
 
@@ -243,6 +246,8 @@ struct WelcomeView: View {
         }
         .background(Color.black.ignoresSafeArea())
         .environment(\.colorScheme, .dark)
+        // After "See it work" with Vision on, the camera may still be stopping: its own row, from the root's signal (C′).
+        .recordingBadge(reportedAs: Self.badgePlace)
     }
 }
 
@@ -252,9 +257,13 @@ struct WelcomeView: View {
 /// saved for it, so it shows at that moment or not at all.
 enum FirstRunVerification {
     static let title = "Back up to iCloud and alert your other devices"
+    /// With what the other devices need for the alerts: on an iPhone or iPad, a PIN and iCloud access verified there, as
+    /// only then does Malinois ask it for notifications (BACKLOG 286's mythos-2; the owner, 2026-12-20: "Approve as
+    /// written").
     static let text = "With Pro, Malinois uploads evidence to your private iCloud and alerts your other Apple devices "
         + "through iCloud only after you verify iCloud access on this iPhone. Malinois won't upload anything recorded "
-        + "before you verify."
+        + "before you verify. For the alerts on your other devices: on an iPhone or iPad, install Malinois, set a PIN, "
+        + "verify iCloud access there too and allow notifications; on an Apple Watch, open it once."
     static let verifyButton = "Verify iCloud access"
     static let notNowButton = "Not now"
     static let underTheButton = "Uses Face ID, Touch ID, or your device passcode."
@@ -283,6 +292,9 @@ enum FirstRunVerification {
 /// The step's screen (ADR 0113): why to verify, Verify iCloud access and Not now. The verification is the engine's, as
 /// Settings' button runs it; the screen closes once it is verified or the owner chooses Not now.
 struct FirstRunVerificationView: View {
+    /// Where the first run's Verify step has its REC row, for a test (gpt6.3-astra-f5r13).
+    static let badgePlace = "the first run's Verify step"
+
     @EnvironmentObject private var engine: MonitoringEngine
     var onDone: () -> Void
     @State private var busy = false
@@ -305,6 +317,7 @@ struct FirstRunVerificationView: View {
                     .reportedOnScreen(FirstRunVerification.text)
                 VStack(spacing: 8) {
                     Button(busy ? "Verifying…" : FirstRunVerification.verifyButton) { verify() }
+                        .reportedAction(FirstRunVerification.verifyButton) { verify() }
                         .buttonStyle(.borderedProminent)
                         .disabled(busy)
                     Text(FirstRunVerification.underTheButton)
@@ -327,6 +340,7 @@ struct FirstRunVerificationView: View {
         .background(Color.black.ignoresSafeArea())
         .environment(\.colorScheme, .dark)
         .interactiveDismissDisabled()
+        .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher, reportedAs: Self.badgePlace)   // f5r13
     }
 
     private func verify() {
@@ -348,6 +362,9 @@ struct FirstRunVerificationView: View {
 
 /// Shown once, immediately after PIN setup.
 struct TrialWelcomeView: View {
+    /// Where the trial welcome's REC row is, for a test (gpt6.3-astra-f5r13).
+    static let badgePlace = "the trial welcome"
+
     @EnvironmentObject private var entitlements: ProEntitlements
     var onDismiss: () -> Void
 
@@ -357,7 +374,9 @@ struct TrialWelcomeView: View {
          "Once you verify iCloud access, uploading starts as soon as a tamper fires, so evidence can outlast the phone being "
             + "switched off or lost."),
         ("iphone.radiowaves.left.and.right", "Alerts on your other Apple devices",
-         "Once you verify iCloud access, your other devices get a tamper alert through iCloud when they can be reached."),
+         "Once you verify iCloud access, your other devices get a tamper alert through iCloud when they can be reached. "
+            + "On an iPhone or iPad, install Malinois, set a PIN, verify iCloud access there too and allow notifications; "
+            + "on an Apple Watch, open it once."),   // BACKLOG 286's mythos-2
         ("camera.on.rectangle", "Both cameras at once, longer clips", "More frames, and the face plus the room together."),
         ("waveform", "The Sound tripwire", "Trips on a sudden sound nearby."),
         ("eye", "The Vision tripwire", "While the camera is ready (on a charger by default), it watches its view for movement.")
@@ -455,6 +474,7 @@ struct TrialWelcomeView: View {
         .background(Color.black.ignoresSafeArea())
         .environment(\.colorScheme, .dark)
         .interactiveDismissDisabled()
+        .recordingBadge(reportedAs: Self.badgePlace)   // from the root's signal (f5r13)
     }
 
     private func section(title: String, tint: Color, icon: String,
@@ -472,6 +492,7 @@ struct TrialWelcomeView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(row.1).font(.subheadline.weight(.semibold))
                         Text(row.2).font(.caption).foregroundStyle(.secondary)
+                            .reportedOnScreen(row.2)   // as drawn, for a test (BACKLOG 276's f5w14)
                     }
                 }
             }
@@ -486,11 +507,15 @@ struct TrialWelcomeView: View {
 
 /// Shown once, after the first armed session that ran without Guided Access.
 struct GuidedAccessPromptView: View {
+    /// The walkthrough's button, for a test that lays it out; never drawn under this name.
+    static let doneAction = "Guided Access walkthrough: Got it"
+    /// Where its REC badge says it is, to a test (gpt6.3-astra-f5e10); never drawn.
+    static let badgePlace = "the Guided Access walkthrough"
     /// Its passcode step; "the armed session" for "the watch" (item 240; the owner, 2026-11-12: "(a), (i), 1 to 4
     /// approved").
     static let passcodeStep = "Guided Access → Passcode Settings → set a passcode. Make it **different** from your device passcode, and turn off the Face ID (or Touch ID) switch there, so someone who knows your unlock code can't end Guided Access. A forced restart still ends the armed session."
 
-    var onDismiss: () -> Void
+    var onDismiss: @MainActor () -> Void
 
     /// What the screen says a session without Guided Access risked (item 140 pins its words).
     static let sessionNotice = "That session ran **without Guided Access**. Malinois caught what happened - but anyone holding your phone could have swiped the app away or powered it off before the evidence uploaded."
@@ -554,6 +579,7 @@ struct GuidedAccessPromptView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .padding(.top, 4)
+                .reportedAction(Self.doneAction, onDismiss)   // a test knows the walkthrough is up (gpt6.3-astra-f5e10)
             }
             .padding(24)
         }

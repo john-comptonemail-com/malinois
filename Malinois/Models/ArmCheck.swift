@@ -98,6 +98,13 @@ enum ArmCheck {
         var unconfined = false
         /// The no-passcode warning, when the phone has no device passcode.
         var noPasscodeWarning: String?
+        /// The owner's ARM tap's iCloud checks (the test save and the alert setup) have not all answered (BACKLOG 276's
+        /// mythos-16; `MonitoringEngine.iCloudCheckingAtArm`).
+        var iCloudChecking = false
+        /// The battery at 20% or less and not charging, as iOS reports it, by the rule of the log's 20% entry (mythos-18).
+        var batteryLow = false
+        /// Proximity on, as the arm would run it, on a device without the sensor (mythos-19; `ProximityMonitor.isAvailable`).
+        var proximityUnavailable = false
         /// iCloud's account status ended in an error, not a confirmed absence (`accountUnavailable` is true for it too).
         var accountStatusError = false
         /// Vision on and Pro's, as the arm would run it (`AppSettings.effectiveEnabledSensors`), and what decides whether
@@ -117,7 +124,8 @@ enum ArmCheck {
 
     // MARK: - The words (N1 to N13; the owner, 2026-11-20: "wording approved")
 
-    static let heading = "Check before you leave"
+    /// N1, reworded (BACKLOG 273 (3); the owner, 2026-12-11: "wording approved").
+    static let heading = "Check before you arm"
     static let nothingToFix = "Nothing to fix."
     static let armAnywayTitle = "The event log can't be saved"
     static let armAnywayMessage = "Events from this armed session may not be saved on this iPhone."
@@ -142,10 +150,33 @@ enum ArmCheck {
     /// N10 with Cross-device alerts off: no alert waits (GPT-6-m2.10; the owner, 2026-11-20: "wording approved").
     static let noNetworkUploadsOnlyLine = "No network right now: uploads wait until there is one."
     static let noNetworkAlarmLine = "The alarm on signal loss starts once this iPhone has had a network while armed."
+
+    // Feature 5's words (BACKLOG 276's mythos-16, -18 and -19; the owner, 2026-12-15: "words approved").
+    /// In place of "Nothing to fix." on the first screen, and on the countdown's list, while the owner's ARM tap's iCloud
+    /// checks are out; the words of Home's iCloud row while iOS answers.
+    static let iCloudCheckingLine = "Checking iCloud…"
+    static let lowBatteryLine = "The battery is at 20% or less and not charging. Plug in this iPhone, or it may shut down "
+        + "while armed."
+    static let proximityUnavailableLine = "Proximity isn't available on this device, so it can't trip."
     static let alarmOffLine = "Alarm on suspected attack is off: losing the network won't sound the siren, and a flood of "
         + "triggers won't escalate."
-    static let sirenInEveryModeLine = "In this mode too, the siren sounds if the network is lost for 30 seconds while the "
-        + "phone lies still (Alarm on suspected attack)."
+    /// In Alert and Stealth with Alarm on suspected attack on: what can sound the siren on this phone, in words true
+    /// without exact timings, which SECURITY.md gives in full (BACKLOG 276's mythos-8, route (b), and its end look's round;
+    /// the owner, 2026-12-15: "yes, words approved").
+    static let sirenInEveryModeLine = "In this mode too, the siren can sound (Alarm on suspected attack) once this iPhone has "
+        + "had a network while armed: when the network stays gone, or when a trip is handled with the network gone."
+    /// In Siren mode with it on, whatever the tier (gpt6.3-astra-f4w6): a lost network alone can sound the siren there,
+    /// at full volume and until the PIN or the network's return, which a trip's siren does not wait for. Reworded in the
+    /// follow-up look's last round so that no trip is promised that alarm (f4x1; the owner, 2026-12-15: "A, and i, as you
+    /// recommend, except put the setting name in quotes"): a trip under 2 seconds of loss gets the ordinary alarm.
+    static let sirenModeLine = "With “Alarm on suspected attack” on, losing the network can also sound the siren, with or "
+        + "without a trip, once this iPhone has had a network while armed. That alarm starts at full volume and lasts until "
+        + "your PIN or until the network comes back."
+    /// After either, on Pro with backup on in a build with iCloud: what a failed send adds, the account's check and a
+    /// later retry among it (f4w4, f4w5), and how long it lasts.
+    static let sirenOnAFailedSendSentence = "A network failure while checking your iCloud account or sending to iCloud can "
+        + "sound it too, even on a later retry or for a record that stays on this iPhone; it then lasts until your PIN while "
+        + "a network still shows."
 
     // Round t's words, W1 to W3 (BACKLOG item 258; the owner, 2026-11-23: "wording approved, except change "Vision won't
     // watch" to "vision won't monitor""); when Vision's frames did not come up, the countdown's own sentence
@@ -211,12 +242,15 @@ enum ArmCheck {
 
     /// The list, red first, then orange, then grey. Each iCloud line applies on Pro with backup on, in a build with
     /// iCloud; the free tier and backup off have lines of their own. An alert setup that did not finish is said only
-    /// when no other line says why the other devices are not alerted.
+    /// when no other line says why the other devices are not alerted. Last, with Alarm on suspected attack on, the
+    /// alarm's line in every mode, beside any warning (gpt6.3-astra-f4w6, f4w11).
     @MainActor
     static func lines(_ input: Input) -> [Line] {
         var lines = storeLines(input) + iCloudLines(input) + networkAndSirenLines(input) + deviceLines(input)
-        if input.alarmOn && input.mode != .siren {   // grey: in Alert and Stealth the alarm can still sound the siren
-            lines.append(Line(.grey, sirenInEveryModeLine, systemImage: "speaker.wave.2"))
+        if input.alarmOn {   // grey: the alarm sounds the siren in every mode, for its own causes (BACKLOG 276's mythos-8)
+            let own = input.mode == .siren ? sirenModeLine : sirenInEveryModeLine
+            let failedSend = input.pro && input.backupOn && !input.cloudUnavailable
+            lines.append(Line(.grey, failedSend ? own + " " + sirenOnAFailedSendSentence : own, systemImage: "speaker.wave.2"))
         }
         return lines
     }
@@ -292,6 +326,7 @@ enum ArmCheck {
         if !input.online && input.alarmOn { lines.append(Line(.orange, noNetworkAlarmLine, systemImage: "wifi.slash")) }
         if !input.alarmOn { lines.append(Line(.orange, alarmOffLine, systemImage: "speaker.slash")) }
         if input.volumeLow { lines.append(Line(.orange, lowVolumeLine, systemImage: "speaker.slash.fill")) }
+        if input.batteryLow { lines.append(Line(.orange, lowBatteryLine, systemImage: "battery.25percent")) }   // mythos-18
         return lines
     }
 
@@ -308,6 +343,9 @@ enum ArmCheck {
             lines.append(Line(.orange, notice, systemImage: "video.slash"))
         }
         if let text = visionLine(input) { lines.append(Line(.orange, text, systemImage: "eye.slash")) }
+        if input.proximityUnavailable {   // mythos-19: an iPad, which has no proximity sensor
+            lines.append(Line(.orange, proximityUnavailableLine, systemImage: "hand.raised.slash"))
+        }
         if let clause = input.micAskBlocked, input.guidedAccessOn {   // W3 (part 1 (c))
             lines.append(Line(.orange, micAskLine(clause), systemImage: "mic.slash", title: micAskTitle))
         } else if let clause = input.micUnanswered {   // W6 (part 1 (d))
@@ -325,6 +363,12 @@ enum ArmCheck {
 
     static func asksArmAnyway(_ input: Input) -> Bool {
         asksArmAnyway(logUnreadable: input.logUnreadable, logNotSaving: input.logNotSaving)
+    }
+
+    /// Pure (unit-tested; BACKLOG 276's mythos-16): whether the list says "Checking iCloud…": the owner's ARM tap's iCloud
+    /// checks out, on Pro with backup on, in a build with iCloud. The first screen says it in place of "Nothing to fix.".
+    static func showsICloudChecking(_ input: Input) -> Bool {
+        input.iCloudChecking && input.pro && input.backupOn && !input.cloudUnavailable
     }
 
     /// Whether the list's lines leave room for "Nothing to fix.": no red or orange line, the grey one being no problem.
@@ -358,7 +402,7 @@ enum ArmCheck {
     /// iCloud's answer that there is no account to use: none, restricted, or an error. Still checking is no answer.
     static func accountUnavailable(_ state: CloudExfiltrator.AccountState) -> Bool {
         switch state {
-        case .noAccount, .restricted, .error: return true
+        case .noAccount, .restricted, .temporarilyUnavailable, .error: return true
         case .unknown, .available: return false
         }
     }
@@ -368,7 +412,7 @@ enum ArmCheck {
     static func accountConfirmedAbsent(_ state: CloudExfiltrator.AccountState) -> Bool {
         switch state {
         case .noAccount, .restricted: return true
-        case .unknown, .available, .error: return false
+        case .unknown, .available, .temporarilyUnavailable, .error: return false
         }
     }
 }
@@ -394,7 +438,11 @@ extension MonitoringEngine {
         input.newEventsBound = cloud.enrollment.newEventsBindToVerifiedAccount
         input.enrollmentDamaged = cloud.enrollment.isDamaged
         input.accountUnavailable = ArmCheck.accountUnavailable(cloud.accountState)
-        if case .error = cloud.accountState { input.accountStatusError = true }   // no confirmed absence (GPT-6-m2.12)
+        // No confirmed absence (GPT-6-m2.12): an error, or "temporarily unavailable" (1.16's feature 1, s6), greys no test.
+        switch cloud.accountState {
+        case .error, .temporarilyUnavailable: input.accountStatusError = true
+        default: break
+        }
         input.uploadRefused = cloudRefusalShown   // a full iCloud not named while signed out (GPT-6-m4.5)
         input.refusedForQuota = cloudRefusalNamesFullICloud   // a refused file's is the general line (BACKLOG 265's group 3)
         input.alertSetupOwed = alertSetupOwed
@@ -411,10 +459,20 @@ extension MonitoringEngine {
         input.guidedAccessOn = guidedAccessEnabled
         // The list is drawn on the first arming screen and the countdown: an automatic re-arm's has its own step.
         input.permissionScreen = armWasAutoRecovered ? .reArmCountdown : .ownArm
-        // The automatic re-arm skips the requirement on purpose (F-12), so it warns as a lifted arm does (GPT-6-c.2).
-        input.unconfined = ArmingView.showsUnconfinedWarning(liftedThisArm: guidedAccessLiftedThisArm || armWasAutoRecovered,
-                                                             guidedAccessOn: guidedAccessEnabled)
+        // The automatic re-arm skips the requirement on purpose (F-12), so it warns as a lifted arm does (GPT-6-c.2); so
+        // does an arm with "Require Guided Access" switched off (BACKLOG 276's mythos-17), and a running countdown or
+        // calibration, which go on when Guided Access ends during them (gpt6.3-astra-f5e1; f5d13: one rule for the
+        // countdown, the two calibration screens and the stop pad). The first screen still blocks instead.
+        input.unconfined = ArmingView.showsUnconfinedWarning(
+            liftedThisArm: guidedAccessLiftedThisArm || armWasAutoRecovered || !settings.requireGuidedAccess
+                || state == .arming || state == .calibrating,
+            guidedAccessOn: guidedAccessEnabled)
         input.noPasscodeWarning = devicePasscodeMissing ? BiometricKind.current.noPasscodeWarning : nil
+        input.iCloudChecking = iCloudCheckingAtArm   // BACKLOG 276's mythos-16
+        input.batteryLow = batteryLowNow   // mythos-18
+        // mythos-19: asked only with Proximity on, as the arm would run it (the device's answer is read once).
+        input.proximityUnavailable = settings.effectiveEnabledSensors(pro: entitlements.proActive).contains(.proximity)
+            && !ProximityMonitor.isAvailable
         // Vision as the arm would run it, and what decides whether it monitors (item 258's Codex-1 and mythos-5).
         input.visionOn = settings.effectiveEnabledSensors(pro: entitlements.proActive).contains(.vision)
         input.cameraOn = settings.isEnabled(.camera)

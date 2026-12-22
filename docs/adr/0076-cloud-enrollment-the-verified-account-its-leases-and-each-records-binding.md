@@ -66,7 +66,10 @@ ADR 0075 states.
   the passcode (`deviceOwnerAuthentication`), then a second lookup that must name the same account under the same
   generation (`CloudEnrollment.enroll`). A device without a passcode cannot verify, and cancelling or failing changes
   nothing. Under Guided Access iOS holds that sheet until Guided Access ends, so the check refuses at once: Settings
-  greys the button out and says why, and a verification that fails with Guided Access on says so (item 135).
+  greys the button out and says why, and a verification that fails with Guided Access on while access is not verified
+  says so (item 135), unless a save of this file is still outstanding and fails again when the verification tries it
+  once more: then it says the storage message, whose remedy comes first (item 277's task 2). While access is verified, a
+  failed verification says nothing: a lookup during it may have named the verified account (item 277).
 - No background path shows an authentication prompt.
 
 ### 2. Leases
@@ -99,10 +102,12 @@ ADR 0075 states.
   there but not ready yet (`accountTemporarilyUnavailable`) (item 152's lead 1, item 155's A3 and S2).
 - iOS's account status, which Home and Settings refresh, follows the same rule (`applyAccountStatus`): no account or
   restricted invalidates; any other answer that is not ready (temporarily unavailable, could not determine, an error,
-  its own 10 s deadline) only goes on record for the sweep (item 155's A2).
+  its own 10 s deadline) only goes on record for the sweep (item 155's A2). Since 1.16 (ADR 0116): "temporarily
+  unavailable" is a state of its own, shown as such; a check that a naming lookup or iCloud's error 36 asks for notes
+  nothing for the sweep, and error 36 at an upload names no refusal.
 - An evidence push denied by a transient lookup gives the escalation (ADR 0001) that failure's class: the network
-  class reads as interference; a throttle, an outage or an account not ready yet as a refusal, which Home shows and
-  which never sounds the jamming siren. A push held by its record's binding gives no verdict. The pending sweep's own
+  class reads as interference; a throttle or an outage as a refusal, which Home shows and which never sounds the
+  jamming siren; since 1.16 an account not ready yet (error 36) names no refusal (ADR 0116). A push held by its record's binding gives no verdict. The pending sweep's own
   lookup: ADR 0075, section 5.
 
 ### 4. Each record's binding

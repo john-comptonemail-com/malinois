@@ -1597,6 +1597,7 @@ final class Item166ReviewTests: XCTestCase {
     /// never landed: the unlock brings it back from neither its journal line nor what the locked launch read, and its
     /// report still owed is handed over.
     func testAnUnlockDoesNotBringBackAnIncidentTheLimitRemoved() async throws {
+        try KeychainTestEntitlement.require()
         let (store, oldest, handed, _) = try await anUnlockOwingTheOldest(restorable: true)
         XCTAssertFalse(store.events.contains { $0.id == oldest.id }, "not brought back")
         let reported = await eventually { handed.ids.contains(oldest.id) }

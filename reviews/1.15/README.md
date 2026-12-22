@@ -19,9 +19,11 @@ that names them all. The severity is the reviewer's own. "What was done" uses a 
 - **Not changed:** with the reason.
 - **Not confirmed:** what the check found instead.
 - **Already known:** found before, by an earlier review or the project's own work; the row says where.
+- **Fixed in 1.16:** added with 1.16's publication, to the one row whose finding was left out of its report until its
+  fix shipped; the row says how, and names its tests.
 
-Where a finding is left out of its report until its fix ships, its row says so; one of 1.15's was, in Gemini 4 Neon's
-report. The reports name files and lines of `3e9fa51`; some files they name (the store texts, the release tools, the
+Where a finding was left out of its report until its fix shipped, its row says so; one of 1.15's was, in Gemini 4
+Neon's report, until 1.16. The reports name files and lines of `3e9fa51`; some files they name (the store texts, the release tools, the
 private repository's README and the prompts) are not in this repository. Details of the Mac the review ran on are taken
 out: the review folder's name. GPT-6.2 Astra is the reviewer named gpt6.2-astra elsewhere in this record.
 
@@ -66,7 +68,7 @@ as reviewed, with both first among 1.16's fixes, and corrected the documents the
 | The alert extensions read and write the burst rule's record without a lock, so pushes handled at the same instant could all sound. | Gemini 4 Neon, gemini-4-neon-3 | Medium | Confirmed in part: if it happens, a few more alerts than three sound, never fewer. Planned for a later release. |
 | The App Review notes' short version stopped at 1.8.2 while the full notes said it was up to date; the README's first line called Malinois "covert". | Gemini 4 Neon, gemini-4-neon-4 | Medium | Fixed in 1.15's documents: the full notes say the short version is brought up to date if App Review asks; the README's first line no longer says "covert". |
 | Repairing an alert subscription of the wrong shape saves over it without deleting it first, which real iCloud may refuse. | Gemini 4 Neon, gemini-4-neon-5 | High | Not confirmed: nothing shows iCloud refuses such a save, a refusal would show as a failed setup tried again every five minutes, and only a build signed for the app's container can write such a subscription. Planned for a later release: delete, then save. |
-| Left out of its report until its fix ships. | Gemini 4 Neon, gemini-4-neon-6 | Medium | Planned for a later release. |
+| Leaving Malinois again and again during the arming countdown was not under the cap of five that an armed session's departures have, so someone holding the unlocked phone, with Guided Access off or its Side Button option on, could fill the status entries and send an alert each time. | Gemini 4 Neon, gemini-4-neon-6 | Medium | Confirmed. Left out of its report until its fix shipped. Fixed in 1.16: departures during countdowns in a row, and during calibration before its Calibrated card, are recorded and alerted the first five times, then one entry says later ones are not, until a new count starts (ADR 0115's amendment of 2026-12-15). Tests: `Item276CountdownLapseCapTests.testTheSixthLapseWritesTheEntryAndLaterOnesNothing`, `Item276CountdownLapseCapTests.testTheCountGoesOnThroughCancelAndARMAgain`. |
 | A crafted attestation in a bundle slows the Mac verifier: its test for repeated keys grows with the square of the input. | Gemini 4 Neon, gemini-4-neon-7; Mythos 5.2, part of mythos-37 | Medium | Already known (1.13's third review, glm-5.3-23; 1.14's page). Planned for a later release. |
 | A two-camera capture that fails both ways says only "Rear camera unavailable"; a running two-camera setup is rebuilt without its settling time. | Gemini 4 Neon, gemini-4-neon-8 and gemini-4-neon-9 | Low | Confirmed, the same in 1.14 (the event records both failures; no harm shown from the second). Planned for a later release. |
 | An iCloud outage's length, in its closing entry, can include time with no network at all. | Gemini 4 Neon, gemini-4-neon-10 | Low | As designed (ADR 0112, decision 5(b): a beat skipped offline counts for nothing and ends nothing). A change is a decision for a later release. |

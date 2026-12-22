@@ -812,7 +812,7 @@ final class EventStore: ObservableObject {
         let victims = Set(Self.countEvictionOrder(
             events: events.map { EvictionRow(id: $0.id,
                                              isFlood: $0.sustainedCount != nil,
-                                             isSynced: $0.cloudSyncState == .synced,
+                                             isSynced: Self.countsAsSyncedAtTheEventLimit($0),   // ADR 0117
                                              isAudit: $0.isStateChange || $0.interrupted == true,
                                              isMirrored: $0.isMirrored,
                                              inFlight: uploadsInFlight[$0.id] != nil || linesHeldForTheSigner.contains($0.id)
@@ -1504,7 +1504,7 @@ final class EventStore: ObservableObject {
         let snapshot = events.map { (id: $0.id,
                                      isFlood: $0.sustainedCount != nil,
                                      isSynced: $0.cloudSyncState == .synced && $0.filesStayOnThisPhone != true,
-                                     media: $0.storedMediaNames) }
+                                     media: $0.storedMediaNames, camera: $0.storedCameraNames) }
         let neverUploaded = Set(events.filter { $0.filesStayOnThisPhone == true }.map(\.id))   // ADR 0114
         var budget = Self.maxMediaBytes
         #if DEBUG
@@ -1518,10 +1518,14 @@ final class EventStore: ObservableObject {
                 let attrs = try? FileManager.default.attributesOfItem(atPath: file.path)
                 return (attrs?[.size] as? Int64) ?? 0
             }
+            // A still counts toward the limit and is never removed: it goes only with its record (ADR 0117).
+            let stills = snapshot.map { row in row.media.filter { !row.camera.contains($0) }.reduce(Int64(0)) { $0 + size($1) } }
             let sizes = snapshot.map { (id: $0.id, isFlood: $0.isFlood, isSynced: $0.isSynced,
-                                        bytes: $0.media.reduce(Int64(0)) { $0 + size($1) }) }
-            let order = EventStore.mediaEvictionOrder(sizes: sizes, budget: budget, inFlight: inFlight, neverUploaded: neverUploaded)
-            let waited = !inFlight.isEmpty && sizes.reduce(Int64(0)) { $0 + $1.bytes } > budget
+                                        bytes: $0.camera.reduce(Int64(0)) { $0 + size($1) }) }
+            let stillBytes = zip(snapshot, stills).reduce(Int64(0)) { inFlight.contains($1.0.id) ? $0 : $0 + $1.1 }
+            let order = EventStore.mediaEvictionOrder(sizes: sizes, budget: budget, inFlight: inFlight,
+                                                      neverUploaded: neverUploaded, stillBytes: stillBytes)
+            let waited = !inFlight.isEmpty && sizes.reduce(Int64(0)) { $0 + $1.bytes } + stills.reduce(0, +) > budget
             return (order.evict, order.discardedBeforeUpload, waited)
         }.value
         #if DEBUG
@@ -1534,7 +1538,7 @@ final class EventStore: ObservableObject {
         }
         guard !evict.isEmpty else { return }
         if !discarded.isEmpty {
-            Log.store.warning("Storage emergency: discarded \(discarded.count, privacy: .public) event(s)' media before its current upload finished")
+            Log.store.warning("Size limit: chose for removal the media of \(discarded.count, privacy: .public) event(s) whose record is not synced or whose files stay on this phone")
         }
         let measured = Dictionary(snapshot.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         var names: [String] = []
@@ -1551,10 +1555,9 @@ final class EventStore: ObservableObject {
                 byteCapPruneRepeat = true
                 continue
             }
-            names.append(contentsOf: events[idx].storedMediaNames)   // the Vision reference still with them (item 239)
+            names.append(contentsOf: events[idx].storedCameraNames)   // never the Vision still (ADR 0117)
             events[idx].mediaFilename = nil
             events[idx].secondaryMediaFilename = nil
-            events[idx].visionReferenceFilename = nil
             // The badge and detail view must not read a later meta-only retry as everything
             // having made it (34.H5): a capture none of whose files is known to have reached iCloud
             // (item 166's codex-23: part of a capture there keeps its download) is marked lost
@@ -2405,7 +2408,7 @@ final class EventStore: ObservableObject {
         if !mayTransitionSyncState(from: current.cloudSyncState, to: incoming.cloudSyncState) {
             out.cloudSyncState = current.cloudSyncState
         }
-        // A Vision reference still the storage limit took is not named again by a copy from before (item 239): every
+        // A Vision reference still the record no longer names is not named again by a copy from before (item 239): every
         // copy names it from the record's birth, so its going is the only change, and the trip response's own copy is
         // written back when its capture ends.
         if current.visionReferenceFilename == nil { out.visionReferenceFilename = nil }
@@ -2417,23 +2420,49 @@ final class EventStore: ObservableObject {
     }
 
     /// iCloud's answer for a capture the byte cap discarded unchecked (item 166's codex-24): the camera files it holds
-    /// become the capture's record of what landed; with none, and no receipt of a file that landed while it was asked
-    /// (codex-27: an answer sampled before the file landed), the capture is marked lost, and a record
-    /// already synced is reopened so the mark reaches iCloud and the other devices. `epoch` is the generation of the
-    /// capture's receipts when iCloud was asked: an answer asked for before iCloud's copies were found gone is not taken,
-    /// and the check stays owed for one asked for after (BACKLOG 176's codex-2).
+    /// become the capture's record of what landed; with none, no receipt of a file that landed while it was asked
+    /// (codex-27: an answer sampled before the file landed), and no photo or clip of it back on this phone (a download
+    /// since the removal: BACKLOG 286's neon-1), the capture is marked lost, and a record already synced is reopened so
+    /// the mark reaches iCloud and the other devices. With a photo or clip back here, the check ends with no mark; where
+    /// a look for one failed, the check stays owed. `epoch` is the generation of the capture's receipts when iCloud was
+    /// asked: an answer asked for before iCloud's copies were found gone is not taken, and the check stays owed for one
+    /// asked for after (BACKLOG 176's codex-2).
     func resolveDiscardCheck(_ id: UUID, landed: Set<String>, epoch: Int?) {
         guard let idx = events.firstIndex(where: { $0.id == id }), events[idx].mediaDiscardUnchecked == true,
               (events[idx].receiptEpoch ?? 0) == (epoch ?? 0) else { return }
-        events[idx].mediaDiscardUnchecked = nil
         let known = events[idx].uploadedMedia ?? []
         if landed.isEmpty, known.isEmpty {
-            events[idx].mediaDiscarded = true
-            if events[idx].cloudSyncState == .synced { events[idx].cloudSyncState = .pending }
+            switch holdsACameraFile(events[idx]) {
+            case nil:
+                return   // a look failed: no loss claimed, and the check asked again at the next pass
+            case true?:
+                break    // a photo or clip of it is here again (neon-1): nothing lost, and nothing landed is noted
+            case false?:
+                events[idx].mediaDiscarded = true
+                if events[idx].cloudSyncState == .synced { events[idx].cloudSyncState = .pending }
+            }
         } else {
             events[idx].uploadedMedia = known + landed.sorted().filter { !known.contains($0) }
         }
+        events[idx].mediaDiscardUnchecked = nil
         persist()
+    }
+
+    /// Whether a photo or clip `event` names is in the media folder (BACKLOG 286's neon-1): true for one, false when each
+    /// is confirmed gone (nothing under its name, or something other than a plain file), nil when a look failed and none
+    /// was found. The file, not the name alone: a copy written back from before the size limit's removal still names the
+    /// files it deleted (codex-24). Never the Vision still (`storedCameraNames`, ADR 0117).
+    func holdsACameraFile(_ event: Event) -> Bool? {
+        var lookFailed = false
+        for name in event.storedCameraNames {
+            guard let url = Self.mediaFile(named: name, in: mediaDirectory) else { continue }
+            switch ProtectedFile.look(at: url) {
+            case .plainFile: return true
+            case .notKnown: lookFailed = true
+            case .nothing, .notAPlainFile: continue
+            }
+        }
+        return lookFailed ? nil : false
     }
 
     /// Whether a capture the byte cap discards with no record of a landed file needs iCloud asked before it is marked
@@ -2580,9 +2609,10 @@ final class EventStore: ObservableObject {
             var copy = e
             // iCloud's copies are gone, so what this phone noted as landed no longer says what iCloud holds, for a
             // partly uploaded capture as for a synced one (item 174's codex-1): void, in a new generation that no older
-            // copy and no earlier upload's report can bring back.
+            // copy and no earlier upload's report can bring back. A generation at the largest integer, which only a
+            // damaged or edited log has, stays there.
             copy.uploadedMedia = nil
-            copy.receiptEpoch = (e.receiptEpoch ?? 0) + 1
+            copy.receiptEpoch = min(e.receiptEpoch ?? 0, Int.max - 1) + 1
             // A capture already pruned while synced no longer has its local files or a current cloud receipt.
             // Owe the existing account-bound check in this generation before deciding whether its capture is lost.
             // Not for a record marked to stay: nothing of it was ever sent (ADR 0097's decision 6).

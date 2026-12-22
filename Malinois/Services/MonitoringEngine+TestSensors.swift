@@ -34,6 +34,7 @@ extension MonitoringEngine {
         dryRunTrips = [:]
         dryRunCounts = [:]
         lastCalibration = nil
+        clearMonitorReadings()   // BACKLOG 276's astra-2
         applyEnabledAndSensitivity()
         // The vision row needs frames: the camera warmed for the test where the armed watch would keep it warm, by the
         // camera-readiness setting and the charging state (item 190's codex-2), never where the watch would see nothing.

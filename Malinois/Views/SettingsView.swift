@@ -11,9 +11,31 @@ import SwiftUI
 import UserNotifications
 
 struct SettingsView: View {
+    /// Where Settings' REC row is, for a test (BACKLOG 276's C′).
+    static let badgePlace = "Settings"
+
     /// Texts item 240 tests: "monitoring starts" for "the watch goes live" (the owner, 2026-11-12: "(a), (i), 1 to 4
     /// approved"), and the lawful-use line under "Record audio in clips" (the owner's words, "wording approved").
     static let armingDelayCaption = "Any enabled tripwire fires on its own. Time to set the device down and step away before monitoring starts."
+    /// "Alarm on suspected attack"'s caption: what can sound the siren in every mode and what ends it, in words true
+    /// without exact timings, which SECURITY.md gives in full (BACKLOG 276's mythos-8, route (b), and its end look's round;
+    /// the owner, 2026-12-15: "yes, words approved"). In a build with iCloud; `alarmCaptionWithoutICloud` in one without.
+    static let alarmCaption = "Abandon covert mode when the pattern looks like a sophisticated attack. Once this iPhone has had a network while armed, the siren can sound, even in Stealth, when the network stays gone or when a trip is handled with the network gone. With Pro and iCloud backup on, a network failure while sending to iCloud can sound it too, a check of your iCloud account or a later retry included. Your PIN ends it, and so does a lost network's return; after a failed send, it lasts until your PIN while a network still shows. A sensor flood shows the on-screen warning - it sirens only if your response is Siren."
+    /// The same in a build with no iCloud (the Simulator, or a build that could not open its iCloud container), where no
+    /// send can fail (gpt6.3-astra-f4w7).
+    static let alarmCaptionWithoutICloud = "Abandon covert mode when the pattern looks like a sophisticated attack. Once this iPhone has had a network while armed, the siren can sound, even in Stealth, when the network stays gone or when a trip is handled with the network gone. Your PIN ends it, and so does a lost network's return. A sensor flood shows the on-screen warning - it sirens only if your response is Siren."
+    /// The caption shown: its failed send only in a build with iCloud (f4w7), whatever Pro and backup say, which it names.
+    static func alarmCaptionShown(cloudUnavailable: Bool) -> String {
+        cloudUnavailable ? alarmCaptionWithoutICloud : alarmCaption
+    }
+    /// "Start quiet, then ramp up"'s caption, and its note while "Alarm on suspected attack" is on: that alarm, and in
+    /// Siren mode a flood's, starts at full volume (gpt6.3-astra-f4w6; the owner, 2026-12-15: "yes, words approved").
+    static let rampCaption = "The alarm opens quietly and rises to full over about 20 seconds, so disarming your own device isn't a jolt. Turn off for maximum volume immediately."
+    static let rampAlarmNote = "With “Alarm on suspected attack” on, a suspected attack or a flood of triggers sounds it at full volume at once."
+    static func rampCaptionShown(alarmOn: Bool) -> String { alarmOn ? rampCaption + " " + rampAlarmNote : rampCaption }
+    /// Where the switch's row and its caption are laid out, for a test of the layout (gpt6.3-astra-f4w8). Debug only.
+    static let alarmSwitchFrame = "Alarm on suspected attack: the switch's row"
+    static let alarmCaptionFrame = "Alarm on suspected attack: the caption"
     static let audioLawfulUse = "Recording people's voices without their consent is against the law in some places. Check the rules where you use Malinois before turning this on."
 
     /// The iCloud backup switch's caption (item 115). It also names the iPhone's own backups, which it does not
@@ -34,8 +56,9 @@ struct SettingsView: View {
     static let notificationsAllowed = "Allowed"
     /// The Cross-device alerts switch's caption, reported on screen for the tests that read Settings as shown. It names both
     /// paths (item 166's B2, Codex's codex-4): the account's iCloud alerts, which the switch removes for every device, and
-    /// each iPhone's own alerts to its watch, which follow that iPhone's switch (ADR 0043).
-    static let alertsCaption = "Alert every device on this iCloud account the moment any of them is triggered - and the moment any of them is disarmed. Turning this off needs fresh device authentication and removes the account's iCloud alerts for every device; turning it on restores them. Another device with alerts on may restore them, and each iPhone keeps sending its own alerts to its own Apple Watch until its own switch is off. An Apple Watch gets these alerts after Malinois has been opened on it once."
+    /// each iPhone's own alerts to its watch, which follow that iPhone's switch (ADR 0043). Another iPhone or iPad needs a
+    /// PIN and iCloud access verified there, as only then does Malinois ask it for notifications (BACKLOG 286's mythos-2).
+    static let alertsCaption = "Alert every device on this iCloud account the moment any of them is triggered - and the moment any of them is disarmed. Turning this off needs fresh device authentication and removes the account's iCloud alerts for every device; turning it on restores them. Another device with alerts on may restore them, and each iPhone keeps sending its own alerts to its own Apple Watch until its own switch is off. Another iPhone or iPad gets these alerts once Malinois on it has a PIN, verified iCloud access and notifications allowed. An Apple Watch gets these alerts after Malinois has been opened on it once."
     /// The Require Guided Access switch's caption, reported on screen for the tests that read Settings as shown. It names
     /// the power-off slider, which Guided Access hides; a forced restart still ends the watch (item 168's deepseek-3: it
     /// said "powering the device off").
@@ -124,6 +147,8 @@ struct SettingsView: View {
             }
             .task { signingKey = await exporter?.signer.signingKey() }
         }
+        // While the camera may still be stopping (a disarm, Test Sensors): its own row, above Done (C′).
+        .recordingRowAboveBar(reportedAs: Self.badgePlace, whileLive: engine.camera.isRecordingActivePublisher)
         // Persist even if the sheet is swiped down instead of tapping Done.
         .onDisappear { settings.save() }
     }
@@ -298,14 +323,16 @@ struct SettingsView: View {
             }
             // Under Arming by the owner's ruling (2026-09-05): a whole-watch behaviour that
             // overrides the response mode — Stealth included — rather than a response setting.
-            Toggle(isOn: Binding(
-                get: { settings.jammingResponse },
-                set: { settings.jammingResponse = $0 })) {
-                VStack(alignment: .leading) {
-                    Text("Alarm on suspected attack")
-                    Text("Abandon covert mode when the pattern looks like a sophisticated attack. Suspected jamming (total signal loss while armed and stationary) sounds the siren even in Stealth. A sensor flood shows the on-screen warning - it sirens only if your response is Siren.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+            // The switch on the line of its title, the caption a text of its own below it (gpt6.3-astra-f4w8): as the
+            // switch's label, the whole caption put the switch mid-caption at the largest text sizes, its title out of
+            // sight.
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Alarm on suspected attack", isOn: Binding(
+                    get: { settings.jammingResponse },
+                    set: { settings.jammingResponse = $0 }))
+                    .reportedFrame(Self.alarmSwitchFrame)
+                ReportedCaption(text: Self.alarmCaptionShown(cloudUnavailable: cloud.cloudUnavailable))
+                    .reportedFrame(Self.alarmCaptionFrame)
             }
         } header: {
             Text("Arming")
@@ -336,9 +363,7 @@ struct SettingsView: View {
                         .lineLimit(1...3)
                 }
             }
-            Text(responseHint)
-                .font(.caption).foregroundStyle(.secondary)
-                .reportedOnScreen(responseHint)
+            ReportedCaption(text: responseCaption)
 
             if settings.responseMode == .siren {
                 Toggle(isOn: Binding(
@@ -346,8 +371,7 @@ struct SettingsView: View {
                     set: { settings.sirenRampUp = $0 })) {
                     VStack(alignment: .leading) {
                         Text("Start quiet, then ramp up")
-                        Text("The alarm opens quietly and rises to full over about 20 seconds, so disarming your own device isn't a jolt. Turn off for maximum volume immediately.")
-                            .font(.caption).foregroundStyle(.secondary)
+                        ReportedCaption(text: Self.rampCaptionShown(alarmOn: settings.jammingResponse))
                     }
                 }
             }
@@ -362,9 +386,17 @@ struct SettingsView: View {
     }
 
     private var clipAudioCaption: String {
-        Self.clipAudioCaption(clipAudio: settings.clipAudio, mic: micPermission,
-                              bothShown: Self.bothCaptionShown(saved: settings.cameraPosition, pro: entitlements.proActive,
-                                                               multiCam: multiCam))
+        Self.clipAudioCaption(clipAudio: settings.clipAudio, mic: micPermission, bothShown: clipAudioBothShown)
+    }
+
+    /// Whether the caption under Record audio in clips is a warning now (BACKLOG 273 (2)).
+    private var clipAudioCaptionWarnsNow: Bool {
+        Self.clipAudioCaptionWarns(clipAudio: settings.clipAudio, mic: micPermission, bothShown: clipAudioBothShown)
+    }
+
+    /// Whether the caption under Record audio in clips is Both's.
+    private var clipAudioBothShown: Bool {
+        Self.bothCaptionShown(saved: settings.cameraPosition, pro: entitlements.proActive, multiCam: multiCam)
     }
 
     /// Whether this iPhone records both cameras at once, as the engine's camera answers it for the arm: the hardware's
@@ -400,6 +432,17 @@ struct SettingsView: View {
             return "Clips include sound from the microphone."
         }
     }
+
+    /// Pure (unit-tested; BACKLOG 273 (2), RULED 2026-12-11): whether the caption under Record audio in clips is a
+    /// warning, drawn in orange as W2 and W25 are: the switch on with the microphone never asked (W1) or turned off for
+    /// Malinois. Every other caption, Both's included, is grey: nothing the owner switched on fails there.
+    static func clipAudioCaptionWarns(clipAudio: Bool, mic: CameraController.MicrophonePermission, bothShown: Bool) -> Bool {
+        !bothShown && clipAudio && mic != .granted
+    }
+
+    /// What the caption's colour tells a test that lays Settings out, never drawn (a unit test reads no colour from a
+    /// laid-out screen; `ClipAudioCaption` is drawn in its colour for one).
+    static func clipAudioCaptionReport(warns: Bool) -> String { "Record audio in clips: caption in " + (warns ? "orange" : "grey") }
 
     /// Pure (unit-tested; part 1 (g)): whether the Both caption shows: the camera the armed session would use is Both (Pro's,
     /// so a free phone uses the front camera) on a phone that records both cameras at once, not the saved choice alone.
@@ -446,7 +489,9 @@ struct SettingsView: View {
         }
     }
 
-    private var responseHint: String { Self.responseHint(for: settings.responseMode) }
+    private var responseCaption: String {
+        Self.responseCaption(for: settings.responseMode, alarmOn: settings.jammingResponse)
+    }
 
     /// The caption under the response mode's picker (unit-tested: the words must say what the code does).
     nonisolated static func responseHint(for mode: ResponseMode) -> String {
@@ -455,6 +500,22 @@ struct SettingsView: View {
         case .stealth: return "Covert: no warning appears and the screen stays dark, apart from the REC badge and the iOS recording indicator while the camera records. Evidence is still captured, and uploaded when iCloud backup is on (Pro)."
         case .siren:   return "Captures evidence, shows the warning, and sounds a loud alarm (plays even on silent) until the tamper stops or you disarm."
         }
+    }
+
+    /// The note after each hint while "Alarm on suspected attack" is on: what that switch adds in the mode
+    /// (gpt6.3-astra-f4w1, f4w6; the owner, 2026-12-15: "yes, words approved"). With it off, each hint is true as it is.
+    /// The setting's name in quotes since the follow-up look's last round, as in Siren mode's line on the arming list.
+    nonisolated static func alarmNote(for mode: ResponseMode) -> String {
+        switch mode {
+        case .alert:   return "With “Alarm on suspected attack” on, a suspected attack also sounds the siren."
+        case .stealth: return "With “Alarm on suspected attack” on, a suspected attack still lights the screen with a warning and sounds the siren, and a flood of triggers shows a warning."
+        case .siren:   return "With “Alarm on suspected attack” on, a suspected attack sounds it at full volume until your PIN or a lost network's return."
+        }
+    }
+
+    /// The caption shown under the picker: the mode's hint, and its note while the switch is on.
+    nonisolated static func responseCaption(for mode: ResponseMode, alarmOn: Bool) -> String {
+        alarmOn ? responseHint(for: mode) + " " + alarmNote(for: mode) : responseHint(for: mode)
     }
 
     private var captureSection: some View {
@@ -502,8 +563,7 @@ struct SettingsView: View {
                     })) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("Record audio in clips")
-                        Text(clipAudioCaption)
-                            .font(.caption).foregroundStyle(.secondary)
+                        ClipAudioCaption(text: clipAudioCaption, warns: clipAudioCaptionWarnsNow)   // BACKLOG 273 (2)
                         Text(Self.audioLawfulUse)
                             .font(.caption).foregroundStyle(.secondary)
                             .reportedOnScreen(Self.audioLawfulUse)
@@ -603,7 +663,10 @@ struct SettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Text(enrollment.verified ? "Cloud access verified" : "Cloud access paused")
                         .font(.headline)
-                    Text(enrollment.notice).font(.caption).foregroundStyle(.secondary)
+                    if !enrollment.notice.isEmpty {   // none once the verification is lost (h3)
+                        Text(enrollment.notice).font(.caption).foregroundStyle(.secondary)
+                            .reportedOnScreen(enrollment.notice)
+                    }
                     if !enrollment.verified {
                         Button(enrollmentBusy ? "Verifying…" : Self.verifyAction) { verifyTapped() }
                         .reportedAction(Self.verifyAction) { verifyTapped() }
@@ -937,9 +1000,17 @@ struct SettingsView: View {
         guard entitlements.proActive else { return }
         purgeNote = "Deleting…"
         let result = await engine.freeUpICloudSpace(monthsOld: months)
-        purgeNote = result.failed
-            ? "Some records couldn't be deleted - check iCloud and try again."
-            : "Deleted full media from \(result.eventsExamined) event(s)."
+        purgeNote = Self.purgeNote(result)
+    }
+
+    /// What Settings says once a purge has run: the events of which iCloud deleted a full photo or clip, as the Event Log's
+    /// entry counts them, a name already gone counting for none; when part failed, that count with the failure's words,
+    /// or the failure's words alone when nothing was confirmed deleted (ADR 0117; the owner's approved words, 2026-12-14).
+    static func purgeNote(_ result: CloudExfiltrator.CloudPurgeResult) -> String {
+        let deleted = "Deleted full media from \(result.eventsDeleted) event(s)."
+        let failed = "Some records couldn't be deleted - check iCloud and try again."
+        guard result.failed else { return deleted }
+        return result.eventsDeleted > 0 ? deleted + " " + failed : failed
     }
 
     // MARK: - Bindings
@@ -971,9 +1042,23 @@ struct SettingsView: View {
     }
 }
 
+/// A caption that shows `text` and tells a test that lays out the screen the same `text`: one value for both, so what a
+/// test reads is what is drawn (gpt6.3-astra-f4w10: a caption shown and reported from two values let a stale shown
+/// text pass).
+private struct ReportedCaption: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.caption).foregroundStyle(.secondary).reportedOnScreen(text)
+    }
+}
+
 // MARK: - Change PIN
 
 struct ChangePINView: View {
+    /// Where Change PIN's REC row is, for a test (BACKLOG 276's C′), through both its steps.
+    static let badgePlace = "Change PIN"
+
     @ObservedObject private var enrollment = CloudEnrollment.shared
     @EnvironmentObject private var engine: MonitoringEngine
     @Environment(\.dismiss) private var dismiss
@@ -999,6 +1084,8 @@ struct ChangePINView: View {
                 PINSetupView(savePIN: { engine.changePIN(to: $0) }, onDone: { dismiss() })
             }
         }
+        // One row through both steps, over the pad's dark (C′).
+        .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher, reportedAs: Self.badgePlace)
     }
 }
 
@@ -1056,7 +1143,7 @@ private struct PINRecoveryPreviewView: View {
                         .multilineTextAlignment(.center)
                     Spacer()
                 } else {
-                    PINRecoveryView(kind: .lostHash) { authenticated = true }
+                    PINRecoveryView(kind: .lostHash, onAuthenticated: { _ in authenticated = true })
                 }
             }
             .padding(.top)
@@ -1870,3 +1957,17 @@ struct Item76AlertPreviewRow: View {
 }
 
 #endif
+
+/// The caption under Record audio in clips (BACKLOG 273 (2)): orange when it warns, grey otherwise, and what it tells a
+/// test of its colour, from the one value (gpt6.3-astra-f5e8).
+struct ClipAudioCaption: View {
+    let text: String
+    let warns: Bool
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(warns ? Color.orange : Color.secondary)
+            .reportedFact(SettingsView.clipAudioCaptionReport(warns: warns))
+    }
+}

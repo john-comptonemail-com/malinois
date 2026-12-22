@@ -10,6 +10,9 @@ import StoreKit
 import SwiftUI
 
 struct HomeView: View {
+    /// Where Home's navigation stack's REC row is, for a test (BACKLOG 276's C′): over Home and every screen pushed on it.
+    static let stackBadgePlace = "Home"
+
     /// A status row's dot (item 240).
     enum StatusDot: Equatable { case ready, warning, neutral }
 
@@ -19,12 +22,16 @@ struct HomeView: View {
 
     /// The Event Log's Back, as a test presses it (`reportedAction`; round p): never shown.
     static let eventLogBack = "Event Log: Back"
+    /// Where a gate's REC badge says it is, to a test (gpt6.3-astra-f5e10); never drawn.
+    static let gateBadgePlace = "Home's PIN gate"
     /// Home's ARM button and its three gates' buttons, as a test presses them (`reportedAction`; BACKLOG item 265's
     /// A10). Each button reports the function it runs.
     static let armAction = "ARM"
     static let eventLogAction = "Event Log"
     static let settingsAction = "Settings"
     static let testSensorsAction = "Test sensors"
+    /// Where Home's middle part is laid out, as a test reads it (`reportedFrame`; item 271's B): never shown.
+    static let middlePartFrame = "Home's middle part"
 
     /// Home's orange line while what this installation records stays on this iPhone until it verifies iCloud access:
     /// before its first verification, or after another account was seen (item 140 pins its words).
@@ -119,6 +126,18 @@ struct HomeView: View {
     /// Whether Home shows the refusal: since 1.14 it outlasts the arm (ADR 0101), so only while an upload can still go
     /// through, on Pro with backup on.
     static func showsUploadRefused(refused: Bool, pro: Bool, backupOn: Bool) -> Bool { refused && pro && backupOn }
+    /// Home's line after an armed session was interrupted, from the launch that recovered it until the owner's own ARM tap,
+    /// across relaunches (BACKLOG 276's mythos-12; the owner, 2026-12-15: "words approved").
+    static let interruptedSessionNotice = "An armed session was interrupted: Malinois stopped or the iPhone restarted "
+        + "while armed. The Event Log has the record."
+    /// Home's line when the Event Log does not have the interruption's record (BACKLOG 276's f5w6; the owner, 2026-12-16:
+    /// "yes, words approved").
+    static let interruptedSessionNoticeShort = "An armed session was interrupted: Malinois stopped or the iPhone restarted "
+        + "while armed."
+    /// Pure (unit-tested; f5w6): Home's line, with its last sentence only while the log has the record it names.
+    static func interruptedSessionLine(recordInLog: Bool) -> String {
+        recordInLog ? interruptedSessionNotice : interruptedSessionNoticeShort
+    }
     /// Home's line when the settings could not be read and were reset to the defaults; the arm check shows it too.
     static let settingsResetNotice = "Your settings couldn't be read and have been reset to defaults. Check Settings "
         + "before arming - tripwires and Guided Access enforcement may not be as you left them."
@@ -154,7 +173,7 @@ struct HomeView: View {
     @State private var showPaywall = false
     @State private var showFirstSessionCard = false   // item 240's D1
     /// Each listed device's latest answer, the last one shown while the next read runs: read by Home's own task, outside
-    /// the part of Home that `.scrollingIfNeeded()` keeps twice (round p, GPT-6-o.8).
+    /// Home's scroll view, so each device is read once a round (round p, GPT-6-o.8).
     @State private var otherDevicesHeard: [UUID: LastHeard] = [:]
 
     /// The other devices armed now, as Home lists them, on Pro (ADR 0107).
@@ -167,67 +186,76 @@ struct HomeView: View {
             VStack(spacing: 18) {
                 wordmark
 
-                // Item 82: scrolls when taller than the room between the wordmark and the buttons
-                // (the iPhone Duo's outer display, an iPhone SE, large text) instead of squeezing
-                // the notices to one line each. Where it fits, the frame centres it between them,
-                // where the two spacers kept it; scrolling, it adds no height of its own. At the
-                // accessibility text sizes the buttons are its last part (item 119, `bottomButtons`).
-                VStack(spacing: 18) {
-                    statusBadge
+                // One scroll view between the wordmark and the buttons (item 82: it scrolls on the iPhone Duo's
+                // outer display, an iPhone SE or at large text, instead of squeezing the notices to one line each).
+                // Since 1.16 it is always there and always bounces, so Home can be pulled down to refresh (item
+                // 271's B): its content is at least the room's height, centred when it fits and growing from the top
+                // when it does not. At the accessibility text sizes the buttons are its last part (item 119,
+                // `bottomButtons`).
+                MainActorGeometryReader { room in   // built on the main thread (item 246)
+                    ScrollView {
+                        VStack(spacing: 18) {
+                            statusBadge
 
-                    if showFirstSessionCard { firstSessionCard }
+                            if showFirstSessionCard { firstSessionCard }
 
-                    // The owner's other devices armed now, when each was last heard from and its battery, in plain
-                    // view (ADR 0107); on Pro, where beats are. Their reads run outside this part of Home, which
-                    // `.scrollingIfNeeded()` keeps twice (round p, GPT-6-o.8).
-                    let others = otherArmedDevices
-                    if !others.isEmpty {
-                        OtherDevicesSection(devices: others, heard: otherDevicesHeard, online: engine.isOnline)
-                    }
+                            // The owner's other devices armed now, when each was last heard from and its battery,
+                            // in plain view (ADR 0107); on Pro, where beats are. Their reads run outside this scroll
+                            // view (round p, GPT-6-o.8).
+                            let others = otherArmedDevices
+                            if !others.isEmpty {
+                                OtherDevicesSection(devices: others, heard: otherDevicesHeard, online: engine.isOnline)
+                            }
 
-                    Button(action: armTapped) {
-                        VStack(spacing: 6) {
-                            Image("MalinoisEmblem")
-                                .resizable()
-                                .scaledToFit()
-                                .frame(height: 118)
-                            Text("ARM")
-                                .font(.largeTitle.weight(.bold))
-                                .tracking(4)
-                                .foregroundStyle(Brand.blueDeep)   // matches the logo blue on the dark ground
+                            Button(action: armTapped) {
+                                VStack(spacing: 6) {
+                                    Image("MalinoisEmblem")
+                                        .resizable()
+                                        .scaledToFit()
+                                        .frame(height: 118)
+                                    Text("ARM")
+                                        .font(.largeTitle.weight(.bold))
+                                        .tracking(4)
+                                        .foregroundStyle(Brand.blueDeep)   // matches the logo blue on the dark ground
+                                }
+                                .frame(width: 220, height: 220)
+                                .background(
+                                    Circle().fill(Brand.emblemGround)
+                                        .overlay(Circle().strokeBorder(Brand.blue, lineWidth: 3))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            // Arming is held until the entitlement check completes, so a session can't be
+                            // snapshotted as free-tier while StoreKit is still answering. The wait is a
+                            // local cache read, and the status row above says "Checking Pro status…"
+                            // throughout — a visible pause rather than a silently degraded watch.
+                            .disabled(engine.armingBlockedByEntitlementCheck)
+                            .opacity(engine.armingBlockedByEntitlementCheck ? 0.5 : 1)
+                            .reportedAction(Self.armAction) { armTapped() }
+
+                            // PIN-gated like the log and Settings: the test view lists exactly which
+                            // tripwires are enabled and shows their live thresholds, which is the same
+                            // reconnaissance the Settings gate exists to deny.
+                            Button {
+                                ask(.test)
+                            } label: {
+                                Label("Test sensors", systemImage: "dot.radiowaves.left.and.right")
+                                    .font(.subheadline)
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
+                            .reportedAction(Self.testSensorsAction) { ask(.test) }
+
+                            if typeSize.isAccessibilitySize { bottomButtons }
                         }
-                        .frame(width: 220, height: 220)
-                        .background(
-                            Circle().fill(Brand.emblemGround)
-                                .overlay(Circle().strokeBorder(Brand.blue, lineWidth: 3))
-                        )
+                        .reportedFrame(Self.middlePartFrame)   // its natural size, for a test of the centring
+                        .frame(maxWidth: .infinity, minHeight: room.height)
                     }
-                    .buttonStyle(.plain)
-                    // Arming is held until the entitlement check completes, so a session can't be
-                    // snapshotted as free-tier while StoreKit is still answering. The wait is a
-                    // local cache read, and the status row above says "Checking Pro status…"
-                    // throughout — a visible pause rather than a silently degraded watch.
-                    .disabled(engine.armingBlockedByEntitlementCheck)
-                    .opacity(engine.armingBlockedByEntitlementCheck ? 0.5 : 1)
-                    .reportedAction(Self.armAction) { armTapped() }
-
-                    // PIN-gated like the log and Settings: the test view lists exactly which
-                    // tripwires are enabled and shows their live thresholds, which is the same
-                    // reconnaissance the Settings gate exists to deny.
-                    Button {
-                        ask(.test)
-                    } label: {
-                        Label("Test sensors", systemImage: "dot.radiowaves.left.and.right")
-                            .font(.subheadline)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .reportedAction(Self.testSensorsAction) { ask(.test) }
-
-                    if typeSize.isAccessibilitySize { bottomButtons }
+                    .scrollBounceBehavior(.always, axes: .vertical)
+                    .scrollIndicatorsFlash(onAppear: true)
+                    // Home's own pull, awaited so the spinner follows it; iOS's status asked beside it (item 271's B).
+                    .refreshable { await engine.refreshHome() }
                 }
-                .frame(maxHeight: .infinity)
-                .scrollingIfNeeded()
 
                 if !typeSize.isAccessibilitySize { bottomButtons }
             }
@@ -242,6 +270,10 @@ struct HomeView: View {
                 } onFailure: {
                     engine.noteWrongPIN(on: gate.wrongPINPad)   // a status entry naming the gate (ADR 0109)
                 }
+                // Over Home, which a queued alert's gate covers at a disarm, the camera may still be stopping: its own
+                // badge (gpt6.3-astra-f5e2). A gate that replaces another starts afresh (f5e4).
+                .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher, reportedAs: Self.gateBadgePlace)
+                .id(gate)
             }
             .sheet(isPresented: $showSettings, onDismiss: {
                 engine.recordProtectionChanges()   // item 91
@@ -304,7 +336,7 @@ struct HomeView: View {
             .onChange(of: engine.isOnline) { _, online in
                 if online, scenePhase != .background { Task { await engine.pullForHomeIfOwed() } }
             }
-            // The listed devices' beats, read here, outside the part of Home that `.scrollingIfNeeded()` keeps twice:
+            // The listed devices' beats, read here, outside Home's scroll view, and not restarted by its pull to refresh:
             // when the list, the foreground or the connection changes, then every five minutes; no read starts offline,
             // where a read could only fail, or in the background, but one as the app goes there (ADR 0107; P.3).
             .task(id: OtherDevicesSection.Reading(sessions: otherArmedDevices.map(\.session),
@@ -319,6 +351,10 @@ struct HomeView: View {
             .onChange(of: engine.guidedAccessEnabled) { _, _ in askForRatingIfDue() }
             .onChange(of: pinGate) { _, _ in askForRatingIfDue() }
         }
+        // The REC badge while a camera session runs, for the moment the camera takes to stop after a disarm (BACKLOG
+        // 276's mythos-6): above the whole stack, so Home, the Event Log and every screen pushed on it show it, above
+        // their bars (C′; gpt6.3-astra-f5d9, f5r8).
+        .recordingRowAboveBar(reportedAs: Self.stackBadgePlace, whileLive: engine.camera.isRecordingActivePublisher)
     }
 
     /// Home's card after the first disarm (item 240's D1 (a)): "Open the Event Log" goes through the usual gate.
@@ -584,13 +620,18 @@ struct HomeView: View {
                 }
                 .padding(.horizontal)
             }
-            if engine.recoveredInterruptedSession {
-                Label("Recovered an interrupted armed session - re-syncing any pending evidence.",
-                      systemImage: "arrow.clockwise.icloud")
+            if engine.recoveredInterruptedSession {   // until the owner's own ARM tap (BACKLOG 276's mythos-12)
+                // "The Event Log has the record." only while it does (f5w6): a save that failed, or the limit of the log's
+                // status entries, can take it away.
+                let line = Self.interruptedSessionLine(recordInLog: engine.interruptedSessionRecord.map { record in
+                    eventStore.events.contains { $0.id == record }
+                } ?? false)
+                Label(line, systemImage: "exclamationmark.triangle")
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
+                    .reportedOnScreen(line)
             }
             if engine.reArmSkipped {   // fable-3: the crash-loop guard declined the automatic re-arm
                 Label(Self.reArmSkippedNotice, systemImage: "exclamationmark.arrow.triangle.2.circlepath")
@@ -810,7 +851,9 @@ struct HomeView: View {
 /// Early-Access opens the support sheet; purchasers are not offered another upgrade.
 struct HomeProBadge: View {
     let status: ProEntitlements.Status
-    var showSupport: () -> Void
+    var showSupport: @MainActor () -> Void
+    /// The badge's way to the support screen, as a test presses it (gpt6.3-astra-f5b9: a real route to it).
+    static let supportAction = "Pro badge: the support screen"
 
     @ViewBuilder
     var body: some View {
@@ -819,6 +862,7 @@ struct HomeProBadge: View {
         } else if status == .earlyAccess {
             Button(action: showSupport) { badge }
                 .buttonStyle(.plain)
+                .reportedAction(Self.supportAction, showSupport)   // the closure the button runs
         }
     }
 

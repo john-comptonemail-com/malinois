@@ -3,8 +3,8 @@
 //  MalinoisTests
 //
 //  BACKLOG item 239 (ADR 0081, decisions 3, 4 and 6): a slow Vision trip's still, as the store keeps it and the evidence
-//  signs it. The store saves it under the name its record was born with, and no other; it counts toward the byte limit
-//  and goes with its record's photos, by the byte limit and the count limit; the launch's sweep keeps it while a record
+//  signs it. The store saves it under the name its record was born with, and no other; it counts toward the byte limit,
+//  which never removes it (BACKLOG 276, Q1 (a)), and goes with its record at the count limit; the launch's sweep keeps it while a record
 //  names it; a set-aside log's Delete keeps it while the event log names it; a copy written back from before the limit
 //  removed it cannot bring its name back. The signer signs it as the attachment `visionReference`, after the second
 //  camera's file, with its time as the fact `visionReferenceTakenAt`, in the records that have one only; the evidence ZIP
@@ -73,7 +73,9 @@ final class Item239StillStorageTests: XCTestCase {
 
     // MARK: - The limits take it with its record's photos
 
-    func testTheByteLimitCountsTheStillAndTakesItWithItsRecordsPhoto() async throws {
+    /// BACKLOG 276, Q1 (a) (the owner, 2026-12-14): the still counts toward the limit, which takes the record's photo and
+    /// never the still. Red before 1.16's feature 2: the still went with the photo.
+    func testTheByteLimitCountsTheStillButTakesOnlyItsRecordsPhoto() async throws {
         let store = EventStore()
         store.mediaBudgetForTesting = 150
         var record = slowTrip(minutesAgo: 1)
@@ -82,15 +84,15 @@ final class Item239StillStorageTests: XCTestCase {
         let stillFile = store.mediaDirectory.appendingPathComponent(try XCTUnwrap(record.visionReferenceFilename))
         try Data(count: 100).write(to: photoFile)
         try Data(count: 100).write(to: stillFile)
-        store.add(record)   // 200 bytes: over the limit with the still alone
+        store.add(record)   // 200 bytes: over the limit with the still counted
         let removed = await eventually { store.events.first { $0.id == record.id }?.mediaFilename == nil }
-        XCTAssertTrue(removed, "the still counts toward the limit, so the record's files go")
+        XCTAssertTrue(removed, "the still counts toward the limit, so the record's photo goes")
         store.drainIOForTesting()
-        let kept = try XCTUnwrap(store.events.first { $0.id == record.id })
-        XCTAssertNil(kept.visionReferenceFilename, "the record no longer names the still")
-        XCTAssertEqual(kept.visionReferenceTakenAt, record.visionReferenceTakenAt, "its time stays, as a photo's camera does")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: stillFile.path), "the still went with the photo")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: photoFile.path))
+        let left = try XCTUnwrap(store.events.first { $0.id == record.id })
+        XCTAssertEqual(left.visionReferenceFilename, record.visionReferenceFilename, "the record still names the still")
+        XCTAssertEqual(left.visionReferenceTakenAt, record.visionReferenceTakenAt, "and its time")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: stillFile.path), "the still stays")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: photoFile.path), "the photo went")
     }
 
     func testTheCountLimitTakesTheStillWithItsRecord() throws {

@@ -2,10 +2,11 @@
 //  WatchAlertStatus.swift
 //  MalinoisWatch
 //
-//  What the watch's screen says about alerts (item 57, ADR 0042). Pure and Foundation-only, so the
-//  iPhone test suite compiles it too and checks the wording.
+//  What the watch's screen says about alerts (item 57, ADR 0042). Pure (Foundation, and CloudKit's account status and
+//  errors only), so the iPhone test suite compiles it too and checks the wording and the rules.
 //
 
+import CloudKit
 import Foundation
 
 /// Whether alerts will reach this watch, in the screen's words, with one line per check so the
@@ -13,13 +14,15 @@ import Foundation
 struct WatchAlertStatus: Equatable {
     /// The watch's registration for the alert pushes.
     enum Registration: Equatable { case pending, registered, failed }
-    /// The iCloud account the pushes come through, as far as the watch can tell.
-    enum Account: Equatable { case unknown, available, unavailable }
+    /// The iCloud account the pushes come through, as far as the watch can tell. `needsAttention`: iOS's "temporarily
+    /// unavailable", or error 36, while which Apple asks an app to send iCloud nothing (1.16's feature 1).
+    enum Account: Equatable { case unknown, available, unavailable, needsAttention }
     /// Permission to show alerts on this watch, which the watch asks for itself.
     enum Notifications: Equatable { case unknown, allowed, denied }
     /// The account's tamper subscription as the iCloud server lists it to this watch. Missing means
-    /// Cross-device alerts are off, or the watch sees a different account or environment.
-    enum Subscriptions: Equatable { case unknown, found, missing, unreadable(String) }
+    /// Cross-device alerts are off, or the watch sees a different account or environment. `paused`: not listed while
+    /// the account needs attention, or the listing answered error 36.
+    enum Subscriptions: Equatable { case unknown, found, missing, unreadable(String), paused }
     /// The direct link from the paired iPhone (ADR 0043), how the watch hears its own iPhone's
     /// alerts while it is connected through that iPhone, when iCloud sends it none.
     enum Link: Equatable { case starting, ready, unavailable }
@@ -113,6 +116,9 @@ struct WatchAlertStatus: Equatable {
         switch (checks.registration, checks.account, checks.notifications, checks.subscriptions) {
         case (.failed, _, _, _):
             return status("Can't receive alerts", "This watch couldn't sign up for alerts. Open Malinois on the watch again later.")
+        case (_, .needsAttention, _, _):
+            // The owner's approved words (1.16's feature 1, Q2), in the screen's headline and detail.
+            return status("iCloud needs attention", "Check iCloud in iOS Settings.")
         case (_, .unavailable, _, _):
             // W31 (BACKLOG 265's group 6, part 10): iCloud carries the other devices' alerts; the link, the iPhone's own.
             return status("iCloud unavailable", "Alerts from your other devices come through iCloud; this watch's iPhone can "
@@ -146,6 +152,7 @@ struct WatchAlertStatus: Equatable {
         case .unknown: "checking"
         case .available: "signed in"
         case .unavailable: "not signed in"
+        case .needsAttention: "needs attention"
         }
         let notifications = switch checks.notifications {
         case .unknown: "waiting for your answer"
@@ -157,6 +164,7 @@ struct WatchAlertStatus: Equatable {
         case .found: "found"
         case .missing: "not found"
         case .unreadable: "couldn't check"
+        case .paused: "couldn't check"
         }
         let link = switch checks.link {
         case .starting: "starting"
@@ -181,6 +189,49 @@ enum WatchCloudCheck {
     static let readDeadline: TimeInterval = 20
     /// The screen's reason when the subscription listing is past its deadline.
     static let pastDeadline = "The check took longer than 20 seconds."
+
+    /// iOS's account status as the watch reads it (1.16's feature 1): "temporarily unavailable" is an account that needs
+    /// attention; no answer, or "could not determine", is still unknown.
+    /// iOS's status check that threw `error` (1.16's feature 1, end-look finding -15): error 36 is an account that needs
+    /// attention, as "temporarily unavailable" is, so the listing is not sent; any other error is still unknown.
+    static func account(statusError error: Error) -> WatchAlertStatus.Account {
+        carriesAccountPause(error) ? .needsAttention : .unknown
+    }
+
+    static func account(fromStatus status: CKAccountStatus?) -> WatchAlertStatus.Account {
+        switch status {
+        case .available: return .available
+        case .noAccount, .restricted: return .unavailable
+        case .temporarilyUnavailable: return .needsAttention
+        default: return .unknown
+        }
+    }
+
+    /// The subscription listing's failure as the screen reads it: error 36, the operation's or nested in a partial
+    /// failure, is the account's pause; anything else, the reason iCloud gave.
+    static func subscriptions(failedWith error: Error) -> WatchAlertStatus.Subscriptions {
+        carriesAccountPause(error) ? .paused : .unreadable(error.localizedDescription)
+    }
+
+    /// Whether `error` is, or nests, CloudKit's error 36 (`accountTemporarilyUnavailable`).
+    static func carriesAccountPause(_ error: Error) -> Bool {
+        guard let ck = error as? CKError else { return false }
+        if ck.code == .accountTemporarilyUnavailable { return true }
+        return ck.partialErrorsByItemID?.values.contains { carriesAccountPause($0) } ?? false
+    }
+
+    /// The watch's two reads in order, each within its deadline: the account, then the subscription listing, which it
+    /// does not send while the account needs attention (Apple asks for no CloudKit operation then). A listing that
+    /// answers error 36 shows the account's state.
+    @MainActor
+    static func run(account: @escaping @MainActor @Sendable () async -> WatchAlertStatus.Account,
+                    subscriptions: @escaping @MainActor @Sendable () async -> WatchAlertStatus.Subscriptions)
+        async -> (account: WatchAlertStatus.Account, subscriptions: WatchAlertStatus.Subscriptions) {
+        let read = await self.account(read: account)
+        guard read != .needsAttention else { return (read, .paused) }
+        let listed = await self.subscriptions(read: subscriptions)
+        return (listed == .paused ? .needsAttention : read, listed)
+    }
 
     /// The account read's answer, or `.unknown` when it does not come within `deadline`.
     @MainActor

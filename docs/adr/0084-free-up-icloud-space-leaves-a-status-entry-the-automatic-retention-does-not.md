@@ -2,7 +2,9 @@
 
 - **Status:** accepted. BACKLOG item 235's A10, in 1.13 (item 240's list); the design `docs/design/1.13-fixes.md`, part
   3b, APPROVED 2026-11-12 (the owner: "as you recommend, wording approved": D4 (a), W4). Amended 2026-11-14 (item
-  242; below): when the entry is written, and a setting changed and taken back unrecorded.
+  242; below): when the entry is written, and a setting changed and taken back unrecorded. Decisions 1 and 2's count
+  changed in 1.16 (ADR 0117, decision 4): the entry and Settings count the events of which iCloud deleted a full photo
+  or clip, and no entry is written when it deleted none; entries written before keep their count.
 - **Date:** 2026-11-12
 
 ## Context

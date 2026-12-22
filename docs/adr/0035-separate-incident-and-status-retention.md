@@ -12,6 +12,7 @@
   its report has run; the entry's allowance is spent only once the entry is saved, and the bindings' pruning keeps the
   records a report still owed names (ADR 0099's decision 1). The 2026-10-26 amendment's "retired once its report has
   run" is read so.
+- **Decision 2's incident order amended by ADR 0114 (1.15) and ADR 0117 (1.16)**, each noted at decision 2.
 - **Date:** 2026-10-10
 
 ## Context
@@ -36,7 +37,11 @@ evidence; sustained floods and pending captures retain their existing priorities
    Status entries discard oldest owned entries after mirrors, regardless of sync.
    Since 1.15 (ADR 0114, BACKLOG item 265's group 5; a new record, as this one has three amendments): the owner's own
    disarm records go first among the incidents, and the live armed session's first rows are passed over while it is
-   live.
+   live. Since 1.16 (ADR 0117's decision 1, BACKLOG item 276): among the incidents, another device's sustained-activity
+   copies go before its other copies, after the owner's disarm records; and this phone's own record past its armed
+   session's allowance that still has a photo or clip here goes with the pending incidents, not the synced ones, unless
+   it is a flood record or one of the owner's disarm records. The incident order is now: the owner's disarm records,
+   other devices' sustained-activity copies, their other copies, flood records, synced incidents, pending incidents.
 3. Protect the newest first-hand row in each pool, including an in-flight incident.
    A newest mirror is expendable. Production limits are positive; the pure policy
    retains one owned row even if a caller supplies a zero cap.

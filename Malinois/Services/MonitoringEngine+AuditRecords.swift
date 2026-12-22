@@ -119,17 +119,18 @@ extension MonitoringEngine {
     }
 
     /// Settings' "Free up iCloud space..." (the Manual retention mode, Pro): iCloud's full photos and clips of the events
-    /// older than `months` are deleted, never newer than 30 days, and since 1.13 the Event Log records it, as it records a
-    /// set-aside log's Delete (item 235's A10; the owner's W4): a quiet status entry with the period and how many events'
-    /// full media iCloud was asked to delete, and "some couldn't be deleted" when part of it failed. Written once the
-    /// purge has sent its deletions; a name with nothing under it counts as deleted there, so the entry counts events, not
-    /// files. The daily automatic retention writes none: it follows a setting whose every change is recorded (D4).
+    /// whose iCloud record is older than `months` are deleted, never one younger than 30 days, and since 1.13 the Event
+    /// Log records it, as it records a set-aside log's Delete (item 235's A10; the owner's W4): a quiet status entry with
+    /// the period and how many events iCloud answered a full photo or clip deleted of, in the batches sent, and "some
+    /// couldn't be deleted" when part of it failed. Written once the purge has sent its deletions, and only when iCloud
+    /// deleted something: a name already gone counts for none (ADR 0117). The daily automatic retention writes its own
+    /// entry, once per period (ADR 0114).
     @discardableResult
     func freeUpICloudSpace(monthsOld months: Int) async -> CloudExfiltrator.CloudPurgeResult {
         let result = await cloud.purgeFullMedia(monthsOld: months)
-        if result.recordsDeleted > 0 {
+        if result.eventsDeleted > 0 {
             logStateChange(Event.iCloudMediaPurgedKind(Event.ICloudMediaPurged(
-                months: months, events: result.eventsExamined, failed: result.failed)),
+                months: months, events: result.eventsDeleted, failed: result.failed)),
                            armedSession: Event.noArmedSession)   // begun while disarmed, whenever it ends (ADR 0095)
         }
         return result

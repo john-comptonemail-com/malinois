@@ -274,8 +274,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     /// showed nothing at all. One exception, decided async so the covert state can be read
     /// on the main actor: while a watch is live the screen is deliberately black, and a
     /// banner lighting it up would advertise the app covert mode exists to conceal — the
-    /// alert stays silent there (it still reaches the owner's OTHER devices; that is the
-    /// feature's whole point).
+    /// alert shows no banner and plays no sound there, and waits in Notification Center
+    /// (`foregroundPresentation`).
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             willPresent notification: UNNotification,
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
@@ -284,8 +284,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // serve too; the handler form is kept so nothing changes in how iOS calls the app.
         nonisolated(unsafe) let completionHandler = completionHandler
         Task { @MainActor in
-            completionHandler(PrivacyCover.shared.isCovert ? [] : [.banner, .sound, .list])
+            completionHandler(Self.foregroundPresentation(covert: PrivacyCover.shared.isCovert))
         }
+    }
+
+    /// Pure (unit-tested; BACKLOG 276's mythos-15): how an alert that arrives while Malinois is open is shown. Arming or
+    /// armed (`covert`), in Notification Center alone, with no banner and no sound; otherwise as any alert.
+    nonisolated static func foregroundPresentation(covert: Bool) -> UNNotificationPresentationOptions {
+        covert ? [.list] : [.banner, .sound, .list]
     }
 
     func application(_ application: UIApplication,

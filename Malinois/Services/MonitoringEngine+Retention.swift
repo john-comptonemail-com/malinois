@@ -110,11 +110,13 @@ extension MonitoringEngine {
     /// When the last event-limit marker was written, and in which watch. Kept on this device
     /// across launches (item 116, R9), so the daily limit holds when the app is relaunched. Both
     /// are kept as seconds since 1970, so a time read back can differ from the one written by a
-    /// fraction of a microsecond: compare the watch with `unsyncedRemovalMarkerIsDue`, never `==`.
+    /// fraction of a microsecond: compare the watch with `unsyncedRemovalMarkerIsDue`, never `==`. A marker's time that
+    /// is not finite, which only a damaged store has, reads as no marker: one is then due, and its real time replaces
+    /// it. A watch's time that is not finite is read as it is: it makes the armed marker due once, and is replaced.
     var lastUnsyncedRemovalMarker: (at: Date, watch: Date?)? {
         get {
             let defaults = UserDefaults.standard
-            guard let at = defaults.object(forKey: Self.lastMarkerAtKey) as? Double else { return nil }
+            guard let at = defaults.object(forKey: Self.lastMarkerAtKey) as? Double, at.isFinite else { return nil }
             let watch = (defaults.object(forKey: Self.lastMarkerWatchKey) as? Double).map(Date.init(timeIntervalSince1970:))
             return (Date(timeIntervalSince1970: at), watch)
         }

@@ -260,6 +260,9 @@ final class VisionMonitor: SensorMonitor {
 
     func recentTrace() -> [Double] { detector.trace }
 
+    /// Its readings emptied (BACKLOG 276's astra-2): a calibration, a start and a stop leave them.
+    func clearReadings() { detector.clearReadings() }
+
     /// The still of the reference the last trip compared against, when that trip was a slow one, handed over once
     /// (item 239).
     func takeTripStill() -> VisionStill? {

@@ -418,6 +418,7 @@ final class Item152TwoGuardsTests: XCTestCase {
     /// and the watch started behind the recovery screen with the owed marker consumed.
     func testAnUnreadablePINStorageDefersTheRecoveryReArm() throws {
         MonitoringEngine.recoveryPendingForTesting = nil   // the real answer, not the isolation's
+        try KeychainTestEntitlement.require()
         XCTAssertEqual(KeychainService.pinPresence, .absent, "the isolation wiped the PIN")
         UserDefaults.standard.set(true, forKey: Self.setupCompletedKey)
         defer { UserDefaults.standard.removeObject(forKey: Self.setupCompletedKey) }
