@@ -109,7 +109,9 @@
     to end it.</li>
   </ol>
   <p>A quick tap does not open the keypad, and Malinois records it as someone touching the
-  iPhone.</p>
+  iPhone. A screen you open with your PIN, such as the Event Log or Settings, stays open until
+  you close it, leave Malinois or the iPhone locks, and under Guided Access Malinois keeps the
+  iPhone awake for ten minutes after you disarm: close it before you put the iPhone down.</p>
 
   <h3>How do I tell whether anyone touched it while I was away?</h3>
   <ol>
@@ -118,10 +120,11 @@
     <li>After disarming, Home's <strong>Last armed</strong> line should start at the time you armed.
     If it starts later, your armed session ended and another began.</li>
     <li>Open the Event Log and read every entry since you armed, not just the newest. A disarm you
-    didn't make, <strong>Monitoring interrupted</strong> or a wrong PIN means someone tried, even if
-    the phone looks untouched. So does a change you didn't make to a setting that protects the
-    phone, such as a tripwire switched off or a different response mode: the Event Log records
-    those.</li>
+    didn't make or a wrong PIN means someone tried, even if the phone looks untouched. So does a
+    change you didn't make to a setting that protects the phone, such as a tripwire switched off or
+    a different response mode: the Event Log records those. <strong>Monitoring interrupted</strong>
+    means Malinois stopped while armed, and the entry says how: someone may have caused it, but so
+    can a crash or a flat battery, so read the entries around it.</li>
   </ol>
 
   <h3>The screen went dark. Is it broken?</h3>
@@ -177,7 +180,7 @@
   <h3>Why does Malinois need Guided Access?</h3>
   <p>Guided Access is an iOS feature that locks the iPhone to one app. While Malinois is armed under
   it, nobody can go to the Home Screen, switch apps or close Malinois without your Guided Access
-  passcode, as long as Voice Control is off and Face ID and Touch ID are off for ending Guided Access. Holding the buttons to force a restart still ends
+  passcode, as long as other accessibility features are off and Face ID and Touch ID are off for ending Guided Access. Holding the buttons to force a restart still ends
   Guided Access and the armed session; Malinois normally records the handling first and, on Pro with iCloud
   backup on and a connection, sends it. On an iPhone without a passcode a forced restart also
   leaves the phone open; the arming screen says so.</p>
@@ -199,9 +202,11 @@
     <li>In Malinois, triple-click the side button (or the Home button). Before you tap
     <strong>Start</strong>, tap <strong>Options</strong> and turn off <strong>Side Button</strong>
     (one press would otherwise lock the screen and pause monitoring) and <strong>Volume
-    Buttons</strong> (so nobody can turn the alarm down).</li>
-    <li>If you use Voice Control, turn it off before you arm: it keeps working under Guided Access
-    and can close apps.</li>
+    Buttons</strong> (so nobody can turn the alarm down). Leave its other options as they are: Malinois
+    is not tested with them changed.</li>
+    <li>Leave the other accessibility features at their defaults while Malinois is armed: some, such as
+    Voice Control and AssistiveTouch, keep working under Guided Access and can close Malinois or lock the
+    phone.</li>
   </ol>
 
   <h3>Guided Access says it is unavailable.</h3>
@@ -216,11 +221,16 @@
   <p>With Pro on the armed device and <strong>Cross-device alerts</strong> on
   (<strong>Settings → iCloud</strong>), a tamper or a disarm alerts your other iPhone, iPad and Apple
   Watch signed in to the same Apple Account. They come through iCloud, usually within seconds when
-  both devices are online. Tamper alerts are Time Sensitive, so they get through Focus and Sleep.
+  both devices are online. Tamper alerts are Time Sensitive, so they get through a Focus, Do Not Disturb and Sleep
+  included, if that Focus allows Time Sensitive notifications (<strong>iOS Settings → Focus → the Focus → Apps</strong>).
   When three come within a minute, the ones after them arrive quietly until two and a half minutes pass without one;
-  since 1.15 one sounds again ten minutes after the last that sounded. Disarm alerts are not Time Sensitive.</p>
+  since 1.15 one sounds again ten minutes after the last that sounded. Disarm alerts are not Time Sensitive.
+  On a device that is itself arming or armed, with Malinois on screen, an alert shows no banner and plays no sound;
+  since 1.16 it waits in Notification Center.</p>
   <p>An alert that arrives late (for example because the armed iPhone was offline) shows when it
-  arrived, not when it happened. The Event Log shows the real time.</p>
+  arrived, not when it happened. The Event Log shows the real time. Your other devices copy an
+  event into their own Event Log only when Malinois runs there: when the alert wakes it, if iOS
+  does, or when you next open it. iOS does not wake an app you closed from the app switcher.</p>
 
   <h3>Alerts do not arrive on my other device.</h3>
   <ol>
@@ -230,13 +240,17 @@
     <li>On the armed device, open <strong>Settings → iCloud</strong>. <strong>Cross-device
     alerts</strong> should be on, and iCloud access verified (tap <strong>Verify iCloud
     access</strong> if it is shown).</li>
-    <li>On the other device, open Malinois once and allow notifications. Its
-    <strong>Settings → iCloud</strong> shows whether <strong>Notifications on this device</strong>
-    are on.</li>
+    <li>On another iPhone or iPad, open Malinois, set a PIN and verify iCloud access (Malinois
+    offers it after the PIN; otherwise tap <strong>Verify iCloud access</strong> in
+    <strong>Settings → iCloud</strong>). Then allow notifications: Home offers it once iCloud
+    access is verified, and <strong>Settings → iCloud</strong> has an <strong>Allow</strong> button
+    under <strong>Notifications on this device</strong>, which shows whether they are on. On an
+    Apple Watch, open Malinois once.</li>
     <li>Check that both devices use the same Apple Account and are online.</li>
     <li>Check that iCloud is on for Malinois in iOS Settings, under your name → iCloud.</li>
     <li>A Focus can hold a disarm alert. Tamper alerts get through unless Time Sensitive
-    notifications are turned off for Malinois.</li>
+    notifications are turned off for Malinois or for that Focus (<strong>iOS Settings → Focus → the Focus →
+    Apps</strong>). Home says when they are off for Malinois; it can’t tell when they are off for a Focus.</li>
   </ol>
 
   <h3>Home doesn’t list my other armed device.</h3>
@@ -244,9 +258,9 @@
   makes for itself, so two devices with the same name are two rows; a record without one, such as one
   made on an earlier version, is told apart by its Device label in Settings, or the model’s name when
   the label is blank, so give each device its own label. A device is listed once its arm reaches
-  iCloud and Home next checks: when Home appears, when Malinois comes forward, or when you close the
-  Event Log. A device whose armed session was interrupted leaves the list once that device’s record of it reaches
-  iCloud (after a restart or a forced quit, only when Malinois next runs there), until it arms again. When
+  iCloud and Home next checks: when Home appears, when Malinois comes forward, when you close the
+  Event Log, or when you pull Home down. A device whose armed session was interrupted leaves the list once that device’s record of it reaches
+  iCloud (after a restart or a forced quit, only when Malinois next runs there), until it arms again. Sometimes it stays listed until a later check. When
   more than ten are armed, Home lists the ten armed most recently.</p>
 
   <h3>Apple Watch</h3>
@@ -300,7 +314,10 @@
   when it was turned off, and that entry is also sent to iCloud, so your other devices running
   Malinois 1.7 or later show it too. While it is off, your other devices get no alerts from this
   iPhone through iCloud; your paired Apple Watch still gets them directly.
-  Turning off <strong>Cross-device alerts</strong> stops the alerts, not the uploads. Turning
+  Turning off <strong>Cross-device alerts</strong> stops the alerts, not the uploads. To keep the
+  alerts off, turn it off on each device: another device where it is still on turns them back on,
+  at its next arm for example, and each iPhone keeps alerting its own Apple Watch until its own
+  switch is off. Turning
   Malinois off in iOS Settings, under your name → iCloud, also stops uploads, but events recorded
   meanwhile upload once it is back on.</p>
 
@@ -320,7 +337,8 @@
   them, or delete Malinois from them. Malinois also removes older full-size photos and clips
   from your iCloud by its <strong>iCloud Photo &amp; Video Storage</strong> setting (on a new install, only once you
   choose a period; an install from before 1.15 goes on with its setting, 12 months unless you changed it), keeping each
-  event's details, and never anything newer than 30 days. The
+  event's details, and never from an event that reached iCloud less than 30 days ago (a photo or clip uploaded late
+  for an older event goes with that event). The
   setting covers the photos and clips from all your devices: if they are set differently, the
   shortest setting applies to all of them.</p>
 
@@ -348,11 +366,13 @@
   Buttons</strong> so nobody can turn it down. By default the alarm starts quiet for 10 seconds and
   then rises over the next 10, so you can disarm your own iPhone without a blast. To switch that
   off, turn off <strong>Start quiet, then ramp up</strong> under <strong>Settings → Tripwire
-  Response</strong>.</p>
+  Response</strong>. With <strong>Alarm on suspected attack</strong> on (the default), a suspected attack, and in
+  Siren mode a flood of triggers, sounds the alarm at full volume at once.</p>
 
   <h3>An orange dot may show while the siren sounds.</h3>
   <p>In Siren mode the siren plays from the iPhone’s own speaker, even with headphones, AirPods or a
-  Bluetooth speaker connected. The one audio setting iOS lets an app keep on the speaker is a
+  Bluetooth speaker connected, whenever iOS accepts that audio setting; if it does not, the siren plays wherever the
+  sound goes. The one audio setting iOS lets an app keep on the speaker is a
   recording setting, so iOS may show its orange microphone indicator while the siren sounds. Nothing
   is recorded or listened to with that setting.</p>
 
@@ -384,7 +404,13 @@
   <h3>On iPad, no photo or clip is taken.</h3>
   <p>Malinois is an iPhone app, and iPadOS can make the camera unavailable to it while other apps
   share the screen (windowed apps, Stage Manager, Split View or Slide Over). Each event then says so.
-  In the iPad's Settings, under Multitasking &amp; Gestures, choose Full Screen Apps before you arm.</p>
+  In the iPad's Settings, under Multitasking &amp; Gestures, choose Full Screen Apps before you arm.
+  An iPad also has no proximity sensor, so the Proximity tripwire can’t trip there; the arming screen says so.</p>
+
+  <h3>Home says “iCloud needs attention”.</h3>
+  <p>iOS says your Apple Account needs something from you, such as your password. Open iOS Settings and tap your name
+  to see what it asks. Until iOS says iCloud is available again, Malinois keeps trying, and anything that does not
+  upload waits on this iPhone for a later try. The Apple Watch app says the same.</p>
 
   <h2 id="pro">Malinois Pro</h2>
 
