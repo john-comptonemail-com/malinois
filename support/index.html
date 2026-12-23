@@ -126,7 +126,7 @@
     didn't make or a wrong PIN means someone tried, even if the phone looks untouched. So does a
     change you didn't make to a setting that protects the phone, such as a tripwire switched off or
     a different response mode: the Event Log records those. <strong>Monitoring interrupted</strong>
-    means Malinois stopped while armed, and the entry says how: someone may have caused it, but so
+    means Malinois stopped while armed, and the entry normally says how: someone may have caused it, but so
     can a crash or a flat battery, so read the entries around it.</li>
   </ol>
 
@@ -164,8 +164,8 @@
   to press it, when you try again after a wrong PIN.</p>
 
   <h3>The keypad doesn't come up.</h3>
-  <p>Look at the top of the screen. If a case, a cover or a sticker lies over it, take it off, then hold
-  again. Once you have disarmed, switch Proximity off under <strong>Settings → Tripwires</strong>.</p>
+  <p>Update Malinois: version 1.16.2 removed Proximity. On an earlier version, take off any case, cover or
+  sticker that lies over the top of the screen, then hold again.</p>
 
   <h3>I typed the wrong PIN too many times.</h3>
   <p>After five wrong tries the keypad locks for 30 seconds, and each further wrong try doubles the
@@ -299,7 +299,7 @@
   <h3>Home doesn’t list my other armed device.</h3>
   <p>Home (Pro) lists your other armed devices. Since 1.15 a device’s records carry an identifier it
   makes for itself, so two devices with the same name are two rows; a record without one, such as one
-  made on an earlier version, is told apart by its Device label in Settings, or the model’s name when
+  made on an earlier version, is told apart by its Device label in Settings, or the model when
   the label is blank, so give each device its own label. A device is listed once its arm reaches
   iCloud and Home next checks: when Home appears, when Malinois comes forward, when you close the
   Event Log, or when you pull Home down. A device whose armed session was interrupted leaves the list once that device’s record of it reaches
@@ -328,7 +328,7 @@
   internet or its own Wi-Fi or cellular; watchOS decides when one shows.</p>
   <p>When the watch is near its iPhone, the iPhone sends its own alerts straight to the watch.
   watchOS decides when to wake the watch app for them, so they can take a little while. Each says
-  when it happened, except a test alert, which shows no time, and the alert for a restart or a
+  when it happened, except a test alert and the quiet ones in a run of alerts, which show no time, and the alert for a restart or a
   forced quit, which shows when the iPhone sent it. The same alert usually comes through iCloud as
   well, a few seconds earlier, and then the watch can tap twice; it keeps one of them in its list,
   the iPhone's copy. When the iPhone's copy comes first, iCloud's comes quietly. Whether the watch
@@ -482,15 +482,14 @@
   <p>With <strong>Both</strong>, the Vision tripwire watches through the front camera only. If the iPhone
   will lie face down and you want Vision to watch the room, choose <strong>Rear</strong>. With Both,
   Vision would see only the surface under the iPhone and would never trip. <strong>Auto</strong> works
-  for this too, from version 1.16.1 on. In earlier versions it stays on the front camera while the
+  for this too, from version 1.16.2 on. In earlier versions it stays on the front camera while the
   iPhone’s Portrait Orientation Lock is on, for photos and clips too, and the hint in Settings that
   suggests Auto or Both is wrong.</p>
 
   <h3>On iPad, no photo or clip is taken.</h3>
   <p>Malinois is an iPhone app, and iPadOS can make the camera unavailable to it while other apps
   share the screen (windowed apps, Stage Manager, Split View or Slide Over). Each event then says so.
-  In the iPad's Settings, under Multitasking &amp; Gestures, choose Full Screen Apps before you arm.
-  An iPad also has no proximity sensor, so the Proximity tripwire can’t trip there; the arming screen says so.</p>
+  In the iPad's Settings, under Multitasking &amp; Gestures, choose Full Screen Apps before you arm.</p>
 
   <h3>Can I leave it plugged in for weeks?</h3>
   <p>It gets warm while it charges with the camera ready, so don't cover it and keep it out of the sun. Look
