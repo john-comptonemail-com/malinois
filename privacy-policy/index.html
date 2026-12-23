@@ -76,8 +76,8 @@
     on.) The indicator is on the screen, so a phone placed face down for the rear camera, or with its screen
     turned away, shows it only to whoever picks it up or looks at the screen.
     Nothing is recorded or stored while the camera is
-    merely held ready — images are written only when a tripwire fires, or, with the signal-loss
-    response on (the default), when the armed phone has been without a connection it had while
+    merely held ready — images are written only when a tripwire fires, when someone
+    enters a wrong PIN on the armed screen, or, with the signal-loss response on (the default), when the armed phone has been without a connection it had while
     armed for 30 seconds and the Motion tripwire has not tripped in the last 10 seconds; an
     ordinary outage can set this off too.
     <br><br>
@@ -102,7 +102,8 @@
     keep on the speaker, which is a recording setting: nothing is recorded or listened to with it,
     but iOS may show its orange microphone indicator while the siren sounds.</li>
     <li><strong>Motion sensors</strong> (accelerometer/gyroscope) — to detect the device being
-    moved or picked up. This is on-device sensor access and requires no permission prompt.</li>
+    moved or picked up and, with Camera set to Auto, to tell whether it lies face down. This is on-device
+    sensor access and requires no permission prompt.</li>
     <li><strong>Notifications</strong> — so your other Apple devices can be alerted when a tamper
     is recorded.</li>
   </ul>
@@ -167,7 +168,10 @@
     delivered to your other Apple devices signed into the same iCloud account, via Apple’s push
     infrastructure. A test alert you send from Malinois goes the same way: a small record in your
     private iCloud that holds no evidence, which Malinois removes after the next test it sends
-    through iCloud (one it cannot remove waits for a later test).</li>
+    through iCloud (one it cannot remove waits for a later test).
+    Each iPhone or iPad where you have verified iCloud access also copies your events, with their
+    small preview pictures, from your private iCloud into its own Event Log, and can download the
+    full photos and clips. It does this whether or not alerts are on.</li>
     <li><strong>To your paired Apple Watch (optional).</strong> With Pro and <em>Cross-device
     alerts</em> on, your iPhone also sends its own tamper and disarm alerts, and the test alerts you
     send, straight to its paired
@@ -187,12 +191,15 @@
     Signing itself happens on the iPhone, offline, and the signatures stay there with the event log.</li>
   </ul>
   <p><strong>There is no developer-operated server, database, or analytics endpoint.</strong> The
-  developer receives no copy of your evidence, metadata, or usage.</p>
+  developer receives no copy of your evidence or metadata.</p>
 
   <h2>Data the developer collects</h2>
   <p>None. The app contains no analytics, no advertising, no tracking, and no third-party SDKs.
   No data is collected by or transmitted to the developer, and nothing is used to track you
-  across apps or websites.</p>
+  across apps or websites.
+  One thing comes from Apple, not from Malinois: if you have chosen in iOS Settings to share
+  analytics with app developers, Apple may give the developer crash reports and usage figures for
+  the app. They contain none of your photos, clips or events.</p>
 
   <h2>Verifying this</h2>
   <p>You do not have to take the above on trust. The app’s source code is published at
@@ -225,7 +232,9 @@
     recorded, still holds and iCloud no longer has (while the app’s <em>iCloud backup</em> is off,
     they wait until you turn it back on). To keep evidence deleted from iCloud, leave <em>iCloud
     backup</em> off on the devices that recorded it, or delete Malinois from them, which also
-    deletes the evidence they hold.</li>
+    deletes the evidence they hold.
+    Deleting evidence from iCloud, or from the device that recorded it, does not delete the copies
+    in your other devices’ Event Logs. To remove those, delete Malinois from those devices too.</li>
     <li>The app also removes older full-size photos and clips from your iCloud by its <em>iCloud Photo
     &amp; Video Storage</em> setting (only once you choose a period: 1, 3, 6 or 12 months, or manual
     only; a new install starts at keep forever, and an install from before version 1.15 goes on with

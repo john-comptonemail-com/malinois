@@ -94,7 +94,8 @@
     understand</strong>.) When the countdown ends, Malinois calibrates for a few seconds and the screen
     goes dark: it is watching.</li>
     <li><strong>Disarm.</strong> Press and hold the screen for 5 seconds and enter your PIN. Then
-    triple-click the side (or Home) button and enter your Guided Access passcode.</li>
+    triple-click the side (or Home) button, enter your Guided Access passcode and tap
+    <strong>End</strong>.</li>
   </ol>
 
   <h2 id="disarming">Disarming and your PIN</h2>
@@ -105,8 +106,8 @@
     vibration and a brighter screen mean the keypad is up.</li>
     <li>Type your PIN. The keypad submits as soon as you have typed it. While the screen is recorded or
     mirrored, the keys don’t light up when tapped, and a line above the keypad says so.</li>
-    <li>If Guided Access is on, triple-click the side (or Home) button and enter your Guided Access passcode
-    to end it.</li>
+    <li>If Guided Access is on, triple-click the side (or Home) button, enter your Guided Access passcode
+    and tap <strong>End</strong>.</li>
   </ol>
   <p>A quick tap does not open the keypad, and Malinois records it as someone touching the
   iPhone. A screen you open with your PIN, such as the Event Log or Settings, stays open until
@@ -116,9 +117,10 @@
   <h3>How do I tell whether anyone touched it while I was away?</h3>
   <ol>
     <li>Before typing your PIN, look at <strong>Armed for</strong> above the pad. It should match
-    how long ago you armed.</li>
-    <li>After disarming, Home's <strong>Last armed</strong> line should start at the time you armed.
-    If it starts later, your armed session ended and another began.</li>
+    how long ago the countdown ended.</li>
+    <li>After disarming, Home's <strong>Last armed</strong> line should start when the countdown
+    ended: usually within a minute of your tap on Start countdown, or a little over two minutes with the
+    longest Arming delay. If it starts later than that, your armed session ended and another began.</li>
     <li>Open the Event Log and read every entry since you armed, not just the newest. A disarm you
     didn't make or a wrong PIN means someone tried, even if the phone looks untouched. So does a
     change you didn't make to a setting that protects the phone, such as a tripwire switched off or
@@ -127,9 +129,22 @@
     can a crash or a flat battery, so read the entries around it.</li>
   </ol>
 
+  <h3>What can happen without an entry?</h3>
+  <p>No entry means that nothing set Malinois off, not that nothing happened. For example:</p>
+  <ul>
+    <li><strong>A slow, level move.</strong> An iPhone moved slowly and kept level may not trip Device
+    motion. On a surface that doesn't shake, set its sensitivity to High.</li>
+    <li><strong>Something taken off the iPhone, or a safe or locker opened.</strong> Malinois
+    doesn't notice what is taken away.</li>
+    <li><strong>What someone read.</strong> Malinois can't see it. An iPad or a computer on your Apple
+    Account can also show your messages, and Malinois watches only this iPhone.</li>
+  </ul>
+
   <h3>The screen went dark. Is it broken?</h3>
   <p>No. While armed, Malinois darkens the screen so the iPhone looks switched off. It is still
-  watching.</p>
+  watching.
+  An iPhone that is off looks the same. To check, press and hold the screen for 5 seconds: if the
+  keypad comes up, it is armed.</p>
   <p>If the iPhone is charging, the screen is dimmed rather than black, with a red
   <strong>REC</strong> badge, and iOS shows its own camera indicator. Malinois keeps the camera
   ready while charging, so a photo is taken instantly. The badge shows whenever the camera is on,
@@ -166,8 +181,8 @@
   <p>Malinois never stores your PIN, only a scrambled check of it, so nobody can look it up. To
   choose a new one:</p>
   <ol>
-    <li>If Malinois is armed, end Guided Access first: triple-click the side (or Home) button and enter its
-    passcode.</li>
+    <li>If Malinois is armed, end Guided Access first: triple-click the side (or Home) button, enter its
+    passcode and tap <strong>End</strong>.</li>
     <li>Delete Malinois and install it again from the App Store.</li>
     <li>Malinois says <strong>Your Malinois PIN was kept</strong>. Tap <strong>Forgot PIN?</strong>,
     verify with Face ID, Touch ID or your iPhone passcode, and choose a new PIN.</li>
@@ -209,12 +224,21 @@
     phone.</li>
   </ol>
 
+  <h3>I have forgotten my Guided Access passcode.</h3>
+  <p>Force a restart: press volume up, press volume down, then hold the side button until the Apple logo
+  shows. Then unlock the iPhone with its own passcode. If Malinois was armed, the Event Log records the
+  interruption when you next open it.</p>
+
   <h3>Can I make an emergency call while Guided Access is on?</h3>
   <p>No. While Guided Access is on, your iPhone can't call emergency services, and Crash Detection
   doesn't work. This is how Apple designed Guided Access, whatever app you use. To call for help, end
   Guided Access first: triple-click the side (or Home) button, enter your Guided Access passcode and
   tap <strong>End</strong>.
   If this is the iPhone you'd use to call for help, keep that in mind before you arm it.</p>
+
+  <h3>Will my alarm clock ring while Malinois is armed?</h3>
+  <p>Don't count on it. In our test in December 2026, an alarm and a timer made no sound while Guided Access
+  was on. Use another device for anything that has to wake or warn you.</p>
 
   <h3>Guided Access says it is unavailable.</h3>
   <p>This is an iOS bug, not Malinois: after a Guided Access session ends, iOS can refuse to start
@@ -260,6 +284,11 @@
     Apps</strong>). Home says when they are off for Malinois; it can’t tell when they are off for a Focus.</li>
   </ol>
 
+  <h3>Does no alert mean that nothing happened?</h3>
+  <p>No. An alert can fail to arrive, and Malinois can't see that. After a new iPhone, a new Apple Account
+  password or a new Wi-Fi, open Malinois on each device and send a test alert. And read the Event Log on
+  the armed iPhone, not only the alerts.</p>
+
   <h3>Home doesn’t list my other armed device.</h3>
   <p>Home (Pro) lists your other armed devices. Since 1.15 a device’s records carry an identifier it
   makes for itself, so two devices with the same name are two rows; a record without one, such as one
@@ -277,6 +306,11 @@
   Event Log may say iCloud was unreachable, even though nothing is wrong. The tripwires keep working,
   and tamper alerts and evidence are still sent. iOS may offer Low Power Mode when the battery gets
   low, so charge the iPhone first, or leave it plugged in if you can.</p>
+
+  <h3>Should I update Malinois first?</h3>
+  <p>Yes, before you arm. An update closes Malinois, and nothing is watched until you open it again. On an
+  iPhone you leave armed for days, turn off automatic app updates: <strong>iOS Settings → Apps → App Store →
+  App Updates</strong>.</p>
 
   <h3>Apple Watch</h3>
   <p>Malinois on Apple Watch shows tamper and disarm alerts on your wrist, including those from the
@@ -357,10 +391,22 @@
   setting covers the photos and clips from all your devices: if they are set differently, the
   shortest setting applies to all of them.</p>
 
+  <h3>What should I do before I sell or erase an iPhone?</h3>
+  <p>Look through its Event Log first. An event marked <strong>Local only</strong> or <strong>Record
+  synced</strong> may have its photo or clip on this iPhone alone. Open it, tap the share button and save it
+  to Files. A new iPhone set up from a backup gets your log and settings, but not your PIN.</p>
+
   <h3>How do I share a photo or clip?</h3>
   <p>Open the event in the Event Log and tap the share button at the top right.</p>
 
   <h2 id="troubleshooting">Troubleshooting</h2>
+
+  <h3>My armed iPhone was stolen.</h3>
+  <p>First go to <strong>icloud.com/find</strong> in any browser and mark it as lost. Malinois doesn't know
+  where it is. Then open Malinois on another iPhone or iPad signed in to the same Apple Account, or install
+  it there, set a PIN and verify iCloud access. With Pro, what had uploaded appears in its Event Log. To send
+  a photo or clip to the police, open the event, tap <strong>Download full evidence from iCloud</strong>,
+  then the share button.</p>
 
   <h3>It went off when nothing happened.</h3>
   <p>Lower the sensitivity for the tripwire that fired (<strong>Settings → Sensitivity</strong>), or
@@ -369,6 +415,11 @@
   <strong>Test sensors</strong> on the main screen (behind your PIN) shows each tripwire reacting
   live, without recording anything.</p>
 
+  <h3>Should I leave Proximity on?</h3>
+  <p>No. Switch it off under <strong>Settings → Tripwires</strong>. While it is on and something covers the
+  top of the screen, such as a case or a sticker, iOS turns the display off, and Malinois can't record
+  touches or show the keypad. The next version removes it.</p>
+
   <h3>It did not re-arm by itself after an interruption.</h3>
   <p>If Malinois is closed while armed, it re-arms itself the next time it opens, with its countdown. If it then has
   to re-arm itself again within 90 seconds, because it was closed and opened again that soon, it stays disarmed, and
@@ -376,7 +427,9 @@
   for ever. Arm it again when you are ready.</p>
 
   <h3>The alarm is not loud enough.</h3>
-  <p>No app can control the volume buttons, so the alarm plays at your media volume. Turn the volume
+  <p>A trip sounds the alarm only in Siren mode. In Alert, which Malinois starts with, and in Stealth it
+  makes no sound. If <strong>Alarm on suspected attack</strong> is on, a lost network can sound it in every
+  mode. No app can control the volume buttons, so the alarm plays at your media volume. Turn the volume
   up before you arm, and in Guided Access <strong>Options</strong> turn off <strong>Volume
   Buttons</strong> so nobody can turn it down. By default the alarm starts quiet for 10 seconds and
   then rises over the next 10, so you can disarm your own iPhone without a blast. To switch that
@@ -395,7 +448,9 @@
   <p>Opening the Event Log with Face ID or Touch ID (off by default; <strong>Settings → Security</strong>) is
   tied to the faces or fingers enrolled on your iPhone when you turn it on. If one is added or removed
   afterwards, Malinois turns the unlock off before offering it, and the PIN pad says so: someone who knows
-  your iPhone passcode could otherwise add their own face or finger. Enter your PIN; to use Face ID again,
+  your iPhone passcode could otherwise add their own face or finger. Enter your PIN. If you didn't add or
+  remove a face or finger, someone else knows your iPhone passcode: look in <strong>iOS Settings → Face ID
+  &amp; Passcode</strong> (or Touch ID &amp; Passcode), remove what isn't yours, and change the passcode. Then
   turn the switch on again in Settings. Updating to 1.8.1 with the switch on asks you to turn it on again
   once, too.</p>
 
@@ -417,15 +472,21 @@
   Choose under <strong>Settings → Capture → Camera</strong>.</p>
   <p>With <strong>Both</strong>, the Vision tripwire watches through the front camera only. If the iPhone
   will lie face down and you want Vision to watch the room, choose <strong>Rear</strong>. With Both,
-  Vision would see only the surface under the iPhone and would never trip. <strong>Auto</strong> can do
-  the same: while the iPhone’s Portrait Orientation Lock is on, it stays on the front camera, for photos
-  and clips too. The hint in Malinois 1.16's Settings that suggests Auto or Both for this is wrong.</p>
+  Vision would see only the surface under the iPhone and would never trip. <strong>Auto</strong> works
+  for this too, from version 1.16.1 on. In earlier versions it stays on the front camera while the
+  iPhone’s Portrait Orientation Lock is on, for photos and clips too, and the hint in Settings that
+  suggests Auto or Both is wrong.</p>
 
   <h3>On iPad, no photo or clip is taken.</h3>
   <p>Malinois is an iPhone app, and iPadOS can make the camera unavailable to it while other apps
   share the screen (windowed apps, Stage Manager, Split View or Slide Over). Each event then says so.
   In the iPad's Settings, under Multitasking &amp; Gestures, choose Full Screen Apps before you arm.
   An iPad also has no proximity sensor, so the Proximity tripwire can’t trip there; the arming screen says so.</p>
+
+  <h3>Can I leave it plugged in for weeks?</h3>
+  <p>It gets warm while it charges with the camera ready, so don't cover it and keep it out of the sun. Look
+  at it every few weeks. If the glass or the back lifts, unplug it and stop using it: an old battery can
+  swell.</p>
 
   <h3>Home says “iCloud needs attention”.</h3>
   <p>iOS says your Apple Account needs something from you, such as your password. Open iOS Settings and tap your name
