@@ -120,7 +120,8 @@
     how long ago the countdown ended.</li>
     <li>After disarming, Home's <strong>Last armed</strong> line should start when the countdown
     ended: usually within a minute of your tap on Start countdown, or a little over two minutes with the
-    longest Arming delay. If it starts later than that, your armed session ended and another began.</li>
+    longest Arming delay. If it starts later than that, check the Event Log: your armed
+    session may have ended and another begun.</li>
     <li>Open the Event Log and read every entry since you armed, not just the newest. A disarm you
     didn't make or a wrong PIN means someone tried, even if the phone looks untouched. So does a
     change you didn't make to a setting that protects the phone, such as a tripwire switched off or
@@ -130,7 +131,7 @@
   </ol>
 
   <h3>What can happen without an entry?</h3>
-  <p>No entry means that nothing set Malinois off, not that nothing happened. For example:</p>
+  <p>No entry doesn't prove that nothing happened. For example:</p>
   <ul>
     <li><strong>A slow, level move.</strong> An iPhone moved slowly and kept level may not trip Device
     motion. On a surface that doesn't shake, set its sensitivity to High.</li>
@@ -163,8 +164,8 @@
   to press it, when you try again after a wrong PIN.</p>
 
   <h3>The keypad doesn't come up.</h3>
-  <p>Look at the top of the screen. If a case, a cover or a sticker lies over it, take it off, or switch
-  Proximity off under <strong>Settings → Tripwires</strong>. Then hold again.</p>
+  <p>Look at the top of the screen. If a case, a cover or a sticker lies over it, take it off, then hold
+  again. Once you have disarmed, switch Proximity off under <strong>Settings → Tripwires</strong>.</p>
 
   <h3>I typed the wrong PIN too many times.</h3>
   <p>After five wrong tries the keypad locks for 30 seconds, and each further wrong try doubles the
@@ -398,9 +399,9 @@
   shortest setting applies to all of them.</p>
 
   <h3>What should I do before I sell or erase an iPhone?</h3>
-  <p>Look through its Event Log first. An event marked <strong>Local only</strong> or <strong>Record
-  synced</strong> may have its photo or clip on this iPhone alone. Open it, tap the share button and save it
-  to Files. A new iPhone set up from a backup gets your log and settings, but not your PIN.</p>
+  <p>Look through its Event Log first. An event marked <strong>Local only</strong>,
+  <strong>Record synced</strong> or <strong>Syncing…</strong> may have its photo or clip on this iPhone alone.
+  Open it, tap the share button and save it to Files. A new iPhone set up from a backup gets your log and settings, but not your PIN.</p>
 
   <h3>How do I share a photo or clip?</h3>
   <p>Open the event in the Event Log and tap the share button at the top right. If the event is signed,
@@ -417,8 +418,8 @@
   then the share button.</p>
 
   <h3>It went off when nothing happened.</h3>
-  <p>If the siren sounded and the Event Log shows <strong>Signal loss</strong>, the network was gone, for
-  example because the router restarted. Turn off <strong>Alarm on suspected attack</strong> under
+  <p>If the siren sounded and the Event Log shows <strong>Signal loss</strong>, Malinois lost
+  its connection or couldn't reach iCloud, for example because the router restarted. Turn off <strong>Alarm on suspected attack</strong> under
   <strong>Settings → Tripwire Response</strong> if you'd rather have silence than a false alarm.</p>
   <p>Otherwise, lower the sensitivity for the tripwire that fired (<strong>Settings → Sensitivity</strong>), or
   turn it off (<strong>Settings → Tripwires</strong>). A surface that vibrates is the usual cause for
@@ -457,7 +458,7 @@
   tied to the faces or fingers enrolled on your iPhone when you turn it on. If one is added or removed
   afterwards, Malinois turns the unlock off before offering it, and the PIN pad says so: someone who knows
   your iPhone passcode could otherwise add their own face or finger. Enter your PIN. If you didn't add or
-  remove a face or finger, someone else knows your iPhone passcode: look in <strong>iOS Settings → Face ID
+  remove a face or finger, someone else may know your iPhone passcode: look in <strong>iOS Settings → Face ID
   &amp; Passcode</strong> (or Touch ID &amp; Passcode), remove what isn't yours, and change the passcode. Then
   turn the switch on again in Settings. Updating to 1.8.1 with the switch on asks you to turn it on again
   once, too.</p>
