@@ -1714,14 +1714,16 @@ final class EngineCharacterizationTests: XCTestCase {
         XCTAssertEqual(result, .noData)
     }
 
-    /// Sixteen triggers inside the flood window, from four tripwires taking turns so none passes
-    /// its own bar, are a flood: an attacker alternating sources cannot stay under the
-    /// per-tripwire count (isAggregateFlood; ME97).
+    /// Sixteen triggers inside the flood window, from three tripwires that are on taking turns so none
+    /// passes its own bar, are a flood: an attacker alternating sources cannot stay under the
+    /// per-tripwire count (isAggregateFlood; ME97). The seventeenth is counted into the flood's record, which names its
+    /// tripwire too.
     func testSixteenTriggersFromAlternatingTripwiresAreAFlood() {
         let rig = makeRig { $0.captureMode = .photo; $0.cameraPosition = .front }
         rig.engine.evidencePushForTesting = { _ in .init(syncState: .synced, metaFailureWasInterference: nil) }
         arm(rig)
-        let sensors: [SensorType] = [.motion, .power, .proximity, .touch]
+        let sensors: [SensorType] = [.motion, .power, .touch]   // on, as a new install has them
+        XCTAssertTrue(rig.settings.enabledSensors.isSuperset(of: sensors), "a control: the phone can make this sequence")
         for index in 0..<MonitoringEngine.aggregateFloodThreshold {   // fifteen ordinary triggers
             rig.engine.handleTrip(sensors[index % sensors.count])
             XCTAssertTrue(pump(until: { rig.engine.state == .armed && rig.camera.stills.count == index + 1 }, timeout: 3),
@@ -1731,10 +1733,15 @@ final class EngineCharacterizationTests: XCTestCase {
         rig.engine.handleTrip(.motion)   // the sixteenth
         XCTAssertTrue(pump(until: { rig.engine.escalation == .flood }, timeout: 3), "the sixteenth starts a flood")
         XCTAssertTrue(pump(until: { rig.engine.state == .armed }, timeout: 3))
+        func incidents() -> [Event] { rig.store.events.filter { !$0.isStateChange && !$0.triggeredSensors.isEmpty } }
+        let before = Set(incidents().map(\.id))
+        XCTAssertEqual(before.count, 16)
         rig.engine.handleTrip(.power)   // the seventeenth joins it
         settle(0.2)
-        let incidents = rig.store.events.filter { !$0.isStateChange && !$0.triggeredSensors.isEmpty }
-        XCTAssertEqual(incidents.count, 16, "the seventeenth is counted into the flood's record, not a record of its own")
+        XCTAssertEqual(Set(incidents().map(\.id)), before, "the seventeenth makes no record of its own")
+        let flood = incidents().filter { $0.sustainedCount != nil }
+        XCTAssertEqual(flood.map(\.sustainedCount), [2], "it is counted into the flood's record, one of the sixteen")
+        XCTAssertEqual(flood.first?.triggeredSensors, [.motion, .power], "which names its tripwire beside the sixteenth's")
         rig.engine.disarm()
     }
 

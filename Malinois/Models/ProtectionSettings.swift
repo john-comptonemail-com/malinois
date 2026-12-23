@@ -70,8 +70,9 @@ struct ProtectionSettings: Codable, Equatable {
         return filled
     }
 
-    /// The switchable tripwires in the app's own order. Touch is not one: it cannot be switched off.
-    static let switchableTripwires: [SensorType] = SensorType.allCases.filter { $0 != .touch }
+    /// The switchable tripwires in the app's own order. Touch is not one: it cannot be switched off. Nor is a tripwire of earlier
+    /// versions: a baseline that 1.16 recorded can hold Proximity, and the update that took it out is no change of the owner's (ADR 0121).
+    static let switchableTripwires: [SensorType] = SensorType.allCases.filter { $0 != .touch && !SensorType.retiredTripwires.contains($0) }
 
     /// Pure (unit-tested): the audit kinds for what changed between two snapshots, one per setting
     /// that changed, weakening or restoring, in a fixed order: the tripwires in the app's own

@@ -37,8 +37,7 @@ final class Item258RoundTTests: XCTestCase {
     private let visionCaption = "Movement seen by the camera - with Camera on, and only while the camera is warm "
         + "(plugged in on Auto, or Instant)."
     private let motionStallEntry = "Motion tripwire stalled and was restarted"
-    private let sensitivityCaption = "Power, Proximity and Touch have no sensitivity: a cable change, something close or "
-        + "any touch trips them."
+    private let sensitivityCaption = "Power and Touch have no sensitivity: a cable change or any touch trips them."
     private let deviceLabelCaption = "Names this device in evidence and on your other devices' Home. Leave blank to use "
         + "the model name shown; give two devices of the same model different labels."
     private var visionLines: [String] { [cameraOffLine, onBatteryLine, batterySaverLine, framesUnavailableLine] }

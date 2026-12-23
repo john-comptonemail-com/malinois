@@ -408,7 +408,7 @@ final class ProEntitlements: ObservableObject {
 /// instead of the raw settings. The `static` forms are pure and unit-tested.
 extension AppSettings {
 
-    /// Audio and vision are the Pro *tripwires*; everything else (motion/touch/power/proximity)
+    /// Audio and vision are the Pro *tripwires*; everything else (motion/touch/power)
     /// stays free so the free tier still detects the primary threats. Touch is in the result
     /// whatever the saved set says (item 83, ADR 0015) — belt and braces for the stored rule.
     static func effectiveSensors(_ enabled: Set<SensorType>, pro: Bool) -> Set<SensorType> {

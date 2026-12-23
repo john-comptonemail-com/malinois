@@ -37,6 +37,8 @@
   earlier ARM tap's test save is out or may still be made, that arm cancelled or not: from that tap's account lookup's
   start until the lookup ends with no save made or the save answers. The save's answer can still be a full iCloud,
   which shows at once, so no arm says "Nothing to fix." before it. The decisions are unchanged.
+- **Superseded in part 2026-12-23** by ADR 0121 (1.16.2): the line for Proximity on a device without the sensor is
+  gone from the list, with the tripwire. The other lines are unchanged.
 
 ## Context
 

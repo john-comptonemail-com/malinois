@@ -451,7 +451,7 @@ struct TrialWelcomeView: View {
                         tint: .green,
                         icon: "checkmark.shield",
                         rows: [
-                            ("sensor.tag.radiowaves.forward", "Detection and capture", "Motion, touch, power and proximity tripwires, with photo and video evidence."),
+                            ("sensor.tag.radiowaves.forward", "Detection and capture", "Motion, touch and power tripwires, with photo and video evidence."),
                             ("list.bullet.rectangle", "Your PIN-locked event log", "On this device, with export."),
                             ("bell", "The alarm and every hardening feature", "Siren, brute-force lockout, Guided Access support, anti-flooding.")
                         ])

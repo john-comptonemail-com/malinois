@@ -3,9 +3,9 @@
 //  MalinoisTests
 //
 //  The disarm-entry state machine on its own (1.3 step 7): a fake host records the side
-//  effects (proximity pause/resume, repaint) and answers whether the session is still
-//  active. The engine's end-to-end behaviour is pinned by the characterization tests; this
-//  file pins the machine's own logic — the two windows, the timeout/ceiling, attribution.
+//  effect (repaint) and answers whether the session is still active. The engine's
+//  end-to-end behaviour is pinned by the characterization tests; this file pins the
+//  machine's own logic — the two windows, the timeout/ceiling, attribution.
 //
 
 import XCTest
@@ -14,11 +14,7 @@ import XCTest
 @MainActor
 final class FakeDisarmEntryHost: DisarmEntryHost {
     var isSessionActive = true
-    private(set) var proximityPauses = 0
-    private(set) var proximityResumes = 0
     private(set) var repaints = 0
-    func pauseProximityForEntry() { proximityPauses += 1 }
-    func resumeProximityAfterEntry() { proximityResumes += 1 }
     func disarmPresentationChanged() { repaints += 1 }
 }
 
@@ -73,17 +69,16 @@ final class DisarmEntryCoordinatorTests: XCTestCase {
 
     // MARK: - Opening the pad
 
-    /// Opening the pad flips the mirror, pauses proximity, repaints, and — because the open
+    /// Opening the pad flips the mirror, repaints, and — because the open
     /// itself seeds the activity clock — presentation is suppressed straight away (A-02's
     /// bounded re-widening: one grace window for reaching the first key).
-    func testBeginOpensThePadSeedsTheGraceAndPausesProximity() {
+    func testBeginOpensThePadAndSeedsTheGrace() {
         let rig = makeRig()
         XCTAssertFalse(rig.coordinator.isActive)
         XCTAssertFalse(rig.coordinator.presentationSuppressed, "closed pad never suppresses")
         rig.coordinator.begin()
         XCTAssertTrue(rig.coordinator.isActive)
         XCTAssertEqual(rig.activeChanges, [true], "the mirror was told once")
-        XCTAssertEqual(rig.host.proximityPauses, 1)
         XCTAssertGreaterThanOrEqual(rig.host.repaints, 1)
         XCTAssertTrue(rig.coordinator.presentationSuppressed, "the open seeds the grace")
     }
@@ -140,14 +135,17 @@ final class DisarmEntryCoordinatorTests: XCTestCase {
 
     // MARK: - Timeout and ceiling
 
-    /// With no activity the pad times out on its own, flips the mirror back, and resumes
-    /// proximity — but only while the session is still active.
+    /// With no activity the pad times out on its own, flips the mirror back, and repaints, but only while the session is
+    /// still active.
     func testThePadTimesOutOnInactivity() {
-        let rig = makeRig()
+        var timing = Self.fastTiming
+        timing.disarmActivityGrace = 5   // the quiet window's own repaint far off
+        let rig = makeRig(timing: timing)
         rig.coordinator.begin()
+        let repaints = rig.host.repaints
         XCTAssertTrue(pump(until: { !rig.coordinator.isActive }, timeout: 1), "the inactivity timeout closes it")
         XCTAssertEqual(rig.activeChanges, [true, false])
-        XCTAssertEqual(rig.host.proximityResumes, 1, "proximity restored on close")
+        XCTAssertEqual(rig.host.repaints, repaints + 1, "repainted on close")
     }
 
     /// Activity keeps the pad open past a single timeout — but never past the absolute ceiling.
@@ -167,13 +165,14 @@ final class DisarmEntryCoordinatorTests: XCTestCase {
     }
 
     /// A timeout that fires after the session has ended (a disarm elsewhere) closes the state
-    /// but does not resume proximity — nothing to resume into.
-    func testATimeoutAfterTheSessionEndedDoesNotResumeProximity() {
+    /// but repaints nothing: there is no armed screen to return to.
+    func testATimeoutAfterTheSessionEndedRepaintsNothing() {
         let rig = makeRig()
         rig.coordinator.begin()
+        let repaints = rig.host.repaints
         rig.host.isSessionActive = false
         XCTAssertTrue(pump(until: { !rig.coordinator.isActive }, timeout: 1))
-        XCTAssertEqual(rig.host.proximityResumes, 0, "no resume once the session is over")
+        XCTAssertEqual(rig.host.repaints, repaints, "nothing once the session is over")
     }
 
     // MARK: - Teardown paths

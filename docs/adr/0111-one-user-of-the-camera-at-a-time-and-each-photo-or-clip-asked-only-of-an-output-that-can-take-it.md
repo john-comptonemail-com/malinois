@@ -4,6 +4,14 @@
   the arm's line approved; 2026-12-03: the engine fallback's notice (b), and A on gpt6.2-astra's end look at `91072ec6`
   (its fixes, tests and limits); BACKLOG items 259, 243 (glm-5.3-1), 247 (D6), 252 (glm53-3, mythos-B2) and 265; the
   design `docs/design/camera-capture.md`, revised for gpt6.2-astra's two looks)
+- **Amended 2026-12-22** (1.16.2, BACKLOG 290; full-8 of the full review): when Auto's lens is chosen. It was chosen at each warm-up
+  and each photo alone, so a phone laid face down once the armed session was live, put back face down after a photo in the hand,
+  or knocked just before going live, left Vision on the front lens, watching the table (the last of the first limits below, now
+  gone). Once the phone has lain one way for three seconds since it last turned, or since its readings began or began again, and
+  where the camera is kept warm on the other lens or was last asked onto it, the engine warms it on the right one: a warm-up like
+  any other, under decisions 4, 5 and 10, so a photo or clip that has the camera is not disturbed and Vision pauses and re-anchors
+  (in Test Sensors, whose calibration it can fall into, that starts over, in the time it has left). Three seconds, so that a phone being handled does not
+  start the camera again and again. A phone still held steadily in a hand is on the front lens, as before.
 - **Date:** 2026-12-02
 
 ## Context
@@ -81,8 +89,7 @@ ADR 0038's relaunch decision stands: a capture's reservation ends only when its 
   when the front was refused; the torch's mode is not checked (suspected, no iPhone found without it); the siren's move
   of the count can drop the only pending warm-up for Vision; the gates read `isBusy`, so after a stall the camera comes
   back only at the stalled work's late end; a disarm during a quarantine's release can leave the camera refused with no
-  line at the next arm; a capture whose time runs out just after an arm brings its line at the following arm; Auto picks
-  its lens by the phone's position at each warm-up, so a phone still in a hand stays on the front lens.
+  line at the next arm; a capture whose time runs out just after an arm brings its line at the following arm.
 - Limits from the end look (gpt6.2-astra at `91072ec6`, ruled 2026-12-03), each rare or suspected:
   - a stop skips Apple's stop call while iOS has the camera interrupted, and iOS can start it again when the
     interruption ends (a disarm, or a release in Battery saver, during an interruption; suspected; 1.14's code);

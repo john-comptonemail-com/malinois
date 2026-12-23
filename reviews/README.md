@@ -15,8 +15,8 @@ before the build is tested on devices.
 
 **What is here.** The reports are as the reviewers wrote them, with only details of the Mac they ran on taken out: its
 file paths, its time zone and its simulators' IDs. They are not corrected: a finding the check did not confirm is still
-in its report, and the release's page says why nothing was done about it. A finding still open that someone could use
-against a phone is left out of its report until its fix ships, and the release's page says where one was left out.
+in its report, and the release's page says why nothing was done about it. The developer can leave a finding that is
+still open out of its report until its fix ships; the release's page then says so.
 
 - [1.12](1.12/README.md): four full reviews, eleven reports.
 - [1.13](1.13/README.md): three full reviews, eight reports.

@@ -4,16 +4,16 @@
 //
 //  BACKLOG item 248, round d (the owner, 2026-11-16: "go", and "a" on item 123's remainder): the small defects item 250
 //  deferred to 1.14, with the encrypted-data reset found while the reading waits ("2a") and Home's mark-all-seen ("251
-//  a"). Each was checked in the code at b609ebc8 first. The proximity sensor is judged at a resume as the power sensor is
-//  (glm-5.3-16); the journal's rewrite reaches the medium before it takes the journal's place (item 234's A3); a clip's
-//  room is counted off the main thread (glm-5.3-35); a pull cut short by an account change does not leave the earlier
-//  pull's outcome on Home (glm-5.3-14); Share and Delete of a set-aside log search it once, not once for each file
-//  (item 232's DS-5); a re-upload asked while the reading waits reaches the log's records at the unlock; Home's
-//  mark-all-seen does not write the seen mark while the reading waits; and a binding to the iCloud account that could
-//  not be written or read when its record was made is written later, to the account in force then (item 123). Written
-//  before the fix: the first eleven fail at that commit; the guards beside them pass on both sides. With the fix: the
-//  one search's pure test, and the count the store and the reset's notice give. A plain file with its read permission
-//  removed stands in for a sealed one, with UIKit's answer given.
+//  a"). Each was checked in the code at b609ebc8 first. The journal's rewrite reaches the medium before it takes the
+//  journal's place (item 234's A3); a clip's room is counted off the main thread (glm-5.3-35); a pull cut short by an
+//  account change does not leave the earlier pull's outcome on Home (glm-5.3-14); Share and Delete of a set-aside log
+//  search it once, not once for each file (item 232's DS-5); a re-upload asked while the reading waits reaches the
+//  log's records at the unlock; Home's mark-all-seen does not write the seen mark while the reading waits; and a
+//  binding to the iCloud account that could not be written or read when its record was made is written later, to the
+//  account in force then (item 123). Written before the fix: the first eleven failed at that commit (two of them, of
+//  the proximity sensor, gone since 1.16.2); the guards beside them pass on both sides. With the fix: the one search's
+//  pure test, and the count the store and the reset's notice give. A plain file with its read permission removed stands
+//  in for a sealed one, with UIKit's answer given.
 //
 
 import XCTest
@@ -33,44 +33,6 @@ final class Item250RoundDTests: XCTestCase {
         Self.unsealTheStoresFiles()
         TestIsolation.tearDown()
         super.tearDown()
-    }
-
-    // MARK: - glm-5.3-16: proximity after a suspension (red at the red commit)
-
-    /// A cover that came while the armed session was suspended (an answered call, a Guided Access lock) is judged at the
-    /// resume, as the power sensor's change is: a state that changed while nobody could look is the event.
-    func testACoverDuringASuspensionTripsAtTheResume() {
-        let monitor = ProximityMonitor()
-        var near = false
-        monitor.proximityStateProvider = { near }
-        var trips: [SensorType] = []
-        monitor.onTrip = { trips.append($0) }
-        monitor.start()
-        settle(ProximityMonitor.restingStateSettle + 0.2)   // the resting state, clear, is seeded
-        near = true   // covered while suspended: no notice reached the sensor
-        monitor.resumeAfterSuspension()
-        XCTAssertEqual(trips, [.proximity])
-        monitor.stop()
-    }
-
-    /// The resting state moves with what happened during the suspension: a phone face down before it and picked up during
-    /// it is clear at the resume, so the next cover trips. The sensor stayed "near" and took that cover for no change.
-    func testTheFirstCoverAfterASuspensionTrips() {
-        let monitor = ProximityMonitor()
-        var near = true
-        monitor.proximityStateProvider = { near }
-        var trips: [SensorType] = []
-        monitor.onTrip = { trips.append($0) }
-        monitor.start()
-        settle(ProximityMonitor.restingStateSettle + 0.2)   // seeded: face down, at rest
-        near = false   // uncovered while suspended
-        monitor.resumeAfterSuspension()
-        XCTAssertEqual(trips, [], "a clear phone is no trip")
-        near = true
-        NotificationCenter.default.post(name: UIDevice.proximityStateDidChangeNotification, object: nil)
-        settle(0.2)
-        XCTAssertEqual(trips, [.proximity], "the first cover after the resume trips")
-        monitor.stop()
     }
 
     // MARK: - Item 234's A3: the journal's rewrite fully synced (red at the red commit)
@@ -437,11 +399,5 @@ final class Item250RoundDTests: XCTestCase {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         }
         return condition()
-    }
-
-    /// Spins the main run loop for `seconds`: the wait a test needs when what it checks is that nothing more happens.
-    private func settle(_ seconds: TimeInterval) {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
     }
 }

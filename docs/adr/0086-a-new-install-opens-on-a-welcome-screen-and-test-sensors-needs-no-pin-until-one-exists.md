@@ -22,6 +22,7 @@ show a stranger (SECURITY.md).
    work** and **Set a PIN**.
 3. **See it work opens Test sensors without a PIN,** since none exists; Done returns to the welcome screen. Nothing is
    recorded. A new install's tripwires (motion, power, proximity and touch) need no permission, so no prompt appears.
+   Superseded in part 2026-12-23 by ADR 0121: since 1.16.2 they are motion, power and touch.
 4. **Set a PIN** opens PIN setup, then Home. From then on Test sensors is behind the PIN (or the face or finger the
    owner allowed for it), as before.
    Since 1.15 (ADR 0113, BACKLOG item 265's group 4): on Pro, with backup on and an installation never verified, a

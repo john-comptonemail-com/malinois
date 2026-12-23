@@ -4,7 +4,7 @@ These are the project's architecture decision records: one file per decision, wr
 made and amended in place when it changed, as the source cites them ("ADR 0039"). A record that was later
 superseded, suspended or rejected stays here with its status, because the code and later records refer to it.
 The records cite a private findings ledger by item number; those entries are not published, and
-the numbers are kept so the records read as written. Taken from the private repository at commit 7d6cae3;
+the numbers are kept so the records read as written. Taken from the private repository at commit 0f1d519;
 published with each release from 1.8 on, as the source is.
 
 ◆ marks the records the security model rests on: the record comes before any response (ADR 0005), only the size limits remove records (ADR 0035), a sealed or surviving PIN is never taken for none (ADR 0040) and the covert response goes loud only on evidence of interference (ADR 0001). The PIN's rate limit, which fails closed, has no record of its own: SECURITY.md's PIN reference states it.
@@ -65,7 +65,7 @@ published with each release from 1.8 on, as the source is.
 | [ADR 0061: A burst of tamper alerts arrives quietly after its first three](0061-a-burst-of-tamper-alerts-arrives-quietly-after-its-first-three.md) | accepted |
 | [ADR 0062: In Siren mode the siren plays from this iPhone's speaker](0062-in-siren-mode-the-siren-plays-from-this-iphones-speaker.md) | accepted |
 | [ADR 0063: 1.9 hardening and engine components, in separately verified stages](0063-hardening-and-engine-components-in-separately-verified-stages.md) — 1.9's cloud and recovery fixes, then the engine's split into a cloud coordinator, a trip responder and an arming flow, each stage tested, reviewed and verified before the next, with no change in behavior. | accepted |
-| [ADR 0064: A covered proximity sensor may blank the screen while recording: kept, and said](0064-a-covered-proximity-sensor-may-blank-the-screen-while-recording.md) | accepted |
+| [ADR 0064: A covered proximity sensor may blank the screen while recording: kept, and said](0064-a-covered-proximity-sensor-may-blank-the-screen-while-recording.md) | superseded or suspended |
 | [ADR 0065: Evidence signing's format and its shared core](0065-evidence-signings-format-and-its-shared-core.md) — The fixed form the phone signs, its statements and the verifier's rules live in one folder of shared code, `MalinoisEvidence/`, which the app and the Mac verifier both build from. | accepted |
 | [ADR 0066: Evidence signing's signer](0066-evidence-signings-signer.md) — One Secure Enclave key per install, which Apple certifies at launch, signs each of this phone's records at each change once its write is on disk, the signatures kept in a file of their own beside the log. | accepted |
 | [ADR 0067: Evidence signing's export bundle](0067-evidence-signings-export-bundle.md) — Sharing a signed record adds a ZIP of the record with its signatures, its keys' certifications and its attachments, closed by an export statement the phone signs last. | accepted |
@@ -121,3 +121,4 @@ published with each release from 1.8 on, as the source is.
 | [ADR 0117: A record past its allowance reads "Record synced", the still stays with its record, and the clean-up counts what iCloud deleted](0117-a-record-past-its-allowance-reads-record-synced-the-still-stays-with-its-record-and-the-clean-ups-count.md) | accepted |
 | [ADR 0118: A PIN pad's answer counts only for its own visit, REC shows on every Malinois screen, and the Guided Access line comes first through calibration](0118-a-pin-pads-answer-counts-only-for-its-own-visit-rec-shows-on-every-malinois-screen-and-the-guided-access-line-comes-first-through-calibration.md) | accepted |
 | [ADR 0119: Under a root that is not Apple's, the Mac verifier's verdict is NOT CHECKED AGAINST APPLE, with exit status 3](0119-under-a-root-that-is-not-apples-the-mac-verifiers-verdict-is-not-checked-against-apple-with-exit-status-3.md) | accepted |
+| [ADR 0121: The Proximity tripwire is taken out, and its name stays for older events](0121-the-proximity-tripwire-is-taken-out-and-its-name-stays-for-older-events.md) | accepted |

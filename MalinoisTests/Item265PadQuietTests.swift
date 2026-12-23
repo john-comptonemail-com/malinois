@@ -22,11 +22,7 @@ import XCTest
 @MainActor
 final class Item265PadHost: DisarmEntryHost {
     var isSessionActive = true
-    private(set) var proximityPauses = 0
-    private(set) var proximityResumes = 0
     private(set) var presentationChanges = 0
-    func pauseProximityForEntry() { proximityPauses += 1 }
-    func resumeProximityAfterEntry() { proximityResumes += 1 }
     func disarmPresentationChanged() { presentationChanges += 1 }
 }
 
@@ -298,19 +294,5 @@ final class Item265PadQuietTests: XCTestCase {
         clock.advance(1)
         XCTAssertTrue(pad.warningSuppressed, "a second after the opening")
         XCTAssertTrue(pad.lightSuppressed)
-    }
-
-    /// T1: the engine's own pad pauses the proximity tripwire at its opening and resumes it at its Cancel (a guard).
-    func testTheProximityTripwireIsPausedWhileThePadIsUp() {
-        let phone = Item265ArmingRig.phone(timing: Self.timing) { $0.enabledSensors = [.touch, .motion, .proximity] }
-        let proximity = FakeSensorMonitor(type: .proximity)
-        phone.engine.replaceMonitorForTesting(proximity)
-        Item265ArmingRig.arm(phone)
-        defer { phone.engine.disarm() }
-        XCTAssertTrue(proximity.isWatching)
-        phone.engine.beginDisarmEntry()
-        XCTAssertFalse(proximity.isWatching, "paused at the opening")
-        phone.engine.endDisarmEntry()
-        XCTAssertTrue(proximity.isWatching, "resumed at the Cancel")
     }
 }

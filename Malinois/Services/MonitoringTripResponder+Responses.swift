@@ -336,7 +336,7 @@ extension MonitoringTripResponder {
         // become an ordinary event — indistinguishable from real evidence at prune time,
         // quietly pushing genuine events past the retention caps (F3). So also flood on the
         // overall *trigger* rate. Counting triggers (not raw sensor trips) is what makes
-        // this safe: a genuine tamper that fires motion + touch + proximity together is
+        // this safe: a genuine tamper that fires motion + touch + power together is
         // still ONE trigger, so a real burglary can't be misread as synthetic noise.
         recentTriggerTimes = recentTriggerTimes.filter { $0 >= cutoff }
         return Self.isAggregateFlood(recentTriggerTimes.count)
@@ -626,7 +626,7 @@ extension MonitoringTripResponder {
             switch position {
             case .front, .rear, .auto:
                 target = MonitoringEngine.resolvedCaptureCamera(choice: position,
-                                                    faceDown: UIDevice.current.orientation == .faceDown,
+                                                    faceDown: resolveAutoCamera() == .rear,
                                                     touched: triggeredSensors.contains(.touch))
             case .both:
                 bothRequested = true

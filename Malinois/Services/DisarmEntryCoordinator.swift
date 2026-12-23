@@ -9,9 +9,9 @@
 //  whether owner-disarm handling MIGHT be in progress (attribution — wide, opens on any
 //  touch-down) and whether the owner is ACTIVELY typing right now (presentation suppression —
 //  narrow, needs a recent keypress on an open pad). The engine hosts it for the few side
-//  effects it cannot do itself (pause the proximity blanking, refresh the screen), mirrors
-//  `isActive` into its own @Published property so the PIN pad view is unchanged, and owns
-//  what happens to the attributed events (mark + re-exfiltrate) on a successful PIN.
+//  effects it cannot do itself (refreshing the screen), mirrors `isActive` into its own
+//  @Published property so the PIN pad view is unchanged, and owns what happens to the
+//  attributed events (mark + re-exfiltrate) on a successful PIN.
 //
 
 import Foundation
@@ -22,10 +22,6 @@ protocol DisarmEntryHost: AnyObject {
     /// Whether monitoring is still active (armed / triggered) — a timeout that fires after a
     /// disarm must not touch anything.
     var isSessionActive: Bool { get }
-    /// Proximity blanks the display when the sensor is covered, which would hide the PIN pad;
-    /// pause just that sensor while the pad is open, and restore it (Pro-aware) when it closes.
-    func pauseProximityForEntry()
-    func resumeProximityAfterEntry()
     /// The pad opened or closed, or a fresh warning's wait ended (its quiet window; the flash waits on the pad alone since
     /// BACKLOG 276's neon-2) — repaint the screen, and show a warning the quiet window postponed (item 167's A1).
     func disarmPresentationChanged()
@@ -178,7 +174,6 @@ final class DisarmEntryCoordinator {
         let now = uptimeNow()
         lastKeyAt = now
         openedAt = now
-        host?.pauseProximityForEntry()
         host?.disarmPresentationChanged()
         scheduleTimeout()
         scheduleQuietEnd()
@@ -209,7 +204,6 @@ final class DisarmEntryCoordinator {
         candidateSince = nil
         candidateEventIDs.removeAll()
         guard host?.isSessionActive == true else { return }
-        host?.resumeProximityAfterEntry()
         host?.disarmPresentationChanged()
     }
 
@@ -219,8 +213,8 @@ final class DisarmEntryCoordinator {
     }
 
     /// A correct PIN: the owner. Tear the entry state down and hand back the events captured
-    /// while the pad was open, for the engine to mark owner-attributed. Does NOT resume
-    /// proximity or repaint — the session is transitioning to `.disarmed`, which the engine
+    /// while the pad was open, for the engine to mark owner-attributed. Does NOT
+    /// repaint: the session is transitioning to `.disarmed`, which the engine
     /// handles. Returns an empty set when there is nothing to attribute.
     func takeOwnerEventsOnDisarm() -> Set<UUID> {
         timer?.invalidate(); timer = nil

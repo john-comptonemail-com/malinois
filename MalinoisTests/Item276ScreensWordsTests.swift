@@ -8,8 +8,8 @@
 //  the PIN costs. mythos-12: Home's line after an
 //  interrupted armed session, in new words, until the owner's own ARM tap and across a relaunch. mythos-14: a quiet log
 //  entry when an alert ended with the siren unsounded. mythos-16: "Checking iCloud…" while the owner's ARM tap's iCloud
-//  checks are out, in place of "Nothing to fix.". mythos-18: a low battery not charging on the arming list. mythos-19:
-//  Proximity on a device without the sensor, on the arming list and in Test sensors. Written before the change, red at
+//  checks are out, in place of "Nothing to fix.". mythos-18: a low battery not charging on the arming list. (mythos-19's
+//  words, on a device without the proximity sensor, went with that tripwire in 1.16.2: item 291.) Written before the change, red at
 //  that commit against compile-only stubs; the tests named as guards pass on both sides.
 //
 
@@ -36,8 +36,6 @@ final class Item276ScreensWordsTests: XCTestCase {
     private static let checking = "Checking iCloud…"
     private static let lowBattery = "The battery is at 20% or less and not charging. Plug in this iPhone, or it may shut "
         + "down while armed."
-    private static let proximityLine = "Proximity isn't available on this device, so it can't trip."
-    private static let proximityRow = "Not available on this device"
 
     override func setUp() {
         super.setUp()
@@ -45,7 +43,6 @@ final class Item276ScreensWordsTests: XCTestCase {
     }
 
     override func tearDown() {
-        MainActor.assumeIsolated { ProximityMonitor.availableForTesting = nil }
         TestIsolation.tearDown()
         super.tearDown()
     }
@@ -316,36 +313,6 @@ final class Item276ScreensWordsTests: XCTestCase {
             .environmentObject(phone.entitlements).environmentObject(phone.settings),
                                             until: { $0.contains(Self.lowBattery) }).shown
         XCTAssertFalse(shown.contains(ArmCheck.nothingToFix), "\(shown)")
-    }
-
-    // MARK: - mythos-19: Proximity on a device without the sensor
-
-    /// Proximity on, on a device without the sensor: the line, in orange; off, or with the sensor, none. Red: never.
-    func testProximityWithoutTheSensorIsOnTheList() {
-        ProximityMonitor.availableForTesting = false
-        let phone = Item265ArmingRig.phone { $0.enabledSensors = [.touch, .motion, .proximity] }
-        phone.engine.beginArming()
-        defer { phone.engine.cancelArming() }
-        let line = ArmCheck.lines(phone.engine.armCheckInput).first { $0.text == Self.proximityLine }
-        XCTAssertEqual(line?.level, .orange, "the line")
-        phone.settings.enabledSensors = [.touch, .motion]
-        XCTAssertFalse(ArmCheck.lines(phone.engine.armCheckInput).contains { $0.text == Self.proximityLine }, "Proximity off")
-        phone.settings.enabledSensors = [.touch, .motion, .proximity]
-        ProximityMonitor.availableForTesting = true
-        XCTAssertFalse(ArmCheck.lines(phone.engine.armCheckInput).contains { $0.text == Self.proximityLine }, "the sensor")
-    }
-
-    /// Test sensors' Proximity row says so, in place of its reading. Red: the reading row.
-    func testTestSensorsSaysProximityIsNotAvailable() async throws {
-        ProximityMonitor.availableForTesting = false
-        let phone = Item265ArmingRig.phone { $0.enabledSensors = [.touch, .motion, .proximity] }
-        let screen = DryRunView()
-            .environmentObject(phone.engine)
-            .environmentObject(phone.settings)
-            .environmentObject(phone.entitlements)
-            .environmentObject(CameraController())
-        let shown = try await shownOnScreen(screen, until: { $0.contains(Self.proximityRow) }).shown
-        XCTAssertTrue(shown.contains(Self.proximityRow), "\(shown)")
     }
 
     // MARK: - Laying out a screen that stays up

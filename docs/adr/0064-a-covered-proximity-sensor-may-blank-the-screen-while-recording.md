@@ -1,6 +1,6 @@
 # ADR 0064: A covered proximity sensor may blank the screen while recording: kept, and said
 
-- **Status:** accepted
+- **Status:** superseded by ADR 0121 (2026-12-22, 1.16.2: the Proximity tripwire is taken out)
 - **Date:** 2026-10-30
 
 ## Context

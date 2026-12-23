@@ -104,6 +104,27 @@ final class Item90ExportTests: XCTestCase {
         XCTAssertNotNil(control, "the signed record has one")
     }
 
+    /// An event of 1.16 that names Proximity, signed there and shared after the update that took the tripwire out (BACKLOG 291, ADR 0121): Share
+    /// makes its bundle, and it checks out by the check the Mac verifier runs, the name among the signed facts. A guard: nothing of it changed.
+    func testAnEventSignedBeforeProximityWentIsSharedAndChecksOut() async throws {
+        let (signer, keys, chain) = try makeSigner()
+        await signer.certifyIfNeeded(records: [])
+        var record = trip(1)
+        record.triggeredSensors = [.motion, .proximity]
+        await signer.logWritten(generation: 1, events: [record])
+        let later = signedAt.addingTimeInterval(86_400)
+        let updated = EvidenceSigner(file: file, keys: keys, mediaDirectory: media, app: "1.16.2 (98)", now: { later }, retryAfter: 0)
+        await updated.certifyIfNeeded(records: [record.id])   // the update's first start, which reads the log and signs nothing again
+        await updated.logWritten(generation: 1, events: [record])
+        let made = try await exporter(updated).folder(of: record, log: [record], in: out)
+        let report = try check(try XCTUnwrap(made, "Share has a bundle for it"), chain)
+        XCTAssertEqual(report.problems, [])
+        XCTAssertEqual(report.revisions.map(\.app), ["1.10 (81)"], "the signature is the earlier version's")
+        XCTAssertEqual(report.export?.app, "1.16.2 (98)")
+        XCTAssertEqual(report.revisions.first?.facts.first { $0.key == "triggeredSensors" }?.value,
+                       .array([.string("motion"), .string("proximity")]))
+    }
+
     func testTheExportStatementIsKeptSoTheNextBundleHasNoGapWhereItWas() async throws {
         let (signer, _, chain) = try makeSigner()
         await signer.certifyIfNeeded(records: [])

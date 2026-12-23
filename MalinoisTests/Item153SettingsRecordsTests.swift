@@ -99,7 +99,7 @@ final class Item153SettingsRecordsTests: XCTestCase {
         XCTAssertEqual(ProtectionSettings.changeKinds(from: before, to: before), [])
     }
 
-    /// Sensitivity is named only for the tripwires Settings offers it for: Power and Proximity are binary.
+    /// Sensitivity is named only for the tripwires Settings offers it for: Power is binary, and Proximity is of earlier versions.
     func testSensitivityIsNamedOnlyWhereSettingsOffersIt() {
         var levels = snapshot().sensitivities ?? [:]
         levels[.power] = .high

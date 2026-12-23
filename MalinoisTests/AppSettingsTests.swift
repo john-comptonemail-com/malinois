@@ -196,10 +196,10 @@ final class AppSettingsTests: XCTestCase {
     /// Audio is the only Pro *tripwire*; every other sensor stays free so the free tier still
     /// detects the primary threats. Pro is a pass-through.
     func testEffectiveSensorsGateOnlyProTripwires() {
-        let all: Set<SensorType> = [.motion, .power, .proximity, .touch, .audio, .vision]
+        let all: Set<SensorType> = [.motion, .power, .touch, .audio, .vision]
         XCTAssertEqual(AppSettings.effectiveSensors(all, pro: true), all, "Pro keeps everything")
         XCTAssertEqual(AppSettings.effectiveSensors(all, pro: false),
-                       [.motion, .power, .proximity, .touch], "free drops audio and vision")
+                       [.motion, .power, .touch], "free drops audio and vision")
         // Motion — the primary threat — is never gated.
         XCTAssertTrue(AppSettings.effectiveSensors([.motion], pro: false).contains(.motion))
     }
@@ -211,7 +211,7 @@ final class AppSettingsTests: XCTestCase {
     /// that nothing happened. Derived from `allCases` so a newly added sensor is covered
     /// automatically rather than needing this test updated.
     func testEffectiveSensorsStripsExactlyTheDeclaredProTripwires() {
-        let all = Set(SensorType.allCases)
+        let all = Set(SensorType.allCases).subtracting(SensorType.retiredTripwires)
         let stripped = all.subtracting(AppSettings.effectiveSensors(all, pro: false))
         XCTAssertEqual(stripped, SensorType.proTripwires,
                        "the entitlement clamp must strip exactly SensorType.proTripwires — no more, no less")
@@ -229,15 +229,19 @@ final class AppSettingsTests: XCTestCase {
     }
 
     /// Item 74 line 2, ruled "captions only" (owner, 2026-09-29): with Rear or Auto, a touch
-    /// landing during a rear capture gets no front photo, so their captions point at Both, and
-    /// the Vision tripwire's hint offers Both beside Auto and Rear. No em-dashes on screens.
-    func testRearAndAutoCaptionsAndTheVisionHintPointAtBoth() {
+    /// landing during a rear capture gets no front photo, so their captions point at Both. The
+    /// Vision tripwire's hint sent a phone lying face down to Both until 1.16, where Vision
+    /// watches through the front camera, at the table: since 1.16.1 it names Rear and says so
+    /// (1.17's full review, full-1; BACKLOG 290). No em-dashes on screens.
+    func testRearAndAutoCaptionsPointAtBothAndTheVisionHintAtRear() {
         for choice in [CameraChoice.rear, .auto] {
             XCTAssertTrue(choice.pickerCaption?.contains("Both uses the front and rear cameras at once") == true, "\(choice)")
         }
         XCTAssertNil(CameraChoice.front.pickerCaption)
         XCTAssertNil(CameraChoice.both.pickerCaption, "Both's caption depends on the device and stays in the view")
-        XCTAssertTrue(CameraChoice.faceDownVisionHint.contains("or to Both"))
+        XCTAssertTrue(CameraChoice.faceDownVisionHint.contains("Camera to Rear, so that Vision watches the room."))
+        XCTAssertTrue(CameraChoice.faceDownVisionHint.contains("With Both, Vision watches through the front camera"))
+        XCTAssertFalse(CameraChoice.faceDownVisionHint.contains("or to Both"))
         for text in [CameraChoice.rear.pickerCaption, CameraChoice.auto.pickerCaption, CameraChoice.faceDownVisionHint] {
             XCTAssertFalse(text?.contains("\u{2014}") == true, "no em-dashes on screens")
         }

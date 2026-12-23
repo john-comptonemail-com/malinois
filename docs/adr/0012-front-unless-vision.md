@@ -1,6 +1,15 @@
 # ADR 0012: The camera captures from the front unless the Vision tripwire is on
 
 - **Status:** accepted
+- **Amended 2026-12-22** (1.16.2, BACKLOG 290; full-1 and full-2 of the full review, both confirmed). **How Auto knows that the phone
+  lies face down.** It asked iOS's orientation (`UIDevice.orientation`), which stands still while Portrait Orientation Lock is on,
+  so Auto stayed on the front lens. It asks the accelerometer now: over 0.8 g through the screen by the average of the last
+  second, within about 37 degrees of flat. iOS's orientation answers only where there is no such reading. Back on screen, as after a
+  lock, the readings are asked for afresh and none from before counts, so for a moment iOS's orientation answers: under the lock a
+  photo of that moment is the front lens's, and Vision's lens is put right a few seconds later (ADR 0111 as amended).
+  **What Settings' hint under Vision says.** For a phone lying face down it offered Both beside Auto and Rear, for a photo of the
+  screen's side (the last consequence below), though with Both Vision watches the table through the front lens. It names Rear now,
+  and says what Vision sees with Both. The captions of Rear and Auto still point at Both, for the photo of whoever lifts the phone.
 - **Date:** 2026-09-05
 
 ## Context

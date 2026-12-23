@@ -1,6 +1,6 @@
 # ADR 0015: The Touch tripwire is always on
 
-- **Status:** accepted; amended 2026-11-23 (below)
+- **Status:** accepted; amended 2026-11-23 (below); superseded in part by ADR 0121 (2026-12-23, below)
 - **Date:** 2026-09-26
 
 ## Context
@@ -54,3 +54,8 @@ on; keep the switch and call "off" unsupported; keep it behind a warning — and
 BACKLOG item 258's Codex-7: Settings offered Touch a sensitivity that nothing read, a touch tripping at press-down
 whatever the setting. Since 1.14 Settings offers it none, and says that Touch trips at any touch; its older settings
 records are still read.
+
+## Superseded in part (2026-12-23) by ADR 0121
+
+Decision 2 says that `AppSettings.withTouch(_:)` adds Touch and changes nothing else. Since 1.16.2 it also takes the
+Proximity tripwire of earlier versions out of the set, in the same three places. The rest of the decision stands.

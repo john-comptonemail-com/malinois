@@ -79,10 +79,10 @@ final class Item276AlertBurstLockTests: XCTestCase {
                                                 burstLast: nil, lastSounded: base.addingTimeInterval(-10)),
                               defaults: defaults, key: "burst")
             let levels = Collected<UInt>()
-            let base = self.base
+            let base = self.base, shared = Shared(defaults: defaults)
             let finished = Self.onThreads([
-                { levels.add(path.deliver(now: base, defaults: defaults)) },
-                { levels.add(path.deliver(now: base, defaults: defaults)) },
+                { levels.add(path.deliver(now: base, defaults: shared.defaults)) },
+                { levels.add(path.deliver(now: base, defaults: shared.defaults)) },
             ])
             XCTAssertTrue(finished, "\(path): both delivered")
             let loud = UNNotificationInterruptionLevel.timeSensitive.rawValue
@@ -100,16 +100,16 @@ final class Item276AlertBurstLockTests: XCTestCase {
     /// alone.
     func testTheTimeIsReadInsideTheLock() throws {
         for path in Path.allCases {
-            let defaults = try defaults()
+            let defaults = try defaults(), shared = Shared(defaults: defaults)
             let first = base, second = base.addingTimeInterval(1)
             let meeting = SlowClock()
             Thread {
-                _ = path.deliver(now: meeting.read(returning: first), defaults: defaults)
+                _ = path.deliver(now: meeting.read(returning: first), defaults: shared.defaults)
                 meeting.firstDone.signal()
             }.start()
             XCTAssertEqual(meeting.reading.wait(timeout: .now() + 2), .success, "\(path): the first reads its time")
             Thread {
-                _ = path.deliver(now: second, defaults: defaults)
+                _ = path.deliver(now: second, defaults: shared.defaults)
                 meeting.secondDone.signal()
             }.start()
             XCTAssertEqual(meeting.firstDone.wait(timeout: .now() + 3), .success, "\(path): the first finished")
@@ -175,7 +175,7 @@ private final class SlowClock: @unchecked Sendable {
 /// both read the record before either writes it, as two threads of one process can. With one lock around the read, the
 /// decision and the write, the second cannot read until the first has written, so the first's wait runs out and the two
 /// go in turn.
-private final class ThreadedDefaults: UserDefaults, @unchecked Sendable {
+private final class ThreadedDefaults: UserDefaults {
     var meetingReads = 0
     private let lock = NSLock()
     private var reads = 0
@@ -195,4 +195,11 @@ private final class ThreadedDefaults: UserDefaults, @unchecked Sendable {
         }
         return super.dictionary(forKey: defaultName)
     }
+}
+
+/// `ThreadedDefaults` as the threads share it. A box, and not `@unchecked Sendable` on the class: Swift 6.4.4 does not take that
+/// word for a subclass of `UserDefaults` when it compiles this file together with certain others, and which those are goes by the
+/// Mac's number of cores (Xcode Cloud's build 41 stopped here, on code that had compiled on the owner's Mac; BACKLOG 290).
+private struct Shared: @unchecked Sendable {
+    let defaults: ThreadedDefaults
 }

@@ -7,11 +7,13 @@
 
 import Foundation
 
-/// The identities of every sensor tripwire the engine can arm.
+/// The identities of the tripwires, and of the Camera. `proximity` is one of earlier versions: since 1.16.2 it is never
+/// enabled or armed, and stays a value only so that events and settings records of those versions, here and on the owner's
+/// other devices, are read (ADR 0121).
 enum SensorType: String, Codable, CaseIterable, Identifiable {
     case motion
     case power
-    case proximity
+    case proximity   // of earlier versions: see above
     case audio
     case vision
     case camera
@@ -43,7 +45,7 @@ enum SensorType: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .motion:    return "The phone itself is moved, tilted or bumped."
         case .power:     return "The charging cable is pulled or plugged in."
-        case .proximity: return "Something comes close to the front of the phone."
+        case .proximity: return ""   // no switch offers it (ADR 0121)
         case .audio:     return "A sudden sound nearby, louder than the room's usual level."
         case .vision:    return "Movement seen by the camera - with Camera on, and only while the camera is warm (plugged in on Auto, or Instant)."
         case .camera:    return "Capture photo or video evidence when a tripwire fires."
@@ -68,7 +70,7 @@ enum SensorType: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .motion:    return "Bump or lift the phone, or tilt it."
         case .power:     return "Plug in or unplug the charging cable."
-        case .proximity: return "Cover the top of the phone near the front camera. The screen turns off while it's covered - that IS the sensor working; you'll see the count go up when you uncover."
+        case .proximity: return ""   // Test Sensors has no row of it (ADR 0121)
         case .audio:     return "Clap or speak close to the phone."
         case .vision:    return "Wave a hand in front of the camera. Needs the camera warm, as when armed: Instant mode, or Auto while charging; otherwise it shows \"No frames\"."
         case .camera:    return "Captures evidence on any trigger."
@@ -79,13 +81,16 @@ enum SensorType: String, Codable, CaseIterable, Identifiable {
     /// Camera is the evidence-capture device, not itself a tripwire the user
     /// selects to "trip on". These are the sensors that can start an event.
     static var tripwires: [SensorType] {
-        [.motion, .power, .proximity, .audio, .vision, .touch]
+        [.motion, .power, .audio, .vision, .touch]
     }
 
-    /// The tripwires with a sensitivity setting, in Settings' order: Power and Proximity are binary. The settings records
+    /// A tripwire of earlier versions, which is never enabled or armed (ADR 0121).
+    static let retiredTripwires: Set<SensorType> = [.proximity]
+
+    /// The tripwires with a sensitivity setting, in Settings' order: Power is binary. The settings records
     /// (1.8.2's step 22) read it, Touch's among them, though Settings offers Touch none since 1.14 (`sensitivityPickers`).
     static var sensitivityTripwires: [SensorType] {
-        tripwires.filter { $0 != .power && $0 != .proximity }
+        tripwires.filter { $0 != .power }
     }
 
     /// The tripwires Settings offers a sensitivity picker for: not Touch, which trips at any contact whatever the setting

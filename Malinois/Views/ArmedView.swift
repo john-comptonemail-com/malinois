@@ -35,6 +35,8 @@ struct ArmedView: View {
     @GestureState private var fingerDown = false
 
     private let holdSeconds: Double = 5
+    /// What a test finds the Touch layer's shape by: where a finger is a touch (BACKLOG 290).
+    static let touchArea = "Touch tripwire's area"
 
     var body: some View {
         ZStack {
@@ -66,8 +68,11 @@ struct ArmedView: View {
                 // that start together count once), the start of a press-and-hold too; the
                 // hold reveals the disarm pad (and raises brightness so the pad is visible).
                 Color.black
-                    .ignoresSafeArea()
+                    // The shape first, then past the safe areas: the other way round it stops at them, and a finger at the
+                    // very top or bottom of the screen is no touch (full-5). The Calibrated card has the same order.
                     .contentShape(Rectangle())
+                    .reportedFrame(Self.touchArea)
+                    .ignoresSafeArea()
                     // `fingerDown` turns on at press-DOWN and off at release or cancellation, and
                     // the change below logs the touch trip and closes the attribution window.
                     .touchTripwireLayer(press: $fingerDown,

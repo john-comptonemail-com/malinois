@@ -335,9 +335,7 @@ final class MonitoringEngine: ObservableObject {
     @Published var dryRunReadings: [SensorType: SensorReading] = [:]
     /// Last "would-trip" time per sensor, so the test view can flash it.
     @Published var dryRunTrips: [SensorType: Date] = [:]
-    /// Cumulative would-trip count per sensor — a persistent tally that survives
-    /// proximity blanking the screen, so the user can confirm it fired even though
-    /// the display was off while covered.
+    /// Cumulative would-trip count per sensor, a persistent tally.
     @Published var dryRunCounts: [SensorType: Int] = [:]
     /// Seconds until dry-run calibration begins — a visible "set the phone down" settle window,
     /// so the motion noise floor isn't learned from the hand that just tapped "Test sensors".
@@ -634,9 +632,10 @@ final class MonitoringEngine: ObservableObject {
         // The first-use protection baseline (kept if a valid one was saved, so a change left unreported across a
         // restart is still caught, D6) and the device name, once the settings can be read (ADR 0055).
         runLaunchWorkWhenSettingsResolve()
-        // Enables UIDevice.orientation (face-up/face-down) for the "Auto" camera.
+        // Enables UIDevice.orientation (face-up/face-down), Auto's answer where the accelerometer gives none.
         UIDevice.current.beginGeneratingDeviceOrientationNotifications()
         buildMonitors()
+        phonePosition.onSettled = { [weak self] in self?.chooseAutosLensAgain() }
         observeGuidedAccess()
         observeBatteryState()
         observeRemotePush()
@@ -1160,11 +1159,10 @@ final class MonitoringEngine: ObservableObject {
     private func buildMonitors() {
         let motion = makeMotionMonitor()   // stall reports wired (item 144 (g))
         let power = PowerMonitor()
-        let proximity = ProximityMonitor()
         let audio = makeAudioMonitor()   // health reports wired (item 105, F-09)
         let vision = VisionMonitor()
         monitors = [
-            .motion: motion, .power: power, .proximity: proximity, .audio: audio, .vision: vision
+            .motion: motion, .power: power, .audio: audio, .vision: vision
         ]
         // Frames from the camera's video tap feed the vision tripwire (BACKLOG 16).
         // With each frame, the still of Vision's reference when it asked for one; and its asking goes to the camera
@@ -1568,6 +1566,7 @@ final class MonitoringEngine: ObservableObject {
         camera.clipAudio = Self.clipAudioAllowed(setting: settings.clipAudio,
                                                  micGranted: camera.microphonePermission == .granted)
         let target = engineWarmUpTarget
+        lensAskedFor = target
         let admission = camera.moveAdmissionCount()
         // A warm-up onto another lens than the camera last ran pauses Vision until its own completion (item 252's
         // mythos-B2): frames carry no lens, so one from the lens before must not count against the new one.
@@ -1583,6 +1582,9 @@ final class MonitoringEngine: ObservableObject {
             }
         }
     }
+
+    /// The lens the last engine warm-up asked for, which the camera may not have reached yet, for `chooseAutosLensAgain`.
+    private var lensAskedFor: CameraChoice?
 
     /// The lens an engine warm-up asks for: both cameras where the device can and the setting says so, unless both failed
     /// in this armed session (B's rule 5); the rear for Rear; Auto's lens by the phone's position now; else the front.
@@ -2206,14 +2208,46 @@ final class MonitoringEngine: ObservableObject {
 
     // MARK: - The camera chosen for a capture
 
-    /// Resolves the "Auto (Rear when face down)" camera: rear only when iOS reports
-    /// `.faceDown` (screen hidden, rear lens up); front for every other orientation,
+    /// How the phone lies, for Auto: read while the phone is armed or Test Sensors is open (BACKLOG 290, full-2).
+    let phonePosition = PhonePosition()
+
+    /// From the ARM tap, or Test Sensors' opening, to its end: with Auto chosen and the camera on, how the phone lies is read.
+    func readHowThePhoneLies() {
+        if effectiveCameraPosition == .auto, settings.isEnabled(.camera) { phonePosition.start() }
+    }
+
+    /// The phone has lain one way for a while (`PhonePosition.onSettled`): Auto's lens is chosen again where the camera is kept warm
+    /// on the other one, or was last asked onto it, as after a phone laid down once the armed session was live, put back after a
+    /// photo in the hand, or knocked just before going live (full-8). Vision pauses and re-anchors as at every change of lens
+    /// (`warmActiveCamera`). A photo or clip that has the camera, and a trip still answered, choose at their own end.
+    private func chooseAutosLensAgain() {
+        guard effectiveCameraPosition == .auto, cameraShouldBeWarm, !isHandlingTrigger,
+              sessionPhase.runningAndIdle || (dryRunActive && visionTapWanted) else { return }
+        let lens = engineWarmUpTarget
+        if camera.visionLens != lens || lensAskedFor != lens { warmActiveCamera() }
+    }
+
+    /// Resolves the "Auto (Rear when face down)" camera: rear only while the phone lies face
+    /// down (screen hidden, rear lens up) by the accelerometer, or, with no reading of the last second, by the orientation
+    /// iOS reports, which stands still under Portrait Orientation Lock (full-2); front for every other orientation,
     /// including propped and standing — Auto cannot know which side of an upright phone
     /// faces the room (the short Settings label drops the "otherwise Front" that used to
     /// spell this out, because it was truncated in the settings row).
     func resolveAutoCamera() -> CameraChoice {
-        UIDevice.current.orientation == .faceDown ? .rear : .front
+        phonePosition.isFaceDown ?? iOSSaysFaceDown ? .rear : .front
     }
+
+    /// iOS's own orientation, which stands still while Portrait Orientation Lock is on.
+    private var iOSSaysFaceDown: Bool {
+        #if DEBUG
+        if let iOSSaysFaceDownForTesting { return iOSSaysFaceDownForTesting }
+        #endif
+        return UIDevice.current.orientation == .faceDown
+    }
+    #if DEBUG
+    /// What iOS's orientation says in a test, the Simulator's own otherwise.
+    var iOSSaysFaceDownForTesting: Bool?
+    #endif
 
     /// Pure (unit-tested). The lens a trigger response uses (owner, 2026-09-05; item 69):
     /// Auto is rear only while the phone lies face down; Rear switches to the front lens when
@@ -2311,6 +2345,7 @@ final class MonitoringEngine: ObservableObject {
         tripResponder.resetFloodAfterDisarm()
         armingFlow.clearReview()
         for (_, m) in monitors { m.stop() }
+        phonePosition.stop()
         stopThermalSentinel()   // item 38
         stopObservingArmedEntries()   // BACKLOG 265's group 6, part 8
         clockWatch.stop()       // item 113
@@ -2358,13 +2393,6 @@ final class MonitoringEngine: ObservableObject {
 
 extension MonitoringEngine: DisarmEntryHost {
     var isSessionActive: Bool { state.isActive }
-    func pauseProximityForEntry() { monitors[.proximity]?.stop() }
-    func resumeProximityAfterEntry() {
-        // The Pro-aware set, not the raw setting: proximity is free today so these agree, but
-        // restarting a monitor the engine considers disabled would be a fail-open if any future
-        // gate ever touched it.
-        if sensorEnabled(.proximity) { monitors[.proximity]?.start() }
-    }
     func disarmPresentationChanged() {
         refreshBrightness()
         presentOwedAlertIfDue()
@@ -2774,6 +2802,7 @@ extension MonitoringEngine: MonitoringArmingHost {
         ratingRequestPending = false   // a rating request still waiting was for the calm watch before (codex-16)
         recordProtectionChanges()             // item 91: a change is on the record before the session starts
         armedPro = entitlements.proActive     // snapshot Pro for the whole session (trial began at launch)
+        readHowThePhoneLies()                 // for Auto, before the camera's first lens (full-2)
         // The clip-audio decision must reach the camera on EVERY arm, not only when the
         // readiness policy pre-warms it: on battery with Auto readiness the camera cold-starts
         // at the trigger, and 1.3 (40) left the mic off there (item 69, leg 8 on 40).

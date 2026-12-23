@@ -38,7 +38,8 @@ I did find three problems worth fixing and four smaller ones. All of them are al
    This needs the person SECURITY.md already describes: someone who has your Apple Account on a device they control and can write records to it. They save one record whose time is "not a number". Each of your iPhones takes it in at its next pull, which a push normally starts at once. From then until Malinois is restarted, that iPhone cannot save its event log and signs nothing new; Home says "storage may be full", which is not the cause. After a restart the next pull brings the record back. New events are not lost outright (each is still written to the journal as it starts, and its photos are still saved), but what is added to an event after it starts (its end, a growing count, a wrong-PIN count) is lost if the app stops, and no evidence ZIP can be made for events recorded meanwhile. SECURITY.md says such a record "buys distraction in the log, not reach into the on-device record"; this one reaches it.
    What to do: refuse a record whose date is not a real date (two lines, plus tests).
 
-4. *(A finding is left out here until its fix ships; the release's page says so.)*
+4. **The PIN pad can probably be watched through screen mirroring, a screen recording, or a computer on the cable, and Malinois says nothing (fable-4, Medium, suspected).**
+   Someone with a moment at your unlocked iPhone, or who knows its passcode, starts Screen Mirroring to their Mac, or pairs a computer that your charging cable leads to. You arm, come back, hold, and type your PIN. They see the pad and the keys. Malinois never checks whether the screen is being copied elsewhere. To settle it: mirror your iPhone to a Mac, arm under Guided Access, disarm, and watch the Mac. If the pad shows, Malinois should warn on the arming screen and above the pad, and write a status entry, whenever iOS reports the screen as captured.
 
 5. **The wait after wrong PINs only counts down while the iPhone is awake (fable-5, Low).** The help page says "up to an hour". With the iPhone locked in a pocket the hour barely moves.
 
@@ -51,7 +52,7 @@ I did find three problems worth fixing and four smaller ones. All of them are al
 - **Before submission:** nothing in the build.
 - **With the release's documents, which need no new build:** correct the three sentences in SECURITY.md listed in part 3 (a, b, c). Sentence a is false whenever an armed session ends without a disarm. Sentences a and b are already published with 1.12; c is new in 1.13's text.
 - **Later, in 1.14:** fable-1, fable-2 and fable-3, each with the tests below. Each changes how evidence is handled, so I would not squeeze them into a build that has already passed its runs. fable-1 has a hard date: before August 2027.
-- **After one device check:** fable-4 (left out here until its fix ships).
+- **After one device check:** fable-4.
 - **When convenient:** fable-5, fable-6, fable-7, and the camera permission text (part 3, e), which needs a build.
 
 ## 2. Findings
@@ -221,9 +222,17 @@ func testNoCopyFromICloudStopsTheLogSaving() async {
 
 **When.** Later (1.14), unless another build is made anyway; the decoder guard is two lines.
 
-### fable-4 (Medium, SUSPECTED)
+### fable-4 (Medium, SUSPECTED): the PIN pad is not protected from screen mirroring, recording or capture over the cable
 
-*(Left out here until its fix ships; the release's page says so.)*
+**What is wrong.** No file in the app reads `UIScreen.isCaptured`, `sceneCaptureState` or the capture notification (a search of `Malinois/` finds none). The PIN pad is drawn by the app, so iOS does not hide it as it hides a password field. Guided Access blocks Control Centre once armed, but mirroring or a paired computer set up before arming is, I expect, still attached.
+
+**The situation.** As in part 1. The person the app is built against knows the iPhone passcode, so they can pair a computer or start mirroring ahead of time. Arming on a charger is the app's best mode, and the cable may lead to that computer. With the PIN they can later disarm (which leaves a disarm record), open Settings, or change the PIN.
+
+**What would confirm it.** On a device: (1) Control Centre, Screen Mirroring, to a Mac; arm under Guided Access; hold; type the PIN; watch the Mac. (2) The same with the iPhone on a cable to a Mac and QuickTime's movie recording set to the iPhone. (3) The same with iOS's own screen recording started first. In each: does the pad show, and does Malinois say or record anything?
+
+**Smallest fix.** Read the capture state on the arming screen and while armed. When the screen is captured: say so on the arming screen and above the pad ("This iPhone's screen is being mirrored or recorded: your PIN would be seen"), and write a status entry when capture starts or is found during an armed session. SECURITY.md should name it either way; it mentions mirroring only as a sound route.
+
+**When.** After the device check.
 
 ### fable-5 (Low, VERIFIED by code and probe 6): the wrong-PIN wait is counted in awake time
 
@@ -289,7 +298,7 @@ g. **`store/APP_REVIEW_NOTES_FIELD.md`**, not live and marked to be brought up t
 
 **Not read, or only searched.** `CameraController.swift` and its clip-thumbnail file, most of `EvidenceCapturePipeline.swift`, the first two thirds of `EvidenceSigner.swift`, the upload half of `CloudExfiltrator.swift`, `SirenPlayer.swift`, most of `SettingsView.swift`, `EvidenceBundleItem.swift`, most of the Watch app, most of the tests, `tools/`, most ADRs. I have no finding there and no assurance to give.
 
-**Could not check, and why.** Anything on a device: Guided Access, the camera, CloudKit's servers (fable-3's carriage), App Attest, fable-4's check (left out here), sleep (fable-5 beyond the probe), SwiftUI's order when a sheet is torn down (fable-6). None of the project's tests were run, so I cannot say the suite passes on this commit.
+**Could not check, and why.** Anything on a device: Guided Access, the camera, CloudKit's servers (fable-3's carriage), App Attest, screen mirroring (fable-4), sleep (fable-5 beyond the probe), SwiftUI's order when a sheet is torn down (fable-6). None of the project's tests were run, so I cannot say the suite passes on this commit.
 
 **Blind spots in how the app is built, tested and reviewed.**
 1. **The random-input tests only make ordinary numbers.** The fuzz test's dates are all finite. A rule would catch the whole class: whatever a decoder admits must be saved, signed and shown without error, checked on every admitted value.

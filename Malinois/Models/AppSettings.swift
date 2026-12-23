@@ -79,7 +79,7 @@ enum CameraChoice: String, Codable, CaseIterable, Identifiable {
     }
 
     /// The Vision tripwire's hint in Settings, shown while it is on (ADR 0012; item 74 line 2).
-    static let faceDownVisionHint = "For a phone lying face down, set Capture → Camera to Auto or Rear so it watches the room, or to Both to photograph the screen side too."
+    static let faceDownVisionHint = "For a phone lying face down, set Capture → Camera to Rear, so that Vision watches the room. With Both, Vision watches through the front camera, which then faces the table."
 }
 
 /// How the device reacts when a tamper is detected (after capturing evidence).
@@ -188,11 +188,12 @@ enum CloudRetention: String, Codable, CaseIterable, Identifiable {
 
 final class AppSettings: ObservableObject, Codable {
 
-    /// Which tripwires are active. Touch is always among them (item 83, ADR 0015): whatever set
-    /// is assigned, the one that lands here holds Touch — a set without it is completed at once.
+    /// Which tripwires are active. Touch is always among them (item 83, ADR 0015), and a tripwire of
+    /// earlier versions never is (ADR 0121): whatever set is assigned, `withTouch` of it lands here.
     @Published var enabledSensors: Set<SensorType> {
         didSet {
-            if !enabledSensors.contains(.touch) { enabledSensors = AppSettings.withTouch(enabledSensors) }
+            let kept = AppSettings.withTouch(enabledSensors)
+            if kept != enabledSensors { enabledSensors = kept }
         }
     }
     // Per-sensor sensitivity.
@@ -292,8 +293,10 @@ final class AppSettings: ObservableObject, Codable {
     /// set of tripwires the settings hold reads with Touch in it. Applied in three places (ADR
     /// 0012's pattern): whenever `enabledSensors` changes, when a save is loaded — so an install
     /// that switched Touch off before this rule gets it back once — and at arm (`effectiveSensors`).
+    /// In the same three places a tripwire of earlier versions goes: settings that 1.16 stored with
+    /// Proximity on load without it, and no record says that the owner switched it off (ADR 0121).
     nonisolated static func withTouch(_ sensors: Set<SensorType>) -> Set<SensorType> {
-        sensors.union([.touch])
+        sensors.union([.touch]).subtracting(SensorType.retiredTripwires)
     }
 
     /// Randomize the disarm/gate PIN pad's digit positions on each presentation, so an
@@ -321,7 +324,7 @@ final class AppSettings: ObservableObject, Codable {
 
     init() {
         // Audio is off by default (it's the most false-positive-prone tripwire).
-        enabledSensors = [.motion, .power, .proximity, .camera, .touch]
+        enabledSensors = [.motion, .power, .camera, .touch]
         sensitivities = Dictionary(uniqueKeysWithValues:
             SensorType.allCases.map { ($0, .medium) })
         triggerMode = .any

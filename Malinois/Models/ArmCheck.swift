@@ -103,8 +103,6 @@ enum ArmCheck {
         var iCloudChecking = false
         /// The battery at 20% or less and not charging, as iOS reports it, by the rule of the log's 20% entry (mythos-18).
         var batteryLow = false
-        /// Proximity on, as the arm would run it, on a device without the sensor (mythos-19; `ProximityMonitor.isAvailable`).
-        var proximityUnavailable = false
         /// iCloud's account status ended in an error, not a confirmed absence (`accountUnavailable` is true for it too).
         var accountStatusError = false
         /// Vision on and Pro's, as the arm would run it (`AppSettings.effectiveEnabledSensors`), and what decides whether
@@ -157,7 +155,6 @@ enum ArmCheck {
     static let iCloudCheckingLine = "Checking iCloud…"
     static let lowBatteryLine = "The battery is at 20% or less and not charging. Plug in this iPhone, or it may shut down "
         + "while armed."
-    static let proximityUnavailableLine = "Proximity isn't available on this device, so it can't trip."
     static let alarmOffLine = "Alarm on suspected attack is off: losing the network won't sound the siren, and a flood of "
         + "triggers won't escalate."
     /// In Alert and Stealth with Alarm on suspected attack on: what can sound the siren on this phone, in words true
@@ -343,9 +340,6 @@ enum ArmCheck {
             lines.append(Line(.orange, notice, systemImage: "video.slash"))
         }
         if let text = visionLine(input) { lines.append(Line(.orange, text, systemImage: "eye.slash")) }
-        if input.proximityUnavailable {   // mythos-19: an iPad, which has no proximity sensor
-            lines.append(Line(.orange, proximityUnavailableLine, systemImage: "hand.raised.slash"))
-        }
         if let clause = input.micAskBlocked, input.guidedAccessOn {   // W3 (part 1 (c))
             lines.append(Line(.orange, micAskLine(clause), systemImage: "mic.slash", title: micAskTitle))
         } else if let clause = input.micUnanswered {   // W6 (part 1 (d))
@@ -470,9 +464,6 @@ extension MonitoringEngine {
         input.noPasscodeWarning = devicePasscodeMissing ? BiometricKind.current.noPasscodeWarning : nil
         input.iCloudChecking = iCloudCheckingAtArm   // BACKLOG 276's mythos-16
         input.batteryLow = batteryLowNow   // mythos-18
-        // mythos-19: asked only with Proximity on, as the arm would run it (the device's answer is read once).
-        input.proximityUnavailable = settings.effectiveEnabledSensors(pro: entitlements.proActive).contains(.proximity)
-            && !ProximityMonitor.isAvailable
         // Vision as the arm would run it, and what decides whether it monitors (item 258's Codex-1 and mythos-5).
         input.visionOn = settings.effectiveEnabledSensors(pro: entitlements.proActive).contains(.vision)
         input.cameraOn = settings.isEnabled(.camera)

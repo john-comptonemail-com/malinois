@@ -63,8 +63,7 @@ struct SettingsView: View {
     /// the power-off slider, which Guided Access hides; a forced restart still ends the watch (item 168's deepseek-3: it
     /// said "powering the device off").
     /// Under Settings' sensitivity pickers (item 258's W7; the owner, 2026-11-23: "wording approved").
-    static let sensitivityCaption = "Power, Proximity and Touch have no sensitivity: a cable change, something close or "
-        + "any touch trips them."
+    static let sensitivityCaption = "Power and Touch have no sensitivity: a cable change or any touch trips them."
     /// Under the Device label: Home's list of the other armed devices goes by name (item 258's W8, Codex-2).
     static let deviceLabelCaption = "Names this device in evidence and on your other devices' Home. Leave blank to use "
         + "the model name shown; give two devices of the same model different labels."
@@ -213,11 +212,12 @@ struct SettingsView: View {
     private var sensorsSection: some View {
         Section {
             // Touch has no switch (item 83, ADR 0015): its row follows the switchable ones.
-            MainActorForEach(SensorType.allCases.filter { $0 != .camera && $0 != .touch }) { sensor in
+            MainActorForEach(SensorType.tripwires.filter { $0 != .touch }) { sensor in
                 Toggle(isOn: binding(for: sensor)) {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
                             Label(sensor.displayName, systemImage: sensor.iconName)
+                                .reportedOnScreen("Tripwire: " + sensor.displayName)   // for a test to read
                             if SensorType.proTripwires.contains(sensor) { proMark }
                             if SensorType.proTripwires.contains(sensor) && !entitlements.proActive { proTag }
                         }

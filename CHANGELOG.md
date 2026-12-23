@@ -2,6 +2,13 @@
 
 What each App Store release of Malinois changed, newest first. The current release is under What's new in the [README](README.md).
 
+**Shipped in 1.16**
+
+Mostly fixes and clearer wording in this release:
+- With Pro, pull down on Home to check iCloud again.
+- Home now says when your Apple Account needs attention.
+- REC shows on every Malinois screen while the camera is on, and the Guided Access warning shows whenever you arm without it.
+
 **Shipped in 1.15**
 
 - Malinois now asks for the microphone when you tap ARM, if clips with sound or the Sound tripwire need it.

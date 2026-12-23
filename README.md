@@ -21,27 +21,29 @@ Malinois' singular objective is that you either:
 
 It is designed for that to hold even when the person who handles your phone knows your iPhone passcode. Malinois is a detector, not a lock: knowing is the goal, and the photo or clip it takes is best-effort evidence on top. It watches only while it's open on the screen.
 
-Once armed, if the phone is moved, tilted, unplugged, handled or touched, or something comes within a few centimetres of the top of its screen, Malinois logs a tripwire event, tries to capture a photo or clip, and writes it to a PIN-gated Event Log. Arms, disarms and tripwire events are logged with no way to delete a single entry, not even with your PIN.
+Once armed, if the phone is moved, tilted, unplugged, handled or touched, Malinois logs a tripwire event, tries to capture a photo or clip, and writes it to a PIN-gated Event Log. Arms, disarms and tripwire events are logged with no way to delete a single entry, not even with your PIN.
 
 > ⚠️ Use this only on **your own device**. It is a personal anti-tampering / anti-snoop tool, not a surveillance tool for other people.
 
 **Before you rely on it:** turn on Guided Access with its Side Button option off and its other options at their defaults, give Guided Access and Malinois codes of their own rather than your iPhone passcode, with Face ID and Touch ID off for ending Guided Access, leave the other accessibility settings at their defaults (Voice Control and AssistiveTouch off among them), and set iOS to ask before new wired accessories connect. Malinois can check that Guided Access is on, but iOS doesn't let it see the other settings: those are up to you. Your iPhone needs a passcode too (the arming screen warns when it has none): without one, a forced restart leaves it open and clears the wait Malinois sets after wrong PINs.
 
+**While Guided Access is on, your iPhone can't call emergency services, and Crash Detection doesn't work.** To call for help, end Guided Access first: triple-click the side (or Home) button, enter your Guided Access passcode and tap **End**.
+
 **What you'll find afterwards**
 
 | If someone… | You'll find |
 |---|---|
-| picks up, moves, touches, unplugs or covers the phone | An event in the Event Log: the time, the sensors that fired, and a photo or clip when the camera could take one. With Pro, verified iCloud access and a connection, the event's record reaches your iCloud before the photo, and your other devices get an alert once Malinois on each iPhone or iPad has a PIN, verified iCloud access and notifications allowed, and Malinois has been opened once on your Apple Watch. |
+| picks up, moves, touches or unplugs the phone | An event in the Event Log: the time, the sensors that fired, and a photo or clip when the camera could take one. With Pro, verified iCloud access and a connection, the event's record reaches your iCloud before the photo, and your other devices get an alert once Malinois on each iPhone or iPad has a PIN, verified iCloud access and notifications allowed, and Malinois has been opened once on your Apple Watch. |
 | keeps jostling or tapping it to bury the real event | One "sustained activity" record instead of a flooded log, with photos still taken on a timer. |
 | tries wrong PINs | Wrong disarm PINs leave their own event, with a front-camera photo when available. Since 1.15 a wrong PIN on any other PIN screen leaves a status entry naming the screen. |
 | disarms it with your PIN | A disarm record. With Pro, your other devices get a disarm alert. |
-| knows your iPhone passcode and forces a restart to get in | The phone is normally at its lock screen when you return, not Malinois's dark screen. The handling before the restart is normally recorded, and the next time Malinois runs it records "Monitoring interrupted" and that the phone restarted. |
-| knows your Guided Access passcode and closes Malinois | The next time Malinois runs, it records "Monitoring interrupted". |
+| knows your iPhone passcode and forces a restart to get in | The phone is normally at its lock screen when you return, not Malinois's dark screen. The handling before the restart is normally recorded, and the next time Malinois runs it normally records "Monitoring interrupted" and that the phone restarted. |
+| knows your Guided Access passcode and closes Malinois | The next time Malinois runs, it normally records "Monitoring interrupted". |
 | deletes Malinois | The app and its log are gone, which is itself the sign. With Guided Access on, getting to the Home Screen to delete it takes one of your passcodes. With Pro, events already uploaded can survive in your iCloud; SECURITY.md says when they can't. |
 | switches the phone off or destroys it straight away | With Pro and a connection, the event's record goes up before the photo, so it can reach your iCloud first. Without a connection, nothing leaves the phone. |
-| blocks its signal | With *Alarm on suspected attack* on (the default), once the phone has had a connection while armed: losing every connection for 30 seconds sounds the siren at full volume and, the first three times in an armed session, leaves a signal-loss entry, unless the Motion tripwire fired in the 10 seconds before (with Motion off, that is not checked); so does a tripwire whose handling ends with the connection gone for 2 seconds or more, except one that only adds to a flood of trips. With Pro and iCloud backup on, a send to iCloud that fails on the network can sound it too, even on a Wi-Fi that stays connected while its internet is gone; that alarm lasts until you enter the PIN, or until the phone loses the network and gets it back. |
+| blocks its signal | With *Alarm on suspected attack* on (the default), once the phone has had a connection while armed: losing every connection for 30 seconds normally sounds the siren at full volume and leaves a signal-loss entry, and a tripwire that fires with the connection gone normally sounds it too. With Pro and iCloud backup on, a send to iCloud that fails can sound it as well. An ordinary outage can set it off, and it can then sound until you're back; a phone that someone keeps carrying may stay silent. Read the Event Log. |
 
-**When you come back:** before typing your PIN, look at "Armed for" above the pad: it should match how long ago you armed. After disarming, Home's "Last armed" line should start at the time you armed; if it starts later, your armed session ended and another began. Then open the Event Log and read every entry since you armed, not just the newest: a disarm you didn't make or a wrong PIN means someone tried, even if the phone looks untouched. "Monitoring interrupted" means Malinois stopped while armed, and the entry says how: someone may have caused it, but so can a crash or a flat battery, so read the entries around it.
+**When you come back:** before typing your PIN, look at "Armed for" above the pad: it should match how long ago you armed. After disarming, Home's "Last armed" line should start at the time you armed; if it starts later, your armed session ended and another began. Then open the Event Log and read every entry since you armed, not just the newest: a disarm you didn't make or a wrong PIN means someone tried, even if the phone looks untouched. "Monitoring interrupted" means Malinois stopped while armed, and the entry normally says how: someone may have caused it, but so can a crash or a flat battery, so read the entries around it.
 
 Without Pro (free for every install during Early-Access), Malinois sends none of your events off the phone (it only asks Apple to certify the key it signs them with, which carries none of them), so a wiped or destroyed phone takes its record with it; only an earlier iOS backup might hold a copy. Sensors have thresholds and iOS can stop any app: [SECURITY.md](SECURITY.md) lists the known gaps. You can check all of this against the code: this repository holds the source of every release since 1.2, with no third-party code ([what this repository is](#what-this-repository-is), and what it can't prove).
 
@@ -75,7 +77,7 @@ To see the sensors react before you arm anything, tap **Test sensors** on the ho
 
 ## AI Disclosure
 
-**I am a data engineer who wanted an app that didn't exist, but I am in no way an iOS developer.** Malinois was developed in its entirety using AI tools; primarily Fable 5, with Opus 5.5 currently used. Rounds of adversarial reviews are performed with multiple passes from different models (currently GPT-6.3 Astra, Mythos 5.2, Gemini 4 Neon and DeepSeek V4.1 Flash) and I decide, from their findings, when a release is ready (they do not always agree: [reviews](reviews/README.md) has what was done about each finding of the full reviews). I test on an iPhone 17 Pro, an iPhone Air and an Apple Watch Ultra 3. The majority of the documentation is also AI-generated. As with most docs these days, I find it frustrating to read at times, but I also feel it would be deceptive on my part to try and conceal it by rewriting, so I've reviewed it for obvious errors and largely left it as-is.
+**I am a data engineer who wanted an app that didn't exist, but I am not an iOS developer and don't read Swift.** Malinois was developed in its entirety using AI tools; primarily Fable 5, with Opus 5.5 currently used. Rounds of adversarial reviews are performed with multiple passes from different models (currently GPT-6.3 Astra, Mythos 5.2, Gemini 4 Neon and DeepSeek V4.1 Flash) and I decide, from their findings, when a release is ready (they do not always agree: [reviews](reviews/README.md) has what was done about each finding of the full reviews). I test on an iPhone 17 Pro, an iPhone Air and an Apple Watch Ultra 3. The majority of the documentation is also AI-generated. As with most docs these days, I find it frustrating to read at times, but I also feel it would be deceptive on my part to try and conceal it by rewriting, so I've reviewed it for obvious errors and largely left it as-is.
 
 This is ultimately a personal project, but it's a project I think others might find a use for, and it would not have happened without AI. As such, please poke holes in the code, the assumptions and decisions I made, threat model thinking, anything and everything: I'm relying on it too.
 
@@ -84,9 +86,9 @@ This is ultimately a personal project, but it's a project I think others might f
 ## How this is engineered
 
 - About 51,000 lines of Swift across the app, its watch app, two extensions and the Mac verifier, and no third-party code: what you see is everything that runs.
-- 4,103 unit tests in 269 files, 109,275 lines of tests. Most rules in SECURITY.md are pinned by one.
-- The decisions that matter are pure functions, 351 of them, most tested on their own.
-- 110 design decisions are written up as records in `docs/adr`, which the code cites ("ADR 0039").
+- 4,127 unit tests in 273 files, 110,343 lines of tests. Most rules in SECURITY.md are pinned by one.
+- The decisions that matter are pure functions, 350 of them, most tested on their own.
+- 111 design decisions are written up as records in `docs/adr`, which the code cites ("ADR 0039").
 - Fixes cite a numbered findings ledger by item number, which stays private.
 
 ## Pro
@@ -97,12 +99,12 @@ A Pro in-app purchase is available, but **Pro is not required to meet Malinois' 
 
 With Pro, turn on iCloud's Advanced Data Protection if you want your iCloud copies readable only on your own devices.
 
-## What's new in 1.16
+## What's new in 1.16.2
 
-Mostly fixes and clearer wording in this release:
-- With Pro, pull down on Home to check iCloud again.
-- Home now says when your Apple Account needs attention.
-- REC shows on every Malinois screen while the camera is on, and the Guided Access warning shows whenever you arm without it.
+- The Proximity tripwire has been removed. Touch, Device motion and Power / Cable go on watching as before. If you keep Device motion off, turn it on so that Malinois notices the iPhone being picked up.
+- A touch at the very top or bottom of the armed screen is now recorded, like any other touch.
+- With Camera set to Auto, photos and clips now come from the rear camera when your iPhone lies face down, even with Portrait Orientation Lock on.
+- Settings now says which camera lets the Vision tripwire watch the room when your iPhone lies face down.
 
 Earlier releases are listed in [CHANGELOG.md](CHANGELOG.md).
 
@@ -163,8 +165,8 @@ against this source.
   Code: `Malinois/Services/EventStore.swift` (`pruneToCountCap`), `Malinois/Services/MonitoringEngine+AuditRecords.swift` (`deleteSetAsideLog`). Tests: `EventTests.testEventStorePrunesToCapKeepingNewest`, `Item114UnsyncedRemovalTests.testTheEngineRecordsOneMarkerOnPro`, `Item90SignerTests.testOnlyTheLimitsRemovalsAreRetiredAndAnyOtherLeavingIsDeclared`, `Item122SetAsideLogTests.testDeletesStepsAskForThePINFirstEveryTime`, `Item122SetAsideLogTests.testTheEnginesDeleteWritesAStatusEntryWithItsNumbers`.
 - A Keychain that cannot be read is never taken for "no PIN": setup is never offered over a sealed one.
   Code: `Malinois/Services/KeychainService.swift`. Tests: `KeychainServiceTests.testItemReadKeepsSealDistinctFromAbsence`, `KeychainServiceTests.testASealedKeychainDefersClassificationEntirely`.
-- Monitoring continues during PIN entry; only the proximity sensor pauses, and PIN keys are not touch trips.
-  Code: `Malinois/Services/DisarmEntryCoordinator.swift`, `Malinois/Views/ArmedView.swift`. Tests: `Item167ReviewTests.testAnEarlyUntilClearWarningThePadHeldBackShowsWhenThePadCloses`, `DisarmEntryCoordinatorTests.testBeginOpensThePadSeedsTheGraceAndPausesProximity`, `Item183InvariantTests.testWhileThePINPadIsUpTheArmedScreenHasNoTouchLayer`.
+- Monitoring continues during PIN entry; PIN keys are not touch trips.
+  Code: `Malinois/Services/DisarmEntryCoordinator.swift`, `Malinois/Views/ArmedView.swift`. Tests: `Item167ReviewTests.testAnEarlyUntilClearWarningThePadHeldBackShowsWhenThePadCloses`, `DisarmEntryCoordinatorTests.testBeginOpensThePadAndSeedsTheGrace`, `Item183InvariantTests.testWhileThePINPadIsUpTheArmedScreenHasNoTouchLayer`.
 - Detection, capture and the local log are free, and stay free.
   Code: `Malinois/Models/CoreTypes.swift` (the tripwires Pro unlocks). Tests: `Item183InvariantTests.testAFreeInstallsRecordsStayOnThePhone`, `CoreTypesTests.testIsInertWithoutProRequiresEnabledProTripwireAndNoEntitlement`.
 - Without Pro, Malinois itself sends none of your events off the phone (it only asks Apple to certify its signing key; the phone's own iCloud or computer backups are separate); with it, copies and alerts go only to your own iCloud account and your own devices.

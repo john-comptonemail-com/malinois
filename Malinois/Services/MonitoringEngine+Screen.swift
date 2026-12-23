@@ -152,6 +152,9 @@ extension MonitoringEngine {
                     logStateChange(Event.resumedKind(seconds: Int((lapseNow - started) / .seconds(1))))
                 }
             }
+            // How the phone lies is read afresh (BACKLOG 290), before the charger is read below, which may choose Auto's lens:
+            // by iOS's orientation then, no reading having come yet, and again three seconds after the first.
+            phonePosition.restart()
             // Open outages run again, and a threshold not yet run starts again from now (BACKLOG 265's group 3, part 4),
             // before the charger is read below, which may stand the camera down.
             noteOutagesAppReturned()
@@ -335,7 +338,7 @@ extension MonitoringEngine {
     /// The hold was released before the pad opened (a tap, not a disarm). No-op once open.
     func cancelDisarmCandidate() { disarmEntry.cancelCandidate() }
 
-    /// The pad opened: raise brightness, pause proximity blanking, start the inactivity timer.
+    /// The pad opened: raise brightness, start the inactivity timer.
     func beginDisarmEntry() { disarmEntry.begin() }
 
     /// The PIN pad on each digit: keep the pad alive (R-09), bounded by the ceiling.

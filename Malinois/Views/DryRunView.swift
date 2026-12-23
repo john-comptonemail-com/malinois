@@ -59,8 +59,6 @@ struct DryRunView: View {
                         MainActorForEach(testedSensors) { sensor in
                             if sensor == .touch {
                                 touchPad
-                            } else if sensor == .proximity && !ProximityMonitor.isAvailable {
-                                proximityUnavailableRow   // an iPad (BACKLOG 276's mythos-19)
                             } else if SensorType.proTripwires.contains(sensor) && !entitlements.proActive {
                                 // The audio tripwire is Pro; on the free tier the monitor is
                                 // clamped off, so show why it won't react instead of a dead
@@ -107,8 +105,7 @@ struct DryRunView: View {
 
     private func isTripped(_ sensor: SensorType, reading: SensorReading?) -> Bool {
         if reading?.hot == true { return true }
-        // Linger longer than the flash so a proximity cover-then-uncover (during
-        // which the screen was off) is still visibly highlighted on return.
+        // Linger longer than the flash, so a trip that was looked away from is still seen.
         if let last = engine.dryRunTrips[sensor], Date().timeIntervalSince(last) < 1.8 { return true }
         return false
     }
@@ -158,26 +155,6 @@ struct DryRunView: View {
 
 /// One sensor's live value, bar, and trip threshold — highlighted red when it's
 /// currently over the trip point (or just fired in the test).
-extension DryRunView {
-    /// Proximity's row on a device without the sensor, in place of its count and reading (BACKLOG 276's mythos-19; the
-    /// owner, 2026-12-15: "words approved").
-    static let proximityUnavailable = "Not available on this device"
-
-    fileprivate var proximityUnavailableRow: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Label(SensorType.proximity.displayName, systemImage: SensorType.proximity.iconName)
-                .font(.subheadline.weight(.semibold))
-            Text(Self.proximityUnavailable)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .reportedOnScreen(Self.proximityUnavailable)
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
-    }
-}
-
 struct SensorReadingRow: View {
     let sensor: SensorType
     let reading: SensorReading?
@@ -189,6 +166,7 @@ struct SensorReadingRow: View {
             HStack {
                 Label(sensor.displayName, systemImage: sensor.iconName)
                     .font(.subheadline.weight(.semibold))
+                    .reportedOnScreen("Test Sensors: " + sensor.displayName)   // for a test to read
                 if count > 0 {
                     Text("\(count)×")
                         .font(.caption2.weight(.bold))

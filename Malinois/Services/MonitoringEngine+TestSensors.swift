@@ -26,6 +26,7 @@ extension MonitoringEngine {
         // (Pro) audio monitor for an in-trial user testing their sensors (P-03).
         armedPro = entitlements.proActive
         dryRunActive = true
+        readHowThePhoneLies()   // for Auto; Vision's first lens comes before any reading, the settled one after (full-2, full-8)
         #if DEBUG
         MotionReadingsRecorder.testSensorsRunning = true   // its readings are no armed session's (the end look's astra-13)
         #endif
@@ -126,6 +127,7 @@ extension MonitoringEngine {
         dryRunTimer?.invalidate(); dryRunTimer = nil
         dryRunSettleTimer?.invalidate(); dryRunSettleTimer = nil
         dryRunCountdown = nil
+        phonePosition.stop()
         // The dry run may have warmed the camera for the vision row: stood down as at Auto's stand-down, Vision with it,
         // so a warm-up this test asked for, still running, counts for nothing in the next test or watch: its frames, its
         // tap's state and its late answer (item 190's codex-1 on b08c1f8 and deepseek-1 on 1c083ab, the owner's "a").

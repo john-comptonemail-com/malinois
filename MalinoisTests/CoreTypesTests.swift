@@ -395,36 +395,6 @@ final class CoreTypesTests: XCTestCase {
         XCTAssertFalse(CameraController.visionTapFitsMultiCam(hardwareCost: 2.0))
     }
 
-    // MARK: - Proximity trips on the transition, not the state (BACKLOG 29)
-
-    /// Found on device 2026-08-26: a phone placed face down — an ordinary covert placement —
-    /// fired this tripwire the instant the watch went live, every time, on nothing. The sensor
-    /// was permanently covered, and "covered" was being read as "an object just arrived".
-    func testAlreadyCoveredAtRestIsNotATrip() {
-        XCTAssertFalse(ProximityMonitor.shouldTrip(previous: true, current: true),
-                       "a phone face down is at rest, and rest is not an intrusion")
-        XCTAssertFalse(ProximityMonitor.shouldTrip(previous: false, current: false))
-    }
-
-    /// The gesture the sensor exists for: a hand arriving over a phone that was clear.
-    func testSomethingComingNearIsATrip() {
-        XCTAssertTrue(ProximityMonitor.shouldTrip(previous: false, current: true))
-    }
-
-    /// A pickup goes near→far. This sensor has never tripped on that and still doesn't — worth
-    /// pinning so the asymmetry is a decision on the record rather than an oversight.
-    func testSomethingLeavingIsNotATrip() {
-        XCTAssertFalse(ProximityMonitor.shouldTrip(previous: true, current: false))
-    }
-
-    /// Until a resting state is seeded there is nothing to compare against, and the only honest
-    /// answer is that nothing has changed. This is what stops a face-down phone tripping on the
-    /// first notification after monitoring is enabled.
-    func testNothingTripsBeforeARestingStateIsKnown() {
-        XCTAssertFalse(ProximityMonitor.shouldTrip(previous: nil, current: true))
-        XCTAssertFalse(ProximityMonitor.shouldTrip(previous: nil, current: false))
-    }
-
     // MARK: - External review findings 9 and 12 (2026-08-26)
 
     /// F12: a calibration during which no frames arrive must leave the detector with NO

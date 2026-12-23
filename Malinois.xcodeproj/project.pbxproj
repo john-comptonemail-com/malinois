@@ -97,8 +97,8 @@
 		B1B2C3D4E5F600000000000A /* SensorMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000000A /* SensorMonitor.swift */; };
 		B1B2C3D4E5F600000000000B /* MotionMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000000B /* MotionMonitor.swift */; };
 		C265000000000000000000A0 /* MotionReadingsRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2650000000000000000009F /* MotionReadingsRecorder.swift */; };
+		C29000000000000000000060 /* PhonePosition.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000059 /* PhonePosition.swift */; };
 		B1B2C3D4E5F600000000000C /* PowerMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000000C /* PowerMonitor.swift */; };
-		B1B2C3D4E5F600000000000D /* ProximityMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000000D /* ProximityMonitor.swift */; };
 		B1B2C3D4E5F600000000000E /* AudioMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000000E /* AudioMonitor.swift */; };
 		B1B2C3D4E5F600000000000F /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000000F /* RootView.swift */; };
 		B1B2C3D4E5F6000000000010 /* PINViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000010 /* PINViews.swift */; };
@@ -260,8 +260,12 @@
 		C27600000000000000000008 /* Item276CountdownLapseCapTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000007 /* Item276CountdownLapseCapTests.swift */; };
 		C27600000000000000000010 /* Item276AlertBurstLockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000009 /* Item276AlertBurstLockTests.swift */; };
 		C27600000000000000000016 /* Item276ScreensFixesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000015 /* Item276ScreensFixesTests.swift */; };
+		C29000000000000000000062 /* Item290AutoLensTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000061 /* Item290AutoLensTests.swift */; };
+		C29000000000000000000064 /* Item290LensAgainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000063 /* Item290LensAgainTests.swift */; };
+		C29000000000000000000088 /* Item291ProximityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000087 /* Item291ProximityTests.swift */; };
 		C27600000000000000000024 /* Item276ScreensFixesBuildTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000023 /* Item276ScreensFixesBuildTests.swift */; };
 		C27600000000000000000036 /* Item276RECRowEdgesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000035 /* Item276RECRowEdgesTests.swift */; };
+		C29000000000000000000058 /* Item290ArmedEdgesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000057 /* Item290ArmedEdgesTests.swift */; };
 		C27600000000000000000018 /* Item276SubscriptionProbeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000017 /* Item276SubscriptionProbeTests.swift */; };
 		C27600000000000000000020 /* Item276ScreensWordsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000019 /* Item276ScreensWordsTests.swift */; };
 		C27600000000000000000022 /* Item276ScreensWordsRoundTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000021 /* Item276ScreensWordsRoundTests.swift */; };
@@ -599,8 +603,8 @@
 		A1B2C3D4E5F600000000000A /* SensorMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensorMonitor.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000000B /* MotionMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotionMonitor.swift; sourceTree = "<group>"; };
 		C2650000000000000000009F /* MotionReadingsRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MotionReadingsRecorder.swift; sourceTree = "<group>"; };
+		C29000000000000000000059 /* PhonePosition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePosition.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000000C /* PowerMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerMonitor.swift; sourceTree = "<group>"; };
-		A1B2C3D4E5F600000000000D /* ProximityMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProximityMonitor.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000000E /* AudioMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioMonitor.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000000F /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000010 /* PINViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PINViews.swift; sourceTree = "<group>"; };
@@ -767,8 +771,12 @@
 		C27600000000000000000007 /* Item276CountdownLapseCapTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276CountdownLapseCapTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000009 /* Item276AlertBurstLockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276AlertBurstLockTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000015 /* Item276ScreensFixesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276ScreensFixesTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000061 /* Item290AutoLensTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290AutoLensTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000063 /* Item290LensAgainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290LensAgainTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000087 /* Item291ProximityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item291ProximityTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000023 /* Item276ScreensFixesBuildTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276ScreensFixesBuildTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000035 /* Item276RECRowEdgesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276RECRowEdgesTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000057 /* Item290ArmedEdgesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ArmedEdgesTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000017 /* Item276SubscriptionProbeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276SubscriptionProbeTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000019 /* Item276ScreensWordsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276ScreensWordsTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000021 /* Item276ScreensWordsRoundTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276ScreensWordsRoundTests.swift; sourceTree = "<group>"; };
@@ -1144,8 +1152,8 @@
 				A1B2C3D4E5F600000000000A /* SensorMonitor.swift */,
 				A1B2C3D4E5F600000000000B /* MotionMonitor.swift */,
 				C2650000000000000000009F /* MotionReadingsRecorder.swift */,
+				C29000000000000000000059 /* PhonePosition.swift */,
 				A1B2C3D4E5F600000000000C /* PowerMonitor.swift */,
-				A1B2C3D4E5F600000000000D /* ProximityMonitor.swift */,
 				A1B2C3D4E5F600000000000E /* AudioMonitor.swift */,
 				A1B2C3D4E5F6000000000402 /* VisionMonitor.swift */,
 				A1B2C3D4E5F6000000000401 /* VisionDetector.swift */,
@@ -1340,8 +1348,12 @@
 				C27600000000000000000007 /* Item276CountdownLapseCapTests.swift */,
 				C27600000000000000000009 /* Item276AlertBurstLockTests.swift */,
 				C27600000000000000000015 /* Item276ScreensFixesTests.swift */,
+				C29000000000000000000061 /* Item290AutoLensTests.swift */,
+				C29000000000000000000063 /* Item290LensAgainTests.swift */,
+				C29000000000000000000087 /* Item291ProximityTests.swift */,
 				C27600000000000000000023 /* Item276ScreensFixesBuildTests.swift */,
 				C27600000000000000000035 /* Item276RECRowEdgesTests.swift */,
+				C29000000000000000000057 /* Item290ArmedEdgesTests.swift */,
 				C27600000000000000000017 /* Item276SubscriptionProbeTests.swift */,
 				C27600000000000000000019 /* Item276ScreensWordsTests.swift */,
 				C27600000000000000000021 /* Item276ScreensWordsRoundTests.swift */,
@@ -1853,8 +1865,8 @@
 				B1B2C3D4E5F600000000000A /* SensorMonitor.swift in Sources */,
 				B1B2C3D4E5F600000000000B /* MotionMonitor.swift in Sources */,
 				C265000000000000000000A0 /* MotionReadingsRecorder.swift in Sources */,
+				C29000000000000000000060 /* PhonePosition.swift in Sources */,
 				B1B2C3D4E5F600000000000C /* PowerMonitor.swift in Sources */,
-				B1B2C3D4E5F600000000000D /* ProximityMonitor.swift in Sources */,
 				B1B2C3D4E5F600000000000E /* AudioMonitor.swift in Sources */,
 				B1B2C3D4E5F6000000000402 /* VisionMonitor.swift in Sources */,
 				B1B2C3D4E5F6000000000401 /* VisionDetector.swift in Sources */,
@@ -2025,8 +2037,12 @@
 				C27600000000000000000008 /* Item276CountdownLapseCapTests.swift in Sources */,
 				C27600000000000000000010 /* Item276AlertBurstLockTests.swift in Sources */,
 				C27600000000000000000016 /* Item276ScreensFixesTests.swift in Sources */,
+				C29000000000000000000062 /* Item290AutoLensTests.swift in Sources */,
+				C29000000000000000000064 /* Item290LensAgainTests.swift in Sources */,
+				C29000000000000000000088 /* Item291ProximityTests.swift in Sources */,
 				C27600000000000000000024 /* Item276ScreensFixesBuildTests.swift in Sources */,
 				C27600000000000000000036 /* Item276RECRowEdgesTests.swift in Sources */,
+				C29000000000000000000058 /* Item290ArmedEdgesTests.swift in Sources */,
 				C27600000000000000000018 /* Item276SubscriptionProbeTests.swift in Sources */,
 				C27600000000000000000020 /* Item276ScreensWordsTests.swift in Sources */,
 				C27600000000000000000022 /* Item276ScreensWordsRoundTests.swift in Sources */,
@@ -2359,7 +2375,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Malinois/Support/Malinois.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 96;
+				CURRENT_PROJECT_VERSION = 98;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -2369,7 +2385,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.16;
+				MARKETING_VERSION = 1.16.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -2387,7 +2403,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = "Malinois/Support/Malinois-Release.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 96;
+				CURRENT_PROJECT_VERSION = 98;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -2397,7 +2413,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.16;
+				MARKETING_VERSION = 1.16.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -2416,7 +2432,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.16;
+				MARKETING_VERSION = 1.16.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.MalinoisTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 6.0;
@@ -2433,7 +2449,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.16;
+				MARKETING_VERSION = 1.16.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.MalinoisTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 6.0;
@@ -2448,7 +2464,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MalinoisNotificationService/MalinoisNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 96;
+				CURRENT_PROJECT_VERSION = 98;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MalinoisNotificationService/Info.plist;
@@ -2457,7 +2473,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.16;
+				MARKETING_VERSION = 1.16.2;
 				MALINOIS_APP_BUNDLE_ID = com.johncompton.Malinois;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(MALINOIS_APP_BUNDLE_ID).NotificationService";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -2473,7 +2489,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MalinoisNotificationService/MalinoisNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 96;
+				CURRENT_PROJECT_VERSION = 98;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MalinoisNotificationService/Info.plist;
@@ -2482,7 +2498,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.16;
+				MARKETING_VERSION = 1.16.2;
 				MALINOIS_APP_BUNDLE_ID = com.johncompton.Malinois;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(MALINOIS_APP_BUNDLE_ID).NotificationService";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -2499,7 +2515,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = MalinoisWatch/MalinoisWatch.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 96;
+				CURRENT_PROJECT_VERSION = 98;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -2511,7 +2527,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.16;
+				MARKETING_VERSION = 1.16.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -2530,7 +2546,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = "MalinoisWatch/MalinoisWatch-Release.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 96;
+				CURRENT_PROJECT_VERSION = 98;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -2542,7 +2558,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.16;
+				MARKETING_VERSION = 1.16.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -2560,7 +2576,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MalinoisWatchNotificationService/MalinoisWatchNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 96;
+				CURRENT_PROJECT_VERSION = 98;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MalinoisWatchNotificationService/Info.plist;
@@ -2569,7 +2585,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.16;
+				MARKETING_VERSION = 1.16.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp.NotificationService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -2586,7 +2602,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MalinoisWatchNotificationService/MalinoisWatchNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 96;
+				CURRENT_PROJECT_VERSION = 98;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MalinoisWatchNotificationService/Info.plist;
@@ -2595,7 +2611,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.16;
+				MARKETING_VERSION = 1.16.2;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp.NotificationService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;

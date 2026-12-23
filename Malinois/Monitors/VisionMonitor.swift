@@ -224,11 +224,13 @@ final class VisionMonitor: SensorMonitor {
     func pauseForLensChange() { lensPaused = true }
 
     /// The warm-up that put the camera back on the armed lens has finished under the current count: frames count again,
-    /// after a few that only re-anchor; a capture's longer pause still runs to its end (item 252's mythos-B2).
+    /// after a few that only re-anchor; a capture's longer pause still runs to its end (item 252's mythos-B2). During a
+    /// calibration, Test Sensors' (Auto's lens chosen again, full-8), it starts over, with the new lens's view alone.
     func endLensPause() {
         guard lensPaused else { return }
         lensPaused = false
         settleFramesRemaining = Self.settleFrames
+        if calibrating { beginCalibration() }
     }
 
     /// A frame read: the row's reading, the first once the warm-up the engine asked for has finished ending "No frames"; a

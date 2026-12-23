@@ -24,7 +24,9 @@ final class MotionMonitor: SensorMonitor {
 
     var requiresCalibration: Bool { true }
 
-    private let manager = CMMotionManager()
+    /// The app's one motion manager, as Apple asks: `PhonePosition` reads the accelerometer through it (BACKLOG 290).
+    static let manager = CMMotionManager()
+    private let manager = MotionMonitor.manager
     private let queue = OperationQueue()
 
     // Calibration results.
