@@ -162,6 +162,10 @@
   <p>Usually never: the keypad submits as soon as you have typed your PIN. You will see ✓, and need
   to press it, when you try again after a wrong PIN.</p>
 
+  <h3>The keypad doesn't come up.</h3>
+  <p>Look at the top of the screen. If a case, a cover or a sticker lies over it, take it off, or switch
+  Proximity off under <strong>Settings → Tripwires</strong>. Then hold again.</p>
+
   <h3>I typed the wrong PIN too many times.</h3>
   <p>After five wrong tries the keypad locks for 30 seconds, and each further wrong try doubles the
   wait, up to an hour. The wait counts down only while the iPhone is awake. The right PIN resets
@@ -268,9 +272,9 @@
     <li>On the armed device, tap <strong>Send a test alert</strong> (in Settings, or on the arming
     screen before the countdown), then check that the test shows on your other devices and your
     Apple Watch.</li>
-    <li>On the armed device, open <strong>Settings → iCloud</strong>. <strong>Cross-device
-    alerts</strong> should be on, and iCloud access verified (tap <strong>Verify iCloud
-    access</strong> if it is shown).</li>
+    <li>On the armed device, open <strong>Settings → iCloud</strong>. <strong>iCloud
+    backup</strong> and <strong>Cross-device alerts</strong> should be on, iCloud access verified (tap
+    <strong>Verify iCloud access</strong> if it is shown), and your iCloud storage not full.</li>
     <li>On another iPhone or iPad, open Malinois, set a PIN and verify iCloud access (Malinois
     offers it after the PIN; otherwise tap <strong>Verify iCloud access</strong> in
     <strong>Settings → iCloud</strong>). Then allow notifications: Home offers it once iCloud
@@ -397,7 +401,9 @@
   to Files. A new iPhone set up from a backup gets your log and settings, but not your PIN.</p>
 
   <h3>How do I share a photo or clip?</h3>
-  <p>Open the event in the Event Log and tap the share button at the top right.</p>
+  <p>Open the event in the Event Log and tap the share button at the top right. If the event is signed,
+  Malinois can add a ZIP that anyone with a Mac can check. It also shows when you armed and disarmed, and the
+  names of headphones or speakers that connected, which can be a person's name.</p>
 
   <h2 id="troubleshooting">Troubleshooting</h2>
 
@@ -409,16 +415,16 @@
   then the share button.</p>
 
   <h3>It went off when nothing happened.</h3>
-  <p>Lower the sensitivity for the tripwire that fired (<strong>Settings → Sensitivity</strong>), or
+  <p>If the siren sounded and the Event Log shows <strong>Signal loss</strong>, the network was gone, for
+  example because the router restarted. Turn off <strong>Alarm on suspected attack</strong> under
+  <strong>Settings → Tripwire Response</strong> if you'd rather have silence than a false alarm.</p>
+  <p>Otherwise, lower the sensitivity for the tripwire that fired (<strong>Settings → Sensitivity</strong>), or
   turn it off (<strong>Settings → Tripwires</strong>). A surface that vibrates is the usual cause for
   Device motion. Sound is the most likely to go off by mistake, which is why it is off by default.
   <strong>Test sensors</strong> on the main screen (behind your PIN) shows each tripwire reacting
   live, without recording anything.</p>
-
-  <h3>Should I leave Proximity on?</h3>
-  <p>No. Switch it off under <strong>Settings → Tripwires</strong>. While it is on and something covers the
-  top of the screen, such as a case or a sticker, iOS turns the display off, and Malinois can't record
-  touches or show the keypad. The next version removes it.</p>
+  <p>Two armed iPhones in one room can set each other off when both use Siren mode and the Sound tripwire. Turn
+  Sound off on one of them.</p>
 
   <h3>It did not re-arm by itself after an interruption.</h3>
   <p>If Malinois is closed while armed, it re-arms itself the next time it opens, with its countdown. If it then has
@@ -502,7 +508,8 @@
   <p><strong>Early Access:</strong> while it lasts, Pro is free and permanent for every install. If
   Pro becomes a paid unlock later, that will apply to new installs only, which will get a 30-day
   trial. You can still buy Pro now to support the project; it adds nothing you do not already
-  have.</p>
+  have. Your membership is kept in iCloud Keychain. To take it to a new iPhone later, keep iCloud Keychain
+  on.</p>
 
   <h3>I bought Pro but it is not showing.</h3>
   <p>In Malinois, open <strong>Settings</strong>, tap the Pro row, then tap
