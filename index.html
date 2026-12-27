@@ -1,22 +1,73 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Malinois</title>
+<meta name="description" content="Malinois notices when somebody handles an iPhone you have left alone, even if they know its passcode.">
 <style>
-  body { font-family: -apple-system, system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1.25rem; color: #1d1d1f; line-height: 1.5; }
-  a { color: #0a5ac7; }
-  @media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } a { color: #6ea8ff; } }
+  :root { --bg:#fff; --fg:#1c1c1e; --muted:#6b6b70; --rule:#e3e3e6; --accent:#0a63d6; --card:#f6f6f8; color-scheme:light; }
+  @media (prefers-color-scheme:dark) { :root { --bg:#0f0f11; --fg:#ececee; --muted:#9a9aa0; --rule:#2a2a2e; --accent:#4c9bff;
+    --card:#1a1a1d; color-scheme:dark; } }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    -webkit-text-size-adjust:100%; }
+  main { max-width:40rem; margin:0 auto; padding:2.25rem 1.25rem 3.5rem; }
+  h1 { font-size:2rem; line-height:1.2; margin:0 0 .6rem; letter-spacing:-.02em; }
+  h2 { font-size:1.3rem; line-height:1.3; margin:2.2rem 0 .7rem; padding-top:1.4rem; border-top:1px solid var(--rule); letter-spacing:-.01em; }
+  p { margin:0 0 .9rem; }
+  nav { margin:0 0 1.2rem; }
+  nav + p { font-size:1.2rem; line-height:1.45; }
+  ul,ol { margin:0 0 .9rem; padding-left:1.35rem; }
+  li { margin:0 0 .5rem; }
+  strong { font-weight:600; }
+  a { color:var(--accent); }
+  p.links { margin-top:2.2rem; padding-top:1.2rem; border-top:1px solid var(--rule); }
 </style>
 </head>
 <body>
+<main>
 <h1>Malinois</h1>
-<p>A covert unattended-device tamper detector for iPhone.</p>
+<nav aria-label="On this page"><a href="#what-it-catches">What it catches</a> · <a href="#what-it-cannot-do">What it cannot do</a> · <a href="#setup-and-use">Setup and use</a></nav>
+<p>Malinois notices when somebody handles an iPhone you have left alone, even if they know its passcode. It has a PIN of its own, and its Event Log shows what it noticed, and when.</p>
+<p>It is for your own iPhone, with iOS 18 or later.</p>
+<p><a href="https://apps.apple.com/us/app/malinois-device-anti-tampering/id6797636246">Download on the App Store</a></p>
+<h2 id="what-it-catches">What it catches</h2>
+<p>Once armed, Malinois makes an entry when:</p>
 <ul>
-  <li><a href="support/">Help &amp; FAQ</a></li>
-  <li><a href="privacy-policy/">Privacy policy</a></li>
-  <li><a href="https://github.com/john-comptonemail-com/malinois">Source code</a></li>
+<li>the iPhone is lifted or moved</li>
+<li>the screen is touched</li>
+<li>the charging cable is unplugged or plugged in</li>
+<li>a wrong Malinois PIN is typed</li>
 </ul>
+<p>Off until you turn them on:</p>
+<ul>
+<li><strong>Sound</strong> notices a sudden noise nearby.</li>
+<li><strong>Vision</strong> notices movement in front of the camera, by default only while the iPhone is charging.</li>
+</ul>
+<p>Malinois also tries to take a photo or short video. If the camera fails, the entry says why. You choose the response: an on-screen warning, a siren, or neither.</p>
+<p>Once you verify iCloud access, and while iCloud backup is on, Malinois can back up entries, photos and videos to your own iCloud and send alerts to your other Apple devices.</p>
+<p>Malinois is free, with nothing to buy in it. There is no Malinois account or server. The developer can't see your log.</p>
+<h2 id="what-it-cannot-do">What it cannot do</h2>
+<ul>
+<li><strong>Stop anybody.</strong> Somebody can still carry the iPhone away.</li>
+<li><strong>Watch after a forced restart or on an empty battery.</strong> Malinois watches nothing until you open it again. Keep the iPhone on its charger.</li>
+<li><strong>Notice somebody who touches nothing.</strong> They leave no entry, unless Sound or Vision notices them.</li>
+<li><strong>Notice everything.</strong> A gentle move can leave no entry. An empty log doesn't prove nobody was there.</li>
+<li><strong>Promise an alert.</strong> Alerts need a connection, and can fail even with one. The entry is still in the log.</li>
+<li><strong>Call for help.</strong> While Apple's Guided Access keeps the iPhone in Malinois, the iPhone can't call emergency services. End Guided Access first (step 5). Don't count on the iPhone's alarm clock either.</li>
+<li><strong>Keep out somebody who has your Malinois PIN.</strong> They can stop Malinois and open the log. Choose a PIN only you know.</li>
+</ul>
+<h2 id="setup-and-use">Setup and use</h2>
+<ol>
+<li>Set an iPhone passcode if there is none. Install Malinois and choose a different code as its PIN.</li>
+<li>In iOS Settings, under Accessibility, turn on Guided Access. Give it a passcode different from both.</li>
+<li>To arm, tap ARM in Malinois. Start Guided Access: click the side (or Home) button three times, tap Options, turn Side Button off, and tap Start.</li>
+<li>Tap Start countdown and put the iPhone down. Stay until Malinois darkens the screen: from then on it watches.</li>
+<li>When you come back, hold the screen for five seconds and type your Malinois PIN. To end Guided Access, click the same button three times, type its passcode, and tap End. On iOS 18, double-click instead. Read every Event Log entry since you left.</li>
+</ol>
+<p>For alerts on another iPhone or iPad, install Malinois there, verify iCloud access on both, and allow notifications. Then send a test alert.</p>
+<p class=links><a href="support/">Help</a> · <a href="https://github.com/john-comptonemail-com/malinois/blob/main/SECURITY.md">Every limit, in detail</a> · <a href="privacy-policy/">Privacy</a> · <a href="https://github.com/john-comptonemail-com/malinois">Source code</a></p>
+</main>
 </body>
 </html>
