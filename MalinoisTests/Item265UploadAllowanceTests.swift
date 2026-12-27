@@ -43,8 +43,12 @@ final class Item265UploadAllowanceTests: XCTestCase {
 
     /// Two trips store the allowance; the third event's record and thumbnail go up, its photo does not, it is marked, and
     /// one entry names the session; a fourth writes no second entry. Red: every photo uploaded, nothing marked, no entry.
+    /// The app's own allowance is the 1 GB that the entry and the screens name: were it less, an armed session's photos would stop
+    /// going to iCloud long before the owner is told they do (BACKLOG 290, the audit's 226).
     func testPastTheAllowanceTheRecordGoesUpAndTheFileDoesNot() async throws {
-        let phone = try await allowancePhone()
+        let phone = try await allowancePhone(allowance: nil)
+        XCTAssertEqual(phone.engine.uploadAllowanceBytes, 1_000_000_000, "the app's own: 1 GB")
+        phone.engine.uploadAllowanceBytes = 2_000
         let armed8 = await Item265Rig.arm(phone)
         XCTAssertTrue(armed8, "armed")
         let first = try await trip(phone), second = try await trip(phone)
@@ -323,6 +327,8 @@ final class Item265UploadAllowanceTests: XCTestCase {
         XCTAssertTrue(went, "its record went up again")
         let copy = try XCTUnwrap(sentRecord.record.flatMap(CloudExfiltrator.event(from:)))
         XCTAssertEqual(copy.mediaDiscarded, true, "with the loss")
+        // Its thumbnail is all that ever leaves this iPhone of such a picture (BACKLOG 290, the audit's 178).
+        XCTAssertNotNil(sentRecord.record?["thumbnail"] as? CKAsset, "with its thumbnail")
         XCTAssertFalse(sent(phone, photoOf: marked), "and no file")
     }
 
@@ -533,8 +539,8 @@ final class Item265UploadAllowanceTests: XCTestCase {
     private final class Captured { var record: CKRecord? }
 
     /// A Pro phone verified for "account-a", backup on, armed with Touch and the camera at once: each trip a front photo
-    /// (and a rear one with `both`) of 1,000 bytes, the allowance 2,000 bytes.
-    private func allowancePhone(pro: Bool = true, both: Bool = false) async throws -> Item265Phone {
+    /// (and a rear one with `both`) of 1,000 bytes, the allowance 2,000 bytes unless `allowance` says otherwise (nil: the app's own).
+    private func allowancePhone(pro: Bool = true, both: Bool = false, allowance: Int64? = 2_000) async throws -> Item265Phone {
         let phone = try await Item265Rig.phone(pro: pro, configure: { settings in
             settings.gracePeriodSeconds = 0
             settings.enabledSensors = [.touch, .camera]
@@ -545,7 +551,7 @@ final class Item265UploadAllowanceTests: XCTestCase {
         })
         phone.camera.stillData = Data(repeating: 0xD8, count: 1_000)
         phone.camera.supportsMultiCam = both
-        phone.engine.uploadAllowanceBytes = 2_000
+        if let allowance { phone.engine.uploadAllowanceBytes = allowance }
         return phone
     }
 

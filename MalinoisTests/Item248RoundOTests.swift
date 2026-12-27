@@ -321,7 +321,7 @@ final class Item248RoundOTests: XCTestCase {
     }
 
     private func makeRig(_ status: ProEntitlements.Status) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         let entitlements = ProEntitlements(resolvedAs: status)
         let cloud = CloudExfiltrator()
         let store = EventStore()

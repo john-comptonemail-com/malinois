@@ -1,7 +1,7 @@
 # ADR 0084: "Free up iCloud space..." leaves a status entry; the automatic retention does not
 
 - **Status:** accepted. BACKLOG item 235's A10, in 1.13 (item 240's list); the design `docs/design/1.13-fixes.md`, part
-  3b, APPROVED 2026-11-12 (the owner: "as you recommend, wording approved": D4 (a), W4). Amended 2026-11-14 (item
+  3b, APPROVED 2026-11-12 (the developer: D4 (a), W4). Amended 2026-11-14 (item
   242; below): when the entry is written, and a setting changed and taken back unrecorded. Decisions 1 and 2's count
   changed in 1.16 (ADR 0117, decision 4): the entry and Settings count the events of which iCloud deleted a full photo
   or clip, and no entry is written when it deleted none; entries written before keep their count.
@@ -19,12 +19,12 @@ Delete, a PIN change and a settings change each leave one (item 234's A10, from 
 1. **The purge goes through the engine** (`MonitoringEngine.freeUpICloudSpace`), which writes a quiet status entry once
    the purge has sent its deletions: the period chosen and how many events' full media iCloud was asked to delete, with
    "some couldn't be deleted" when part of it failed. Its kind is `iCloudMediaPurged.<months>.<events>.<failed>`, read only
-   as written; its words (the owner's W4): "Full photos and clips of 37 events older than 6 months were deleted from
+   as written; its words (the developer's W4): "Full photos and clips of 37 events older than 6 months were deleted from
    iCloud" ("1 event", "1 month"). Like the other status entries: signed with the log, uploaded on Pro, no alert; its
    row shows the whole sentence, with the bin icon a Delete's entry has.
 2. **It counts events, not files:** the purge asks iCloud to delete every name an old event's photos could have, and a
    name with nothing under it counts as deleted, so how many files went is not known.
-3. **The daily automatic retention writes no entry** (the owner's D4): it follows a setting, and every change of that
+3. **The daily automatic retention writes no entry** (the developer's D4): it follows a setting, and every change of that
    setting is already in the log.
    Since 1.15 (ADR 0114, BACKLOG item 265's group 5): its first deletion of a full photo or clip under each period on
    each iPhone writes one entry, and it acts only on the period the log recorded.

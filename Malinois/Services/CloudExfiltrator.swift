@@ -31,7 +31,8 @@ final class CloudExfiltrator: ObservableObject {
             switch self {
             case .unknown:    return "Checking iCloud…"
             case .available:  return "iCloud ready"
-            case .noAccount:  return "No iCloud account"
+            // iOS answers the same with nobody signed in and with its own switch for Malinois off (seen on the developer's phone, 2026-12-23).
+            case .noAccount:  return "iCloud off or signed out"
             case .restricted: return "iCloud restricted"
             // iOS's "temporarily unavailable" (1.16's feature 1, Q2's approved words): a display only.
             case .temporarilyUnavailable: return "iCloud needs attention - check iCloud in iOS Settings"
@@ -68,6 +69,8 @@ final class CloudExfiltrator: ObservableObject {
     var backupPermits: (Event) -> Bool = { _ in true }
     /// Whether iCloud backup is on (item 115), read before a heartbeat is sent: it carries no event.
     var backupOn: () -> Bool = { true }
+    /// Whether Pro is active, wired at the engine's init: without it nothing goes to iCloud, and no account is looked up.
+    var proActive: () -> Bool = { true }
     /// The engine's log's copy of an event as it is now (item 162's A10), wired at the engine's init: a push reads it
     /// when its turn comes in the event's queue, so it writes the event as the log holds it then, never an older copy
     /// (the pending sweep's, read at its pass's start). Nil until wired, and for an event the log no longer holds.
@@ -116,11 +119,24 @@ final class CloudExfiltrator: ObservableObject {
     /// iOS's notice that the account changed. The account's resolution is discarded; a status check begun before the
     /// notice answers for the account as it was, so it is set aside, even when its answer comes before the newer check
     /// begins (ADR 0104); and the account state the screens read is read again, which otherwise waits for Home or
-    /// Settings to appear, so a sign-out shows on Home and the arm check at once (GPT-6-m5.5).
+    /// Settings to appear, so a sign-out shows on Home and the arm check at once (GPT-6-m5.5). Then iCloud is asked for the
+    /// account's name once.
     func noteAccountChanged() {
         invalidateAccountResolution()
         newestStatusCheck += 1
-        Task { [weak self] in await self?.refreshAccountState() }
+        Task { [weak self] in
+            await self?.refreshAccountState()
+            await self?.nameAnAwaitedAccount()
+        }
+    }
+
+    /// One lookup of the account's name, where an iPhone verified before would otherwise go on waiting for an account that may
+    /// be another's: Settings said that it was verified and offered no Verify (item 278, full-82). After iOS's notice, and as
+    /// Settings opens, for a notice whose lookup failed or came before iOS had an account again. What a lookup finds is
+    /// applied as every lookup's is. It notes no failure for the sweep, and starts none.
+    func nameAnAwaitedAccount() async {
+        guard proActive(), accountState.isReady, enrollment.enrolledAccount != nil, !enrollment.verified else { return }
+        _ = await resolveIdentity(notingTransient: false)
     }
 
     /// Discards only current resolution/work; the durable enrollment is owned by the policy.
@@ -144,13 +160,15 @@ final class CloudExfiltrator: ObservableObject {
 
     /// Explicit foreground enrollment; the policy verifies identity again before durable grant. Each lookup's name is
     /// applied as it arrives (`resolveIdentity`; item 277), so another account named at any step is on the hold before
-    /// the next wait, whatever the attempt comes to.
-    func enrollCloudAccess() async -> VerificationOutcome {
+    /// the next wait, whatever the attempt comes to. `granted` is called once the grant is saved, before the last lookup, which can take
+    /// ten seconds without a network.
+    func enrollCloudAccess(granted: @MainActor () -> Void = {}) async -> VerificationOutcome {
         guard let account = await userRecordName() else { return .unavailable }
         let enrolled = await enrollment.enroll(account: account, resolve: { [weak self] in
             await self?.userRecordName()
         })
         guard enrolled else { return .notVerified }
+        granted()
         // The grant is written. Its follow-up waits while iCloud names another account, so nothing it writes is tied to
         // no account under that account's hold; a lookup that fails holds it back no more than a launch's would.
         switch await resolveIdentity().lookup {
@@ -209,6 +227,9 @@ final class CloudExfiltrator: ObservableObject {
     /// Test-only: iOS's account-status answer, given when the test says and taken through the same ordering of answers
     /// as iOS's own (GPT-6-m6.1, m6.3); `accountStatusForTesting` answers at once, before any of it.
     var accountStatusAnswerForTesting: (@MainActor () async throws -> CKAccountStatus)?
+    /// Test-only: takes the question itself in place of iOS, inside the same limited wait, so a test can leave it unanswered
+    /// (BACKLOG 290, the audit's 18); the two above answer before the wait.
+    var accountStatusAskForTesting: ((@escaping @Sendable (Result<CKAccountStatus, Error>) -> Void) -> Void)?
     /// Replaces one save attempt's CloudKit operation (item 116): everything before it runs as
     /// shipped, and a thrown error takes the shipped retry path. The Simulator has no container.
     var saveAttemptForTesting: (@MainActor ([CKRecord]) async throws -> Void)?
@@ -265,6 +286,10 @@ final class CloudExfiltrator: ObservableObject {
     /// none met the deadline. The lookup, the lease, the armed session's authorization and the backup switch run as
     /// shipped.
     var beatSaveForTesting: (@MainActor ([CKRecord]) async -> [String: Result<Void, Error>])?
+    /// Takes a beat's real operation, or a test alert's record's, in place of the database, with neither stand-in above set
+    /// (BACKLOG 290): the test reads it as it ships and drives its blocks as CloudKit would.
+    var beatSubmitForTesting: (@MainActor (CKModifyRecordsOperation) -> Void)?
+    var testRecordSubmitForTesting: (@MainActor (CKModifyRecordsOperation) -> Void)?
     #endif
 
     // MARK: - Record types
@@ -558,6 +583,13 @@ final class CloudExfiltrator: ObservableObject {
     /// Generous: a healthy answer is near-instant.
     nonisolated static let accountStatusDeadline: TimeInterval = 10
 
+    /// The priority of everything the owner or an armed session waits for, sent to iCloud or read from it (full-90; BACKLOG
+    /// 290). Apple's page on `CKOperation`: work of the ordinary priority, an operation's own if none is set, is
+    /// discretionary, and pauses while the iPhone is in Low Power Mode. Only iCloud's clean-up of old photos, clips and
+    /// heartbeats stays below this one, where a phone low on battery may put it off. The account's name and status need
+    /// nothing: a `CKContainer` asks at this priority by itself.
+    nonisolated static let awaitedPriority = QualityOfService.userInitiated
+
     /// Applies iOS's account status (item 155's A2): no account and restricted invalidate the resolution, as the identity
     /// lookup's "no account" does; a temporary answer or an error only goes on record as a transient failure, every
     /// lease in flight, every save under way and the verified state standing, as the lookup's transient failure does
@@ -632,6 +664,8 @@ final class CloudExfiltrator: ObservableObject {
         /// The record's network-class failure was judged as it happened, before the photos, and the alarm went up
         /// (BACKLOG 265's group 3, part 5): the upload's end does not judge that failure again.
         var wentLoudEarly = false
+        /// What did not go through was turned down, each save of it (`wereAnswered`).
+        var refused = false
     }
 
     /// Whether a terminal CloudKit failure is iCloud's answer that the account's storage is full (item 255's M4; ADR
@@ -792,6 +826,7 @@ final class CloudExfiltrator: ObservableObject {
         // failure of the other file; every other failure stays pending, for the sweep (-8).
         let receipts = Set(event.uploadedMedia ?? [])
         var fullLanded = true, fileRefused = false
+        var errors = [meta.error].compactMap { $0 }
         for (url, token) in [(fullMediaURL, event.primaryMediaToken), (secondaryMediaURL, event.secondaryMediaToken)] {
             // Past its armed session's allowance, Malinois never uploads the event's files (ADR 0114).
             guard let url, !receipts.contains(token), event.filesStayOnThisPhone != true else { continue }
@@ -800,9 +835,13 @@ final class CloudExfiltrator: ObservableObject {
                 mediaLanded(event.id, token, event.receiptEpoch)
             } else {
                 fullLanded = false
-                if let error = push.error, Self.failureIsFileRefusal(error) { fileRefused = true }
+                if let error = push.error {
+                    errors.append(error)
+                    if Self.failureIsFileRefusal(error) { fileRefused = true }
+                }
             }
         }
+        let refused = Self.wereAnswered(errors)
 
         if let metaError = meta.error {
             // Error 36 (1.16's feature 1): a temporary result, no refusal named and an earlier reason untouched; iOS is
@@ -812,14 +851,14 @@ final class CloudExfiltrator: ObservableObject {
             }
             return ExfilOutcome(syncState: .localOnly,
                                 metaFailureWasInterference: Self.failureSuggestsInterference(metaError),
-                                metaFailureWasQuota: Self.failureIsQuota(metaError), wentLoudEarly: wentLoudEarly)
+                                metaFailureWasQuota: Self.failureIsQuota(metaError), wentLoudEarly: wentLoudEarly, refused: refused)
         }
         // The record landed and iCloud refused a file: "Local only", as a refusal of the file, never the record's, so it
         // names no full iCloud and never goes loud (RULED 7 C).
-        if fileRefused { return ExfilOutcome(syncState: .localOnly, metaFailureWasInterference: nil, fileRefused: true) }
+        if fileRefused { return ExfilOutcome(syncState: .localOnly, metaFailureWasInterference: nil, fileRefused: true, refused: refused) }
         // Core evidence up; a thumbnail still owed or a missing full-res follow-up retries later.
         return ExfilOutcome(syncState: fullLanded && !meta.thumbnailPending ? .synced : .pending,
-                            metaFailureWasInterference: nil)
+                            metaFailureWasInterference: nil, refused: refused)
     }
 
     // MARK: - Building records
@@ -1279,33 +1318,6 @@ final class CloudExfiltrator: ObservableObject {
         static let failed = StatePush(landed: false, alert: .notAsked)
     }
 
-    /// A save's failure as the callers that note it read it (BACKLOG 265's group 3, parts 2 and 3).
-    struct SaveFailure: Equatable, Sendable {
-        /// iCloud's answer that its storage is full (`failureIsQuota`).
-        let quota: Bool
-        /// The network class (`failureSuggestsInterference`).
-        let interference: Bool
-        /// The server's own wait, when it named one (`transientFailure`).
-        let retryAfter: TimeInterval?
-        /// The encrypted-data reset (`indicatesEncryptedDataReset`).
-        let reset: Bool
-
-        init(quota: Bool = false, interference: Bool = false, retryAfter: TimeInterval? = nil, reset: Bool = false) {
-            self.quota = quota
-            self.interference = interference
-            self.retryAfter = retryAfter
-            self.reset = reset
-        }
-
-        /// The failure of `error`, read as each of its classes reads it.
-        init(_ error: Error) {
-            self.init(quota: CloudExfiltrator.failureIsQuota(error),
-                      interference: CloudExfiltrator.failureSuggestsInterference(error),
-                      retryAfter: CloudExfiltrator.transientFailure(from: error)?.retryAfter,
-                      reset: CloudExfiltrator.indicatesEncryptedDataReset(error))
-        }
-    }
-
     /// What became of a "disarmed" alert (BACKLOG 265's group 3, part 2): sent, failed with its failure, or not asked for
     /// (a late disarm the pass mutes, an arm or any other status entry, or a save that was not tried).
     enum AlertAnswer: Equatable, Sendable {
@@ -1531,6 +1543,7 @@ final class CloudExfiltrator: ObservableObject {
         var primaryDuration: Double?, secondaryDuration: Double?
         var mediaDiscarded: Bool?
         var filesStayOnThisPhone: Bool?
+        var persistentNoise: Bool?
         var captureFailure: String?
         var captureFailuresByCamera: [String: String]?
         var manifest: [String]?
@@ -1550,6 +1563,7 @@ final class CloudExfiltrator: ObservableObject {
             secondaryDuration = Self.validDuration(obj["secondaryDuration"] as? Double)
             mediaDiscarded = obj["mediaDiscarded"] as? Bool
             filesStayOnThisPhone = obj["filesStayOnThisPhone"] as? Bool == true ? true : nil   // ADR 0114
+            persistentNoise = obj["persistentNoise"] as? Bool == true ? true : nil   // ADR 0127
             captureFailure = Self.validCaptureFailure(obj["captureFailure"] as? String)
             if let raw = obj["captureFailuresByCamera"] as? [String: Any] {
                 var failures: [String: String] = [:]
@@ -1601,6 +1615,7 @@ final class CloudExfiltrator: ObservableObject {
             thermalState: thermalState)
         event.sourceDeviceID = deviceID
         event.filesStayOnThisPhone = filesStayOnThisPhone
+        event.persistentNoise = persistentNoise
         return event
     }
 
@@ -1645,24 +1660,6 @@ final class CloudExfiltrator: ObservableObject {
         copy.sourceDeviceID = event.sourceDeviceID   // a value that is not a UUID goes (ADR 0113)
         return copy
     }
-    /// Camera display fields are narrower still: only the two real cameras.
-    nonisolated static func validCameraToken(_ raw: String?) -> String? {
-        raw.flatMap { $0 == "front" || $0 == "rear" ? $0 : nil }
-    }
-    /// A clip duration from the cloud: finite, non-negative, and no longer than a day.
-    nonisolated static func validDuration(_ raw: Double?) -> Double? {
-        raw.flatMap { $0.isFinite && $0 >= 0 && $0 <= 86_400 ? $0 : nil }
-    }
-    /// An interruption cause from the cloud (BACKLOG 53): only the values this build knows.
-    /// Anything else — a newer build's vocabulary, or garbage — is dropped, and the record
-    /// stays a bare "interrupted" (`Event.sensorSummary` reads nil as unclassified).
-    nonisolated static func validInterruptionCause(_ raw: String?) -> String? {
-        raw.flatMap { InterruptionCause(rawValue: $0)?.rawValue }
-    }
-    /// A capture-failure reason from the cloud (item 54): only the values this build knows.
-    nonisolated static func validCaptureFailure(_ raw: String?) -> String? {
-        raw.flatMap { CaptureFailureReason(rawValue: $0)?.rawValue }
-    }
 
     /// Decodes an arm/disarm audit record — either generation — into an `Event`.
     ///
@@ -1681,16 +1678,21 @@ final class CloudExfiltrator: ObservableObject {
               ["armed", "disarmed", "gaLifted", "cameraError", "armingCancelled", "armingInterrupted",
                "thermalSerious", "thermalCritical",   // item 38
                "soundUnavailable", "soundRestored",   // item 105, F-09
-               "motionStalled",   // item 144 (g)
+               "motionStalled", Event.motionNotBackKind,   // item 144 (g); 1.17, BACKLOG 290
                "reinstalled",   // item 148's 5
                "pinChanged", "guidedAccessEnded",   // item 153's MAL-03 and MAL-05
+               Event.guidedAccessEndedWhileArmingKind, Event.stayedDisarmedKind,
                "unsyncedRemoved",   // item 114
                "reArmSkipped",   // item 153's MAL-10
                "settingsReset",   // codex-10
                Event.backupOffKind, Event.backupOnKind,   // item 115
                Event.visionStoodDownKind, Event.visionInterruptedKind,   // BACKLOG 265's group 3, part 4
+               Event.visionNotStartedKind, Event.visionCaptureStuckKind,   // 1.17, BACKLOG 290
                Event.iCloudUnreachableKind, Event.signalLossCappedKind, Event.lapsesCappedKind,   // 5(b), 6; group 6's 7
                Event.countdownLapsesCappedKind,   // BACKLOG 276's neon-6
+               Event.networkLostKind, Event.networkLossesCappedKind,   // 1.17, BACKLOG 290
+               Event.coveredKind, Event.coversCappedKind, Event.voiceOverOnKind, Event.assistiveTouchOnKind,   // 1.17, BACKLOG 290
+               Event.voiceOverOnWhileArmingKind, Event.assistiveTouchOnWhileArmingKind,
                Event.volumeLowKind, Event.batteryLow20Kind, Event.batteryLow10Kind,   // group 6's part 8
                Event.sirenNotSoundedKind, Event.sirenNotSoundedNoCauseKind].contains(kind)   // BACKLOG 276's mythos-14, f5w5
                 || Event.isProtectionChangeKind(kind)   // item 91; the seven settings since 1.8.2's step 22
@@ -1705,6 +1707,7 @@ final class CloudExfiltrator: ObservableObject {
                 || Event.iCloudMediaAutoPurged(kind: kind) != nil   // ADR 0114's three
                 || kind == Event.sessionRecordsRemovedKind || kind == Event.uploadAllowanceReachedKind
                 || WrongPINPad(kind: kind) != nil   // ADR 0109's eight
+                || Event.LogNews(kind: kind) != nil   // 1.17, BACKLOG 290
         else { return nil }
         let start = clampedStartDate(rawStart, recordCreated: record.creationDate, now: Date())
         var event = Event(id: id, startDate: start, endDate: start,
@@ -1789,7 +1792,7 @@ final class CloudExfiltrator: ObservableObject {
         }
         guard let lease = leaseNow, heldByATest || database != nil else { return .readNothing }
         // The status entries first (1.16's feature 1, task 2's end look, v1): a sender's sweep uploads an interruption
-        // before its arm (`sweepOrder`), so an arm this read sees comes with its interruption, read after it.
+        // before its arm (`UploadRules.order`), so an arm this read sees comes with its interruption, read after it.
         let stateV2 = await fetch(Self.stateRecordTypeV2,
                                   limit: limit, lease: lease, decode: Self.stateEvent(from:))
         let stateV1 = await fetch(Self.stateRecordType,
@@ -2346,7 +2349,7 @@ final class CloudExfiltrator: ObservableObject {
         #endif
         guard let lease = await acquireCloudLease(), let database else { return nil }
         return RetentionAccess(
-            serverDate: { await self.newestServerCreationDate(type: $0, in: database, lease: lease) },
+            serverDate: { await self.newestServerCreationDate(type: $0, lease: lease) },
             mediaEvents: { await self.eventIDsOfMetaRecords(olderThan: $0, type: $1, lease: lease) },
             beatRecords: { await self.fetchBeats(named: $0, timesOnly: $1, in: database, lease: lease) },
             delete: { ids in RetentionAccess.DeleteAnswer(await self.delete(ids, from: database, lease: lease)) },
@@ -2369,8 +2372,7 @@ final class CloudExfiltrator: ObservableObject {
         return await access.serverDate(Self.metaRecordType)
     }
 
-    private func newestServerCreationDate(type: String, in database: CKDatabase,
-                                          lease: CloudEnrollment.Lease) async -> Date? {
+    private func newestServerCreationDate(type: String, lease: CloudEnrollment.Lease) async -> Date? {
         guard enrollment.isCurrent(lease) else { return nil }
         let query = CKQuery(recordType: type, predicate: NSPredicate(value: true))
         query.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
@@ -2396,7 +2398,7 @@ final class CloudExfiltrator: ObservableObject {
                         case .failure(let error): resume(.failure(error))
                         }
                     }
-                    submit(operation, to: database, lease: lease) { resume(.failure(CKError(.notAuthenticated))) }
+                    submitRead(operation, lease: lease) { resume(.failure(CKError(.notAuthenticated))) }
                 })
             try requireCurrent(lease)
             return answer
@@ -2538,7 +2540,7 @@ final class CloudExfiltrator: ObservableObject {
         do {
             paging: repeat {
                 try requireCurrent(lease)
-                let (matches, next) = try await queryPage(query, from: cursor, lease: lease)
+                let (matches, next) = try await queryPage(query, from: cursor, lease: lease, priority: .default)
                 try requireCurrent(lease)
                 sawRecordFailure = sawRecordFailure || Self.queryPageSawFailure(matches)
                 // Each event known by its record's name alone, a record without creationDate skipped out loud, the
@@ -2763,7 +2765,10 @@ final class CloudExfiltrator: ObservableObject {
         timeoutError: Error,
         start: (_ resume: @escaping @Sendable (Result<T, Error>) -> Void) -> Void
     ) async throws -> T {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
+        #if DEBUG
+        let seconds = seconds * deadlineScaleForTesting
+        #endif
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
             let latch = ResumeLatch()
             start { result in
                 guard latch.claim() else { return }
@@ -2827,6 +2832,7 @@ final class CloudExfiltrator: ObservableObject {
     private func operationRead<T: Sendable>(_ operation: CKDatabaseOperation, lease: CloudEnrollment.Lease,
                                             wire: (_ resume: @escaping @Sendable (Result<T, Error>) -> Void) -> Void)
         async throws -> T {
+        operation.qualityOfService = Self.awaitedPriority
         let token = UUID()
         activeOperations[token] = operation
         defer { activeOperations[token] = nil }
@@ -2886,11 +2892,13 @@ final class CloudExfiltrator: ObservableObject {
     /// arrives, and a page that stops arriving is cancelled and fails as a network-class failure, so the pull or the
     /// media-age walk reports itself incomplete instead of holding its caller for the session. A caller cancelled
     /// meanwhile cancels it and goes on at once (deepseek-3).
-    private func queryPage(_ query: CKQuery, from cursor: CKQueryOperation.Cursor?,
-                           lease: CloudEnrollment.Lease) async throws -> QueryPage {
+    /// At `priority`: the clean-up's walk alone asks below what the owner waits for.
+    private func queryPage(_ query: CKQuery, from cursor: CKQueryOperation.Cursor?, lease: CloudEnrollment.Lease,
+                           priority: QualityOfService = awaitedPriority) async throws -> QueryPage {
         let operation: CKQueryOperation
         if let cursor { operation = CKQueryOperation(cursor: cursor) } else { operation = CKQueryOperation(query: query) }
         operation.resultsLimit = Self.fetchPageSize
+        operation.qualityOfService = priority
         let matches = QueryPageMatches()
         let token = UUID()
         activeOperations[token] = operation
@@ -2930,6 +2938,7 @@ final class CloudExfiltrator: ObservableObject {
     /// cancelled meanwhile (the detail view closed) cancels it and goes on at once (deepseek-3).
     private func fetchMediaRecords(_ ids: [CKRecord.ID], lease: CloudEnrollment.Lease) async throws -> FetchResults {
         let operation = CKFetchRecordsOperation(recordIDs: ids)
+        operation.qualityOfService = Self.awaitedPriority
         let fetched = FetchedRecords(expecting: ids)
         let token = UUID()
         activeOperations[token] = operation
@@ -3036,7 +3045,11 @@ final class CloudExfiltrator: ObservableObject {
         start: (_ resume: @escaping @Sendable (Result<T, Error>) -> Void,
                 _ progressed: @escaping @Sendable () -> Void) -> Void
     ) async throws -> T {
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
+        #if DEBUG
+        let stall = stall * deadlineScaleForTesting
+        let cap = cap * deadlineScaleForTesting
+        #endif
+        return try await withCheckedThrowingContinuation { (cont: CheckedContinuation<T, Error>) in
             let latch = ResumeLatch()
             let clock = StallClock(now: now)
             start({ result in
@@ -3134,7 +3147,7 @@ final class CloudExfiltrator: ObservableObject {
                 }
                 #endif
                 let op = CKModifyRecordsOperation(recordsToSave: records)
-                op.qualityOfService = .userInitiated   // jump the queue
+                op.qualityOfService = Self.awaitedPriority   // jump the queue
                 op.savePolicy = .allKeys
                 let token = UUID()
                 activeOperations[token] = op
@@ -3512,7 +3525,7 @@ final class CloudExfiltrator: ObservableObject {
         guard enrollment.isCurrent(lease) else { return false }
         do {
             let op = CKModifySubscriptionsOperation(subscriptionsToSave: [subscription])
-            op.qualityOfService = .utility
+            op.qualityOfService = Self.awaitedPriority   // an alert not set up is an alert the other devices never get
             // Each subscription's own answer, read as a record's save reads its own (`saveError`).
             let results = SubscriptionSaveResults()
             op.perSubscriptionSaveBlock = { @Sendable id, result in results.record(id, result) }
@@ -3608,7 +3621,7 @@ final class CloudExfiltrator: ObservableObject {
         #endif
         guard enrollment.isCurrent(lease) else { return false }
         let op = CKModifySubscriptionsOperation(subscriptionIDsToDelete: ids)
-        op.qualityOfService = .utility
+        op.qualityOfService = Self.awaitedPriority   // the owner waits for it in Settings
         let results = SubscriptionDeleteResults()
         op.perSubscriptionDeleteBlock = { @Sendable id, result in results.record(id, result) }
         let token = UUID()
@@ -3703,6 +3716,40 @@ final class CloudExfiltrator: ObservableObject {
     }
 }
 
+#if DEBUG
+extension CloudExfiltrator {
+    /// iCloud's newest date (`newestServerCreationDate`), for a test whose `readSubmitForTesting` answers its question, as
+    /// `eventIDsOfMetaRecordsForTesting` is for the purge walk (BACKLOG 290, the audit's 188). In this file, where it can be reached.
+    func newestServerCreationDateForTesting(type: String, lease: CloudEnrollment.Lease) async -> Date? {
+        await newestServerCreationDate(type: type, lease: lease)
+    }
+}
+#endif
+
+// MARK: - What a cloud record's small fields may hold
+
+/// Outside the class only for its length (lint's limit); the same rules as the decoder's others.
+extension CloudExfiltrator {
+    /// Camera display fields are narrower still: only the two real cameras.
+    nonisolated static func validCameraToken(_ raw: String?) -> String? {
+        raw.flatMap { $0 == "front" || $0 == "rear" ? $0 : nil }
+    }
+    /// A clip duration from the cloud: finite, non-negative, and no longer than a day.
+    nonisolated static func validDuration(_ raw: Double?) -> Double? {
+        raw.flatMap { $0.isFinite && $0 >= 0 && $0 <= 86_400 ? $0 : nil }
+    }
+    /// An interruption cause from the cloud (BACKLOG 53): only the values this build knows.
+    /// Anything else — a newer build's vocabulary, or garbage — is dropped, and the record
+    /// stays a bare "interrupted" (`Event.sensorSummary` reads nil as unclassified).
+    nonisolated static func validInterruptionCause(_ raw: String?) -> String? {
+        raw.flatMap { InterruptionCause(rawValue: $0)?.rawValue }
+    }
+    /// A capture-failure reason from the cloud (item 54): only the values this build knows.
+    nonisolated static func validCaptureFailure(_ raw: String?) -> String? {
+        raw.flatMap { CaptureFailureReason(rawValue: $0)?.rawValue }
+    }
+}
+
 // MARK: - The test alert (item 248's round m; ADR 0102)
 
 extension CloudExfiltrator {
@@ -3753,12 +3800,15 @@ extension CloudExfiltrator {
     nonisolated static func armCheckSaveOperation(for record: CKRecord) -> CKModifyRecordsOperation {
         let operation = CKModifyRecordsOperation(recordsToSave: [record])
         operation.savePolicy = .ifServerRecordUnchanged
+        operation.qualityOfService = awaitedPriority
         return operation
     }
 
     /// The check's delete as it ships: exactly the record named `name`, nothing saved.
     nonisolated static func armCheckDeleteOperation(named name: String) -> CKModifyRecordsOperation {
-        CKModifyRecordsOperation(recordsToSave: nil, recordIDsToDelete: [CKRecord.ID(recordName: name)])
+        let operation = CKModifyRecordsOperation(recordsToSave: nil, recordIDsToDelete: [CKRecord.ID(recordName: name)])
+        operation.qualityOfService = awaitedPriority
+        return operation
     }
 
     /// The check's save, on an operation of its own, create-only, once, within the deadline: its stand-in in a test races
@@ -3907,7 +3957,7 @@ extension CloudExfiltrator {
         case .stale: return (.accountChanged, nil)
         }
         guard let lease = resolved.lease else {   // the name applied once, in the lookup (item 277)
-            return (.notTried(ArmCheck.iCloudNotVerifiedLine), nil)
+            return (.notTried(enrollment.anotherAccountSeen ? ArmCheck.anotherAccountLine : ArmCheck.iCloudNotVerifiedLine), nil)
         }
         testRecordRemoval = (id, lease)   // this test's own, for the records owed (GPT-6-m2.9)
         guard backupOn() else { return (.notTried(ArmCheck.backupOffNoAlertsLine), nil) }
@@ -3971,9 +4021,9 @@ extension CloudExfiltrator {
             return
         }
         #endif
-        guard let database else { throw CKError(.notAuthenticated) }
         let operation = CKModifyRecordsOperation(recordsToSave: [record])
         operation.savePolicy = .allKeys
+        operation.qualityOfService = Self.awaitedPriority
         let results = PerRecordResults()
         operation.perRecordSaveBlock = { @Sendable id, result in results.record(id, result) }
         let expecting = [record.recordID]
@@ -3993,6 +4043,10 @@ extension CloudExfiltrator {
                         resume(.failure(error))
                     } else { resume(.success(())) }
                 }
+                #if DEBUG
+                if let testRecordSubmitForTesting { testRecordSubmitForTesting(operation); return }
+                #endif
+                guard let database else { resume(.failure(CKError(.notAuthenticated))); return }
                 submit(operation, to: database, lease: lease) { resume(.failure(CKError(.notAuthenticated))) }
             })
         try requireCurrent(lease)
@@ -4063,6 +4117,7 @@ extension CloudExfiltrator {
         guard enrollment.isCurrent(lease) else { return false }
         let id = CKRecord.ID(recordName: name)
         let operation = CKModifyRecordsOperation(recordsToSave: nil, recordIDsToDelete: [id])
+        operation.qualityOfService = Self.awaitedPriority
         let results = PerRecordDeleteResults()
         operation.perRecordDeleteBlock = { @Sendable id, result in results.record(id, result) }
         let token = UUID()
@@ -4152,12 +4207,10 @@ extension CloudExfiltrator {
         #if DEBUG
         if let beatSaveForTesting { return await beatSaveForTesting(records) }
         #endif
-        guard let database else {
-            return Dictionary(uniqueKeysWithValues: records.map { ($0.recordID.recordName, .failure(CKError(.notAuthenticated))) })
-        }
         let operation = CKModifyRecordsOperation(recordsToSave: records)
         operation.savePolicy = .allKeys
         operation.isAtomic = false
+        operation.qualityOfService = Self.awaitedPriority   // at the ordinary one Low Power Mode would silence it (full-90)
         let results = PerRecordResults()
         operation.perRecordSaveBlock = { @Sendable id, result in results.record(id, result) }
         let token = UUID()
@@ -4170,6 +4223,10 @@ extension CloudExfiltrator {
                 onDeadline: { operation.cancel() }, timeoutError: CKError(.networkFailure),
                 start: { (resume: @escaping @Sendable (Result<Void, Error>) -> Void) in
                     operation.modifyRecordsResultBlock = { @Sendable result in resume(result) }
+                    #if DEBUG
+                    if let beatSubmitForTesting { beatSubmitForTesting(operation); return }
+                    #endif
+                    guard let database else { resume(.failure(CKError(.notAuthenticated))); return }
                     submit(operation, to: database, lease: lease) { resume(.failure(CKError(.notAuthenticated))) }
                 })
         } catch {
@@ -4319,5 +4376,48 @@ extension CloudExfiltrator {
             if case .verified = self { return true }
             return false
         }
+    }
+}
+
+// MARK: - What a failed save says
+
+extension CloudExfiltrator {
+    /// A save's failure as the callers that note it read it (BACKLOG 265's group 3, parts 2 and 3).
+    struct SaveFailure: Equatable, Sendable {
+        /// iCloud's answer that its storage is full (`failureIsQuota`).
+        let quota: Bool
+        /// The network class (`failureSuggestsInterference`).
+        let interference: Bool
+        /// The server's own wait, when it named one (`transientFailure`).
+        let retryAfter: TimeInterval?
+        /// The encrypted-data reset (`indicatesEncryptedDataReset`).
+        let reset: Bool
+        /// It was turned down, not left without an answer (`wereAnswered`).
+        let answered: Bool
+
+        init(quota: Bool = false, interference: Bool = false, retryAfter: TimeInterval? = nil, reset: Bool = false,
+             answered: Bool = false) {
+            self.quota = quota
+            self.interference = interference
+            self.retryAfter = retryAfter
+            self.reset = reset
+            self.answered = answered
+        }
+
+        /// The failure of `error`, read as each of its classes reads it.
+        init(_ error: Error) {
+            self.init(quota: CloudExfiltrator.failureIsQuota(error),
+                      interference: CloudExfiltrator.failureSuggestsInterference(error),
+                      retryAfter: CloudExfiltrator.transientFailure(from: error)?.retryAfter,
+                      reset: CloudExfiltrator.indicatesEncryptedDataReset(error),
+                      answered: CloudExfiltrator.wereAnswered([error]))
+        }
+    }
+
+    /// Pure (unit-tested): whether saves that failed with `errors` were each answered, by iCloud or by Malinois's own gates: none ran
+    /// out of time, lost its path or was put off, and none met the account's "temporarily unavailable" (error 36), which is
+    /// a state and no answer about a record. False with none.
+    nonisolated static func wereAnswered(_ errors: [Error]) -> Bool {
+        !errors.isEmpty && errors.allSatisfy { transientFailure(from: $0) == nil && !iCloudAnswered36($0) }
     }
 }

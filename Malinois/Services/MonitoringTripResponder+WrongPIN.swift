@@ -14,29 +14,23 @@ extension MonitoringTripResponder {
     /// any other pad is a status entry naming it, with no photo (`MonitoringEngine.noteWrongPIN(on:)`,
     /// ADR 0109). The alarm and the flash keep their rule —
     /// no fresh alarm or flash while the owner is typing (A-02); a running alarm is kept up.
+    /// The right PIN after it marks nothing up to it as the owner's, this record least of all (BACKLOG 290).
     func noteWrongDisarmPIN() {
         guard !dryRunActive else { return }
-        if state == .triggered || capturePipeline.isCapturingUntilClear {
+        host?.tripNoteWrongPIN()
+        let itsRecord = kept(.aWrongPINArrives).record
+        if itsRecord != .none { noteThatATripCame() }
+        switch itsRecord {
+        case .joinsTheCapture:
             // An until-clear recording treats the attempt as activity, like any trip.
             if capturePipeline.isCapturingUntilClear { capturePipeline.noteActivity() }
             tripsDuringCapture[armSession, default: []].insert(.touch)
             wrongPINsDuringCapture[armSession, default: 0] += 1
-            extendAlertWindow()
-            return
-        }
-        guard sessionPhase.runningAndIdle,
-              !isHandlingTrigger else { return }
-        if showingCalibrationReview { goCovert() }
-        isHandlingTrigger = true
-        host?.tripEnterTriggeredState()
-        tripsDuringCapture[armSession] = nil
-        wrongPINsDuringCapture[armSession] = nil
-        let startDate = Date()
-        host?.tripStampTrigger(at: startDate)
-        let session = armSession
-        afterThisStepNamingTheSessionLiveNow { [self] named in
-            await respond(triggeredSensors: [.touch], startDate: startDate, session: session, wrongPIN: true,
-                          armedSession: named)
+            show(.somethingJoinsTheCapture)
+        case .ofAWrongPIN:
+            startAnswer(to: [.touch], since: Date(), wrongPIN: true)
+        default:
+            break
         }
     }
 }

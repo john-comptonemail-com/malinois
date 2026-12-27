@@ -47,7 +47,7 @@ final class Item57WatchAlertsTests: XCTestCase {
         XCTAssertEqual(headline { _ in }, "Ready for alerts")
         XCTAssertEqual(headline { $0.subscriptions = .unknown }, "Checking…", "not ready before the subscription is seen")
         XCTAssertEqual(headline { $0.registration = .pending }, "Checking…")
-        XCTAssertEqual(headline { $0.registration = .failed }, "Can't receive alerts")
+        XCTAssertEqual(headline { $0.registration = .failed }, "Can't get iCloud alerts")
         XCTAssertEqual(headline { $0.account = .unavailable }, "iCloud unavailable")
     }
 
@@ -62,13 +62,15 @@ final class Item57WatchAlertsTests: XCTestCase {
     }
 
     /// With iCloud unavailable, the detail bounds iCloud to the other devices' alerts and names the link (W31, part
-    /// 10). Red at its red commit: "Alerts come through iCloud."
+    /// 10), and what to do names iOS's switch for Malinois beside a sign-in, since iOS answers the same for both (the developer,
+    /// 2026-12-23). Red at its red commits: "Alerts come through iCloud."; to sign in alone.
     func testTheICloudUnavailableDetailNamesTheLink() {
         var checks = Self.ready
         checks.account = .unavailable
         XCTAssertEqual(WatchAlertStatus.describe(checks).detail,
                        "Alerts from your other devices come through iCloud; this watch's iPhone can also send its own "
-                       + "over the link between them. Sign in to iCloud on the iPhone this watch is paired with.")
+                       + "over the link between them. On the iPhone this watch is paired with, sign in to iCloud or switch it on for "
+                       + "Malinois.")
     }
 
     /// The watch asks for permission to show alerts itself: a one-iPhone owner's armed iPhone never
@@ -79,7 +81,52 @@ final class Item57WatchAlertsTests: XCTestCase {
         XCTAssertEqual(WatchAlertStatus.describe(checks).headline, "Notifications are off")
         XCTAssertEqual(WatchAlertStatus.describe(checks).detail, "Turn on notifications for Malinois in the Watch app on your iPhone.")
         checks.registration = .failed
-        XCTAssertEqual(WatchAlertStatus.describe(checks).headline, "Can't receive alerts", "a failed registration comes first")
+        // Until 1.17 a failed registration came first. Its words say that the iPhone can still send its own, and with notifications off
+        // none of those shows either.
+        XCTAssertEqual(WatchAlertStatus.describe(checks).headline, "Notifications are off", "before a failed registration")
+        checks.notifications = .allowed
+        XCTAssertEqual(WatchAlertStatus.describe(checks).headline, "Can't get iCloud alerts", "a control: notifications allowed")
+        XCTAssertEqual(WatchAlertStatus.describe(checks).detail,
+                       "The iPhone can still send its own. Open Malinois on the watch again later.")   // A19, full-269; the owner's words
+    }
+
+    /// With notifications off for Malinois on the watch no alert shows, by either way, so the screen says that first, whatever else is
+    /// wrong or not known yet, with what to do; what else is wrong stands in the lines below (BACKLOG 290's second round, 2026-12-23).
+    /// Otherwise the order is as before. Red: a failed sign-up, an account that needs attention or a missing one came first, two of them
+    /// with the iPhone's own alerts named as still coming. And the line on iCloud, where iOS has no account: "not signed in", which it says
+    /// too with only its switch for Malinois off (the developer's words, 2026-12-23).
+    func testNotificationsOffComesFirstWhateverElseIsWrong() {
+        let signUps: [(WatchAlertStatus.Registration, String)] = [(.pending, "waiting"), (.registered, "done"), (.failed, "failed")]
+        let accounts: [(WatchAlertStatus.Account, String)] = [(.unknown, "checking"), (.available, "signed in"),
+                                                              (.unavailable, "off or signed out"), (.needsAttention, "needs attention")]
+        let subscriptions: [(WatchAlertStatus.Subscriptions, String)] = [
+            (.unknown, "checking"), (.found, "found"), (.missing, "not found"),
+            (.unreadable("The network connection was lost."), "couldn't check"), (.paused, "couldn't check")]
+        var combinations = 0
+        for (signUp, signUpLine) in signUps {
+            for (account, accountLine) in accounts {
+                for (subscription, subscriptionLine) in subscriptions {
+                    combinations += 1
+                    let what = "\(signUp), \(account), \(subscription)"
+                    var checks = Checks(registration: signUp, account: account, notifications: .denied, subscriptions: subscription)
+                    let off = WatchAlertStatus.describe(checks)
+                    XCTAssertEqual(off.headline, "Notifications are off", what)
+                    XCTAssertEqual(off.detail, "Turn on notifications for Malinois in the Watch app on your iPhone.", what)
+                    XCTAssertEqual(off.lines, ["Sign-up: \(signUpLine)", "iCloud: \(accountLine)", "Notifications: off",
+                                               "Alert subscription: \(subscriptionLine)", "iPhone link: starting",
+                                               "Last alert: none seen by this app yet"], what)
+                    for other in [WatchAlertStatus.Notifications.allowed, .unknown] {
+                        checks.notifications = other
+                        let headline = WatchAlertStatus.describe(checks).headline
+                        XCTAssertNotEqual(headline, "Notifications are off", "a control: \(other), \(what)")
+                        let first: String? = signUp == .failed ? "Can't get iCloud alerts" : account == .needsAttention ? "iCloud needs attention"
+                            : account == .unavailable ? "iCloud unavailable" : nil
+                        if let first { XCTAssertEqual(headline, first, "a control, the order as before: \(other), \(what)") }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(combinations, 60, "a control: each with each")
     }
 
     /// No tamper subscription for this account means no alert can come: Cross-device alerts are off
@@ -96,13 +143,14 @@ final class Item57WatchAlertsTests: XCTestCase {
     }
 
     /// Each check has its own line, so a stuck screen says what it is waiting for, and the last alert
-    /// the watch app saw is shown.
+    /// the watch app saw is shown; before one, "none seen by this app yet", since this app does not see every alert that this
+    /// watch showed (full-147, BACKLOG 290's W7; the owner, 2026-12-22: "8 approved"). Red: "none yet".
     func testTheWatchScreenShowsEachCheckAndTheLastAlert() {
         let waiting = Checks(registration: .registered, account: .available, notifications: .unknown,
                              subscriptions: .found, link: .ready)
         XCTAssertEqual(WatchAlertStatus.describe(waiting).lines,
                        ["Sign-up: done", "iCloud: signed in", "Notifications: waiting for your answer",
-                        "Alert subscription: found", "iPhone link: ready", "Last alert: none yet"])
+                        "Alert subscription: found", "iPhone link: ready", "Last alert: none seen by this app yet"])
         var starting = waiting
         starting.link = .starting
         XCTAssertTrue(WatchAlertStatus.describe(starting).lines.contains("iPhone link: starting"))
@@ -111,7 +159,7 @@ final class Item57WatchAlertsTests: XCTestCase {
         var seen = Self.ready
         seen.lastAlert = Date(timeIntervalSinceReferenceDate: 800_000_000)
         let last = WatchAlertStatus.describe(seen).lines.last ?? ""
-        XCTAssertTrue(last.hasPrefix("Last alert: ") && last != "Last alert: none yet", last)
+        XCTAssertTrue(last.hasPrefix("Last alert: ") && !last.contains("none seen"), last)
     }
 
     /// iCloud sent the watch no change made by its own iPhone (TestFlight 1.6 (59)), so the armed
@@ -171,6 +219,26 @@ final class Item57WatchAlertsTests: XCTestCase {
         XCTAssertEqual(inTime, .available)
         XCTAssertEqual(WatchAlertStatus.describe(.init(subscriptions: .unreadable(WatchCloudCheck.pastDeadline))).detail,
                        "iCloud didn't answer: The check took longer than 20 seconds. Open Malinois on the watch again later.")
+    }
+
+    /// iCloud never answers the watch: its whole check, the one its screen goes by, still ends after the app's own 20 seconds, whichever
+    /// of the two questions hangs. Without that the screen would keep an earlier answer, such as "Ready for alerts", for as long as the
+    /// question hangs. The test above asks each question's deadline alone. Both checks run at the same time, so this waits the real 20 seconds
+    /// once (BACKLOG 290, the audit's 124 and 125).
+    func testTheWatchsWholeCheckEndsWhereAReadIsNeverAnswered() async {
+        async let accountHangs = WatchCloudCheck.run(account: { @MainActor in
+            try? await Task.sleep(for: .seconds(40))
+            return .available
+        }, subscriptions: { @MainActor in .found })
+        async let listingHangs = WatchCloudCheck.run(account: { @MainActor in .available }, subscriptions: { @MainActor in
+            try? await Task.sleep(for: .seconds(40))
+            return .found
+        })
+        let withoutTheAccount = await accountHangs, withoutTheListing = await listingHangs
+        XCTAssertEqual(withoutTheAccount.account, .unknown, "the account's question given up")
+        XCTAssertEqual(withoutTheAccount.subscriptions, .found, "- a control: and the listing asked after it")
+        XCTAssertEqual(withoutTheListing.account, .available, "- a control: the account's answer")
+        XCTAssertEqual(withoutTheListing.subscriptions, .unreadable(WatchCloudCheck.pastDeadline), "the listing's question given up")
     }
 
     /// The watch's app delegate reads both through the deadline (codex-5), by `WatchCloudCheck.run`, which skips the

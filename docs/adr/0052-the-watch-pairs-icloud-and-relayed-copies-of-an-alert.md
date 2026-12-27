@@ -1,6 +1,6 @@
 # ADR 0052: The watch pairs iCloud's copy of its iPhone's alert with the relay's
 
-- **Status:** accepted (the owner's ruling, 2026-10-19: "A", after TestFlight 1.8 (74)'s step 4; BACKLOG 140); for
+- **Status:** accepted (the developer's ruling, 2026-10-19, after TestFlight 1.8 (74)'s step 4; BACKLOG 140); for
   1.8 (75). Amends ADR 0043 (iCloud now reaches the paired watch also through its iPhone, and the watch pairs the two
   copies), ADR 0045 (iCloud's tamper alert is Time Sensitive on the watch too) and ADR 0051 (its path 4). Amended
   2026-10-27 by ADR 0061 (1.8.2): the watch's extension also shows a burst's iCloud tamper alerts quietly after the
@@ -11,8 +11,8 @@
   old event's two taps). Its second look at `a4d2c95`: "proceed to archive"; the deadline's scope stated exactly, and
   the repeat's tidy-up in the alerts' queue written down for 1.8.1 (Consequences). Amended 2026-10-20 for 1.8 (76)
   (BACKLOG 141): that tidy-up now runs beside the queue. Amended 2026-10-20 for 1.8 (77) after TestFlight 76 (the
-  owner's "A"): decisions 3 and 5. The relayed copy always asks for an alert as in 74, since the list says iCloud's copy arrived,
-  not that it tapped; on the owner's watch, with the app closed, tamper alerts came silently.
+  developer's ruling): decisions 3 and 5. The relayed copy always asks for an alert as in 74, since the list says iCloud's copy arrived,
+  not that it tapped; on the developer's watch, with the app closed, tamper alerts came silently.
 - **Superseded in part by ADR 0079** (1.12): decision 4's deadline, for the reads before posts. The alerts of one run
   share the 2 seconds; a clean-up read keeps its own.
 - **Amended 2026-11-20 by ADR 0102** (1.14): the watch pairs a test alert's two copies too, by its record's name
@@ -21,9 +21,9 @@
 
 ## Context
 
-TestFlight 1.8 (74), step 4: each tamper reached the watch twice, "one without the time and one time-sensitive one
-with the time". Again with the watch connected through the iPhone: iCloud's copy came first, "roughly 8 seconds
-before the timestamped alert". In 1.6 (60) iCloud left out a watch's copy of its own iPhone's alert while the watch
+TestFlight 1.8 (74), step 4: each tamper reached the watch twice, one alert without the time and one Time Sensitive
+with the time. Again with the watch connected through the iPhone: iCloud's copy came first, roughly 8 seconds
+before the timestamped alert. In 1.6 (60) iCloud left out a watch's copy of its own iPhone's alert while the watch
 was connected through that iPhone (ADR 0043); it no longer does. The relay's copy is queued (`transferUserInfo`) and
 arrives when watchOS wakes the watch app, after iCloud's push. Neither route changed in 73 or 74; 73's time on the
 relayed copy made the two copies look different.
@@ -37,7 +37,7 @@ A tamper alert must still break through a Focus (ADR 0045). On the watch only th
 iCloud's copy itself, from the push, at the ordinary level, since the watch had no alert extension (ADR 0046). So the
 relay's copy could not simply be made quiet.
 
-Options put to the owner: (A) a watch alert extension like the iPhone's, with the watch app pairing the copies; (B)
+Options put to the developer: (A) a watch alert extension like the iPhone's, with the watch app pairing the copies; (B)
 the watch app alone (one entry with the time, but the tamper's second tap kept for the Focus); (C) the double alert
 documented, (A) in 1.8.1. Ruled: A.
 

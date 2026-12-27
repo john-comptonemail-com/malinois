@@ -356,7 +356,9 @@ final class CloudExfiltratorTests: XCTestCase {
 
     /// The B2 residual: two writes for one event could both preflight before either landed,
     /// letting a stale earlier write finish last. The chain makes that impossible — a write
-    /// starts only after the previous write for that event has FINISHED.
+    /// starts only after the previous write for that event has FINISHED. So does a third, asked for once the first has ended and
+    /// while the second runs: beside it, the older copy could reach iCloud last and take the thumbnail back out (BACKLOG 290, the
+    /// audit's 175).
     @MainActor
     func testUploadsForOneEventRunStrictlyInOrder() async {
         let cloud = CloudExfiltrator()
@@ -368,9 +370,15 @@ final class CloudExfiltratorTests: XCTestCase {
             log.append(2)
         }
         try? await Task.sleep(nanoseconds: 30_000_000)   // let the first op begin
-        async let second: Void = cloud.enqueue(id) { log.append(3) }
-        _ = await (first, second)
-        XCTAssertEqual(log.entries, [1, 2, 3], "the second write waits for the first to FINISH, not just start")
+        async let second: Void = cloud.enqueue(id) {
+            log.append(3)
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            log.append(4)
+        }
+        for _ in 0..<300 where !log.entries.contains(3) { try? await Task.sleep(nanoseconds: 10_000_000) }
+        async let third: Void = cloud.enqueue(id) { log.append(5) }
+        _ = await (first, second, third)
+        XCTAssertEqual(log.entries, [1, 2, 3, 4, 5], "each write waits for the one before it to FINISH, not just start")
     }
 
     /// Serialization is per event — one slow event must not stall another's evidence.
@@ -1221,7 +1229,8 @@ final class CloudExfiltratorTests: XCTestCase {
     }
 
     /// The rule the merge exists to protect, unchanged: a copy from the cloud never displaces
-    /// this device's own record of what it saw, whatever revision it claims.
+    /// this device's own record of what it saw, whatever revision it claims. Nor does a copy that says that its photo was lost
+    /// mark this iPhone's own record so, whose photo is still here (BACKLOG 290, the audit's 205).
     func testFirstHandEvidenceIsNeverReplacedByAMirror() {
         let id = UUID()
         let start = Date(timeIntervalSince1970: 1_700_000_000)
@@ -1234,6 +1243,9 @@ final class CloudExfiltratorTests: XCTestCase {
         XCTAssertEqual(out.count, 1)
         XCTAssertEqual(out.first?.mediaFilename, "local.jpg", "the local capture stands")
         XCTAssertFalse(out.first?.isMirrored ?? true)
+        let lost = Event(id: id, startDate: start, endDate: start, triggeredSensors: [.motion],
+                         sourceDevice: "Another iPhone", cloudRevision: 99, mediaDiscarded: true)
+        XCTAssertEqual(EventStore.merged(local: [firstHand], incoming: [lost]), [firstHand], "nothing of it is marked lost")
     }
 
     // MARK: - The save-attempt deadline (sixth-review F1)

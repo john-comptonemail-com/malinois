@@ -48,13 +48,13 @@ extension MonitoringCloudCoordinator {
     /// Hands `event` to a full upload on a task, its binding in use from now until the upload ends: the upload's own
     /// pin (`EventStore.beginUpload`) starts only when the task runs, and the prune can run first (codex-6 on
     /// `0ed887f`). The event limit's choices are unchanged: this keeps the binding, not the row.
-    func exfiltrateInBackground(_ event: Event, cloudAllowedOverride: Bool? = nil) {
+    func exfiltrateInBackground(_ event: Event, as whose: FullSend, cloudAllowedOverride: Bool? = nil) {
         beginBindingUse(event.id)
         let lifetime = retainHostForFiniteWork()
         Task {
             defer { lifetime.keepAlive() }
             defer { endBindingUse(event.id) }
-            await exfiltrate(event, cloudAllowedOverride: cloudAllowedOverride)
+            await exfiltrate(event, as: whose, cloudAllowedOverride: cloudAllowedOverride)
         }
     }
 

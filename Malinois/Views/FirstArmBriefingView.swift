@@ -4,7 +4,8 @@
 //
 //  The one-time screen before the first arm (BACKLOG 131): how to disarm, when Guided Access is on for the arm how
 //  to end it, turning Voice Control off (item 144 (e), once for every install), and under Guided Access turning its
-//  Side Button off (item 153, once for every install). Shown over the Guided Access step once Start countdown has
+//  Side Button off (item 153, once for every install) and what it keeps the iPhone from doing in an emergency (1.17's W1, once
+//  for every install). Shown over the Guided Access step once Start countdown has
 //  asked for it; its one button acknowledges what it showed and starts the countdown.
 //
 
@@ -36,6 +37,10 @@ struct FirstArmBriefingView: View {
                 if parts.guidedAccess {
                     section(FirstArmBriefing.guidedAccessHeading,
                             [FirstArmBriefing.guidedAccessText, FirstArmBriefing.forgotPasscodeText])
+                }
+                // Right after the way to end Guided Access, which a call for help needs first (W1).
+                if parts.emergencyCalls {
+                    section(FirstArmBriefing.emergencyCallsHeading, [FirstArmBriefing.emergencyCallsText])
                 }
                 if parts.sideButton {
                     section(FirstArmBriefing.sideButtonHeading, [FirstArmBriefing.sideButtonText])

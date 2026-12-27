@@ -1,10 +1,14 @@
 # ADR 0060: A warning the PIN pad holds back is postponed, not dropped
 
-- **Status:** accepted (the owner's ruling, 2026-10-26, "yes, all as recommended, A1 as (a)", on BACKLOG item 167's
+- **Status:** accepted (the developer's ruling, 2026-10-26, on BACKLOG item 167's
   A1, from Codex's full review of 1.8.2 (79) at `b7221cb`); in 1.8.2 (79). Changes the rule SECURITY.md states for
   PIN entry (A-02/H1, F1): a fresh warning held back while the owner types is postponed, no longer dropped. Amended
   the same day (decision 5): a warning that is up while the pad is open shows above the pad (Codex's codex-4 on
-  `0920241`; the owner's ruling, option 1, "as long as armed for isn't removed").
+  `0920241`; the developer's ruling, option 1, "as long as armed for isn't removed").
+- **In the code since 1.17:** the rule is a row of `ResponseTable`, and the warning that is owed is a part of `Alarm` (ADR 0126).
+  **Superseded in part by ADR 0126:** decision 4's "a flood's later trips only extend an alarm already up": a warning that faded in a flood comes back
+- **Corrected 2026-12-23** (1.17, BACKLOG 290; the developer, that day): decision 4 on what a flood does while the PIN
+  pad is up, with *Alarm on suspected attack* on and off.
 - **Date:** 2026-10-26
 
 ## Context
@@ -20,7 +24,7 @@ that ended inside the window held the siren back the same way. Codex found it (c
 Medium: one incident's warning or siren, in one sequence; detection, capture, uploads and the other devices' alerts
 were unaffected.
 
-The options put to the owner: (a) show it when the quiet window ends or the pad closes without a correct PIN,
+The options put to the developer: (a) show it when the quiet window ends or the pad closes without a correct PIN,
 whichever is first; (b) only when the pad closes without a correct PIN; (c) keep the rule, and document that a warning
 held back while the pad is in use is dropped.
 
@@ -40,10 +44,11 @@ held back while the pad is in use is dropped.
 3. A correct PIN clears it with the rest of the watch. A warning already up when it comes due is kept alive instead,
    by the rule's "extend". Stealth owes none.
 4. Unchanged: the capture flash is still skipped while the owner types and is not made up later (a later flash would
-   tell whoever holds the phone that a photo is being taken); capture and uploads never wait; a running alarm is
-   always kept alive; a sensor flood still only extends an alarm already up.
+   tell whoever holds the phone that a photo is being taken); capture and uploads never wait; the rule never ends a
+   running alarm; a flood's later trips only extend an alarm already up (with *Alarm on suspected attack* off; with it
+   on, a flood's alarm does not wait for the pad).
 5. **While the pad is open, a warning that is up shows above it** (amended 2026-10-26, Codex's codex-4 on `0920241`;
-   the owner's ruling: "1 as long as armed for isn't removed"). The armed screen draws the full-screen warning only
+   the developer's ruling, option 1: "as long as armed for isn't removed"). The armed screen draws the full-screen warning only
    while the pad is closed, so the keys are never covered. The warning decision 2 brings up when the quiet window ends
    came up under an open pad, ran out there (8 s in Alert mode), and the pad's own timeout then found nothing owed;
    a new trip's warning on a pad nobody was typing on (A-02's idle pad) was hidden the same way, before this record.
@@ -67,7 +72,7 @@ held back while the pad is in use is dropped.
   timeout, 10 s after (a) (with either, someone who keeps tapping keys holds the warning back until the pad closes;
   when the options were put, that cost was wrongly given to (b) alone); (c), which left the Alert caption ("then a
   warning appears on screen") untrue in this sequence.
-- SECURITY.md's paragraph on PIN entry gains a sentence (public wording: the owner approves it).
+- SECURITY.md's paragraph on PIN entry gains a sentence (public wording: the developer approves it).
 - Tests: `Item167ReviewTests` (the pad closing without a PIN, the window ending, a keypress moving its end, a repaint
   while the owner may be typing, Until clear's early warning; controls: a correct PIN and the next watch, Stealth);
   `MonitoringEngineTests`'s rule test; item 152's control that no warning starts over the owner's typing keeps its pad

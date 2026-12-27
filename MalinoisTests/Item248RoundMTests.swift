@@ -38,8 +38,10 @@ final class Item248RoundMTests: XCTestCase {
     /// Guard: the words are the owner's, as approved (2026-11-20).
     func testTheWordsAreTheOwners() {
         XCTAssertEqual(TestAlert.buttonTitle, "Send a test alert")
+        // Since 1.17 that a test speaks of now alone (A3, field-19; the owner, 2026-12-22: "Approve all eight").
         XCTAssertEqual(TestAlert.captionText, "Sends a test to your other devices and this iPhone's paired Apple Watch, to "
-                       + "show that alerts from this iPhone reach them.")
+                       + "show that alerts from this iPhone reach them. "
+                       + "It shows that they arrive now. Send one again after a new iPhone, Apple Account password or Wi-Fi.")
         XCTAssertEqual(TestAlert.alertBody, "Test alert: Malinois alerts reach this device.")
         XCTAssertEqual(TestAlert.notSentLine, "The test wasn't sent.")
         XCTAssertEqual(TestAlert.watchOnlyLine, "Sent to this iPhone's paired Apple Watch only.")
@@ -60,10 +62,11 @@ final class Item248RoundMTests: XCTestCase {
         XCTAssertEqual(TestAlert.sentLine(at: at, watch: true),
                        "Sent at \(time). Within a minute it should show on your other devices and on this iPhone's paired "
                        + "Apple Watch, but not on this iPhone itself. Where it doesn't show, check that device's "
-                       + "notification settings for Malinois.")
+                       + "notification settings for Malinois and for any Focus that is on.")
         XCTAssertEqual(TestAlert.sentLine(at: at, watch: false),
                        "Sent at \(time). Within a minute it should show on your other devices, but not on this iPhone "
-                       + "itself. Where it doesn't show, check that device's notification settings for Malinois.")
+                       + "itself. Where it doesn't show, check that device's notification settings for Malinois and for "
+                       + "any Focus that is on.")
     }
 
     /// The line under the button says what went, then why the rest did not (the owner's (3) after the inventory). Red: no
@@ -407,7 +410,8 @@ final class Item248RoundMTests: XCTestCase {
     }
 
     /// Each test removes this phone's last test record, and never a record whose name is not a test's (a name read back
-    /// from the phone's own settings, which a backup can hand in). Red: nothing is sent.
+    /// from the phone's own settings, which a backup can hand in), whether it stands there as the last one's or among those still to
+    /// remove (BACKLOG 290, the audit's 199). Red: nothing is sent.
     func testEachTestReplacesThisPhonesLastTestRecordAndNothingElse() async throws {
         let (rig, _, calls) = try await makeTestRig(watch: false)
         await rig.engine.sendTestAlert()
@@ -419,6 +423,7 @@ final class Item248RoundMTests: XCTestCase {
         allowAnotherTest(rig)
         let evidence = "meta-v2-" + UUID().uuidString
         UserDefaults.standard.set(evidence, forKey: CloudExfiltrator.lastTestRecordKey)
+        UserDefaults.standard.set([evidence], forKey: CloudExfiltrator.testRecordsToRemoveKey)
         await rig.engine.sendTestAlert()
         XCTAssertFalse(calls.recordsDeleted.contains(evidence), "never a record that is not a test's")
     }
@@ -562,11 +567,12 @@ final class Item248RoundMTests: XCTestCase {
         let (rig, cloud, _) = try await makeTestRig(watch: true)
         let screen = try layOut(settings(rig, cloud))
         defer { screen.close() }
+        try await openSettingsPage(.iCloud, in: screen.recorder)
         let laidOut = await waitUntil(timeout: 5) {
             screen.recorder.actions[TestAlert.buttonTitle] != nil && screen.recorder.shown.contains(TestAlert.captionText)
         }
         XCTAssertTrue(laidOut, "the button and its caption: \(screen.recorder.shown)")
-        let free = try settingsShownOnScreen(status: .free) { $0.notifyOtherDevices = true }
+        let free = try settingsShownOnScreen(.iCloud, status: .free) { $0.notifyOtherDevices = true }
         XCTAssertFalse(free.contains(TestAlert.captionText), "not on the free tier")
     }
 
@@ -590,6 +596,7 @@ final class Item248RoundMTests: XCTestCase {
         let (rig, cloud, calls) = try await makeTestRig(watch: false)
         let screen = try layOut(settings(rig, cloud))
         defer { screen.close() }
+        try await openSettingsPage(.iCloud, in: screen.recorder)
         let offered = await waitUntil(timeout: 5) { screen.recorder.actions[TestAlert.buttonTitle] != nil }
         XCTAssertTrue(offered, "the button: \(screen.recorder.shown)")
         screen.recorder.actions[TestAlert.buttonTitle]?()
@@ -673,7 +680,7 @@ final class Item248RoundMTests: XCTestCase {
             calls.recordsDeleted.append(name)
             return true
         }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         settings.responseMode = .siren

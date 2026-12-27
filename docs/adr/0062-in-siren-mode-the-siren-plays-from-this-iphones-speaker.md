@@ -1,17 +1,19 @@
 # ADR 0062: In Siren mode the siren plays from this iPhone's speaker
 
-- **Status:** accepted (BACKLOG 163's step 26, item 155's A12; the owner's rulings: "26 - 1" and "I thought we were
-  always going to play siren through the speaker?" on 2026-10-27, "2 - always" and the log line approved on
-  2026-10-28, then "remove the countdown audio warning"); for 1.8.2 (79). Supersedes ADR 0053.
-- **Amended 2026-10-28** (BACKLOG 170's codex-7 and codex-8, the owner: "rest yes"): a speaker request iOS refuses is
+- **Status:** accepted (BACKLOG 163's step 26, item 155's A12; ruled 2026-10-27 and 2026-10-28, the log line and the
+  removal of the countdown's audio warning with it); for 1.8.2 (79). Supersedes ADR 0053.
+- **Amended 2026-10-28** (BACKLOG 170's codex-7 and codex-8, approved that day): a speaker request iOS refuses is
   checked like the fallback, and where the siren plays logged (decision 4); AirPlay screen mirroring is an output of the
   recording setting, which the first version said no AirPlay device was (Context, path 2).
+- **Noted 2026-12-23** (whose idea it was; the decision is unchanged): the option first ruled would have used the speaker
+  only where Malinois had the microphone permission, which it never asks for on default settings. The developer asked why
+  it wasn't always the speaker, and it has been since.
 - **Date:** 2026-10-28
 
 ## Context
 
 ADR 0053 (1.8 (76)) left the siren on the playback audio setting, which plays wherever the iPhone's sound goes, and
-warned at the countdown while headphones or a Bluetooth device would take it. The owner's check A on 1.8.1 (2026-10-27)
+warned at the countdown while headphones or a Bluetooth device would take it. The developer's check A on 1.8.1 (2026-10-27)
 confirmed what the warning cannot cover: AirPods that connect during a watch, after the countdown, take the siren. So a
 thief's headphones, or the owner's own coming back within range, keep it from being heard in the room.
 
@@ -79,14 +81,13 @@ iCloud decoder's list.
 - With headphones or AirPods connected, before or during a watch, Siren mode's siren is heard in the room.
 - The owner's own headphones nearby no longer get it either; the ramp's quiet start plays from the speaker.
 - iOS may show its orange microphone indicator while the siren plays, the setting being a recording one. **Seen
-  (2026-10-30, iOS 27.2):** on the owner's iPhone 17 Pro, no orange dot and no question while the siren sounded. The
-  owner: the green camera dot, shown while Siren mode takes its photo, takes its place; and "given this passed on the
-  ipad, we can call the orange dot question settled". The documents keep "may show".
+  (2026-10-30, iOS 27.2):** on the developer's iPhone 17 Pro, no orange dot and no question while the siren sounded. The
+  green camera dot, shown while Siren mode takes its photo, takes its place (the developer). The documents keep "may show".
 - If a real iPhone asks for the microphone when the siren first starts with the permission never answered, the
   question comes up mid-alarm. TestFlight 79 checks it on a device that has never asked (Malinois absent from Settings
   → Privacy & Security → Microphone); if it does, the fallback is asking when Siren mode is chosen. **Checked
-  (TestFlight 79, 2026-10-29):** on the owner's iPad mini, where Malinois had never asked (reinstalled), no question
-  came at the arm, the trip or the siren, and Malinois stayed off the Microphone list; the owner's iPhone had answered
+  (TestFlight 79, 2026-10-29):** on the developer's iPad mini, where Malinois had never asked (reinstalled), no question
+  came at the arm, the trip or the siren, and Malinois stayed off the Microphone list; the developer's iPhone had answered
   the permission, so an iPhone in that state was not tried. The fallback is not needed.
 - The countdown's low-volume warning reads the volume iOS reports for its current output; with headphones connected
   that may be theirs, not the speaker's the siren now plays at.

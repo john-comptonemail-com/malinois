@@ -33,7 +33,7 @@ final class Item38ThermalSentinelTests: XCTestCase {
 
     /// `thermal`: iOS's answer, injected so a hot Mac cannot flake these tests (item 89, D1).
     private func makeRig(thermal: @escaping @MainActor () -> ProcessInfo.ThermalState = { .nominal }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
@@ -134,6 +134,25 @@ final class Item38ThermalSentinelTests: XCTestCase {
         rig.engine.handleThermalStateChange(.serious)
         XCTAssertEqual(thermalRecords(rig), ["thermalSerious", "thermalSerious"], "one in each session")
         rig.engine.disarm()
+    }
+
+    /// Somebody heats the armed phone, and iOS says so: each armed session hears it by itself, the second since Malinois was opened
+    /// like the first. A Malinois that no longer listened left no sign of the heat before the phone shut down (BACKLOG 290, the
+    /// audit's 49 and 50).
+    func testAPhoneThatHeatsUpWhileArmedIsRecordedInEachArmedSession() {
+        let heat = IOSNotice.Heat()
+        let rig = makeRig(thermal: { heat.state })
+        defer { rig.engine.disarm() }
+        arm(rig)
+        XCTAssertEqual(thermalRecords(rig), [], "cool as the armed session began - a control")
+        heat.becomes(.serious)
+        XCTAssertTrue(pump(until: { self.thermalRecords(rig) == ["thermalSerious"] }, timeout: 2), "\(thermalRecords(rig))")
+        rig.engine.disarm()
+        heat.becomes(.nominal)
+        arm(rig)
+        heat.becomes(.serious)
+        XCTAssertTrue(pump(until: { self.thermalRecords(rig) == ["thermalSerious", "thermalSerious"] }, timeout: 2),
+                      "the next armed session: \(thermalRecords(rig))")
     }
 
     // MARK: - The record elsewhere

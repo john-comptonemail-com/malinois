@@ -323,7 +323,7 @@ final class Item252RoundETests: XCTestCase {
     /// A launch before the first unlock: the owner's settings (backup as given) cannot be read yet, so they wait, and
     /// UIKit says locked, so the launch's recovery waits too. The event log can be read, so the recovery's record lands.
     private func sealedLaunch(backup: Bool, enrollment: CloudEnrollment) throws -> Rig {
-        let owner = AppSettings()
+        let owner = AppSettings(alarm: true)
         owner.cloudBackup = backup
         owner.gracePeriodSeconds = 0
         owner.requireGuidedAccess = false
@@ -431,7 +431,7 @@ final class Item252RoundETests: XCTestCase {
 
     /// Home as shown over `store`.
     private func home(_ store: EventStore) throws -> [String] {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         let entitlements = ProEntitlements(resolvedAs: .free)
         let cloud = CloudExfiltrator()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,

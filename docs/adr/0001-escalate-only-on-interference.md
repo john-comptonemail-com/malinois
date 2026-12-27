@@ -1,6 +1,9 @@
 # ADR 0001: Go loud only on evidence of interference
 
-- **Status:** accepted; amended 2026-10-10 and 2026-11-23 (below)
+- **Status:** accepted; amended 2026-10-10 and 2026-11-23 (below). Since 1.17 the response rule is a row of `ResponseTable` (ADR 0126);
+  `pushFailureResponse` only tells a failure on the network from a refusal. "Alarm on suspected attack" starts off on a new install (ADR 0126).
+  **Superseded in part by ADR 0126** (1.17): the alarm ends two minutes after its start, and of the uploads only the first full one of a trip's own
+  record can start it
 - **Date:** 2026-08-26
 
 ## Context
@@ -43,7 +46,7 @@ may escalate.
 
 ## Implementation amendment (2026-10-10): record every interference escalation
 
-The owner observed the warning/siren during an offline capture, followed by successful
+The developer observed the warning/siren during an offline capture, followed by successful
 sync on reconnect, without a distinct signal-loss entry. The timed canary already wrote
 one, but the trigger-time and observed-network-failure paths bypassed that write.
 
@@ -76,7 +79,7 @@ and explicit CloudKit refusal notices remain visible. This applies to later swee
 using the existing event shape (sensorless, not a status/interruption/wrong-PIN record)
 without a new persisted field. Ordinary incident upload classification is unchanged.
 
-Since 1.15 (ADR 0112, BACKLOG item 265's group 3; a third change, so in a record of its own by the owner's rule of
+Since 1.15 (ADR 0112, BACKLOG item 265's group 3; a third change, so in a record of its own by the developer's rule of
 2026-11-01): the full upload's record failing on the network is judged by this rule at once, before its photos, and an
 armed session writes at most three Signal loss records; later losses sound the siren and show the warning with no
 record, and the fourth writes one quiet status entry saying so. The classification above stands.

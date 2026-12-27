@@ -110,6 +110,24 @@ final class Item265EarlyDecisionTests: XCTestCase {
         XCTAssertEqual(signalLosses(phone), 1, "once")
     }
 
+    /// Somebody lets the armed phone show a network and lets nothing through: iCloud never answers the trip's record. That is a blocked
+    /// connection and not a busy iCloud, so the alarm sounds and the log says "Signal loss". Taken for a busy one, there would be neither:
+    /// the evidence would not have left the phone, and nothing would say so (BACKLOG 290, the audit's 9).
+    func testARecordICloudNeverAnswersSoundsTheAlarm() async throws {
+        let phone = try await phone()
+        await armWithAConnection(phone)
+        defer { phone.engine.disarm() }
+        let icloud = ICloudStandIn()
+        icloud.answer = { _ in .silent }
+        icloud.serve(phone.cloud)
+        phone.cloud.saveDeadlinesForTesting = (stall: 0.2, assetCap: 5)
+        phone.engine.handleTrip(.touch)
+        let loud = await Item265Rig.waitUntil(timeout: 15) { phone.engine.escalation == .blackout }   // three tries, twice: about 5 s
+        XCTAssertTrue(loud, "the alarm sounds")
+        XCTAssertEqual(signalLosses(phone), 1, "and its entry is in the log")
+        XCTAssertEqual(icloud.asked.first?.isCancelled, true, "a control: the first try was given up, unanswered")
+    }
+
     /// Loud early, then stood down at the network's return, then the photo released: the end does not sound again (-4).
     func testAStandDownThenThePhotoReleasedTheEndDoesNotSoundAgain() async throws {
         let phone = try await phone()
@@ -251,7 +269,7 @@ final class Item265EarlyDecisionTests: XCTestCase {
         XCTAssertEqual(signalLosses(phone), 0)
     }
 
-    /// Control: a Signal loss record's own failure never raises an alarm.
+    /// Control: a Signal loss record's own failure never raises an alarm, sent for the first time or again.
     func testControlASignalLossRecordsOwnFailureRaisesNoAlarm() async throws {
         let phone = try await phone()
         await armWithAConnection(phone)
@@ -260,8 +278,10 @@ final class Item265EarlyDecisionTests: XCTestCase {
         phone.enrollment.registerLocalEvent(record)
         phone.store.add(record)
         phone.saves.answer = { Self.isRecord($0) ? CKError(.networkFailure) : nil }
-        await phone.engine.exfiltrate(try XCTUnwrap(Item265Rig.logged(phone, record)))
-        XCTAssertNil(phone.engine.escalation)
+        for whose in [FullSend.ofASignalLoss, .again] {
+            await phone.engine.exfiltrate(try XCTUnwrap(Item265Rig.logged(phone, record)), as: whose)
+            XCTAssertNil(phone.engine.escalation, "\(whose)")
+        }
         XCTAssertEqual(signalLosses(phone), 1, "the record alone")
     }
 

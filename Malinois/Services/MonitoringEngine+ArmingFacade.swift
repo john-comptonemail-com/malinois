@@ -5,8 +5,6 @@ extension MonitoringEngine {
     typealias ArmTapOutcome = MonitoringArmingFlow.ArmTapOutcome
     var calibrationDuration: TimeInterval { armingFlow.calibrationDuration }
 
-    typealias ArmOrigin = MonitoringArmingFlow.ArmOrigin
-
     /// `origin`: the owner's ARM tap (the default, as Home's tap and the PIN gate reach it), or the automatic re-arm after
     /// a relaunch (BACKLOG 265's group 3, part 3).
     func beginArming(origin: ArmOrigin = .ownerTap) {
@@ -43,7 +41,7 @@ extension MonitoringEngine {
         armingFlow.liftGuidedAccessRequirementForThisArm()
     }
 
-    /// Expires an unused lift — called when the arming screen goes away and at disarm.
+    /// Expires an unused lift — called when the arming screen goes away. A disarm ends it with the attempt it was for.
     func clearGuidedAccessLift() {
         armingFlow.clearGuidedAccessLift()
     }
@@ -56,10 +54,9 @@ extension MonitoringEngine {
     /// entitlement resolved milliseconds later. Nothing said so; the owner had paid for
     /// features that simply did not run.
     ///
-    /// Pure so the rule is pinned rather than implied by a view modifier. The wait is short and
-    /// bounded by a local cache read (see `ProEntitlements.refresh`), and it is *visible* — Home
-    /// says "Checking Pro status…" throughout — which is the difference between a delay and a
-    /// silent downgrade.
+    /// Pure so the rule is pinned rather than implied by a view modifier. The wait is short: while
+    /// every install has Pro the check does not wait for StoreKit (see `ProEntitlements.refresh`), and
+    /// ARM is greyed until it has answered. Home names no Pro meanwhile (ADR 0128).
     nonisolated static func armingBlockedByEntitlementCheck(entitlementResolved: Bool) -> Bool {
         MonitoringArmingFlow.armingBlockedByEntitlementCheck(entitlementResolved: entitlementResolved)
     }

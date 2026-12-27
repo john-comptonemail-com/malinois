@@ -1,21 +1,21 @@
 # ADR 0102: A test alert goes to the other devices through iCloud and to the paired watch, each part where a real alert's would go
 
 - **Superseded** by ADR 0103 (2026-11-21), which states the test alert and a full iCloud's refusal as they stand after
-  round m4: round m4's change would have been this record's third amendment (the owner's rule of 2026-11-01). This
+  round m4: round m4's change would have been this record's third amendment (the developer's rule of 2026-11-01). This
   record keeps its decision as of round m3; the history is in BACKLOG item 252.
-- **Status:** accepted (the owner, 2026-11-20: "a, a, a, wording approved", then, after the second path inventory, "a,
-  a, wording approved"; the test alert as ruled on 2026-11-17, "go, and a for the arm check and test alert": both ways,
-  through iCloud with a record type and subscription of its own, the owner deploying the schema, and to the paired watch
+- **Status:** accepted (the developer, 2026-11-20, and again after the second path inventory;
+  the test alert as ruled on 2026-11-17: both ways,
+  through iCloud with a record type and subscription of its own, the developer deploying the schema, and to the paired watch
   through the direct relay; BACKLOG item 248's first everyday item, round m of the plan in ADR 0100's rounds)
 - **Date:** 2026-11-20
-- **Amended:** 2026-11-20, round m2 (the owner: "a, wording approved" on BACKLOG item 252's look by gpt-6.2-astra):
-  decisions 3 to 6, the device checks and the rare compound limits. Again by round m3 (the owner: "a, wording approved"
+- **Amended:** 2026-11-20, round m2 (the developer's ruling on BACKLOG item 252's look by gpt-6.2-astra):
+  decisions 3 to 6, the device checks and the rare compound limits. Again by round m3 (the developer's ruling
   on the look at round m2): decisions 3, 5 and 6.
 
 ## Context
 
 Nothing let the owner confirm that an alert from this iPhone reaches their other devices, and how each one shows it
-(item 252: the owner's proposal, from Mythos's advice). The alerts are the account's query subscriptions, one per record
+(item 252: the developer's proposal, from Mythos's advice). The alerts are the account's query subscriptions, one per record
 type, each with one fixed sentence (`CloudExfiltrator.makeSubscription`). Apple pushes them to every device on the
 account that has Malinois, whatever its version, and never to the device that wrote the record (Apple's QA1917; ADR
 0043); since 1.8 (74) that device's paired watch gets iCloud's copy too, beside the relay's, and keeps one entry for the
@@ -35,7 +35,7 @@ device's notification settings (item 253's N3), and nothing checked for room in 
    test's ID. `malinois-test-v2-sub`: every such record, the sentence "Test alert: Malinois alerts reach this device.",
    and a real alert's title, sound, wake and extension. The subscription is saved only by a test, after the alert setup
    (the tamper and disarm subscriptions, as an arm makes them), never by the setup itself, so its failure never reads as
-   the setup's; the switch's off removes it with the others, in the same operation, without counting it. The owner
+   the setup's; the switch's off removes it with the others, in the same operation, without counting it. The developer
    deploys the record type to CloudKit's Production schema before the release (`store/CLOUDKIT_SCHEMA_1_1.md`, Part 7);
    a deployed type cannot be removed.
    Since 1.15 (ADR 0113, BACKLOG item 265's group 4): a test saves its own subscription again when it is missing, gives
@@ -48,7 +48,7 @@ device's notification settings (item 253's N3), and nothing checked for room in 
    record type; the iPhone that sends it keeps its last test's time, the names of its test records not yet removed (at
    most 20) and whether a test last found iCloud full, and the watch the test's ID among the alerts it showed, to pair
    its two copies.
-4. **Each part where a real alert's would go** (the owner's (2)). The watch's part, through the relay, whenever a real
+4. **Each part where a real alert's would go** (the developer's (2)). The watch's part, through the relay, whenever a real
    alert would reach the watch: Pro, the switch on, a paired watch running Malinois; sent after iCloud's answer, by the
    link as it is then. iCloud's part when Pro, the switch on, backup on, iCloud available, the installation verified (or
    new events bound to the verified account, as the arm check has it) and a network; otherwise it is not tried, and the
@@ -83,7 +83,7 @@ device's notification settings (item 253's N3), and nothing checked for room in 
   while this device's switch is on; Apple sees that a test was sent and when, as it does for a disarm; a test that
   arrives shows that the path works then, and Apple does not promise that every push is delivered; a reinstall leaves
   its last test record behind.
-- **Rare compound limits** (round m2, under the owner's rule of 2026-11-19; here and in BACKLOG item 252): a clock set
+- **Rare compound limits** (round m2, under the developer's rule of 2026-11-19; here and in BACKLOG item 252): a clock set
   back between launches allows another test within the minute (gpt-6.2-astra-m.25); Apple keeps only the latest
   notification for an app while a device is offline, so a test sent then can take the place of a real alert not yet
   delivered (m.22, not observed); a paired watch running a version before 1.14 drops a test sent to it alone (m.16); a

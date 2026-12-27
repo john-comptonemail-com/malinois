@@ -26,6 +26,9 @@ struct VisionFrame: Equatable {
     static let height = 24
     /// Row-major, width × height.
     let luma: [UInt8]
+    /// When the camera handed it over, on the uptime clock that Vision's outages are timed on; nil for one made without a camera
+    /// (full-191; BACKLOG 290).
+    var takenAt: TimeInterval?
     var count: Int { luma.count }
 }
 

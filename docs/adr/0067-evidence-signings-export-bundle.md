@@ -1,6 +1,6 @@
 # ADR 0067: Evidence signing's export bundle
 
-- **Status:** accepted: the owner's rulings of 2026-10-31 ("1 - a, 2 - a, 3 - a"; "4 - yes, 5 - yes") and Claude's
+- **Status:** accepted: the developer's rulings of 2026-10-31 and Claude's
   choices noted in `docs/design/evidence-signing.md`. The export statement and the bundle's format and check built on
   `claude/1.10`, 2026-10-31 (phase 4's steps 1 and 2), then the phone's export (step 3) and Share (step 4), Share
   corrected after its device check on the iPhone Air (`48507788`). Amended 2026-10-31 (item 182; below): absence
@@ -39,7 +39,7 @@ ADR 0066 the signer and its file.
   read by no check.
 - **What is shown.** In full: the shared record's revisions, the watch around it (from the arm before it to the disarm
   after it), retention statements and the export statement. Every other signature only as the hash of what it signed
-  (the owner's rulings).
+  (the developer's rulings).
 - **The phone's export** (`Malinois/Services/EvidenceExporter.swift`). For a record this phone signed, the signer, in
   its turn (passes and exports sign one at a time, so the file keeps App Attest's counter order and a write during an
   export is signed after it), signs the export statement naming the record's latest signed revision and keeps it
@@ -101,15 +101,15 @@ ADR 0066 the signer and its file.
   long clip held in memory); every statement in full (the recipient would learn every arm, disarm and trip with its
   time); the record's own signatures alone (no claim that nothing is missing).
 - The Mac verifier that reads a bundle with this code, the bundle's README and SECURITY.md's section: phase 5 (ADR
-  0068), the wording the owner's (2026-10-31: "wording approved").
+  0068), the wording approved by the developer (2026-10-31).
 
 ## Amendment (2026-10-31, item 182): absence statements, and what the export names
 
 Whether a bundle shows a statement in full was not signed: whoever passed a bundle on could send a shown statement as
 its hash alone, delete its text, and the check still passed, since its counter was still accounted for. That would hide
 a status record of the watch around the event, or the new absence statement; a revision of the shared record or a
-retention statement could not be hidden so (a revision missing, or counters missing). The owner chose (b), 2026-10-31
-("B"), over (a), the export naming only the absence statements, and (c), neither:
+retention statement could not be hidden so (a revision missing, or counters missing). The developer chose (b), 2026-10-31,
+over (a), the export naming only the absence statements, and (c), neither:
 
 - The export statement names every statement the bundle shows (`shown`): the shared record's revisions, the watch
   around it, the retention statements and the absence statements, by key and counter (`EvidenceSigner.shownCounters`,
@@ -128,21 +128,21 @@ with several gets one at its first share (ADR 0114).
 
 ## Amendment (2026-11-01, item 182): no note of records set aside
 
-ADR 0069, section 4 (the owner, 2026-11-01: "go on the fixes, codex-2 a"): the phone no longer notes, unsigned,
+ADR 0069, section 4 (the developer, 2026-11-01): the phone no longer notes, unsigned,
 that signed records went with a log it could not read; it names them gone in a signed absence statement, which a bundle
 shows in full. A bundle's notes are now a key lost only: the export carries no other, the check reads a note of records
 set aside as a line that is not a note (a problem, named), and the Mac verifier has no words for one.
 
 ## Amendment (2026-11-01, item 182): the keys' rule shared, and Share after the comparison
 
-ADR 0069, sections 1 and 8 (the owner, 2026-11-01: "go on the fixes, codex-1 a, codex-3 a"): the keys a bundle lists
+ADR 0069, sections 1 and 8 (the developer, 2026-11-01): the keys a bundle lists
 come from one rule the signer shares (`EvidenceSignatureFile.listedKeys`), the export's own, unchanged; and Share offers
 the bundle only once the signer has compared the log on disk in this launch (`EvidenceSigner.canExport`), the export
 refused before, so none is made while the log failed to load.
 
 ## Amendment (2026-11-01, item 182): Share once nothing found gone is owed its name
 
-ADR 0069, sections 4 and 8 (the owner, 2026-11-01: "1 a"): Share offers the bundle only once the signer has named
+ADR 0069, sections 4 and 8 (the developer, 2026-11-01): Share offers the bundle only once the signer has named
 every signed record its comparison found gone, and an export names any still owed first, or is refused. SECURITY.md
-says Share adds the ZIP once the phone has checked its signatures against the event log it read (the owner's approved
-words, 2026-11-01: "wording approved").
+says Share adds the ZIP once the phone has checked its signatures against the event log it read (the developer's approved
+words, 2026-11-01).

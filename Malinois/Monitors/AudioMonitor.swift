@@ -9,7 +9,8 @@
 //  During calibration we sample the ambient room level to set the baseline, then
 //  trip when the level exceeds baseline + a sensitivity-dependent margin. A slow
 //  rolling update lets the baseline track gradual changes (HVAC) without letting
-//  a sharp transient (a footstep) raise the bar before it trips.
+//  a sharp transient (a footstep) raise the bar before it trips. A room that has
+//  grown much louder that way, and stays so, is an event too (`PersistentNoise`).
 //
 
 import Foundation
@@ -26,6 +27,13 @@ final class AudioMonitor: SensorMonitor {
     /// (`SoundHealthTracker` decides). The engine records each as a quiet status entry.
     var onHealthReport: ((SoundHealthTracker.Report) -> Void)?
     private var healthTracker = SoundHealthTracker()
+    /// A noise that persists (`PersistentNoise` decides; ADR 0127): the engine makes its event, and answers whether it did. It is asked at each reading until then,
+    /// since a photo or clip being taken lets no other begin.
+    var onPersistentNoise: (() -> Bool)?
+    private var noise = PersistentNoise()
+    /// The calibrated room as it was measured, with no ceiling: `baselineDB` has one, for the trip's bar, and against that a phone armed in a loud room would hear a
+    /// noise that is only the room. Where the calibration heard nothing, the first warm-up's room; nil until then.
+    private var roomDB: Double?
 
     var requiresCalibration: Bool { true }
 
@@ -34,6 +42,9 @@ final class AudioMonitor: SensorMonitor {
     /// the -160 dBFS floor, which the calibration summary would otherwise praise as
     /// "Very quiet" — a failure dressed as excellence. The UI reads this to say so.
     private(set) var healthy = true
+    /// Whether iOS allowed the microphone when the recorder was last asked to start: what tells a recorder that did not
+    /// start from a permission that is missing (1.16's mythos-37).
+    private(set) var allowed = true
     private var meterTimer: Timer?
 
     /// The room level (dBFS) a fresh monitor starts from, and each calibration until its samples set one.
@@ -67,6 +78,9 @@ final class AudioMonitor: SensorMonitor {
     var uptimeForTesting: (() -> TimeInterval)?
     /// Stands in for the recorder's rebuild, so a test counts restarts without audio (item 180's A11).
     var restartForTesting: (() -> Void)?
+    /// Stands in for iOS's answer on the microphone and the recorder's start, which the Simulator's host cannot give
+    /// (BACKLOG 290's S5): whether Malinois may use it, and whether the recorder started.
+    var recorderStartForTesting: (() -> (allowed: Bool, started: Bool))?
     /// One level read, as the watching tick takes it (item 180's A11).
     func levelForTesting() -> Double { currentLevel() }
     func queuedMeterTickForTesting(calibration: Bool) -> () -> Void {
@@ -79,6 +93,8 @@ final class AudioMonitor: SensorMonitor {
 
     // Calibration accumulation.
     private var calibrating = false
+    /// Whether the last calibration got no sound at all, not the room's quiet but the recorder's "no data" (W13; BACKLOG 290).
+    private(set) var calibrationHeardNothing = false
     /// Set by `endCalibration`, spent by the next `start()`: the baseline is seconds old, so
     /// that start holds no warm-up fire (item 73, review 1 R3). A later restart warms up.
     private var baselineFresh = false
@@ -107,10 +123,14 @@ final class AudioMonitor: SensorMonitor {
 
     private func makeRecorderIfNeeded() {
         guard recorder == nil else { return }
+        #if DEBUG
+        if let recorderStartForTesting { (allowed, healthy) = recorderStartForTesting(); return }
+        #endif
         // Never start recording without the permission already granted: with it undetermined,
         // iOS would raise the microphone prompt here, in the middle of arming (item 69). The
         // Sound tripwire asks when it is switched on; until then the monitor reports unhealthy.
-        guard AVAudioApplication.shared.recordPermission == .granted else { healthy = false; return }
+        allowed = AVAudioApplication.shared.recordPermission == .granted
+        guard allowed else { healthy = false; return }
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playAndRecord, mode: .measurement,
                                  options: [.mixWithOthers, .defaultToSpeaker])
@@ -128,6 +148,12 @@ final class AudioMonitor: SensorMonitor {
         let started = recorder?.record() ?? false
         healthy = (recorder != nil) && started
     }
+
+    /// When a recorder that says it records began to give only its floor, "no data"; nil once it gives the room's level.
+    private var silentSince: TimeInterval?
+    /// How long it may, before it is made anew: longer than a recorder just started takes to its first level, and well before the
+    /// 30 s at which Sound is reported unavailable (BACKLOG 290).
+    private let silenceBeforeRestart: TimeInterval = 10
 
     /// On the uptime clock, which setting the time cannot move (item 180's A11).
     private var lastRestartAttempt: TimeInterval?
@@ -187,14 +213,15 @@ final class AudioMonitor: SensorMonitor {
 
     func beginCalibration() {
         healthTracker.reset()   // a new watch (item 105, F-09)
+        noise = PersistentNoise()
+        roomDB = nil
         makeRecorderIfNeeded()
         calibrating = true
         calibrationSamples.removeAll()
+        calibrationHeardNothing = false
         baselineDB = Self.defaultBaselineDB   // no earlier session's room (BACKLOG 276's f3e7)
         meterTimer?.invalidate()   // never assign over a live timer: the old one would tick for the life of the process (item 65, finding 17)
-        meterTimer = Timer.commonMode(interval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.sampleCalibration() }
-        }
+        meterTimer = Timer.commonMode(interval: 0.1, repeats: true) { [weak self] in self?.sampleCalibration() }
     }
 
     private func sampleCalibration() {
@@ -215,11 +242,13 @@ final class AudioMonitor: SensorMonitor {
         calibrating = false
         meterTimer?.invalidate(); meterTimer = nil
         let heard = !calibrationSamples.isEmpty
+        calibrationHeardNothing = !heard
         if heard {
             // Median (resists a loud transient during the window) AND a ceiling (F-06):
             // calibrating in a loud room can't set an unreachable bar. The calibrated
             // quiet is the anchor everything else clamps to, so it must be bounded too.
-            baselineDB = Self.clampedCalibratedBaseline(Self.median(calibrationSamples) ?? baselineDB)
+            roomDB = Self.median(calibrationSamples)
+            baselineDB = Self.clampedCalibratedBaseline(roomDB ?? baselineDB)
         }
         rollingDB = baselineDB
         // The armed session that follows hears at once (item 73, review 1 R3) when the calibration heard the room; one that
@@ -245,19 +274,34 @@ final class AudioMonitor: SensorMonitor {
         baselineFresh = false
         warmupBuffer.removeAll()
         meterTimer?.invalidate()   // as in `beginCalibration` (item 65, finding 17)
-        meterTimer = Timer.commonMode(interval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.evaluate() }
-        }
+        meterTimer = Timer.commonMode(interval: 0.1, repeats: true) { [weak self] in self?.evaluate() }
     }
 
     /// Stops metering while the camera borrows the microphone. The capture session is
     /// already warm: deactivating the shared AVAudioSession here silences its audio track.
     func pauseForCapture() { stopMetering() }
 
+    /// The capture this pause was for did not finish in its time and still has the microphone (full-193; BACKLOG 290): nothing is heard,
+    /// so the outage's 30 s run, as for any microphone down, until the next start, pause or stop. The recorder is not made anew: that
+    /// would take the audio session from the camera.
+    func captureKeepsTheMicrophone() {
+        _ = healthTracker.observe(recording: false, at: uptime())   // the clock starts now
+        meterTimer?.invalidate()
+        meterTimer = Timer.commonMode(interval: 1, repeats: true) { [weak self] in self?.noteTheMicrophoneIsKept() }
+    }
+
+    private func noteTheMicrophoneIsKept() {
+        guard meterTimer?.isValid == true else { return }   // a tick already queued, as `evaluate` rejects it
+        if let report = healthTracker.observe(recording: false, at: uptime()) { onHealthReport?(report) }
+    }
+
     /// Back from a suspension (BACKLOG 265's group 3, part 4; -37): the 30 s of an outage not yet reported starts again,
     /// as after a planned pause, rather than running across the time away; an outage already reported stays open. The
     /// engine calls it after a recorded lapse only, never for Control Centre or a banner over the app (the end look's -5).
-    func resumeAfterSuspension() { healthTracker.pause() }
+    func resumeAfterSuspension() {
+        healthTracker.pause()
+        silentSince = nil
+    }
 
     /// Ends monitoring and releases the shared session for disarm or the siren.
     func stop() {
@@ -267,6 +311,7 @@ final class AudioMonitor: SensorMonitor {
 
     private func stopMetering() {
         healthTracker.pause()   // a planned pause restarts the outage clock (item 105, F-09)
+        silentSince = nil
         meterTimer?.invalidate(); meterTimer = nil
         recorder?.stop(); recorder = nil
         hasTripped = false
@@ -300,10 +345,9 @@ final class AudioMonitor: SensorMonitor {
         // its -160 dBFS reading is not silence. Feeding it to the rolling baseline sank the trip
         // bar by tens of dB, so the unchanged room tripped a false Sound event when the microphone
         // came back. Skip the tick: the warm-up, the baseline and the trace wait for real samples.
-        guard observeRecorderHealth() else { return }
         // Item 243's glm-5.3-4: a recorder just restarted says it records before it has metered anything, and reads
         // its floor, -160 dBFS, "no data". That is not the room: no trip, no trace, no baseline, as for a microphone down.
-        guard Self.isSample(level) else { return }
+        guard observeRecorderHealth(level: level) else { return }
         traceBuffer.append(level)
         if traceBuffer.count > traceCapacity { traceBuffer.removeFirst() }
 
@@ -319,35 +363,54 @@ final class AudioMonitor: SensorMonitor {
                 // sustained noise across the ~1.5s window (which recurs on every siren
                 // stand-down) must not set the trip bar past calibrated + drift, which is
                 // the guarantee SECURITY.md makes. Without this the median is unbounded.
-                rollingDB = Self.clampedRolling(Self.median(warmupBuffer) ?? baselineDB,
-                                                baseline: baselineDB, maxDrift: maxBaselineDrift)
+                let room = Self.median(warmupBuffer)
+                if roomDB == nil { roomDB = room }
+                rollingDB = Self.clampedRolling(room ?? baselineDB, baseline: baselineDB, maxDrift: maxBaselineDrift)
                 warmupBuffer.removeAll()
             }
             return
         }
 
-        guard !hasTripped else { return }
-
-        if level > rollingDB + marginDB {
+        let trips = level > rollingDB + marginDB, wasLatched = hasTripped
+        if trips, !wasLatched {   // before the noise, which waits for the trip's photo and has its own event after it
             hasTripped = true
             onTrip?(.audio)
-            return
         }
+        listenForANoise(trips: trips)
+        guard !trips, !wasLatched else { return }
+
         // Slow rolling baseline (tracks gradual ambient changes only), clamped so a
         // deliberate noise ramp can't walk the trip bar up past calibrated + drift.
         rollingDB = Self.clampedRolling(rollingDB * 0.98 + level * 0.02,
                                         baseline: baselineDB, maxDrift: maxBaselineDrift)
     }
 
+    /// Whether the room has a noise that persists, by the level that Sound follows. Its trips stay as they are.
+    private func listenForANoise(trips: Bool) {
+        guard let roomDB else { return }
+        let now = uptime()
+        if noise.isDue(rise: rollingDB - roomDB, trips: trips, at: now), onPersistentNoise?() == true { noise.heard(at: now) }
+    }
+
     /// Item 105, F-09: samples the recorder's liveness on each watching tick. `currentLevel` has
     /// just rebuilt the recorder if a rebuild was due, so one still not recording is down.
-    /// Returns whether it is recording, that is, whether this tick's level is a real sample.
-    private func observeRecorderHealth() -> Bool {
-        let recording = recorderIsRecording
+    /// So is one that records and gives only silence (BACKLOG 290's number 3): made anew each `silenceBeforeRestart`, and an outage
+    /// as any other. Returns whether this tick's level is a real sample.
+    private func observeRecorderHealth(level: Double) -> Bool {
+        let recording = recorderIsRecording, hears = recording && Self.isSample(level)
         // On the uptime clock, as the restart backoff (item 187's qwen-12 (b)): on the calendar clock, a clock set back
         // delayed the outage report and one set forward brought it early.
-        if let report = healthTracker.observe(recording: recording, at: uptime()) { onHealthReport?(report) }
-        return recording
+        let now = uptime()
+        if let report = healthTracker.observe(recording: hears, at: now) { onHealthReport?(report) }
+        if hears || !recording {
+            silentSince = nil   // one that does not record at all is `currentLevel`'s to make anew
+        } else if let since = silentSince, now - since >= silenceBeforeRestart {
+            silentSince = now
+            restartRecorder()
+        } else if silentSince == nil {
+            silentSince = now
+        }
+        return hears
     }
 
     /// Whether the metering recorder is running, so that the level just read came from the room.
@@ -371,10 +434,20 @@ final class AudioMonitor: SensorMonitor {
     /// The learned ambient baseline (dBFS) — surfaced in the calibration summary.
     var calibratedBaselineDB: Double { baselineDB }
 
+    /// Beside "Microphone unavailable" when the permission is fine, on the Calibrated card and in Test Sensors (1.17's S5;
+    /// the owner, 2026-12-21: "approve all ten").
+    nonisolated static let didNotStart = "allowed, but didn't start"
+    /// In place of a level nobody measured, where the calibration got no sound at all: on the card after it, and on Test Sensors' row until
+    /// the first real level (W13; the owner, 2026-12-22: "Approve all 4").
+    nonisolated static let heardNothing = "Microphone heard nothing"
+
     func liveReading() -> SensorReading? {
         guard healthy else {
             return SensorReading(value: "Mic unavailable",
-                                 detail: "check microphone permission", level: 0, hot: false)
+                                 detail: allowed ? Self.didNotStart : "check microphone permission", level: 0, hot: false)
+        }
+        if calibrationHeardNothing, traceBuffer.isEmpty {
+            return SensorReading(value: Self.heardNothing, detail: "", level: 0, hot: false)
         }
         let level = traceBuffer.last ?? rollingDB
         let threshold = rollingDB + marginDB

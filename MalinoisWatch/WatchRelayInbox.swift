@@ -372,12 +372,12 @@ struct WatchRelaySummary: Codable, Equatable, Sendable {
     }
 
     /// Pure (unit-tested). The summary's text when posted at `now` (the owner's approved wording,
-    /// 2026-10-18), its latest event's time as the alerts give it. No em-dash (B16).
+    /// 2026-10-18; "from your iPhone" since 1.17, A18), its latest event's time as the alerts give it. No em-dash (B16).
     func body(at now: Date) -> String {
         let latest = "\(latestKind == .tamper ? "a tamper" : "a disarm") at \(WatchAlertMessage.when(latestAt, now: now))"
         return count == 1
-            ? "While your watch was away: 1 Malinois alert, \(latest). See your iPhone's Event Log."
-            : "While your watch was away: \(count.formatted()) Malinois alerts, the latest \(latest). See your iPhone's Event Log."
+            ? "While your watch was away: 1 Malinois alert from your iPhone, \(latest). See your iPhone's Event Log."
+            : "While your watch was away: \(count.formatted()) Malinois alerts from your iPhone, the latest \(latest). See your iPhone's Event Log."
     }
 
     /// Pure (unit-tested). The summary's notification, posted again under its identifier as alerts join,

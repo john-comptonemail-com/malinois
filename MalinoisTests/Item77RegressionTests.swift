@@ -75,7 +75,7 @@ final class Item77RegressionTests: XCTestCase {
                          _ configure: (AppSettings) -> Void = { _ in },
                          protectedDataAvailable: @escaping @MainActor () -> Bool = { true }) -> Rig {
         let entitlements = entitlements ?? ProEntitlements(resolvedAs: .trial)
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         configure(settings)
@@ -143,7 +143,7 @@ final class Item77RegressionTests: XCTestCase {
         rig.engine.simulateConnectivityForTesting(online: true)   // a path at arm: the canary's baseline
         arm(rig)
         var recordsWhenEscalated: Int?
-        let sub = rig.engine.$escalation.sink { reason in
+        let sub = rig.engine.alarmToldForTesting.map(\.escalation).sink { reason in
             guard reason == .blackout, recordsWhenEscalated == nil else { return }
             MainActor.assumeIsolated {
                 recordsWhenEscalated = rig.store.events
@@ -174,7 +174,7 @@ final class Item77RegressionTests: XCTestCase {
         rig.engine.simulateConnectivityForTesting(online: true)
         arm(rig)
         var countsAtEscalation: [Int] = []
-        let sub = rig.engine.$escalation.sink { reason in
+        let sub = rig.engine.alarmToldForTesting.map(\.escalation).sink { reason in
             guard reason == .blackout else { return }
             MainActor.assumeIsolated {
                 countsAtEscalation.append(rig.store.events.filter {
@@ -223,7 +223,7 @@ final class Item77RegressionTests: XCTestCase {
         rig.engine.simulateConnectivityForTesting(online: true)
         arm(rig)
         var recordExistedAtEscalation = false
-        let sub = rig.engine.$escalation.sink { reason in
+        let sub = rig.engine.alarmToldForTesting.map(\.escalation).sink { reason in
             guard reason == .blackout else { return }
             MainActor.assumeIsolated {
                 recordExistedAtEscalation = rig.store.events.contains {
@@ -354,7 +354,7 @@ final class Item77RegressionTests: XCTestCase {
         let rig = makeRig { $0.jammingResponse = true; $0.captureMode = .photo; $0.cameraPosition = .front }
         arm(rig)
         var onsetRecordsWhenEscalated: Int?
-        let sub = rig.engine.$escalation.sink { reason in
+        let sub = rig.engine.alarmToldForTesting.map(\.escalation).sink { reason in
             guard reason == .flood, onsetRecordsWhenEscalated == nil else { return }
             MainActor.assumeIsolated {
                 onsetRecordsWhenEscalated = rig.store.events.filter { $0.sustainedCount != nil }.count
@@ -445,31 +445,43 @@ final class Item77RegressionTests: XCTestCase {
 
     /// A disarm during the flood's onset capture used to leave the coalescing anchor behind: the
     /// late capture wrote it after `disarm()` had cleared it, and the next watch never reset it,
-    /// so the next watch's first flood extended a record from the previous session.
+    /// so the next watch's first flood extended a record from the previous session. The phone is armed again before that capture
+    /// ends: ended sooner, what it left was cleared by the second arm anyway, whoever let it through (BACKLOG 290, the audit's 254).
     func testADisarmDuringTheFloodOnsetLeavesNoAnchorForTheNextWatch() {
-        let rig = makeRig { $0.captureMode = .photo; $0.cameraPosition = .front; $0.jammingResponse = false }
+        var timing = EngineCharacterizationTests.fastTiming
+        timing.sustainedIdleClear = 10                        // no quiet clears what the late capture leaves
+        let rig = makeRig(timing: timing) { $0.captureMode = .photo; $0.cameraPosition = .front; $0.jammingResponse = false }
         arm(rig)
         flood(rig, holdingTheOnset: true)
-        XCTAssertTrue(pump(until: { rig.engine.state == .triggered }, timeout: 3), "the onset capture is in flight")
+        // The camera itself is asked: the answer begins with the trip, and a disarm before its photo is asked for leaves none (the armed session's stage 6).
+        XCTAssertTrue(pump(until: { rig.camera.stills.count > MonitoringEngine.floodTripThreshold }, timeout: 3), "the onset capture is in flight")
         rig.engine.disarm()                                   // the owner grabs the phone mid-capture
+        arm(rig)                                              // and arms it again at once
         rig.camera.releaseStills()
-        settle(0.3)                                           // the late capture finishes after the disarm
+        XCTAssertTrue(pump(until: { self.sustainedRecords(rig).first?.mediaFilename != nil && !rig.engine.capturePipeline.isBusy },
+                           timeout: 3), "the late capture ends in the next armed session - a control")
         XCTAssertEqual(sustainedRecords(rig).count, 1)
-        arm(rig)
+        let first = sustainedRecords(rig).first?.id
         flood(rig, holdingTheOnset: false)
         XCTAssertTrue(pump(until: { rig.engine.state == .armed }, timeout: 3))
         XCTAssertEqual(sustainedRecords(rig).count, 2,
                        "the second watch's flood mints its own record instead of extending the first watch's")
+        XCTAssertEqual(sustainedRecords(rig).first { $0.id == first }?.sustainedCount, 1, "which stays as it was")
         rig.engine.disarm()
     }
 
     /// The clear timer used to be scheduled at the onset, before the anchor existed. An onset
     /// capture longer than the idle-clear interval therefore installed an anchor with no timer,
-    /// and a flood hours later coalesced into it. The anchor must expire once the flood is quiet.
+    /// and a flood hours later coalesced into it. The anchor must expire once the flood is quiet. Its final count goes to iCloud then:
+    /// only each tenth trip's goes up before, so the owner's other devices would show a single trip (BACKLOG 290, the audit's 249).
     func testAFloodAnchorInstalledAfterTheClearTimerStillExpires() {
         var timing = EngineCharacterizationTests.fastTiming
         timing.sustainedIdleClear = 0.3
+        timing.floodCaptureInterval = 60                      // no photo of its own for the trip that is counted
         let rig = makeRig(timing: timing) { $0.captureMode = .photo; $0.cameraPosition = .front; $0.jammingResponse = false }
+        var pushed: [Event] = []
+        rig.engine.cloudCoordinator.factPushedForTesting = { pushed.append($0) }
+        defer { rig.engine.cloudCoordinator.factPushedForTesting = nil }
         arm(rig)
         flood(rig, holdingTheOnset: true)
         XCTAssertTrue(pump(until: { rig.engine.state == .triggered }, timeout: 3))
@@ -477,7 +489,11 @@ final class Item77RegressionTests: XCTestCase {
         rig.camera.releaseStills()
         XCTAssertTrue(pump(until: { rig.engine.state == .armed }, timeout: 3))
         XCTAssertEqual(sustainedRecords(rig).count, 1)
+        let anchor = sustainedRecords(rig).first?.id
+        rig.engine.handleTrip(.motion)                        // one trip more, counted on that record
+        XCTAssertEqual(sustainedRecords(rig).map(\.sustainedCount), [2], "counted - a control")
         settle(0.6)                                           // quiet past the clear interval: the flood is over
+        XCTAssertEqual(pushed.last { $0.id == anchor }?.sustainedCount, 2, "its final count went to iCloud")
         rig.engine.handleTrip(.motion)                        // still past the bar inside the flood window
         XCTAssertTrue(pump(until: { rig.engine.state == .armed }, timeout: 3))
         XCTAssertEqual(sustainedRecords(rig).count, 2,
@@ -633,10 +649,10 @@ final class Item77RegressionTests: XCTestCase {
 
     // MARK: - Item 74, line 6: a swipe-away during the countdown
 
-    /// The countdown never went live, and a swipe-away used to leave two records: the lapse,
-    /// worded "while armed", at background time, and "Arming did not complete" at the relaunch.
-    /// One record, and it says when: during the countdown.
-    func testABackgroundDuringTheCountdownIsRecordedOnceAndSaysSo() {
+    /// The countdown never went live, and a swipe-away used to leave a record worded "while armed". It says that
+    /// Malinois left the screen before it was armed, and since 1.17 that it waits: so the next start, after a close, says that
+    /// it waits no more, "Arming did not complete" (BACKLOG 290, stage 7; from 1.4 to 1.16 the one record stood for both).
+    func testABackgroundDuringTheCountdownSaysSoAndACloseIsSaidByTheNextStart() {
         let rig = makeRig { $0.gracePeriodSeconds = 5 }
         rig.engine.beginArming()
         rig.engine.confirmGuidedAccessAndStartGrace()
@@ -644,15 +660,15 @@ final class Item77RegressionTests: XCTestCase {
         rig.engine.handleEnteredBackground()   // the swipe-away's first effect, before the kill
         let lapse = rig.store.events.first { $0.interrupted ?? false }
         XCTAssertEqual(lapse?.interruptionCause, "backgroundedDuringCountdown", "the record says when")
-        XCTAssertTrue(lapse?.sensorSummary.contains("during the countdown") ?? false, "in words, too")
-        // The relaunch: a fresh engine over the same store and defaults finds the countdown's
-        // marker. It used to add "Arming did not complete" on top of the lapse.
+        XCTAssertEqual(lapse?.sensorSummary, "Malinois left the screen before it was armed. Nothing is monitored until it is armed.")
+        // The relaunch: a fresh engine over the same store and defaults finds the countdown's marker.
         let relaunched = TestIsolation.track(MonitoringEngine(settings: rig.settings, eventStore: rig.store, cloud: CloudExfiltrator(),
                                                               camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                               timing: EngineCharacterizationTests.fastTiming))
         XCTAssertEqual(relaunched.state, .disarmed)
         let countdownRecords = rig.store.events.filter { ($0.interrupted ?? false) || $0.stateChange == "armingInterrupted" }
-        XCTAssertEqual(countdownRecords.count, 1, "one interruption, one record")
+        XCTAssertEqual(countdownRecords.count, 2, "that it left the screen, and that arming did not complete")
+        XCTAssertEqual(countdownRecords.first?.stateChange, "armingInterrupted", "the newest")
         rig.engine.cancelArming()
     }
 

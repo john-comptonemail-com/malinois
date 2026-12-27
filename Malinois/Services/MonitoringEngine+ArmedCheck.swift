@@ -3,8 +3,8 @@
 //  Malinois
 //
 //  ADR 0100 (BACKLOG item 248's first everyday item, round k): every five minutes while armed, on every tier, Malinois
-//  tries again what failed, counts a connection seen later, and notes when it last ran. Kept apart from
-//  MonitoringEngine.swift, which sits near the lint size limits.
+//  tries again what failed, a save of the event log included (BACKLOG 290), counts a connection seen later, and notes when
+//  it last ran. Kept apart from MonitoringEngine.swift, which sits near the lint size limits.
 //
 
 import Foundation
@@ -25,11 +25,14 @@ extension MonitoringEngine {
     /// up the instant triggers (a returning connection, the app coming forward, a launch, the Event Log) and replaces
     /// none.
     func runArmedCheck() {
-        guard sessionPhase.sensorsRunning else { return }
-        noteMonitoringRan()                          // decision 5: the next launch's record of a stop starts here
+        guard isLive else { return }
+        // Decision 5: the next launch's record of a stop starts here. Off the screen nothing ran (full-203, BACKLOG 290).
+        if !outages.appAway { saved.monitoringRan() }
+        eventStore.tryAFailedSaveAgain()             // decision 6: with or without a network, before an entry of its own
         noteVolumeWhileArmed()                       // before the test for a network (BACKLOG 265's group 6, part 8)
+        noteStorageWhileArmed()                      // as is storage (BACKLOG 290's number 33)
         guard connectivity.observedOnline else { return }
-        connectionSeenWhileArmed = true              // decision 4: a path seen at any time in the armed session
+        tally.connectionSeen = true                  // decision 4: a path seen at any time in the armed session
         sweepIfSomethingWaits()                      // decision 2: a waiting upload, at most one sweep at a time
         if alertSetupOwed { refreshAlertSetup() }    // decision 3: only a setup that failed
     }
@@ -100,27 +103,6 @@ extension MonitoringEngine {
 
     // MARK: - When monitoring last ran (decision 5)
 
-    /// Where the check saves when monitoring last ran, beside the armed marker; the disarm and the next launch's
-    /// recovery clear it with the marker.
-    nonisolated static let armedLastRanKey = "com.malinois.armedSession.lastRan"
-
-    func noteMonitoringRan(now: Date = Date()) {
-        UserDefaults.standard.set(now.timeIntervalSince1970, forKey: Self.armedLastRanKey)
-    }
-
-    func clearMonitoringRan() {
-        UserDefaults.standard.removeObject(forKey: Self.armedLastRanKey)
-    }
-
-    /// Reads and clears the saved time: nil when none was saved, as for a session armed under a version before 1.14, and
-    /// when it is not a finite time, which no path writes: the interruption's record then has real times, which the log
-    /// can save.
-    func consumeMonitoringRan() -> Date? {
-        defer { clearMonitoringRan() }
-        return (UserDefaults.standard.object(forKey: Self.armedLastRanKey) as? Double)
-            .flatMap { $0.isFinite ? Date(timeIntervalSince1970: $0) : nil }
-    }
-
     /// When the armed session `session` last left a record of this phone's in the log: the latest start or end among
     /// them, a capture's end included (monitoring ran until then). Nil for no session, as for one armed before 1.14.
     /// A removal's "removed to make room" entries, Pro's and the one of the session's own records (ADR 0114), name the
@@ -136,9 +118,9 @@ extension MonitoringEngine {
 
     /// Pure (unit-tested through the launch): the times of the next launch's record of a restart or a kill (ADR 0100's
     /// decision 5). Its start is the latest of when the check last saw monitoring run and the armed session's newest
-    /// record; its end the phone's start-up time after a restart, otherwise `now`, its writing. With neither time known
-    /// (an earlier build's marker) both are `now`, as before. No time is later than `now`, and the end is never before
-    /// the start: every time here is the phone's clock's, which can be set back.
+    /// record, or a departure's time in place of both (`writeTheStop`); its end the phone's start-up time after a restart,
+    /// otherwise `now`, its writing. With neither time known (an earlier build's marker) both are `now`, as before. No time is
+    /// later than `now`, and the end is never before the start: every time here is the phone's clock's, which can be set back.
     nonisolated static func stopRecordTimes(cause: InterruptionCause?, lastRan: Date?, sessionsNewest: Date?,
                                             startedUp: Date?, now: Date) -> (start: Date, end: Date) {
         guard let ran = [lastRan, sessionsNewest].compactMap({ $0 }).max() else { return (now, now) }

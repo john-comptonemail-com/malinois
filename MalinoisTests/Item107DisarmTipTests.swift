@@ -101,7 +101,7 @@ final class Item107DisarmTipTests: XCTestCase {
         }
         var timing = EngineCharacterizationTests.fastTiming
         timing.alertDuration = 60
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
@@ -136,7 +136,7 @@ final class Item107DisarmTipTests: XCTestCase {
             OnboardingState.hasDisarmedOnce = firstDisarm
             TestIsolation.tearDown()
         }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
@@ -158,7 +158,7 @@ final class Item107DisarmTipTests: XCTestCase {
         XCTAssertTrue(OnboardingState.hasDisarmedOnce, "the first disarm is recorded")
 
         UserDefaults.standard.removeObject(forKey: "com.malinois.onboarding.hasDisarmedOnce")
-        let services = MalinoisApp.makeServices(settings: AppSettings(), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
                                                 relaySend: { _ in })   // no WatchConnectivity in a test
         TestIsolation.track(services.engine)
         XCTAssertNotNil(UserDefaults.standard.object(forKey: "com.malinois.onboarding.hasDisarmedOnce"),
@@ -172,7 +172,7 @@ final class Item107DisarmTipTests: XCTestCase {
     func testTheArmingScreenLeadsWithTheHoldAndTheCountdownRepeatsIt() throws {
         TestIsolation.setUp(folderPrefix: "Item107DisarmTipTests-arming")
         defer { TestIsolation.tearDown() }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let entitlements = ProEntitlements(resolvedAs: .trial)

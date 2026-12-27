@@ -246,6 +246,28 @@ final class Item219WatchOwedAlertsTests: XCTestCase {
         _ = await handling.value
     }
 
+    /// The watch's list of notifications never answers: the alert is shown without it well before the app gives its wake back, by the
+    /// app's own two limits (ADR 0079: two seconds for the list, ten for the wake). With the wake cut short, or the list waited for
+    /// longer, the wrist would stay silent until the watch app next runs. Every other test sets both itself (BACKLOG 290, the audit's
+    /// 143 and 144). About two seconds, really waited.
+    func testAWakeOutlastsAListThatNeverAnswers() async throws {
+        let rig = try Rig()
+        defer { rig.cleanUp() }
+        let wakes = WakeRig()
+        wakes.keeper.hold(Wake())
+        let held = try XCTUnwrap(wakes.deadlines.first, "- a control: the wake has a deadline")
+        let alert = rig.alert(.tamper, minutesAgo: 1)
+        let inbox = rig.inboxWithAListThatNeverAnswers()
+        let clock = ContinuousClock()
+        let start = clock.now
+        let handling = Task { await inbox.receive(alert) }
+        while rig.posted.isEmpty, clock.now - start < .seconds(12) { try await Task.sleep(for: .milliseconds(10)) }
+        let took = clock.now - start
+        XCTAssertEqual(rig.posted.map(\.identifier), [alert.notificationIdentifier], "shown without the list")
+        XCTAssertLessThan(took, .seconds(held / 2), "in less than half of the \(held) seconds a wake is held")
+        _ = await handling.value   // nothing of this test goes on after it
+    }
+
     /// Several slow reads of the notification list in one run (item 218's allowance): every alert posted, none owed.
     func testSeveralSlowReadsOfTheListLeaveNoAlertOwed() async throws {
         let rig = try Rig(listDelay: .milliseconds(50), listDeadline: 0.12)
@@ -362,6 +384,16 @@ final class Item219WatchOwedAlertsTests: XCTestCase {
                             listDeadline: listDeadline)
         }
 
+        /// The inbox as the watch app makes it, with the app's own allowance for the list, over a list that never answers.
+        func inboxWithAListThatNeverAnswers() -> WatchRelayInbox {
+            WatchRelayInbox(defaults: defaults, now: { [unowned self] in self.clock },
+                            post: { [unowned self] request in try await self.post(request) },
+                            delivered: {
+                                try? await Task.sleep(for: .seconds(30))
+                                return []
+                            })
+        }
+
         private func post(_ request: UNNotificationRequest) async throws {
             attempts += 1
             if holdPosts { await withCheckedContinuation { held.append($0) } }
@@ -419,10 +451,15 @@ final class Item219WatchOwedAlertsTests: XCTestCase {
     @MainActor
     private final class WakeRig {
         var ended: [ObjectIdentifier] = []
+        /// How long each wake is held at most, as the keeper asked.
+        private(set) var deadlines: [TimeInterval] = []
         private var scheduled: [@MainActor @Sendable () -> Void] = []
         private(set) lazy var keeper = WatchLinkWakes<Wake>(
             end: { [unowned self] wake in self.ended.append(ObjectIdentifier(wake)) },
-            after: { [unowned self] _, action in self.scheduled.append(action) })
+            after: { [unowned self] delay, action in
+                self.deadlines.append(delay)
+                self.scheduled.append(action)
+            })
 
         /// Runs every deadline set so far, as if its time had come.
         func fireAll() {

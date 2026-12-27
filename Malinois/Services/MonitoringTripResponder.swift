@@ -3,12 +3,12 @@ import Foundation
 @MainActor
 protocol MonitoringTripHost: AnyObject {
     // Read on demand. Do not copy these into a second session/watch snapshot.
+    func tripSituation() -> Situation
+    /// How many of the network's alarms have run out their two minutes (`Alarm.haveRunOut`; BACKLOG 290).
+    var tripAlarmsRunOut: Int { get }
     var tripState: MonitoringState { get }
     var tripSession: Int { get }
-    var tripCalibrationReview: Bool { get }
     var tripDryRunActive: Bool { get }
-    var tripCaptureModeNow: CaptureMode { get }
-    var tripCameraPosition: CameraChoice { get }
     var tripCameraShouldBeWarm: Bool { get }
     var tripCloudAllowed: Bool { get }
 
@@ -20,33 +20,42 @@ protocol MonitoringTripHost: AnyObject {
     func tripTakeVisionReferenceStill() -> VisionStill?
     func tripRearmSensor(_ sensor: SensorType)
     func tripRebaselineEnabledSensors()
+    func tripRebaselineSensor(_ sensor: SensorType)
 
     // Synchronous root publications, at their original positions in the responder's sequence.
     func tripGoCovert()
-    func tripEnterTriggeredState()
+    /// An answer begins (ADR 0122): the session's number, which the answer brings back when it is done; nil when none may begin.
+    func tripRespond() -> Int?
     func tripStampTrigger(at date: Date)
     func tripPublishEventCount(_ count: Int)
     func tripNoteCandidateEvent(_ id: UUID)
+    /// A wrong PIN on the armed screen's pad: what is recorded up to it stays unmarked, whoever types the right one (BACKLOG 290).
+    func tripNoteWrongPIN()
     /// True when Malinois uploads none of the files of an event built now for `armedSession`, its session past its
     /// allowance for iCloud; nil when they may upload (ADR 0114).
     func tripFilesStayOnThisPhone(_ armedSession: String?) -> Bool?
     /// An event just added: when marked, its session's allowance entry, once (ADR 0114).
     func tripNoteMarkedEvent(_ event: Event)
-    func tripReturnToArmedAndRecheckBlackout()
+    /// Whether the session numbered `session` is still the live one, its answer under way.
+    func tripMayReturn(after session: Int) -> Bool
+    func tripReturnToWatching(after session: Int)
+    /// A network lost while its check could not run is looked at again (item 65, finding 8).
+    func tripRecheckBlackout(afterANoise: Bool)
 
     // Physical response policy stays on root. No alert/siren/screen flags leak into the protocol.
-    func tripExtendAlertWindow()
-    func tripExtendConfiguredFloodAlert()
-    func tripEscalateFlood()
-    /// The response after the trip's capture, with what that capture came to, for the alert's record (BACKLOG 276's f5v4).
-    func tripFinishCapturedResponse(capture: AlertCaptures.Outcome)
+    /// What the table says of `moment`, shown and sounded.
+    /// `capture`: what the trip's own capture came to, for the alert's record (BACKLOG 276's f5v4).
+    func tripShow(_ moment: ShownMoment, capture: AlertCaptures.Outcome?)
+    /// Whether the screen may light a flood's next photo, somebody having `handled` the phone lately or not (BACKLOG 290).
+    func tripLightsAFloodsPhoto(handled: Bool) -> Bool
     /// A signal loss's frame, taken, saved or not (f5v4).
-    func tripNoteSignalLossFrame(saved: Bool)
+    func tripNoteSignalLossFrame(saved: Bool, alarm: Int?)
     /// The one decision about the camera when a capture lets it go, or at a trip response's end (BACKLOG 265's group 2,
     /// B's rule 3; ADR 0111).
     func tripDecideCameraAtRelease()
     func tripWarmActiveCamera()
-    func tripResolveAutoCamera() -> CameraChoice
+    /// The camera is down and is not started now: Vision's stop, if it should be watching, counts from here (BACKLOG 290).
+    func tripNoteVisionAwaitsTheCamera()
 
     /// The engine's phase (ADR 0089): one derivation, read here as the engine has it.
     var tripSessionPhase: SessionPhase { get }
@@ -96,12 +105,7 @@ final class MonitoringTripResponder {
     var refractoryTimer: Timer?
 
     // MARK: - Flood coalescing
-    /// More than this many trips from one sensor within the window is a "flood"
-    /// (someone attacking the sensor to overflow the log), not a real tamper. Set well
-    /// above a plausible human tamper rate (~6/min) so ordinary sustained handling — an
-    /// actual burglary — isn't misclassified as a synthetic attack.
-    nonisolated static let floodTripThreshold = 10
-
+    /// The time in which trips are counted; how many are a flood is `ResponseTable`'s.
     var floodWindow: TimeInterval { timing.floodWindow }
 
     /// A flood is considered over once its sensor is quiet this long.
@@ -114,16 +118,32 @@ final class MonitoringTripResponder {
 
     var lastFloodCapture: Date?
 
+    /// When somebody last touched or moved the phone, or its cable, during a photo or clip too: whether a flood's photo is lit under
+    /// the warning (`captureFloodEvidence`; BACKLOG 290).
+    var lastHandled: Date?
+    nonisolated static let tripwiresOfAHand: Set<SensorType> = [.touch, .motion, .power]
+    /// How long after that somebody counts as being at the phone.
+    nonisolated static let handledFor: TimeInterval = 60
+
+    /// The flood's count as it last went to iCloud, and when, on the clock no setting moves; from its first record on (BACKLOG 290).
+    var lastFloodSend: (count: Int, at: ContinuousClock.Instant)?
+
     /// Last time the coalesced counter was flushed to disk (F2) — the write, not the count,
     /// is throttled; in-memory stays current and the clear timer flushes the final value.
     var lastFloodPersist: Date?
 
     var sensorTripTimes: [SensorType: [Date]] = [:]
+    /// When each tripwire last began a record: a trip's, or a flood's first. What it joined is none.
+    var lastOwnRecord: [SensorType: ContinuousClock.Instant] = [:]
+    /// The answer under way, or the last one, is to a noise that persists (`isAnsweringANoiseAlone`).
+    var theAnswerIsToANoise = false
 
     /// The current coalesced "sustained activity" event, while flooding. Every write works on
     /// the stored copy (`storedAnchor`), since the record can change while the flood runs; this
     /// copy names the record, and stands in for it only if the store has dropped it (item 95).
-    var sustainedEvent: Event?
+    var sustainedEvent: Event? {
+        didSet { if sustainedEvent?.id != oldValue?.id { eventStore.openFloodRecord = sustainedEvent?.id } }
+    }
 
     /// The live flood's record, which the engine still pushes after its row has left a full log: its account binding
     /// is kept (codex-6 on 1.8.2's step 17).
@@ -135,10 +155,10 @@ final class MonitoringTripResponder {
     var recentTrips: [SensorType: Date] = [:]
 
     /// Sensors that have tripped and not yet been re-armed. A one-shot monitor stays
-    /// latched until a trigger fires (→ reArm) or the refractory sweep frees it.
+    /// latched until a trigger fires (→ `resetForTheNextTrip`) or the refractory sweep frees it.
     ///
-    /// KEEP THE SWEEP — as defence in depth. Every latch path today does reach `reArm()`:
-    /// a trip either fires a trigger (respond → reArm), coalesces into a flood (→ reArm),
+    /// KEEP THE SWEEP — as defence in depth. Every latch path today does reach `resetForTheNextTrip`:
+    /// a trip either fires a trigger (`respond` → `resetForTheNextTrip`), coalesces into a flood (→ the same),
     /// or lands during a capture and is folded into the in-flight event without latching at
     /// all (`tripsDuringCapture`, 34-review M1). This comment used to claim that a trip
     /// arriving while `isHandlingTrigger` was true latched without a re-arm — that path
@@ -148,7 +168,8 @@ final class MonitoringTripResponder {
     /// half-second backstop against any future path that forgets (F-15).
     var latchedSensors: Set<SensorType> = []
 
-    var isHandlingTrigger = false
+    /// A trip or a wrong PIN is being answered. One answer runs at a time: only its own end, or the disarm, ends it.
+    var isHandlingTrigger: Bool { sessionPhase == .responding }
 
     /// Trips that arrived while a capture was already running (`.triggered`, photo or fixed
     /// clip). Folded into the in-flight event when its capture finishes (34-review M1): a
@@ -161,6 +182,11 @@ final class MonitoringTripResponder {
     /// event and clear them from the new one. A disarm no longer drops the trips pending then
     /// (item 152's lead 14, 1.8.2): the capture's response still folds them when it ends.
     var tripsDuringCapture: [Int: Set<SensorType>] = [:]
+
+    /// How many of the network's alarms had run out their two minutes when the last trip or wrong PIN came, one that joined a photo or clip included: its
+    /// answer and its send take it along (`ResponseTable`, rows E and F; BACKLOG 290).
+    private(set) var alarmsRunOutAtTheLastTrip = 0
+    func noteThatATripCame() { alarmsRunOutAtTheLastTrip = host?.tripAlarmsRunOut ?? 0 }
 
     /// Wrong disarm PINs that landed while a capture was already running (item 49). Folded into
     /// the in-flight event alongside `tripsDuringCapture` (the typing is its Touch) and zeroed at
@@ -201,9 +227,12 @@ final class MonitoringTripResponder {
 
     /// When the last camera runtime error was acted on. Runtime errors arrive in storms (a
     /// session that cannot start emits one per attempt), so within `cameraErrorDebounce` a
-    /// repeat is logged and otherwise ignored — one audit record and one re-warm per storm,
-    /// never a record-and-re-warm loop.
+    /// repeat adds no audit record and no re-warm of its own — one of each per storm, never a
+    /// record-and-re-warm loop. Since 1.17 the camera is started again when that wait is over
+    /// (`cameraRestart`), and a wait ends with its armed session (BACKLOG 290).
     var lastCameraRuntimeErrorAt: Date?
+    /// The start owed to a camera that failed again within that wait; nil when none is.
+    var cameraRestart: Timer?
 
     /// Item 65, finding 2: the latest interruption the camera reported, and when the latest one
     /// ended. A capture that fails with no interruption live at the end of its attempt may still
@@ -214,37 +243,43 @@ final class MonitoringTripResponder {
 
     var lastInterruptionEndedAt: Date?
 
-    /// Trigger timestamps inside the flood window, for the aggregate check above.
+    /// Trigger timestamps inside the flood window, for the count of all trips (`tripsInTheLastMinute`).
     var recentTriggerTimes: [Date] = []
 
-    /// Pure (unit-tested). Sustained *triggers* per minute across all sensors. Set well
-    /// above the ~6/min a human tamperer produces so ordinary — even frantic — handling is
-    /// never coalesced, while a synthetic multi-source flood is.
-    nonisolated static let aggregateFloodThreshold = 15
+    /// What the table says of `moment`, from the facts as they are now.
+    func kept(_ moment: KeptMoment) -> Kept { ResponseTable.kept(moment, host?.tripSituation() ?? Situation()) }
+
+    func show(_ moment: ShownMoment, capture: AlertCaptures.Outcome? = nil) { host?.tripShow(moment, capture: capture) }
 
     // These adapters always read the current root, including after a suspension.
     var state: MonitoringState { host?.tripState ?? .disarmed }
     var armSession: Int { host?.tripSession ?? -1 }
-    var showingCalibrationReview: Bool { host?.tripCalibrationReview ?? false }
+    var showingCalibrationReview: Bool { sessionPhase == .card }
     var sessionPhase: SessionPhase { host?.tripSessionPhase ?? .disarmed }   // ADR 0089
     var dryRunActive: Bool { host?.tripDryRunActive ?? false }
-    var captureModeNow: CaptureMode { host?.tripCaptureModeNow ?? .photo }
-    var effectiveCameraPosition: CameraChoice { host?.tripCameraPosition ?? .front }
     var cameraShouldBeWarm: Bool { host?.tripCameraShouldBeWarm ?? false }
     var cloudAllowed: Bool { host?.tripCloudAllowed ?? false }
     var isCapturingUntilClear: Bool { capturePipeline.isCapturingUntilClear }
 
     func goCovert() { host?.tripGoCovert() }
-    func extendAlertWindow() { host?.tripExtendAlertWindow() }
     func warmActiveCamera() { host?.tripWarmActiveCamera() }
     func decideCameraAtRelease() { host?.tripDecideCameraAtRelease() }
-    func resolveAutoCamera() -> CameraChoice { host?.tripResolveAutoCamera() ?? .front }
     func report(cameraNotice notice: String?) { host?.tripReportCaptureNotice(notice) }
     func beginBindingUse(_ id: UUID) { cloudCoordinator.beginBindingUse(id) }
     func endBindingUse(_ id: UUID) { cloudCoordinator.endBindingUse(id) }
+    /// A record's own photo or clip, from before the record is in the log until what came of it is in the record: its binding stays (codex-6 on 0ed887f), and a
+    /// full log leaves the record (BACKLOG 290). Not for a send, which needs the binding alone.
+    func beginCapture(for id: UUID) { beginBindingUse(id); eventStore.captureBegins(for: id) }
+    func endCapture(for id: UUID) { eventStore.captureEnds(for: id); endBindingUse(id) }
     func pushFactIfCloud(_ event: Event) { cloudCoordinator.pushFactIfCloud(event) }
-    func exfiltrateInBackground(_ event: Event, cloudAllowedOverride: Bool? = nil) {
-        cloudCoordinator.exfiltrateInBackground(event, cloudAllowedOverride: cloudAllowedOverride)
+    /// The record `what` is written: sent quickly, where the table says so.
+    func sendNow(_ event: Event, _ what: SentRecord) {
+        if kept(.aRecordIsWritten(what)).send == .quick { pushFactIfCloud(event) }
+    }
+    /// It is complete: sent in full, as whose the table says.
+    func sendInFull(_ event: Event, _ what: SentRecord, cloudAllowed: Bool) {
+        guard case .full(let whose) = kept(.aRecordIsComplete(what)).send else { return }
+        cloudCoordinator.exfiltrateInBackground(event, as: whose, cloudAllowedOverride: cloudAllowed)
     }
 
     /// Acquired before strong finite spawns; for the weak retry, acquired only after task admission.
@@ -260,29 +295,36 @@ final class MonitoringTripResponder {
         recentTrips.removeAll()
         latchedSensors.removeAll()
         sensorTripTimes.removeAll()
+        lastOwnRecord.removeAll()
         recentTriggerTimes.removeAll()   // F8: don't inherit a prior session's aggregate-flood count
         sustainedEvent = nil             // nor its flood anchor (item 65, finding 11)
         lastFloodCapture = nil
+        lastFloodSend = nil
         lastFloodPersist = nil
+        lastHandled = nil
     }
-    func discardParkedRetry() { captureRetry = nil }
-    func stopRefractorySweep() { refractoryTimer?.invalidate(); refractoryTimer = nil }
-    func stopSustainedClearTimer() { sustainedClearTimer?.invalidate(); sustainedClearTimer = nil }
-    /// Original post-escalation reset fragment; does not release a capture's cadence claim.
-    func resetFloodAfterDisarm() {
+    /// The disarm's step 5, what the armed session's answers kept for later: a photo to be tried again and a camera to be started
+    /// again, which never cross a disarm (54, BACKLOG 290), the sweep, and the flood with what was counted towards one, its final
+    /// count sent before (`sealFloodAtDisarm`). It takes no camera from a photo still under way (`cadenceCaptureBusy`).
+    func endWhatIsOwed() {
+        captureRetry = nil
+        cameraRestart?.invalidate(); cameraRestart = nil
+        lastCameraRuntimeErrorAt = nil
+        refractoryTimer?.invalidate(); refractoryTimer = nil
         sustainedEvent = nil
         lastFloodCapture = nil
+        lastFloodSend = nil
         lastFloodPersist = nil
+        lastOwnRecord.removeAll()
         sensorTripTimes.removeAll()
         recentTriggerTimes.removeAll()
     }
-    /// Original final disarm fragment. Old responses retain their session's fold buckets.
+    /// The disarm's last step: the trips not answered and the tripwires that wait.
     func clearTriggerStateAfterDisarm() {
         recentTrips.removeAll()
         latchedSensors.removeAll()
         // Not `tripsDuringCapture` nor `wrongPINsDuringCapture`: the in-flight response folds them into its record when
         // its capture ends (item 49; item 152's lead 14), and each is its own session's.
-        isHandlingTrigger = false
     }
     func noteCaptureNoticeReplacedInterruption() { interruptionNoticeShown = nil }
 }

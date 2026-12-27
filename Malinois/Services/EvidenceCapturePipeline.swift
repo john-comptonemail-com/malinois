@@ -20,9 +20,7 @@ import Foundation
 protocol CapturePipelineHost: AnyObject {
     /// True once the session has ended — an until-clear clip stops being held open.
     var captureSessionIsOver: Bool { get }
-    /// Whether the screen may be flashed for a front capture: not while the disarm PIN pad is up, and not
-    /// while the tamper alert is already on screen — the first (pre-alert) capture got the
-    /// lit shot, and a re-flash would tell the thief a photo is being taken right now.
+    /// Whether the screen may be flashed for a front capture: not while the disarm PIN pad is up.
     var mayFlashScreen: Bool { get }
     /// Raise or drop the screen flash (the host folds it into its brightness priority).
     func setCaptureFlash(_ on: Bool)
@@ -38,6 +36,9 @@ protocol CapturePipelineHost: AnyObject {
     /// The vision tripwire must not judge the scene being recorded, the screen flash, or a
     /// camera reconfigure; it re-anchors when the window lapses.
     func suppressVision(for seconds: TimeInterval)
+    /// The rear camera's lamp, lit for a photo or clip, has gone off: no movement for Vision (BACKLOG 290's full-66). The screen's
+    /// light tells the host by `setCaptureFlash`.
+    func captureLampWentOff()
     func syncVisionTap()
     /// Surface — or clear — the owner-facing camera notice.
     func report(cameraNotice: String?)
@@ -125,9 +126,11 @@ final class EvidenceCapturePipeline {
     /// What one capture produced — the evidence, or the reason there is none (item 54).
     enum Outcome {
         case captured(Capture)
-        case failed(CaptureFailureReason)
+        /// `noRoomForAClip`: it was to be a photo in place of a clip, and there is none either.
+        case failed(CaptureFailureReason, noRoomForAClip: Bool = false)
         var capture: Capture? { if case .captured(let c) = self { return c } else { return nil } }
-        var failure: CaptureFailureReason? { if case .failed(let r) = self { return r } else { return nil } }
+        var failure: CaptureFailureReason? { if case .failed(let r, _) = self { return r } else { return nil } }
+        var hadNoRoomForAClip: Bool { if case .failed(_, let noRoom) = self { return noRoom } else { return false } }
     }
 
     /// Preserves every successful capture. Global failure is only for a total failure;
@@ -137,6 +140,8 @@ final class EvidenceCapturePipeline {
         let rear: Capture?
         let failure: CaptureFailureReason?
         var failuresByCamera: [String: CaptureFailureReason] = [:]
+        /// A clip was asked for and there was no room for one, so photos were to be taken: said also where none came of it (BACKLOG 290).
+        var hadNoRoomForAClip = false
     }
 
     private let camera: any EvidenceCamera
@@ -176,8 +181,12 @@ final class EvidenceCapturePipeline {
         var recordingEndedEarly = false
         var audioBorrowed = false
         var flashed = false
+        /// The rear camera's lamp is lit for this capture, until the host has heard that it went off.
+        var lampLit = false
         var cleaned = false
         var completed = false
+        /// No room for its clip: it takes photos, each with that as its issue.
+        var hasNoRoomForAClip = false
         var preservation: Preservation?
         var both = false
         var finalized: [String: Capture] = [:]
@@ -221,6 +230,7 @@ final class EvidenceCapturePipeline {
         token.cleaned = true
         isCapturingUntilClear = false
         if token.flashed { host?.setCaptureFlash(false) }
+        if token.lampLit { tellLampWentOff(token) }   // it goes with the camera, stopped by a timeout
         if token.audioBorrowed && !token.quarantined { host?.resumeAudioAfterCapture() }
     }
 
@@ -249,6 +259,8 @@ final class EvidenceCapturePipeline {
             @MainActor func finish(_ value: BothOutcome) {
                 guard !token.completed else { return }
                 token.completed = true
+                var value = value
+                value.hadNoRoomForAClip = token.hasNoRoomForAClip
                 continuation.resume(returning: value)
             }
             let deadline = Task { @MainActor in
@@ -408,8 +420,10 @@ final class EvidenceCapturePipeline {
     private var endedByDisarm: Bool { sessionIsOver }
     private var mayAffectSession: Bool { attempt?.cleaned != true }
 
-    /// Home's notice while the store that holds clips until the log takes them is full (item 112).
-    static let clipStorageFullNotice = "Clip storage is full - new clips can't be recorded. See the event for details."
+    /// Home's notice while the store that holds clips until the log takes them is full (item 112; its words approved 2026-12-21).
+    static let clipStorageFullNotice = "Clip storage is full - photos are taken instead of clips. See the event for details."
+    /// Home's notice when Both fell back to the front camera and that one took its photo or clip.
+    static let rearUnavailableNotice = "Rear camera unavailable - see the event for capture details."
 
     func capture(from position: CameraChoice, mode: CaptureMode,
                  illumination: IlluminationMode, preservation: Preservation? = nil) async -> Outcome {
@@ -417,10 +431,27 @@ final class EvidenceCapturePipeline {
             let single = await self.captureSingle(from: position, mode: mode, illumination: illumination)
             return BothOutcome(front: single.capture, rear: nil, failure: single.failure)
         }
-        return value.front.map(Outcome.captured) ?? .failed(value.failure ?? .captureFailed)
+        return value.front.map(Outcome.captured) ?? .failed(value.failure ?? .captureFailed, noRoomForAClip: value.hadNoRoomForAClip)
     }
 
-    private func captureSingle(from position: CameraChoice, mode: CaptureMode,
+    /// The mode this attempt records in: a photo where a clip was asked for and there is no room for `outputs` of them in the store that holds clips
+    /// until the log takes them (item 112; since BACKLOG 290 a photo in place of nothing). Nil once the disarm has come: the count is awaited, and an attempt
+    /// that has ended touches no notice, no Sound and no camera; an armed session started since owns them (GPT-6-d.4). Asked before the camera starts:
+    /// refused later, the clip lit the screen flash, took the microphone from Sound and waited out its whole length recording nothing.
+    private func modeWithRoom(for mode: CaptureMode, outputs: Int) async -> CaptureMode? {
+        guard mode.isClip else { return mode }
+        let room = await camera.hasRoomForClips(outputs: outputs)
+        if endedByDisarm { return nil }
+        guard room else {
+            host?.report(cameraNotice: Self.clipStorageFullNotice)
+            attempt?.hasNoRoomForAClip = true
+            return .photo
+        }
+        host?.clearCaptureNotice(matching: Self.clipStorageFullNotice)
+        return mode
+    }
+
+    private func captureSingle(from position: CameraChoice, mode asked: CaptureMode,
                                illumination: IlluminationMode) async -> Outcome {
         host?.syncVisionTap()
         host?.suppressVision(for: 4)
@@ -431,20 +462,7 @@ final class EvidenceCapturePipeline {
         // green dot on, no badge on Home — until the next arm.
         defer { if endedByDisarm && mayAffectSession { camera.shutDown() } }
 
-        // A clip needs room in the store that holds clips until the log takes them (item 112).
-        // Asked before the camera starts: refused later, the clip lit the screen flash, took the
-        // microphone from Sound and waited out its whole length recording nothing.
-        if mode.isClip {
-            let room = await camera.hasRoomForClips(outputs: 1)
-            // The count is awaited, so a disarm can come meanwhile (GPT-6-d.4): an attempt that has ended touches no
-            // notice, no Sound and no camera; an armed session started since owns them.
-            if endedByDisarm { return .failed(.disarmed) }
-            guard room else {
-                host?.report(cameraNotice: Self.clipStorageFullNotice)
-                return .failed(.storageFull)
-            }
-            host?.clearCaptureNotice(matching: Self.clipStorageFullNotice)
-        }
+        guard let mode = await modeWithRoom(for: asked, outputs: 1) else { return .failed(.disarmed) }
 
         // Sound must yield before a microphone-bearing session starts. A camera that was
         // kept warm alongside its recorder must restart to reacquire audio cleanly.
@@ -501,6 +519,8 @@ final class EvidenceCapturePipeline {
         let useHardwareLight = illuminate && position == .rear
         if useScreenFlash { await illuminateForCapture() }
         defer { if useScreenFlash { endIllumination() } }
+        attempt?.lampLit = useHardwareLight
+        defer { endLamp() }
         if endedByDisarm { return .failed(.disarmed) }   // the settle and the light check took time: ask once more before the lens
 
         if mode.isClip {
@@ -515,6 +535,7 @@ final class EvidenceCapturePipeline {
             await recordClipDuration(mode)
             do {
                 let url = try await camera.endClip()
+                endLamp()   // it is off as the clip ends; the measuring below can take a while
                 guard let token = attempt else { return .failed(.captureFailed) }
                 await receiveFinalized(url, lens: startedLens, mode: mode, token: token)
                 return token.finalized[startedLens.rawValue].map(Outcome.captured) ?? .failed(.captureFailed)
@@ -535,7 +556,8 @@ final class EvidenceCapturePipeline {
             do {
                 let shot = try await camera.captureStill(hardwareFlash: useHardwareLight)
                 // The lens the photo was taken on, as the camera bound it to the request (BACKLOG 265's group 2, finding 4).
-                return .captured(Capture(source: .still(shot.data), ext: "jpg", duration: 0, camera: shot.lens))   // no clip length
+                return .captured(Capture(source: .still(shot.data), ext: "jpg", duration: 0, camera: shot.lens,   // no clip length
+                                         issue: attempt?.hasNoRoomForAClip == true ? .storageFull : nil))
             } catch {
                 if endedByDisarm {
                     Log.engine.info("Still ended by the disarm")
@@ -560,19 +582,12 @@ final class EvidenceCapturePipeline {
         }
     }
 
-    private func captureBothOwned(mode: CaptureMode, illumination: IlluminationMode) async -> BothOutcome {
+    private func captureBothOwned(mode asked: CaptureMode, illumination: IlluminationMode) async -> BothOutcome {
         host?.suppressVision(for: 4)
         camera.beginCaptureAttempt()   // item 65, finding 5
         defer { if endedByDisarm && mayAffectSession { camera.shutDown() } }   // review 3, R3.1 — see capture(from:)
-        if mode.isClip {   // two clips' room, before the multi-cam session starts (item 112)
-            let room = await camera.hasRoomForClips(outputs: 2)
-            if endedByDisarm { return BothOutcome(front: nil, rear: nil, failure: .disarmed) }   // GPT-6-d.4, as in `captureSingle`
-            guard room else {
-                host?.report(cameraNotice: Self.clipStorageFullNotice)
-                return BothOutcome(front: nil, rear: nil, failure: .storageFull)
-            }
-            host?.clearCaptureNotice(matching: Self.clipStorageFullNotice)
-        }
+        // Two clips' room, or two photos. The fallback to the front camera below keeps the answer, whatever room one clip has.
+        guard let mode = await modeWithRoom(for: asked, outputs: 2) else { return BothOutcome(front: nil, rear: nil, failure: .disarmed) }
         do {
             let warmed = try await camera.warmUpMultiCam(forClips: mode.isClip)
             // A start Apple left stopped is a failed start (BACKLOG 265's group 2, B's rule 5): Apple reports it with a
@@ -586,7 +601,9 @@ final class EvidenceCapturePipeline {
             if warmed.state == .interrupted { return await bothOutcome(nil, nil, interrupted: true) }
             attempt?.warming = false
             let coldStarted = warmed.settle
-            host?.report(cameraNotice: nil)   // multi-cam is working
+            // Both cameras work: the lines that say that the rear one is unavailable go, and no other. An earlier capture's that was lost, or that clips
+            // have no room, is as true as before (BACKLOG 290; mythos-36 of 1.16's review).
+            for line in [Self.rearUnavailableNotice, MonitoringEngine.bothFallbackNotice] { host?.clearCaptureNotice(matching: line) }
             // Cold start (battery saver / Auto on battery): let exposure ramp before capture.
             if coldStarted { try? await Task.sleep(nanoseconds: UInt64(timing.reconfigureSettle * 1_000_000_000)) }
         } catch {
@@ -601,7 +618,7 @@ final class EvidenceCapturePipeline {
             // Only when the front's capture gave something: one that gave nothing leaves the front camera's own notice,
             // which says what failed (BACKLOG 276's neon-8).
             if !endedByDisarm, fallback.capture != nil {
-                host?.report(cameraNotice: "Rear camera unavailable - see the event for capture details.")
+                host?.report(cameraNotice: Self.rearUnavailableNotice)
             }
             return BothOutcome(front: fallback.capture, rear: nil, failure: fallback.failure,
                                failuresByCamera: failures)
@@ -624,6 +641,8 @@ final class EvidenceCapturePipeline {
 
         if screenFlash { await illuminateForCapture() }
         defer { if screenFlash { endIllumination() } }
+        attempt?.lampLit = rearLight
+        defer { endLamp() }
         if endedByDisarm { return BothOutcome(front: nil, rear: nil, failure: .disarmed) }
 
         if mode.isClip {
@@ -641,8 +660,9 @@ final class EvidenceCapturePipeline {
             return await bothOutcome(token.finalized["front"], token.finalized["rear"])
         } else {
             guard let token = attempt else { return BothOutcome(front: nil, rear: nil, failure: .captureFailed) }
+            let issue: CaptureFailureReason? = token.hasNoRoomForAClip ? .storageFull : nil
             _ = await camera.captureBothStills(rearHardwareFlash: rearLight) { [self] data, lens in
-                let capture = Capture(source: .still(data), ext: "jpg", duration: 0, camera: lens)
+                let capture = Capture(source: .still(data), ext: "jpg", duration: 0, camera: lens, issue: issue)
                 await receivePhoto(capture, token: token)
             }
             return await bothOutcome(token.finalized["front"], token.finalized["rear"])
@@ -711,6 +731,11 @@ final class EvidenceCapturePipeline {
             let end = ContinuousClock.now.advanced(by: .seconds(fixed))
             while !sessionIsOver, ContinuousClock.now < end {
                 try? await Task.sleep(for: .seconds(min(timing.untilClearPoll, 0.1)))
+                // iOS interrupted the camera (Malinois left the screen): keep what there is now, as below (BACKLOG 290's 34).
+                if await camera.clipWasInterrupted() {
+                    attempt?.recordingInterrupted = true
+                    break
+                }
             }
             return
         }
@@ -774,6 +799,17 @@ final class EvidenceCapturePipeline {
         guard mayAffectSession else { return }
         attempt?.flashed = false
         host?.setCaptureFlash(false)
+    }
+
+    /// The lamp went off with the photo or clip it was lit for, which the camera sees to: the host hears of it, once.
+    private func endLamp() {
+        guard mayAffectSession, let attempt, attempt.lampLit else { return }
+        tellLampWentOff(attempt)
+    }
+
+    private func tellLampWentOff(_ token: Attempt) {
+        token.lampLit = false
+        host?.captureLampWentOff()
     }
 
     /// Measures each finalized movie independently: its playable length, or nil when it cannot be read. Waiting time is

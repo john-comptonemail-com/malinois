@@ -22,10 +22,8 @@ import XCTest
 @MainActor
 final class Item276ScreensWordsTests: XCTestCase {
 
-    /// What the other devices need, as the Pro screen says it (BACKLOG 286's mythos-2; the owner, 2026-12-20: "Approve as
-    /// written"); the first run's step and the trial welcome say "there too" after their own Verify.
-    private static let otherDevices = "On an iPhone or iPad, install Malinois, set a PIN, verify iCloud access and allow "
-        + "notifications; on the watch, open it once."
+    /// What the other devices need (BACKLOG 286's mythos-2; the owner, 2026-12-20: "Approve as written"): the first run's step and
+    /// the trial welcome say "there too" after their own Verify.
     private static let otherDevicesThereToo = "On an iPhone or iPad, install Malinois, set a PIN, verify iCloud access "
         + "there too and allow notifications; on an Apple Watch, open it once."
     private static let otherDevicesCaption = "Another iPhone or iPad gets these alerts once Malinois on it has a PIN, "
@@ -47,15 +45,12 @@ final class Item276ScreensWordsTests: XCTestCase {
         super.tearDown()
     }
 
-    // MARK: - mythos-1: what the other device needs, in four places
+    // MARK: - mythos-1: what the other device needs, in three places
 
-    /// The Pro screen's row, the first run's iCloud step, the trial welcome's row and Settings' caption under Cross-device
+    /// The first run's iCloud step, the trial welcome's row and Settings' caption under Cross-device
     /// alerts, in the approved words: since build 96 another iPhone or iPad needs a PIN and iCloud access verified there,
     /// as only then does Malinois ask it for notifications (BACKLOG 286's mythos-2). Red: "open it once" was all they said.
-    func testTheFourPlacesSayWhatTheOtherDeviceNeeds() throws {
-        let paywall = try XCTUnwrap(PaywallView.benefits.first { $0.feature == .crossDevicePush })
-        XCTAssertEqual(paywall.detail, "Your other iPhone, iPad and Apple Watch get a tamper alert when they can be reached. "
-            + Self.otherDevices)
+    func testTheThreePlacesSayWhatTheOtherDeviceNeeds() {
         XCTAssertTrue(FirstRunVerification.text.hasSuffix(" For the alerts on your other devices: on an iPhone or iPad, "
             + "install Malinois, set a PIN, verify iCloud access there too and allow notifications; on an Apple Watch, open "
             + "it once."), FirstRunVerification.text)
@@ -67,7 +62,7 @@ final class Item276ScreensWordsTests: XCTestCase {
 
     /// Settings shows the caption with it, as laid out. Red: the caption without it.
     func testSettingsShowsTheCaptionWithTheOtherDevicesSentence() throws {
-        let shown = try settingsShownOnScreen()
+        let shown = try settingsShownOnScreen(.iCloud)
         XCTAssertTrue(shown.contains { $0.contains(Self.otherDevicesCaption) }, "\(shown)")
     }
 
@@ -100,7 +95,7 @@ final class Item276ScreensWordsTests: XCTestCase {
 
     /// An engine launched on fresh settings, the Pro check not yet answered.
     private func launch() -> (MonitoringEngine, ProEntitlements) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         settings.enabledSensors = [.touch, .motion]

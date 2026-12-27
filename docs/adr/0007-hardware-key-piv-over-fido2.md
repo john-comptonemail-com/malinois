@@ -1,16 +1,18 @@
 # ADR 0007: Hardware-key disarm rides CryptoTokenKit PIV, not FIDO2
 
-- **Status:** accepted (owner ratified, 2026-08-31)
+- **Status:** withdrawn 2026-12-22 (below); accepted 2026-08-31 (ratified by the developer)
 - **Date:** 2026-08-31
+- **Withdrawn 2026-12-22:** the disarm by a hardware key will not be built. 1.17 removes the test code for it and the
+  line about it in Settings; the rest of this record stays as history.
 
 ## Context
 
 Item 14 (key-gated disarm) was fully scoped 2026-08-27 on the ASAuthorization/FIDO2
-security-key APIs. The owner challenged the route's one structural dependency: FIDO2
+security-key APIs. The developer challenged the route's one structural dependency: FIDO2
 assertions bind to a relying-party domain served over an apple-app-site-association
 file — and the enrollment roster is device-local by design, so a **reinstall after
 theft** (the app's core recovery story) must re-enroll, which requires that domain to
-answer a live AASA fetch. The owner's requirement — "there's no server" (the original
+answer a live AASA fetch. The developer's requirement — "there's no server" (the original
 spec's motto) — is violated not in the happy path but exactly in the scenario the app
 exists for. Meanwhile the iOS 26 SDK shipped a native smart-card NFC path
 (`TKSmartCardSlotManager.createNFCSlot`, `TKSmartCardSlotNFCSession`, `TKSmartCard`),

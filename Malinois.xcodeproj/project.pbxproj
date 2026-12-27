@@ -20,6 +20,7 @@
 		C17820000000000000000013 /* MonitoringTripResponder+WrongPIN.swift in Sources */ = {isa = PBXBuildFile; fileRef = C17820000000000000000003 /* MonitoringTripResponder+WrongPIN.swift */; };
 		C17820000000000000000012 /* MonitoringTripResponder+Responses.swift in Sources */ = {isa = PBXBuildFile; fileRef = C17820000000000000000002 /* MonitoringTripResponder+Responses.swift */; };
 		C17820000000000000000011 /* MonitoringTripResponder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C17820000000000000000001 /* MonitoringTripResponder.swift */; };
+		C29000000000000000000404 /* ResponseTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000403 /* ResponseTable.swift */; };
 		C17800000000000000000013 /* MonitoringEngine+CloudFacade.swift in Sources */ = {isa = PBXBuildFile; fileRef = C17800000000000000000003 /* MonitoringEngine+CloudFacade.swift */; };
 		C17800000000000000000012 /* MonitoringCloudCoordinator+Transfers.swift in Sources */ = {isa = PBXBuildFile; fileRef = C17800000000000000000002 /* MonitoringCloudCoordinator+Transfers.swift */; };
 		E1D2C3D4E5F6000000000071 /* MonitoringCloudCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D2C3D4E5F6000000000071 /* MonitoringCloudCoordinatorTests.swift */; };
@@ -43,8 +44,14 @@
 		B1B2C3D4E5F6000000000312 /* AlertRewrite.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000312 /* AlertRewrite.swift */; };
 		B1B2C3D4E5F6000000000004 /* AppSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000004 /* AppSettings.swift */; };
 		C24800000000000000000014 /* ArmCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000004 /* ArmCheck.swift */; };
+		C29000000000000000000266 /* HomeAfterDisarm.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000265 /* HomeAfterDisarm.swift */; };
+		C29000000000000000000110 /* ArmedSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000109 /* ArmedSession.swift */; };
+		C29000000000000000000134 /* SavedSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000133 /* SavedSession.swift */; };
+		C29000000000000000000412 /* Alarm.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000411 /* Alarm.swift */; };
 		C265000000000000000000AC /* ArmNeeds.swift in Sources */ = {isa = PBXBuildFile; fileRef = C265000000000000000000AB /* ArmNeeds.swift */; };
 		C24800000000000000000016 /* TestAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000006 /* TestAlert.swift */; };
+		C27800000000000000000008 /* SettingsChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000007 /* SettingsChanges.swift */; };
+		C27800000000000000000036 /* SettingsFacts.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000035 /* SettingsFacts.swift */; };
 		C16000000000000000000063 /* BiometricBinding.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000053 /* BiometricBinding.swift */; };
 		B1B2C3D4E5F6000000000005 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000005 /* KeychainService.swift */; };
 		B1B2C3D4E5F6000000000006 /* EventStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000006 /* EventStore.swift */; };
@@ -58,6 +65,7 @@
 		C15100000000000000000011 /* MonitoringCloudCoordinator+LaunchPull.swift in Sources */ = {isa = PBXBuildFile; fileRef = C15100000000000000000001 /* MonitoringCloudCoordinator+LaunchPull.swift */; };
 		C16000000000000000000014 /* MonitoringEngine+SoundHealth.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000004 /* MonitoringEngine+SoundHealth.swift */; };
 		C1600000000000000000004E /* MonitoringCloudCoordinator+SweepOrder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1600000000000000000003E /* MonitoringCloudCoordinator+SweepOrder.swift */; };
+		C29000000000000000000156 /* UploadRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000155 /* UploadRules.swift */; };
 		C1600000000000000000004F /* MonitoringEngine+MotionHealth.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1600000000000000000003F /* MonitoringEngine+MotionHealth.swift */; };
 		C16000000000000000000060 /* MonitoringEngine+Reinstall.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000050 /* MonitoringEngine+Reinstall.swift */; };
 		C16000000000000000000061 /* MonitoringEngine+ArmPINCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000051 /* MonitoringEngine+ArmPINCheck.swift */; };
@@ -65,6 +73,7 @@
 		C16300000000000000001005 /* MonitoringCloudCoordinator+CloudRetention.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16300000000000000000005 /* MonitoringCloudCoordinator+CloudRetention.swift */; };
 		C16300000000000000001004 /* MonitoringEngine+TestSensors.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16300000000000000000004 /* MonitoringEngine+TestSensors.swift */; };
 		C16300000000000000001003 /* MonitoringEngine+Jamming.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16300000000000000000003 /* MonitoringEngine+Jamming.swift */; };
+		C29000000000000000000406 /* MonitoringEngine+Response.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000405 /* MonitoringEngine+Response.swift */; };
 		C16300000000000000001002 /* MonitoringEngine+Screen.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16300000000000000000002 /* MonitoringEngine+Screen.swift */; };
 		C16300000000000000001001 /* MonitoringCloudCoordinator+CloudCopies.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16300000000000000000001 /* MonitoringCloudCoordinator+CloudCopies.swift */; };
 		C16000000000000000000062 /* MonitoringEngine+SettingsGuard.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000052 /* MonitoringEngine+SettingsGuard.swift */; };
@@ -79,6 +88,7 @@
 		C13100000000000000000012 /* MonitoringEngine+FirstArmBriefing.swift in Sources */ = {isa = PBXBuildFile; fileRef = C13100000000000000000002 /* MonitoringEngine+FirstArmBriefing.swift */; };
 		C16000000000000000000049 /* MonitoringEngine+Retention.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000039 /* MonitoringEngine+Retention.swift */; };
 		C24800000000000000000012 /* MonitoringEngine+ArmedCheck.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000002 /* MonitoringEngine+ArmedCheck.swift */; };
+		C29000000000000000000112 /* MonitoringEngine+ArmedSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000111 /* MonitoringEngine+ArmedSession.swift */; };
 		C26500000000000000000046 /* MonitoringEngine+TripwireOutages.swift in Sources */ = {isa = PBXBuildFile; fileRef = C26500000000000000000045 /* MonitoringEngine+TripwireOutages.swift */; };
 		C2650000000000000000005C /* MonitoringCloudCoordinator+OwedAlerts.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2650000000000000000005B /* MonitoringCloudCoordinator+OwedAlerts.swift */; };
 		C2650000000000000000005E /* MonitoringCloudCoordinator+ICloudOutage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2650000000000000000005D /* MonitoringCloudCoordinator+ICloudOutage.swift */; };
@@ -88,10 +98,13 @@
 		C26500000000000000000094 /* MonitoringCloudCoordinator+CleanupEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = C26500000000000000000093 /* MonitoringCloudCoordinator+CleanupEntry.swift */; };
 		C26500000000000000000096 /* MonitoringEngine+UploadAllowance.swift in Sources */ = {isa = PBXBuildFile; fileRef = C26500000000000000000095 /* MonitoringEngine+UploadAllowance.swift */; };
 		C24800000000000000000017 /* MonitoringEngine+TestAlert.swift in Sources */ = {isa = PBXBuildFile; fileRef = C24800000000000000000007 /* MonitoringEngine+TestAlert.swift */; };
+		C27800000000000000000010 /* MonitoringEngine+SettingsChanges.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000009 /* MonitoringEngine+SettingsChanges.swift */; };
 		C16000000000000000000047 /* MonitoringEngine+ClockWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000037 /* MonitoringEngine+ClockWatch.swift */; };
 		C16000000000000000000046 /* ClockWatch.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000036 /* ClockWatch.swift */; };
+		C29000000000000000000258 /* LogOpenings.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000257 /* LogOpenings.swift */; };
 		C16000000000000000000045 /* MonitoringEngine+Thermal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000035 /* MonitoringEngine+Thermal.swift */; };
 		C26500000000000000000098 /* MonitoringEngine+ArmedEntries.swift in Sources */ = {isa = PBXBuildFile; fileRef = C26500000000000000000097 /* MonitoringEngine+ArmedEntries.swift */; };
+		C29000000000000000000118 /* MonitoringEngine+CoveredScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000117 /* MonitoringEngine+CoveredScreen.swift */; };
 		C16000000000000000000041 /* MonitoringCloudCoordinator+LateEvidence.swift in Sources */ = {isa = PBXBuildFile; fileRef = C16000000000000000000031 /* MonitoringCloudCoordinator+LateEvidence.swift */; };
 		C1600000000000000000001A /* WatchAlertRelay.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1600000000000000000000A /* WatchAlertRelay.swift */; };
 		B1B2C3D4E5F600000000000A /* SensorMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000000A /* SensorMonitor.swift */; };
@@ -100,6 +113,7 @@
 		C29000000000000000000060 /* PhonePosition.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000059 /* PhonePosition.swift */; };
 		B1B2C3D4E5F600000000000C /* PowerMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000000C /* PowerMonitor.swift */; };
 		B1B2C3D4E5F600000000000E /* AudioMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000000E /* AudioMonitor.swift */; };
+		C29000000000000000000434 /* PersistentNoise.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000433 /* PersistentNoise.swift */; };
 		B1B2C3D4E5F600000000000F /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F600000000000F /* RootView.swift */; };
 		B1B2C3D4E5F6000000000010 /* PINViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000010 /* PINViews.swift */; };
 		B1B2C3D4E5F6000000000011 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000011 /* HomeView.swift */; };
@@ -116,6 +130,19 @@
 		C1900000000000000000030B /* Item90ShareTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1900000000000000000020B /* Item90ShareTests.swift */; };
 		C1900000000000000000030C /* Item90VerifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1900000000000000000020C /* Item90VerifierTests.swift */; };
 		B1B2C3D4E5F6000000000016 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000016 /* SettingsView.swift */; };
+		C27800000000000000000002 /* SettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000001 /* SettingsPage.swift */; };
+		C27800000000000000000014 /* SettingsShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000013 /* SettingsShared.swift */; };
+		C27800000000000000000018 /* SettingsOverview.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000017 /* SettingsOverview.swift */; };
+		C29000000000000000000262 /* EventLogHeader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000261 /* EventLogHeader.swift */; };
+		C29000000000000000000268 /* HomeAfterDisarmLines.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000267 /* HomeAfterDisarmLines.swift */; };
+		C27800000000000000000020 /* SettingsTripwires.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000019 /* SettingsTripwires.swift */; };
+		C27800000000000000000022 /* SettingsResponse.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000021 /* SettingsResponse.swift */; };
+		C27800000000000000000024 /* SettingsCapture.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000023 /* SettingsCapture.swift */; };
+		C27800000000000000000026 /* SettingsSecurity.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000025 /* SettingsSecurity.swift */; };
+		C27800000000000000000028 /* SettingsICloud.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000027 /* SettingsICloud.swift */; };
+		C27800000000000000000030 /* SettingsHelp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000029 /* SettingsHelp.swift */; };
+		C27800000000000000000032 /* SettingsDevelopment.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000031 /* SettingsDevelopment.swift */; };
+		C27800000000000000000034 /* ChangePINView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000033 /* ChangePINView.swift */; };
 		B1B2C3D4E5F6000000000017 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000017 /* Assets.xcassets */; };
 		B1B2C3D4E5F6000000000018 /* SirenPlayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000018 /* SirenPlayer.swift */; };
 		B1B2C3D4E5F6000000000020 /* Brand.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000020 /* Brand.swift */; };
@@ -134,7 +161,6 @@
 		C13100000000000000000013 /* FirstArmBriefingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C13100000000000000000003 /* FirstArmBriefingView.swift */; };
 		B1B2C3D4E5F6000000000022 /* ConnectivityMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000022 /* ConnectivityMonitor.swift */; };
 		B1B2C3D4E5F6000000000023 /* ProEntitlements.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000023 /* ProEntitlements.swift */; };
-		B1B2C3D4E5F6000000000024 /* PaywallView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000024 /* PaywallView.swift */; };
 		B1B2C3D4E5F6000000000103 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000103 /* PrivacyInfo.xcprivacy */; };
 		B1B2C3D4E5F6000000000201 /* OnboardingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000201 /* OnboardingViews.swift */; };
 		B1B2C3D4E5F6000000000301 /* Log.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6000000000301 /* Log.swift */; };
@@ -252,6 +278,14 @@
 		C27300000000000000000002 /* Item273NoticeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27300000000000000000001 /* Item273NoticeTests.swift */; };
 		C27400000000000000000002 /* Item274AccountPauseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27400000000000000000001 /* Item274AccountPauseTests.swift */; };
 		C28000000000000000000002 /* Item280PurgeIdentityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C28000000000000000000001 /* Item280PurgeIdentityTests.swift */; };
+		C29000000000000000000052 /* Item290SmallFixesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000051 /* Item290SmallFixesTests.swift */; };
+		C29000000000000000000352 /* Item290NoProTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000351 /* Item290NoProTests.swift */; };
+		C29000000000000000000054 /* Item290HomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000053 /* Item290HomeTests.swift */; };
+		C29000000000000000000116 /* Item290CoveredScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000115 /* Item290CoveredScreenTests.swift */; };
+		C29000000000000000000120 /* Item290MotionReadingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000119 /* Item290MotionReadingsTests.swift */; };
+		C29000000000000000000122 /* Item290AssistiveEntriesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000121 /* Item290AssistiveEntriesTests.swift */; };
+		C29000000000000000000124 /* Item290CoverTouchesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000123 /* Item290CoverTouchesTests.swift */; };
+		C29000000000000000000056 /* Item290ReviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000055 /* Item290ReviewTests.swift */; };
 		C27600000000000000000002 /* Item276CutBackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000001 /* Item276CutBackTests.swift */; };
 		C27600000000000000000004 /* Item276FileCopiesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000003 /* Item276FileCopiesTests.swift */; };
 		C27600000000000000000012 /* Item276AlarmWordsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000011 /* Item276AlarmWordsTests.swift */; };
@@ -261,11 +295,59 @@
 		C27600000000000000000010 /* Item276AlertBurstLockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000009 /* Item276AlertBurstLockTests.swift */; };
 		C27600000000000000000016 /* Item276ScreensFixesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000015 /* Item276ScreensFixesTests.swift */; };
 		C29000000000000000000062 /* Item290AutoLensTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000061 /* Item290AutoLensTests.swift */; };
+		C29000000000000000000202 /* Item290FailedSaveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000201 /* Item290FailedSaveTests.swift */; };
+		C29000000000000000000204 /* RecordTable.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000203 /* RecordTable.swift */; };
+		C29000000000000000000206 /* RecordTableRecords.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000205 /* RecordTableRecords.swift */; };
+		C29000000000000000000208 /* Item290RecordTableTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000207 /* Item290RecordTableTests.swift */; };
+		C29000000000000000000210 /* RecordTable.json in Resources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000209 /* RecordTable.json */; };
+		C29000000000000000000212 /* Item290ArmSaveTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000211 /* Item290ArmSaveTests.swift */; };
 		C29000000000000000000064 /* Item290LensAgainTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000063 /* Item290LensAgainTests.swift */; };
+		C29000000000000000000068 /* Item290AfterSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000067 /* Item290AfterSettingsTests.swift */; };
+		C29000000000000000000260 /* Item290LogOpeningsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000259 /* Item290LogOpeningsTests.swift */; };
+		C29000000000000000000264 /* Item290LogHeaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000263 /* Item290LogHeaderTests.swift */; };
+		C29000000000000000000274 /* Item290DurationRowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000273 /* Item290DurationRowTests.swift */; };
+		C29000000000000000000272 /* Item290HomeLinesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000271 /* Item290HomeLinesTests.swift */; };
+		C29000000000000000000270 /* Item290HomeAfterDisarmTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000269 /* Item290HomeAfterDisarmTests.swift */; };
+		C29000000000000000000070 /* Item290EmptyLogReinstallTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000069 /* Item290EmptyLogReinstallTests.swift */; };
+		C29000000000000000000214 /* Item290PINWaitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000213 /* Item290PINWaitTests.swift */; };
+		C29000000000000000000252 /* Item290VisionLensLineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000251 /* Item290VisionLensLineTests.swift */; };
+		C29000000000000000000254 /* Item290LightGoesOffTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000253 /* Item290LightGoesOffTests.swift */; };
+		C29000000000000000000256 /* Item290WarningLightTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000255 /* Item290WarningLightTests.swift */; };
+		C29000000000000000000066 /* Item290SecondRoundTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000065 /* Item290SecondRoundTests.swift */; };
+		C29000000000000000000152 /* Item290UploadRunTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000151 /* Item290UploadRunTests.swift */; };
+		C29000000000000000000154 /* Item290UploadOrderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000153 /* Item290UploadOrderTests.swift */; };
 		C29000000000000000000088 /* Item291ProximityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000087 /* Item291ProximityTests.swift */; };
 		C27600000000000000000024 /* Item276ScreensFixesBuildTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000023 /* Item276ScreensFixesBuildTests.swift */; };
 		C27600000000000000000036 /* Item276RECRowEdgesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000035 /* Item276RECRowEdgesTests.swift */; };
 		C29000000000000000000058 /* Item290ArmedEdgesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000057 /* Item290ArmedEdgesTests.swift */; };
+		C29000000000000000000106 /* Item290ArmedLaunchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000105 /* Item290ArmedLaunchTests.swift */; };
+		C29000000000000000000104 /* Item290ArmedStopsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000103 /* Item290ArmedStopsTests.swift */; };
+		C29000000000000000000108 /* Item290ArmedSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000107 /* Item290ArmedSessionTests.swift */; };
+		C29000000000000000000114 /* Item290ArmedNamesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000113 /* Item290ArmedNamesTests.swift */; };
+		C29000000000000000000126 /* Item290ArmedValueTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000125 /* Item290ArmedValueTests.swift */; };
+		C29000000000000000000128 /* Item290ArmedMovesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000127 /* Item290ArmedMovesTests.swift */; };
+		C29000000000000000000136 /* Item290SavedSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000135 /* Item290SavedSessionTests.swift */; };
+		C29000000000000000000140 /* Item290FullLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000139 /* Item290FullLogTests.swift */; };
+		C29000000000000000000142 /* Item290GuidedAccessWhileArmingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000141 /* Item290GuidedAccessWhileArmingTests.swift */; };
+		C29000000000000000000144 /* Item290LeftBeforeArmingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000143 /* Item290LeftBeforeArmingTests.swift */; };
+		C29000000000000000000402 /* Item290ResponseTodayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000401 /* Item290ResponseTodayTests.swift */; };
+		C29000000000000000000408 /* Item290ResponseRulesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000407 /* Item290ResponseRulesTests.swift */; };
+		C29000000000000000000410 /* Item290ResponseNames.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000409 /* Item290ResponseNames.swift */; };
+		C29000000000000000000418 /* Item290ResponseVisibleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000417 /* Item290ResponseVisibleTests.swift */; };
+		C29000000000000000000420 /* Item290LateWorkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000419 /* Item290LateWorkTests.swift */; };
+		C29000000000000000000422 /* Item290NetworkEntriesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000421 /* Item290NetworkEntriesTests.swift */; };
+		C29000000000000000000424 /* Item290SwitchDefaultTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000423 /* Item290SwitchDefaultTests.swift */; };
+		C29000000000000000000426 /* Item290NoRoomPhotoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000425 /* Item290NoRoomPhotoTests.swift */; };
+		C29000000000000000000428 /* Item290AlarmEndTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000427 /* Item290AlarmEndTests.swift */; };
+		C29000000000000000000432 /* Item290NoiseThatPersistsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000431 /* Item290NoiseThatPersistsTests.swift */; };
+		C29000000000000000000436 /* Item290NoiseLineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000435 /* Item290NoiseLineTests.swift */; };
+		C29000000000000000000430 /* Item290WordsAgainstTheTableTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000429 /* Item290WordsAgainstTheTableTests.swift */; };
+		C29000000000000000000138 /* Item290RecoveryFindingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000137 /* Item290RecoveryFindingsTests.swift */; };
+		C29000000000000000000414 /* Item290StagesCuresTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000413 /* Item290StagesCuresTests.swift */; };
+		C29000000000000000000416 /* Item290LongFloodTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000415 /* Item290LongFloodTests.swift */; };
+		C29000000000000000000130 /* Item290ArmedEndTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000129 /* Item290ArmedEndTests.swift */; };
+		C29000000000000000000132 /* Item290ArmedAnswerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000131 /* Item290ArmedAnswerTests.swift */; };
+		C29000000000000000000102 /* Item290ArmedRig.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000101 /* Item290ArmedRig.swift */; };
 		C27600000000000000000018 /* Item276SubscriptionProbeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000017 /* Item276SubscriptionProbeTests.swift */; };
 		C27600000000000000000020 /* Item276ScreensWordsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000019 /* Item276ScreensWordsTests.swift */; };
 		C27600000000000000000022 /* Item276ScreensWordsRoundTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000021 /* Item276ScreensWordsRoundTests.swift */; };
@@ -276,6 +358,18 @@
 		C27600000000000000000034 /* Item281CapMarkTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27600000000000000000033 /* Item281CapMarkTests.swift */; };
 		C27100000000000000000002 /* Item271PullToRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27100000000000000000001 /* Item271PullToRefreshTests.swift */; };
 		C27700000000000000000002 /* Item277IdentityAnswerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27700000000000000000001 /* Item277IdentityAnswerTests.swift */; };
+		C27800000000000000000004 /* Item278SettingsPagesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000003 /* Item278SettingsPagesTests.swift */; };
+		C27800000000000000000006 /* Item278SettingsChangesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000005 /* Item278SettingsChangesTests.swift */; };
+		C27800000000000000000012 /* Item278SettingsWordsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000011 /* Item278SettingsWordsTests.swift */; };
+		C27800000000000000000016 /* Item278SettingsPartsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000015 /* Item278SettingsPartsTests.swift */; };
+		C27800000000000000000038 /* Item278SettingsRowsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000037 /* Item278SettingsRowsTests.swift */; };
+		C27800000000000000000040 /* Item278SettingsNamesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000039 /* Item278SettingsNamesTests.swift */; };
+		C27800000000000000000042 /* Item278ArmingDelayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000041 /* Item278ArmingDelayTests.swift */; };
+		C27800000000000000000044 /* Item278SettingsToFixTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000043 /* Item278SettingsToFixTests.swift */; };
+		C27800000000000000000046 /* Item278SettingsOverviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000045 /* Item278SettingsOverviewTests.swift */; };
+		C27800000000000000000050 /* Item278ReviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000049 /* Item278ReviewTests.swift */; };
+		C27800000000000000000052 /* Item278UnlockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000051 /* Item278UnlockTests.swift */; };
+		C27800000000000000000048 /* Item279RateRowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C27800000000000000000047 /* Item279RateRowTests.swift */; };
 		C23900000000000000001001 /* Item239ReferenceStillTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23900000000000000000001 /* Item239ReferenceStillTests.swift */; };
 		C23900000000000000001002 /* Item239StillStorageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23900000000000000000002 /* Item239StillStorageTests.swift */; };
 		C23900000000000000001003 /* Item239VerifierTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C23900000000000000000003 /* Item239VerifierTests.swift */; };
@@ -367,6 +461,15 @@
 		E1D2C3D4E5F6000000000006 /* CloudExfiltratorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D2C3D4E5F6000000000006 /* CloudExfiltratorTests.swift */; };
 		E1D2C3D4E5F6000000000021 /* Item52BeatTrimTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D2C3D4E5F6000000000021 /* Item52BeatTrimTests.swift */; };
 		E1D2C3D4E5F6000000000007 /* EngineHarness.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D2C3D4E5F6000000000007 /* EngineHarness.swift */; };
+		C29000000000000000000318 /* Item290RealSensorsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000317 /* Item290RealSensorsTests.swift */; };
+		C29000000000000000000316 /* Item290AlertSetupTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000315 /* Item290AlertSetupTests.swift */; };
+		C29000000000000000000314 /* Item290ICloudRoundTripTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000313 /* Item290ICloudRoundTripTests.swift */; };
+		C29000000000000000000312 /* Item290ICloudStandIn.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000311 /* Item290ICloudStandIn.swift */; };
+		C29000000000000000000310 /* Item290RealTripwiresTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000309 /* Item290RealTripwiresTests.swift */; };
+		C29000000000000000000308 /* ConnectivityMonitorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000307 /* ConnectivityMonitorTests.swift */; };
+		C29000000000000000000306 /* Item290IOSNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000305 /* Item290IOSNotice.swift */; };
+		C29000000000000000000304 /* Item290OffScreenTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000303 /* Item290OffScreenTests.swift */; };
+		C29000000000000000000302 /* Item290AppOnScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29000000000000000000301 /* Item290AppOnScreen.swift */; };
 		E1D2C3D4E5F6000000000008 /* EngineCharacterizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D2C3D4E5F6000000000008 /* EngineCharacterizationTests.swift */; };
 		E1D2C3D4E5F600000000001F /* Item95FloodAnchorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D2C3D4E5F600000000001F /* Item95FloodAnchorTests.swift */; };
 		E1D2C3D4E5F6000000000020 /* Item96DownloadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1D2C3D4E5F6000000000020 /* Item96DownloadTests.swift */; };
@@ -532,6 +635,7 @@
 		C17820000000000000000003 /* MonitoringTripResponder+WrongPIN.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringTripResponder+WrongPIN.swift"; sourceTree = "<group>"; };
 		C17820000000000000000002 /* MonitoringTripResponder+Responses.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringTripResponder+Responses.swift"; sourceTree = "<group>"; };
 		C17820000000000000000001 /* MonitoringTripResponder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringTripResponder.swift"; sourceTree = "<group>"; };
+		C29000000000000000000403 /* ResponseTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ResponseTable.swift; sourceTree = "<group>"; };
 		C17800000000000000000003 /* MonitoringEngine+CloudFacade.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+CloudFacade.swift"; sourceTree = "<group>"; };
 		C17800000000000000000002 /* MonitoringCloudCoordinator+Transfers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringCloudCoordinator+Transfers.swift"; sourceTree = "<group>"; };
 		D1D2C3D4E5F6000000000071 /* MonitoringCloudCoordinatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringCloudCoordinatorTests.swift"; sourceTree = "<group>"; };
@@ -549,8 +653,14 @@
 		A1B2C3D4E5F6000000000312 /* AlertRewrite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AlertRewrite.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000004 /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		C24800000000000000000004 /* ArmCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArmCheck.swift; sourceTree = "<group>"; };
+		C29000000000000000000265 /* HomeAfterDisarm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeAfterDisarm.swift; sourceTree = "<group>"; };
+		C29000000000000000000109 /* ArmedSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArmedSession.swift; sourceTree = "<group>"; };
+		C29000000000000000000133 /* SavedSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedSession.swift; sourceTree = "<group>"; };
+		C29000000000000000000411 /* Alarm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Alarm.swift; sourceTree = "<group>"; };
 		C265000000000000000000AB /* ArmNeeds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArmNeeds.swift; sourceTree = "<group>"; };
 		C24800000000000000000006 /* TestAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TestAlert.swift; sourceTree = "<group>"; };
+		C27800000000000000000007 /* SettingsChanges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsChanges.swift; sourceTree = "<group>"; };
+		C27800000000000000000035 /* SettingsFacts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsFacts.swift; sourceTree = "<group>"; };
 		C16000000000000000000053 /* BiometricBinding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BiometricBinding.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000005 /* KeychainService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainService.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000006 /* EventStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventStore.swift; sourceTree = "<group>"; };
@@ -564,6 +674,7 @@
 		C15100000000000000000001 /* MonitoringCloudCoordinator+LaunchPull.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringCloudCoordinator+LaunchPull.swift"; sourceTree = "<group>"; };
 		C16000000000000000000004 /* MonitoringEngine+SoundHealth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+SoundHealth.swift"; sourceTree = "<group>"; };
 		C1600000000000000000003E /* MonitoringCloudCoordinator+SweepOrder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringCloudCoordinator+SweepOrder.swift"; sourceTree = "<group>"; };
+		C29000000000000000000155 /* UploadRules.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadRules.swift; sourceTree = "<group>"; };
 		C1600000000000000000003F /* MonitoringEngine+MotionHealth.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+MotionHealth.swift"; sourceTree = "<group>"; };
 		C16000000000000000000050 /* MonitoringEngine+Reinstall.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+Reinstall.swift"; sourceTree = "<group>"; };
 		C16000000000000000000051 /* MonitoringEngine+ArmPINCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+ArmPINCheck.swift"; sourceTree = "<group>"; };
@@ -571,6 +682,7 @@
 		C16300000000000000000005 /* MonitoringCloudCoordinator+CloudRetention.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringCloudCoordinator+CloudRetention.swift"; sourceTree = "<group>"; };
 		C16300000000000000000004 /* MonitoringEngine+TestSensors.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+TestSensors.swift"; sourceTree = "<group>"; };
 		C16300000000000000000003 /* MonitoringEngine+Jamming.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+Jamming.swift"; sourceTree = "<group>"; };
+		C29000000000000000000405 /* MonitoringEngine+Response.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+Response.swift"; sourceTree = "<group>"; };
 		C16300000000000000000002 /* MonitoringEngine+Screen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+Screen.swift"; sourceTree = "<group>"; };
 		C16300000000000000000001 /* MonitoringCloudCoordinator+CloudCopies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringCloudCoordinator+CloudCopies.swift"; sourceTree = "<group>"; };
 		C16000000000000000000052 /* MonitoringEngine+SettingsGuard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+SettingsGuard.swift"; sourceTree = "<group>"; };
@@ -585,6 +697,7 @@
 		C13100000000000000000002 /* MonitoringEngine+FirstArmBriefing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+FirstArmBriefing.swift"; sourceTree = "<group>"; };
 		C16000000000000000000039 /* MonitoringEngine+Retention.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+Retention.swift"; sourceTree = "<group>"; };
 		C24800000000000000000002 /* MonitoringEngine+ArmedCheck.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+ArmedCheck.swift"; sourceTree = "<group>"; };
+		C29000000000000000000111 /* MonitoringEngine+ArmedSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+ArmedSession.swift"; sourceTree = "<group>"; };
 		C26500000000000000000045 /* MonitoringEngine+TripwireOutages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+TripwireOutages.swift"; sourceTree = "<group>"; };
 		C2650000000000000000005B /* MonitoringCloudCoordinator+OwedAlerts.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringCloudCoordinator+OwedAlerts.swift"; sourceTree = "<group>"; };
 		C2650000000000000000005D /* MonitoringCloudCoordinator+ICloudOutage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringCloudCoordinator+ICloudOutage.swift"; sourceTree = "<group>"; };
@@ -594,10 +707,13 @@
 		C26500000000000000000093 /* MonitoringCloudCoordinator+CleanupEntry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringCloudCoordinator+CleanupEntry.swift"; sourceTree = "<group>"; };
 		C26500000000000000000095 /* MonitoringEngine+UploadAllowance.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+UploadAllowance.swift"; sourceTree = "<group>"; };
 		C24800000000000000000007 /* MonitoringEngine+TestAlert.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+TestAlert.swift"; sourceTree = "<group>"; };
+		C27800000000000000000009 /* MonitoringEngine+SettingsChanges.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+SettingsChanges.swift"; sourceTree = "<group>"; };
 		C16000000000000000000037 /* MonitoringEngine+ClockWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+ClockWatch.swift"; sourceTree = "<group>"; };
 		C16000000000000000000036 /* ClockWatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClockWatch.swift; sourceTree = "<group>"; };
+		C29000000000000000000257 /* LogOpenings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LogOpenings.swift; sourceTree = "<group>"; };
 		C16000000000000000000035 /* MonitoringEngine+Thermal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+Thermal.swift"; sourceTree = "<group>"; };
 		C26500000000000000000097 /* MonitoringEngine+ArmedEntries.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+ArmedEntries.swift"; sourceTree = "<group>"; };
+		C29000000000000000000117 /* MonitoringEngine+CoveredScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringEngine+CoveredScreen.swift"; sourceTree = "<group>"; };
 		C16000000000000000000031 /* MonitoringCloudCoordinator+LateEvidence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MonitoringCloudCoordinator+LateEvidence.swift"; sourceTree = "<group>"; };
 		C1600000000000000000000A /* WatchAlertRelay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchAlertRelay.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000000A /* SensorMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SensorMonitor.swift; sourceTree = "<group>"; };
@@ -606,6 +722,7 @@
 		C29000000000000000000059 /* PhonePosition.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhonePosition.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000000C /* PowerMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerMonitor.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000000E /* AudioMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioMonitor.swift; sourceTree = "<group>"; };
+		C29000000000000000000433 /* PersistentNoise.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PersistentNoise.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F600000000000F /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000010 /* PINViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PINViews.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000011 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
@@ -622,6 +739,19 @@
 		C1900000000000000000020B /* Item90ShareTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item90ShareTests.swift; sourceTree = "<group>"; };
 		C1900000000000000000020C /* Item90VerifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item90VerifierTests.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000016 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		C27800000000000000000001 /* SettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPage.swift; sourceTree = "<group>"; };
+		C27800000000000000000013 /* SettingsShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsShared.swift; sourceTree = "<group>"; };
+		C27800000000000000000017 /* SettingsOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsOverview.swift; sourceTree = "<group>"; };
+		C29000000000000000000261 /* EventLogHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EventLogHeader.swift; sourceTree = "<group>"; };
+		C29000000000000000000267 /* HomeAfterDisarmLines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeAfterDisarmLines.swift; sourceTree = "<group>"; };
+		C27800000000000000000019 /* SettingsTripwires.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsTripwires.swift; sourceTree = "<group>"; };
+		C27800000000000000000021 /* SettingsResponse.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsResponse.swift; sourceTree = "<group>"; };
+		C27800000000000000000023 /* SettingsCapture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsCapture.swift; sourceTree = "<group>"; };
+		C27800000000000000000025 /* SettingsSecurity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSecurity.swift; sourceTree = "<group>"; };
+		C27800000000000000000027 /* SettingsICloud.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsICloud.swift; sourceTree = "<group>"; };
+		C27800000000000000000029 /* SettingsHelp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsHelp.swift; sourceTree = "<group>"; };
+		C27800000000000000000031 /* SettingsDevelopment.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsDevelopment.swift; sourceTree = "<group>"; };
+		C27800000000000000000033 /* ChangePINView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChangePINView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000017 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000018 /* SirenPlayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SirenPlayer.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000020 /* Brand.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Brand.swift; sourceTree = "<group>"; };
@@ -640,7 +770,6 @@
 		C13100000000000000000003 /* FirstArmBriefingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FirstArmBriefingView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000022 /* ConnectivityMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectivityMonitor.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000023 /* ProEntitlements.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProEntitlements.swift; sourceTree = "<group>"; };
-		A1B2C3D4E5F6000000000024 /* PaywallView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaywallView.swift; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000101 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000102 /* Malinois.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Malinois.entitlements; sourceTree = "<group>"; };
 		A1B2C3D4E5F6000000000103 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
@@ -763,6 +892,14 @@
 		C27300000000000000000001 /* Item273NoticeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item273NoticeTests.swift; sourceTree = "<group>"; };
 		C27400000000000000000001 /* Item274AccountPauseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item274AccountPauseTests.swift; sourceTree = "<group>"; };
 		C28000000000000000000001 /* Item280PurgeIdentityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item280PurgeIdentityTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000051 /* Item290SmallFixesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290SmallFixesTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000351 /* Item290NoProTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290NoProTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000053 /* Item290HomeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290HomeTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000115 /* Item290CoveredScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290CoveredScreenTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000119 /* Item290MotionReadingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290MotionReadingsTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000121 /* Item290AssistiveEntriesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290AssistiveEntriesTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000123 /* Item290CoverTouchesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290CoverTouchesTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000055 /* Item290ReviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ReviewTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000001 /* Item276CutBackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276CutBackTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000003 /* Item276FileCopiesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276FileCopiesTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000011 /* Item276AlarmWordsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276AlarmWordsTests.swift; sourceTree = "<group>"; };
@@ -772,11 +909,59 @@
 		C27600000000000000000009 /* Item276AlertBurstLockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276AlertBurstLockTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000015 /* Item276ScreensFixesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276ScreensFixesTests.swift; sourceTree = "<group>"; };
 		C29000000000000000000061 /* Item290AutoLensTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290AutoLensTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000201 /* Item290FailedSaveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290FailedSaveTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000203 /* RecordTable.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordTable.swift; sourceTree = "<group>"; };
+		C29000000000000000000205 /* RecordTableRecords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordTableRecords.swift; sourceTree = "<group>"; };
+		C29000000000000000000207 /* Item290RecordTableTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290RecordTableTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000209 /* RecordTable.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = RecordTable.json; sourceTree = "<group>"; };
+		C29000000000000000000211 /* Item290ArmSaveTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ArmSaveTests.swift; sourceTree = "<group>"; };
 		C29000000000000000000063 /* Item290LensAgainTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290LensAgainTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000067 /* Item290AfterSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290AfterSettingsTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000259 /* Item290LogOpeningsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290LogOpeningsTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000263 /* Item290LogHeaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290LogHeaderTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000273 /* Item290DurationRowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290DurationRowTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000271 /* Item290HomeLinesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290HomeLinesTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000269 /* Item290HomeAfterDisarmTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290HomeAfterDisarmTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000069 /* Item290EmptyLogReinstallTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290EmptyLogReinstallTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000213 /* Item290PINWaitTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290PINWaitTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000251 /* Item290VisionLensLineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290VisionLensLineTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000253 /* Item290LightGoesOffTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290LightGoesOffTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000255 /* Item290WarningLightTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290WarningLightTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000065 /* Item290SecondRoundTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290SecondRoundTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000151 /* Item290UploadRunTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290UploadRunTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000153 /* Item290UploadOrderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290UploadOrderTests.swift; sourceTree = "<group>"; };
 		C29000000000000000000087 /* Item291ProximityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item291ProximityTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000023 /* Item276ScreensFixesBuildTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276ScreensFixesBuildTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000035 /* Item276RECRowEdgesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276RECRowEdgesTests.swift; sourceTree = "<group>"; };
 		C29000000000000000000057 /* Item290ArmedEdgesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ArmedEdgesTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000105 /* Item290ArmedLaunchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ArmedLaunchTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000103 /* Item290ArmedStopsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ArmedStopsTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000107 /* Item290ArmedSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ArmedSessionTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000113 /* Item290ArmedNamesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ArmedNamesTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000125 /* Item290ArmedValueTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ArmedValueTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000127 /* Item290ArmedMovesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ArmedMovesTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000135 /* Item290SavedSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290SavedSessionTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000139 /* Item290FullLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290FullLogTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000141 /* Item290GuidedAccessWhileArmingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290GuidedAccessWhileArmingTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000143 /* Item290LeftBeforeArmingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290LeftBeforeArmingTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000401 /* Item290ResponseTodayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ResponseTodayTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000407 /* Item290ResponseRulesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ResponseRulesTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000409 /* Item290ResponseNames.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ResponseNames.swift; sourceTree = "<group>"; };
+		C29000000000000000000417 /* Item290ResponseVisibleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ResponseVisibleTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000419 /* Item290LateWorkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290LateWorkTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000421 /* Item290NetworkEntriesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290NetworkEntriesTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000423 /* Item290SwitchDefaultTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290SwitchDefaultTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000425 /* Item290NoRoomPhotoTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290NoRoomPhotoTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000427 /* Item290AlarmEndTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290AlarmEndTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000431 /* Item290NoiseThatPersistsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290NoiseThatPersistsTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000435 /* Item290NoiseLineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290NoiseLineTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000429 /* Item290WordsAgainstTheTableTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290WordsAgainstTheTableTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000137 /* Item290RecoveryFindingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290RecoveryFindingsTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000413 /* Item290StagesCuresTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290StagesCuresTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000415 /* Item290LongFloodTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290LongFloodTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000129 /* Item290ArmedEndTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ArmedEndTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000131 /* Item290ArmedAnswerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ArmedAnswerTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000101 /* Item290ArmedRig.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ArmedRig.swift; sourceTree = "<group>"; };
 		C27600000000000000000017 /* Item276SubscriptionProbeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276SubscriptionProbeTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000019 /* Item276ScreensWordsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276ScreensWordsTests.swift; sourceTree = "<group>"; };
 		C27600000000000000000021 /* Item276ScreensWordsRoundTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item276ScreensWordsRoundTests.swift; sourceTree = "<group>"; };
@@ -787,6 +972,18 @@
 		C27600000000000000000033 /* Item281CapMarkTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item281CapMarkTests.swift; sourceTree = "<group>"; };
 		C27100000000000000000001 /* Item271PullToRefreshTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item271PullToRefreshTests.swift; sourceTree = "<group>"; };
 		C27700000000000000000001 /* Item277IdentityAnswerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item277IdentityAnswerTests.swift; sourceTree = "<group>"; };
+		C27800000000000000000003 /* Item278SettingsPagesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item278SettingsPagesTests.swift; sourceTree = "<group>"; };
+		C27800000000000000000005 /* Item278SettingsChangesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item278SettingsChangesTests.swift; sourceTree = "<group>"; };
+		C27800000000000000000011 /* Item278SettingsWordsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item278SettingsWordsTests.swift; sourceTree = "<group>"; };
+		C27800000000000000000015 /* Item278SettingsPartsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item278SettingsPartsTests.swift; sourceTree = "<group>"; };
+		C27800000000000000000037 /* Item278SettingsRowsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item278SettingsRowsTests.swift; sourceTree = "<group>"; };
+		C27800000000000000000039 /* Item278SettingsNamesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item278SettingsNamesTests.swift; sourceTree = "<group>"; };
+		C27800000000000000000041 /* Item278ArmingDelayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item278ArmingDelayTests.swift; sourceTree = "<group>"; };
+		C27800000000000000000043 /* Item278SettingsToFixTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item278SettingsToFixTests.swift; sourceTree = "<group>"; };
+		C27800000000000000000045 /* Item278SettingsOverviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item278SettingsOverviewTests.swift; sourceTree = "<group>"; };
+		C27800000000000000000049 /* Item278ReviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item278ReviewTests.swift; sourceTree = "<group>"; };
+		C27800000000000000000051 /* Item278UnlockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item278UnlockTests.swift; sourceTree = "<group>"; };
+		C27800000000000000000047 /* Item279RateRowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item279RateRowTests.swift; sourceTree = "<group>"; };
 		C23900000000000000000001 /* Item239ReferenceStillTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item239ReferenceStillTests.swift; sourceTree = "<group>"; };
 		C23900000000000000000002 /* Item239StillStorageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item239StillStorageTests.swift; sourceTree = "<group>"; };
 		C23900000000000000000003 /* Item239VerifierTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item239VerifierTests.swift; sourceTree = "<group>"; };
@@ -878,6 +1075,15 @@
 		D1D2C3D4E5F6000000000006 /* CloudExfiltratorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudExfiltratorTests.swift; sourceTree = "<group>"; };
 		D1D2C3D4E5F6000000000021 /* Item52BeatTrimTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item52BeatTrimTests.swift; sourceTree = "<group>"; };
 		D1D2C3D4E5F6000000000007 /* EngineHarness.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineHarness.swift; sourceTree = "<group>"; };
+		C29000000000000000000317 /* Item290RealSensorsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290RealSensorsTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000315 /* Item290AlertSetupTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290AlertSetupTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000313 /* Item290ICloudRoundTripTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ICloudRoundTripTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000311 /* Item290ICloudStandIn.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290ICloudStandIn.swift; sourceTree = "<group>"; };
+		C29000000000000000000309 /* Item290RealTripwiresTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290RealTripwiresTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000307 /* ConnectivityMonitorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectivityMonitorTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000305 /* Item290IOSNotice.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290IOSNotice.swift; sourceTree = "<group>"; };
+		C29000000000000000000303 /* Item290OffScreenTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290OffScreenTests.swift; sourceTree = "<group>"; };
+		C29000000000000000000301 /* Item290AppOnScreen.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item290AppOnScreen.swift; sourceTree = "<group>"; };
 		D1D2C3D4E5F6000000000008 /* EngineCharacterizationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EngineCharacterizationTests.swift; sourceTree = "<group>"; };
 		D1D2C3D4E5F600000000001F /* Item95FloodAnchorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item95FloodAnchorTests.swift; sourceTree = "<group>"; };
 		D1D2C3D4E5F6000000000020 /* Item96DownloadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Item96DownloadTests.swift; sourceTree = "<group>"; };
@@ -1056,8 +1262,14 @@
 				A1B2C3D4E5F6000000000312 /* AlertRewrite.swift */,
 				A1B2C3D4E5F6000000000004 /* AppSettings.swift */,
 				C24800000000000000000004 /* ArmCheck.swift */,
+				C29000000000000000000265 /* HomeAfterDisarm.swift */,
+				C29000000000000000000109 /* ArmedSession.swift */,
+				C29000000000000000000133 /* SavedSession.swift */,
+				C29000000000000000000411 /* Alarm.swift */,
 				C265000000000000000000AB /* ArmNeeds.swift */,
 				C24800000000000000000006 /* TestAlert.swift */,
+				C27800000000000000000007 /* SettingsChanges.swift */,
+				C27800000000000000000035 /* SettingsFacts.swift */,
 				C16000000000000000000053 /* BiometricBinding.swift */,
 				A1B2C3D4E5F6000000000313 /* ProtectionSettings.swift */,
 				C16000000000000000000006 /* PINStrength.swift */,
@@ -1092,6 +1304,7 @@
 				C17820000000000000000003 /* MonitoringTripResponder+WrongPIN.swift */,
 				C17820000000000000000002 /* MonitoringTripResponder+Responses.swift */,
 				C17820000000000000000001 /* MonitoringTripResponder.swift */,
+				C29000000000000000000403 /* ResponseTable.swift */,
 				C17830000000000000000005 /* MonitoringEngine+ArmingFacade.swift */,
 				C17830000000000000000004 /* MonitoringArmingFlow+Briefing.swift */,
 				C17830000000000000000003 /* MonitoringArmingFlow+PIN.swift */,
@@ -1103,6 +1316,7 @@
 				C15100000000000000000001 /* MonitoringCloudCoordinator+LaunchPull.swift */,
 				C16000000000000000000004 /* MonitoringEngine+SoundHealth.swift */,
 				C1600000000000000000003E /* MonitoringCloudCoordinator+SweepOrder.swift */,
+				C29000000000000000000155 /* UploadRules.swift */,
 				C1600000000000000000003F /* MonitoringEngine+MotionHealth.swift */,
 				C16000000000000000000050 /* MonitoringEngine+Reinstall.swift */,
 				C16000000000000000000051 /* MonitoringEngine+ArmPINCheck.swift */,
@@ -1110,6 +1324,7 @@
 				C16300000000000000000005 /* MonitoringCloudCoordinator+CloudRetention.swift */,
 				C16300000000000000000004 /* MonitoringEngine+TestSensors.swift */,
 				C16300000000000000000003 /* MonitoringEngine+Jamming.swift */,
+				C29000000000000000000405 /* MonitoringEngine+Response.swift */,
 				C16300000000000000000002 /* MonitoringEngine+Screen.swift */,
 				C16300000000000000000001 /* MonitoringCloudCoordinator+CloudCopies.swift */,
 				C16000000000000000000052 /* MonitoringEngine+SettingsGuard.swift */,
@@ -1124,6 +1339,7 @@
 				C13100000000000000000002 /* MonitoringEngine+FirstArmBriefing.swift */,
 				C16000000000000000000039 /* MonitoringEngine+Retention.swift */,
 				C24800000000000000000002 /* MonitoringEngine+ArmedCheck.swift */,
+				C29000000000000000000111 /* MonitoringEngine+ArmedSession.swift */,
 				C26500000000000000000045 /* MonitoringEngine+TripwireOutages.swift */,
 				C2650000000000000000005B /* MonitoringCloudCoordinator+OwedAlerts.swift */,
 				C2650000000000000000005D /* MonitoringCloudCoordinator+ICloudOutage.swift */,
@@ -1133,10 +1349,13 @@
 				C26500000000000000000093 /* MonitoringCloudCoordinator+CleanupEntry.swift */,
 				C26500000000000000000095 /* MonitoringEngine+UploadAllowance.swift */,
 				C24800000000000000000007 /* MonitoringEngine+TestAlert.swift */,
+				C27800000000000000000009 /* MonitoringEngine+SettingsChanges.swift */,
 				C16000000000000000000037 /* MonitoringEngine+ClockWatch.swift */,
 				C16000000000000000000036 /* ClockWatch.swift */,
+				C29000000000000000000257 /* LogOpenings.swift */,
 				C16000000000000000000035 /* MonitoringEngine+Thermal.swift */,
 				C26500000000000000000097 /* MonitoringEngine+ArmedEntries.swift */,
+				C29000000000000000000117 /* MonitoringEngine+CoveredScreen.swift */,
 				C16000000000000000000031 /* MonitoringCloudCoordinator+LateEvidence.swift */,
 				C1600000000000000000000A /* WatchAlertRelay.swift */,
 				A1B2C3D4E5F6000000000018 /* SirenPlayer.swift */,
@@ -1155,6 +1374,7 @@
 				C29000000000000000000059 /* PhonePosition.swift */,
 				A1B2C3D4E5F600000000000C /* PowerMonitor.swift */,
 				A1B2C3D4E5F600000000000E /* AudioMonitor.swift */,
+				C29000000000000000000433 /* PersistentNoise.swift */,
 				A1B2C3D4E5F6000000000402 /* VisionMonitor.swift */,
 				A1B2C3D4E5F6000000000401 /* VisionDetector.swift */,
 			);
@@ -1181,7 +1401,19 @@
 				A1B2C3D4E5F6000000000021 /* DryRunView.swift */,
 				C13100000000000000000003 /* FirstArmBriefingView.swift */,
 				A1B2C3D4E5F6000000000016 /* SettingsView.swift */,
-				A1B2C3D4E5F6000000000024 /* PaywallView.swift */,
+				C27800000000000000000001 /* SettingsPage.swift */,
+				C27800000000000000000013 /* SettingsShared.swift */,
+				C27800000000000000000017 /* SettingsOverview.swift */,
+				C29000000000000000000261 /* EventLogHeader.swift */,
+				C29000000000000000000267 /* HomeAfterDisarmLines.swift */,
+				C27800000000000000000019 /* SettingsTripwires.swift */,
+				C27800000000000000000021 /* SettingsResponse.swift */,
+				C27800000000000000000023 /* SettingsCapture.swift */,
+				C27800000000000000000025 /* SettingsSecurity.swift */,
+				C27800000000000000000027 /* SettingsICloud.swift */,
+				C27800000000000000000029 /* SettingsHelp.swift */,
+				C27800000000000000000031 /* SettingsDevelopment.swift */,
+				C27800000000000000000033 /* ChangePINView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -1340,6 +1572,14 @@
 				C27300000000000000000001 /* Item273NoticeTests.swift */,
 				C27400000000000000000001 /* Item274AccountPauseTests.swift */,
 				C28000000000000000000001 /* Item280PurgeIdentityTests.swift */,
+				C29000000000000000000051 /* Item290SmallFixesTests.swift */,
+				C29000000000000000000351 /* Item290NoProTests.swift */,
+				C29000000000000000000053 /* Item290HomeTests.swift */,
+				C29000000000000000000115 /* Item290CoveredScreenTests.swift */,
+				C29000000000000000000119 /* Item290MotionReadingsTests.swift */,
+				C29000000000000000000121 /* Item290AssistiveEntriesTests.swift */,
+				C29000000000000000000123 /* Item290CoverTouchesTests.swift */,
+				C29000000000000000000055 /* Item290ReviewTests.swift */,
 				C27600000000000000000001 /* Item276CutBackTests.swift */,
 				C27600000000000000000003 /* Item276FileCopiesTests.swift */,
 				C27600000000000000000011 /* Item276AlarmWordsTests.swift */,
@@ -1350,10 +1590,58 @@
 				C27600000000000000000015 /* Item276ScreensFixesTests.swift */,
 				C29000000000000000000061 /* Item290AutoLensTests.swift */,
 				C29000000000000000000063 /* Item290LensAgainTests.swift */,
+				C29000000000000000000203 /* RecordTable.swift */,
+				C29000000000000000000205 /* RecordTableRecords.swift */,
+				C29000000000000000000207 /* Item290RecordTableTests.swift */,
+				C29000000000000000000209 /* RecordTable.json */,
+				C29000000000000000000067 /* Item290AfterSettingsTests.swift */,
+				C29000000000000000000259 /* Item290LogOpeningsTests.swift */,
+				C29000000000000000000263 /* Item290LogHeaderTests.swift */,
+				C29000000000000000000273 /* Item290DurationRowTests.swift */,
+				C29000000000000000000271 /* Item290HomeLinesTests.swift */,
+				C29000000000000000000269 /* Item290HomeAfterDisarmTests.swift */,
+				C29000000000000000000069 /* Item290EmptyLogReinstallTests.swift */,
+				C29000000000000000000213 /* Item290PINWaitTests.swift */,
+				C29000000000000000000251 /* Item290VisionLensLineTests.swift */,
+				C29000000000000000000253 /* Item290LightGoesOffTests.swift */,
+				C29000000000000000000255 /* Item290WarningLightTests.swift */,
+				C29000000000000000000065 /* Item290SecondRoundTests.swift */,
+				C29000000000000000000151 /* Item290UploadRunTests.swift */,
+				C29000000000000000000153 /* Item290UploadOrderTests.swift */,
+				C29000000000000000000201 /* Item290FailedSaveTests.swift */,
+				C29000000000000000000211 /* Item290ArmSaveTests.swift */,
 				C29000000000000000000087 /* Item291ProximityTests.swift */,
 				C27600000000000000000023 /* Item276ScreensFixesBuildTests.swift */,
 				C27600000000000000000035 /* Item276RECRowEdgesTests.swift */,
 				C29000000000000000000057 /* Item290ArmedEdgesTests.swift */,
+				C29000000000000000000105 /* Item290ArmedLaunchTests.swift */,
+				C29000000000000000000103 /* Item290ArmedStopsTests.swift */,
+				C29000000000000000000107 /* Item290ArmedSessionTests.swift */,
+				C29000000000000000000113 /* Item290ArmedNamesTests.swift */,
+				C29000000000000000000125 /* Item290ArmedValueTests.swift */,
+				C29000000000000000000127 /* Item290ArmedMovesTests.swift */,
+				C29000000000000000000135 /* Item290SavedSessionTests.swift */,
+				C29000000000000000000139 /* Item290FullLogTests.swift */,
+				C29000000000000000000141 /* Item290GuidedAccessWhileArmingTests.swift */,
+				C29000000000000000000143 /* Item290LeftBeforeArmingTests.swift */,
+				C29000000000000000000401 /* Item290ResponseTodayTests.swift */,
+				C29000000000000000000407 /* Item290ResponseRulesTests.swift */,
+				C29000000000000000000409 /* Item290ResponseNames.swift */,
+				C29000000000000000000417 /* Item290ResponseVisibleTests.swift */,
+				C29000000000000000000419 /* Item290LateWorkTests.swift */,
+				C29000000000000000000421 /* Item290NetworkEntriesTests.swift */,
+				C29000000000000000000423 /* Item290SwitchDefaultTests.swift */,
+				C29000000000000000000425 /* Item290NoRoomPhotoTests.swift */,
+				C29000000000000000000427 /* Item290AlarmEndTests.swift */,
+				C29000000000000000000431 /* Item290NoiseThatPersistsTests.swift */,
+				C29000000000000000000435 /* Item290NoiseLineTests.swift */,
+				C29000000000000000000429 /* Item290WordsAgainstTheTableTests.swift */,
+				C29000000000000000000137 /* Item290RecoveryFindingsTests.swift */,
+				C29000000000000000000413 /* Item290StagesCuresTests.swift */,
+				C29000000000000000000415 /* Item290LongFloodTests.swift */,
+				C29000000000000000000129 /* Item290ArmedEndTests.swift */,
+				C29000000000000000000131 /* Item290ArmedAnswerTests.swift */,
+				C29000000000000000000101 /* Item290ArmedRig.swift */,
 				C27600000000000000000017 /* Item276SubscriptionProbeTests.swift */,
 				C27600000000000000000019 /* Item276ScreensWordsTests.swift */,
 				C27600000000000000000021 /* Item276ScreensWordsRoundTests.swift */,
@@ -1364,6 +1652,18 @@
 				C27600000000000000000033 /* Item281CapMarkTests.swift */,
 				C27100000000000000000001 /* Item271PullToRefreshTests.swift */,
 				C27700000000000000000001 /* Item277IdentityAnswerTests.swift */,
+				C27800000000000000000003 /* Item278SettingsPagesTests.swift */,
+				C27800000000000000000005 /* Item278SettingsChangesTests.swift */,
+				C27800000000000000000011 /* Item278SettingsWordsTests.swift */,
+				C27800000000000000000015 /* Item278SettingsPartsTests.swift */,
+				C27800000000000000000037 /* Item278SettingsRowsTests.swift */,
+				C27800000000000000000039 /* Item278SettingsNamesTests.swift */,
+				C27800000000000000000041 /* Item278ArmingDelayTests.swift */,
+				C27800000000000000000043 /* Item278SettingsToFixTests.swift */,
+				C27800000000000000000045 /* Item278SettingsOverviewTests.swift */,
+				C27800000000000000000049 /* Item278ReviewTests.swift */,
+				C27800000000000000000051 /* Item278UnlockTests.swift */,
+				C27800000000000000000047 /* Item279RateRowTests.swift */,
 				C23900000000000000000001 /* Item239ReferenceStillTests.swift */,
 				C23900000000000000000002 /* Item239StillStorageTests.swift */,
 				C23900000000000000000003 /* Item239VerifierTests.swift */,
@@ -1467,6 +1767,15 @@
 				D1D2C3D4E5F6000000000006 /* CloudExfiltratorTests.swift */,
 				D1D2C3D4E5F6000000000021 /* Item52BeatTrimTests.swift */,
 				D1D2C3D4E5F6000000000007 /* EngineHarness.swift */,
+				C29000000000000000000317 /* Item290RealSensorsTests.swift */,
+				C29000000000000000000315 /* Item290AlertSetupTests.swift */,
+				C29000000000000000000313 /* Item290ICloudRoundTripTests.swift */,
+				C29000000000000000000311 /* Item290ICloudStandIn.swift */,
+				C29000000000000000000309 /* Item290RealTripwiresTests.swift */,
+				C29000000000000000000307 /* ConnectivityMonitorTests.swift */,
+				C29000000000000000000305 /* Item290IOSNotice.swift */,
+				C29000000000000000000303 /* Item290OffScreenTests.swift */,
+				C29000000000000000000301 /* Item290AppOnScreen.swift */,
 				D1D2C3D4E5F6000000000008 /* EngineCharacterizationTests.swift */,
 				D1D2C3D4E5F600000000001F /* Item95FloodAnchorTests.swift */,
 				D1D2C3D4E5F6000000000020 /* Item96DownloadTests.swift */,
@@ -1726,6 +2035,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				C29000000000000000000210 /* RecordTable.json in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1778,8 +2088,14 @@
 				B1B2C3D4E5F6000000000312 /* AlertRewrite.swift in Sources */,
 				B1B2C3D4E5F6000000000004 /* AppSettings.swift in Sources */,
 				C24800000000000000000014 /* ArmCheck.swift in Sources */,
+				C29000000000000000000266 /* HomeAfterDisarm.swift in Sources */,
+				C29000000000000000000110 /* ArmedSession.swift in Sources */,
+				C29000000000000000000134 /* SavedSession.swift in Sources */,
+				C29000000000000000000412 /* Alarm.swift in Sources */,
 				C265000000000000000000AC /* ArmNeeds.swift in Sources */,
 				C24800000000000000000016 /* TestAlert.swift in Sources */,
+				C27800000000000000000008 /* SettingsChanges.swift in Sources */,
+				C27800000000000000000036 /* SettingsFacts.swift in Sources */,
 				C16000000000000000000063 /* BiometricBinding.swift in Sources */,
 				B1B2C3D4E5F6000000000005 /* KeychainService.swift in Sources */,
 				B1B2C3D4E5F6000000000006 /* EventStore.swift in Sources */,
@@ -1799,6 +2115,7 @@
 				C17820000000000000000013 /* MonitoringTripResponder+WrongPIN.swift in Sources */,
 				C17820000000000000000012 /* MonitoringTripResponder+Responses.swift in Sources */,
 				C17820000000000000000011 /* MonitoringTripResponder.swift in Sources */,
+				C29000000000000000000404 /* ResponseTable.swift in Sources */,
 				C17830000000000000000015 /* MonitoringEngine+ArmingFacade.swift in Sources */,
 				C17830000000000000000014 /* MonitoringArmingFlow+Briefing.swift in Sources */,
 				C17830000000000000000013 /* MonitoringArmingFlow+PIN.swift in Sources */,
@@ -1810,6 +2127,7 @@
 				C15100000000000000000011 /* MonitoringCloudCoordinator+LaunchPull.swift in Sources */,
 				C16000000000000000000014 /* MonitoringEngine+SoundHealth.swift in Sources */,
 				C1600000000000000000004E /* MonitoringCloudCoordinator+SweepOrder.swift in Sources */,
+				C29000000000000000000156 /* UploadRules.swift in Sources */,
 				C1600000000000000000004F /* MonitoringEngine+MotionHealth.swift in Sources */,
 				C16000000000000000000060 /* MonitoringEngine+Reinstall.swift in Sources */,
 				C16000000000000000000061 /* MonitoringEngine+ArmPINCheck.swift in Sources */,
@@ -1817,6 +2135,7 @@
 				C16300000000000000001005 /* MonitoringCloudCoordinator+CloudRetention.swift in Sources */,
 				C16300000000000000001004 /* MonitoringEngine+TestSensors.swift in Sources */,
 				C16300000000000000001003 /* MonitoringEngine+Jamming.swift in Sources */,
+				C29000000000000000000406 /* MonitoringEngine+Response.swift in Sources */,
 				C16300000000000000001002 /* MonitoringEngine+Screen.swift in Sources */,
 				C16300000000000000001001 /* MonitoringCloudCoordinator+CloudCopies.swift in Sources */,
 				C16000000000000000000062 /* MonitoringEngine+SettingsGuard.swift in Sources */,
@@ -1831,6 +2150,7 @@
 				C13100000000000000000012 /* MonitoringEngine+FirstArmBriefing.swift in Sources */,
 				C16000000000000000000049 /* MonitoringEngine+Retention.swift in Sources */,
 				C24800000000000000000012 /* MonitoringEngine+ArmedCheck.swift in Sources */,
+				C29000000000000000000112 /* MonitoringEngine+ArmedSession.swift in Sources */,
 				C26500000000000000000046 /* MonitoringEngine+TripwireOutages.swift in Sources */,
 				C2650000000000000000005C /* MonitoringCloudCoordinator+OwedAlerts.swift in Sources */,
 				C2650000000000000000005E /* MonitoringCloudCoordinator+ICloudOutage.swift in Sources */,
@@ -1840,10 +2160,13 @@
 				C26500000000000000000094 /* MonitoringCloudCoordinator+CleanupEntry.swift in Sources */,
 				C26500000000000000000096 /* MonitoringEngine+UploadAllowance.swift in Sources */,
 				C24800000000000000000017 /* MonitoringEngine+TestAlert.swift in Sources */,
+				C27800000000000000000010 /* MonitoringEngine+SettingsChanges.swift in Sources */,
 				C16000000000000000000047 /* MonitoringEngine+ClockWatch.swift in Sources */,
 				C16000000000000000000046 /* ClockWatch.swift in Sources */,
+				C29000000000000000000258 /* LogOpenings.swift in Sources */,
 				C16000000000000000000045 /* MonitoringEngine+Thermal.swift in Sources */,
 				C26500000000000000000098 /* MonitoringEngine+ArmedEntries.swift in Sources */,
+				C29000000000000000000118 /* MonitoringEngine+CoveredScreen.swift in Sources */,
 				C16000000000000000000041 /* MonitoringCloudCoordinator+LateEvidence.swift in Sources */,
 				C1600000000000000000001A /* WatchAlertRelay.swift in Sources */,
 				B1B2C3D4E5F6000000000018 /* SirenPlayer.swift in Sources */,
@@ -1868,6 +2191,7 @@
 				C29000000000000000000060 /* PhonePosition.swift in Sources */,
 				B1B2C3D4E5F600000000000C /* PowerMonitor.swift in Sources */,
 				B1B2C3D4E5F600000000000E /* AudioMonitor.swift in Sources */,
+				C29000000000000000000434 /* PersistentNoise.swift in Sources */,
 				B1B2C3D4E5F6000000000402 /* VisionMonitor.swift in Sources */,
 				B1B2C3D4E5F6000000000401 /* VisionDetector.swift in Sources */,
 				B1B2C3D4E5F600000000000F /* RootView.swift in Sources */,
@@ -1887,7 +2211,19 @@
 				B1B2C3D4E5F6000000000021 /* DryRunView.swift in Sources */,
 				C13100000000000000000013 /* FirstArmBriefingView.swift in Sources */,
 				B1B2C3D4E5F6000000000016 /* SettingsView.swift in Sources */,
-				B1B2C3D4E5F6000000000024 /* PaywallView.swift in Sources */,
+				C27800000000000000000002 /* SettingsPage.swift in Sources */,
+				C27800000000000000000014 /* SettingsShared.swift in Sources */,
+				C27800000000000000000018 /* SettingsOverview.swift in Sources */,
+				C29000000000000000000262 /* EventLogHeader.swift in Sources */,
+				C29000000000000000000268 /* HomeAfterDisarmLines.swift in Sources */,
+				C27800000000000000000020 /* SettingsTripwires.swift in Sources */,
+				C27800000000000000000022 /* SettingsResponse.swift in Sources */,
+				C27800000000000000000024 /* SettingsCapture.swift in Sources */,
+				C27800000000000000000026 /* SettingsSecurity.swift in Sources */,
+				C27800000000000000000028 /* SettingsICloud.swift in Sources */,
+				C27800000000000000000030 /* SettingsHelp.swift in Sources */,
+				C27800000000000000000032 /* SettingsDevelopment.swift in Sources */,
+				C27800000000000000000034 /* ChangePINView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -2029,6 +2365,14 @@
 				C27300000000000000000002 /* Item273NoticeTests.swift in Sources */,
 				C27400000000000000000002 /* Item274AccountPauseTests.swift in Sources */,
 				C28000000000000000000002 /* Item280PurgeIdentityTests.swift in Sources */,
+				C29000000000000000000052 /* Item290SmallFixesTests.swift in Sources */,
+				C29000000000000000000352 /* Item290NoProTests.swift in Sources */,
+				C29000000000000000000054 /* Item290HomeTests.swift in Sources */,
+				C29000000000000000000116 /* Item290CoveredScreenTests.swift in Sources */,
+				C29000000000000000000120 /* Item290MotionReadingsTests.swift in Sources */,
+				C29000000000000000000122 /* Item290AssistiveEntriesTests.swift in Sources */,
+				C29000000000000000000124 /* Item290CoverTouchesTests.swift in Sources */,
+				C29000000000000000000056 /* Item290ReviewTests.swift in Sources */,
 				C27600000000000000000002 /* Item276CutBackTests.swift in Sources */,
 				C27600000000000000000004 /* Item276FileCopiesTests.swift in Sources */,
 				C27600000000000000000012 /* Item276AlarmWordsTests.swift in Sources */,
@@ -2039,10 +2383,57 @@
 				C27600000000000000000016 /* Item276ScreensFixesTests.swift in Sources */,
 				C29000000000000000000062 /* Item290AutoLensTests.swift in Sources */,
 				C29000000000000000000064 /* Item290LensAgainTests.swift in Sources */,
+				C29000000000000000000204 /* RecordTable.swift in Sources */,
+				C29000000000000000000206 /* RecordTableRecords.swift in Sources */,
+				C29000000000000000000208 /* Item290RecordTableTests.swift in Sources */,
+				C29000000000000000000068 /* Item290AfterSettingsTests.swift in Sources */,
+				C29000000000000000000260 /* Item290LogOpeningsTests.swift in Sources */,
+				C29000000000000000000264 /* Item290LogHeaderTests.swift in Sources */,
+				C29000000000000000000274 /* Item290DurationRowTests.swift in Sources */,
+				C29000000000000000000272 /* Item290HomeLinesTests.swift in Sources */,
+				C29000000000000000000270 /* Item290HomeAfterDisarmTests.swift in Sources */,
+				C29000000000000000000070 /* Item290EmptyLogReinstallTests.swift in Sources */,
+				C29000000000000000000214 /* Item290PINWaitTests.swift in Sources */,
+				C29000000000000000000252 /* Item290VisionLensLineTests.swift in Sources */,
+				C29000000000000000000254 /* Item290LightGoesOffTests.swift in Sources */,
+				C29000000000000000000256 /* Item290WarningLightTests.swift in Sources */,
+				C29000000000000000000066 /* Item290SecondRoundTests.swift in Sources */,
+				C29000000000000000000152 /* Item290UploadRunTests.swift in Sources */,
+				C29000000000000000000154 /* Item290UploadOrderTests.swift in Sources */,
+				C29000000000000000000202 /* Item290FailedSaveTests.swift in Sources */,
+				C29000000000000000000212 /* Item290ArmSaveTests.swift in Sources */,
 				C29000000000000000000088 /* Item291ProximityTests.swift in Sources */,
 				C27600000000000000000024 /* Item276ScreensFixesBuildTests.swift in Sources */,
 				C27600000000000000000036 /* Item276RECRowEdgesTests.swift in Sources */,
 				C29000000000000000000058 /* Item290ArmedEdgesTests.swift in Sources */,
+				C29000000000000000000106 /* Item290ArmedLaunchTests.swift in Sources */,
+				C29000000000000000000104 /* Item290ArmedStopsTests.swift in Sources */,
+				C29000000000000000000108 /* Item290ArmedSessionTests.swift in Sources */,
+				C29000000000000000000114 /* Item290ArmedNamesTests.swift in Sources */,
+				C29000000000000000000126 /* Item290ArmedValueTests.swift in Sources */,
+				C29000000000000000000128 /* Item290ArmedMovesTests.swift in Sources */,
+				C29000000000000000000136 /* Item290SavedSessionTests.swift in Sources */,
+				C29000000000000000000140 /* Item290FullLogTests.swift in Sources */,
+				C29000000000000000000142 /* Item290GuidedAccessWhileArmingTests.swift in Sources */,
+				C29000000000000000000144 /* Item290LeftBeforeArmingTests.swift in Sources */,
+				C29000000000000000000402 /* Item290ResponseTodayTests.swift in Sources */,
+				C29000000000000000000408 /* Item290ResponseRulesTests.swift in Sources */,
+				C29000000000000000000410 /* Item290ResponseNames.swift in Sources */,
+				C29000000000000000000418 /* Item290ResponseVisibleTests.swift in Sources */,
+				C29000000000000000000420 /* Item290LateWorkTests.swift in Sources */,
+				C29000000000000000000422 /* Item290NetworkEntriesTests.swift in Sources */,
+				C29000000000000000000424 /* Item290SwitchDefaultTests.swift in Sources */,
+				C29000000000000000000426 /* Item290NoRoomPhotoTests.swift in Sources */,
+				C29000000000000000000428 /* Item290AlarmEndTests.swift in Sources */,
+				C29000000000000000000432 /* Item290NoiseThatPersistsTests.swift in Sources */,
+				C29000000000000000000436 /* Item290NoiseLineTests.swift in Sources */,
+				C29000000000000000000430 /* Item290WordsAgainstTheTableTests.swift in Sources */,
+				C29000000000000000000138 /* Item290RecoveryFindingsTests.swift in Sources */,
+				C29000000000000000000414 /* Item290StagesCuresTests.swift in Sources */,
+				C29000000000000000000416 /* Item290LongFloodTests.swift in Sources */,
+				C29000000000000000000130 /* Item290ArmedEndTests.swift in Sources */,
+				C29000000000000000000132 /* Item290ArmedAnswerTests.swift in Sources */,
+				C29000000000000000000102 /* Item290ArmedRig.swift in Sources */,
 				C27600000000000000000018 /* Item276SubscriptionProbeTests.swift in Sources */,
 				C27600000000000000000020 /* Item276ScreensWordsTests.swift in Sources */,
 				C27600000000000000000022 /* Item276ScreensWordsRoundTests.swift in Sources */,
@@ -2053,6 +2444,18 @@
 				C27600000000000000000034 /* Item281CapMarkTests.swift in Sources */,
 				C27100000000000000000002 /* Item271PullToRefreshTests.swift in Sources */,
 				C27700000000000000000002 /* Item277IdentityAnswerTests.swift in Sources */,
+				C27800000000000000000004 /* Item278SettingsPagesTests.swift in Sources */,
+				C27800000000000000000006 /* Item278SettingsChangesTests.swift in Sources */,
+				C27800000000000000000012 /* Item278SettingsWordsTests.swift in Sources */,
+				C27800000000000000000016 /* Item278SettingsPartsTests.swift in Sources */,
+				C27800000000000000000038 /* Item278SettingsRowsTests.swift in Sources */,
+				C27800000000000000000040 /* Item278SettingsNamesTests.swift in Sources */,
+				C27800000000000000000042 /* Item278ArmingDelayTests.swift in Sources */,
+				C27800000000000000000044 /* Item278SettingsToFixTests.swift in Sources */,
+				C27800000000000000000046 /* Item278SettingsOverviewTests.swift in Sources */,
+				C27800000000000000000050 /* Item278ReviewTests.swift in Sources */,
+				C27800000000000000000052 /* Item278UnlockTests.swift in Sources */,
+				C27800000000000000000048 /* Item279RateRowTests.swift in Sources */,
 				C23900000000000000001001 /* Item239ReferenceStillTests.swift in Sources */,
 				C23900000000000000001002 /* Item239StillStorageTests.swift in Sources */,
 				C23900000000000000001003 /* Item239VerifierTests.swift in Sources */,
@@ -2150,6 +2553,15 @@
 				E1D2C3D4E5F6000000000006 /* CloudExfiltratorTests.swift in Sources */,
 				E1D2C3D4E5F6000000000021 /* Item52BeatTrimTests.swift in Sources */,
 				E1D2C3D4E5F6000000000007 /* EngineHarness.swift in Sources */,
+				C29000000000000000000318 /* Item290RealSensorsTests.swift in Sources */,
+				C29000000000000000000316 /* Item290AlertSetupTests.swift in Sources */,
+				C29000000000000000000314 /* Item290ICloudRoundTripTests.swift in Sources */,
+				C29000000000000000000312 /* Item290ICloudStandIn.swift in Sources */,
+				C29000000000000000000310 /* Item290RealTripwiresTests.swift in Sources */,
+				C29000000000000000000308 /* ConnectivityMonitorTests.swift in Sources */,
+				C29000000000000000000306 /* Item290IOSNotice.swift in Sources */,
+				C29000000000000000000304 /* Item290OffScreenTests.swift in Sources */,
+				C29000000000000000000302 /* Item290AppOnScreen.swift in Sources */,
 				E1D2C3D4E5F6000000000008 /* EngineCharacterizationTests.swift in Sources */,
 				E1D2C3D4E5F600000000001F /* Item95FloodAnchorTests.swift in Sources */,
 				E1D2C3D4E5F6000000000020 /* Item96DownloadTests.swift in Sources */,
@@ -2375,7 +2787,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = Malinois/Support/Malinois.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 98;
+				CURRENT_PROJECT_VERSION = 99;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -2385,7 +2797,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.16.2;
+				MARKETING_VERSION = 1.17;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -2403,7 +2815,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = "Malinois/Support/Malinois-Release.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 98;
+				CURRENT_PROJECT_VERSION = 99;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = NO;
@@ -2413,7 +2825,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.16.2;
+				MARKETING_VERSION = 1.17;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
@@ -2432,7 +2844,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.16.2;
+				MARKETING_VERSION = 1.17;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.MalinoisTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 6.0;
@@ -2449,7 +2861,7 @@
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
-				MARKETING_VERSION = 1.16.2;
+				MARKETING_VERSION = 1.17;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.MalinoisTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 6.0;
@@ -2464,7 +2876,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MalinoisNotificationService/MalinoisNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 98;
+				CURRENT_PROJECT_VERSION = 99;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MalinoisNotificationService/Info.plist;
@@ -2473,7 +2885,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.16.2;
+				MARKETING_VERSION = 1.17;
 				MALINOIS_APP_BUNDLE_ID = com.johncompton.Malinois;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(MALINOIS_APP_BUNDLE_ID).NotificationService";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -2489,7 +2901,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MalinoisNotificationService/MalinoisNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 98;
+				CURRENT_PROJECT_VERSION = 99;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MalinoisNotificationService/Info.plist;
@@ -2498,7 +2910,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.16.2;
+				MARKETING_VERSION = 1.17;
 				MALINOIS_APP_BUNDLE_ID = com.johncompton.Malinois;
 				PRODUCT_BUNDLE_IDENTIFIER = "$(MALINOIS_APP_BUNDLE_ID).NotificationService";
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -2515,7 +2927,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = MalinoisWatch/MalinoisWatch.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 98;
+				CURRENT_PROJECT_VERSION = 99;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -2527,7 +2939,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.16.2;
+				MARKETING_VERSION = 1.17;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -2546,7 +2958,7 @@
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGN_ENTITLEMENTS = "MalinoisWatch/MalinoisWatch-Release.entitlements";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 98;
+				CURRENT_PROJECT_VERSION = 99;
 				DEVELOPMENT_TEAM = "";
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
@@ -2558,7 +2970,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.16.2;
+				MARKETING_VERSION = 1.17;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -2576,7 +2988,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MalinoisWatchNotificationService/MalinoisWatchNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 98;
+				CURRENT_PROJECT_VERSION = 99;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MalinoisWatchNotificationService/Info.plist;
@@ -2585,7 +2997,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.16.2;
+				MARKETING_VERSION = 1.17;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp.NotificationService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;
@@ -2602,7 +3014,7 @@
 				APPLICATION_EXTENSION_API_ONLY = YES;
 				CODE_SIGN_ENTITLEMENTS = MalinoisWatchNotificationService/MalinoisWatchNotificationService.entitlements;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 98;
+				CURRENT_PROJECT_VERSION = 99;
 				DEVELOPMENT_TEAM = "";
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = MalinoisWatchNotificationService/Info.plist;
@@ -2611,7 +3023,7 @@
 					"@executable_path/Frameworks",
 					"@executable_path/../../Frameworks",
 				);
-				MARKETING_VERSION = 1.16.2;
+				MARKETING_VERSION = 1.17;
 				PRODUCT_BUNDLE_IDENTIFIER = com.johncompton.Malinois.watchkitapp.NotificationService;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = watchos;

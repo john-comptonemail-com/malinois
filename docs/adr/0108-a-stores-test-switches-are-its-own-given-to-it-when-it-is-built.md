@@ -1,6 +1,6 @@
 # ADR 0108: A store's test switches are its own, given to it when it is built
 
-- **Status:** accepted (the owner's ruling "1", 2026-11-28; BACKLOG items 254, 264 and 265; the design
+- **Status:** accepted (the developer's ruling, 2026-11-28; BACKLOG items 254, 264 and 265; the design
   `docs/design/event-store-split.md`)
 - **Date:** 2026-11-28
 
@@ -10,8 +10,8 @@ The event store's test switches (the `…ForTesting` names, in Debug builds only
 test process read. The store's queued writes read nine of them on its file queue, while the tests' teardowns reset them
 on the main thread. Two raced in ThreadSanitizer runs of release candidates (`checkpointObserverForTesting` in 1.8.2's,
 `limitRemovalsKeyForTesting` in 1.10's and 1.14's): a teardown reset one while a write its test had queued still read
-it, and a slow write could read the next test's switch. No user meets this: it is the tests' own state. The owner moved
-the store's split to 1.16 and kept this one change for 1.15 (ruling "1").
+it, and a slow write could read the next test's switch. No user meets this: it is the tests' own state. The developer moved
+the store's split to 1.16 and kept this one change for 1.15.
 
 ## Decision
 
@@ -39,4 +39,4 @@ the store's split to 1.16 and kept this one change for 1.15 (ruling "1").
 - Four statics outside the store that are read off the main thread are not changed (Share's two and the notification
   prompt's two): no user meets them, and they go to 1.16 with the split (item 257's rule 7).
 - In 1.16 each part of the split store takes its share of the same value; the tests that make it stay as they are.
-- Not taken: the split in 1.15 in any form (the owner's ruling "1": work that 1.16 would redo).
+- Not taken: the split in 1.15 in any form (the developer's ruling: work that 1.16 would redo).

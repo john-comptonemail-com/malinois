@@ -7,6 +7,8 @@
   A readable legacy log seeds the shared registry before any count trimming,
   including journal recovery and unlock reconciliation. Arm rows already lost
   before upgrading remain the conservative leftover described below.
+- **Corrected 2026-12-23** (1.17, BACKLOG 290; the developer, that day): the Consequences on watches from before a
+  restore from a device backup, whose trails stay.
 
 ## Context
 
@@ -18,7 +20,7 @@ heard from" reads only the latest record. The daily retention pass (32.R2) alrea
 full-resolution media past the owner's setting, with a 30-day floor enforced inside the purge
 itself so a PIN-holder cannot use it to destroy fresh evidence.
 
-Three options were put to the owner (item 52, follow-up 2):
+Three options were put to the developer (item 52, follow-up 2):
 1. leave old beats;
 2. the retention pass also deletes a watch's trail once the watch is older than the setting,
    keeping its latest record, for this phone's own watches only and never under Manual or
@@ -26,7 +28,7 @@ Three options were put to the owner (item 52, follow-up 2):
 3. delete the trail and the latest alike, so an old watch's row would read "No heartbeat on
    record", which is untrue.
 
-Ruling: option 2, for 1.5 (the owner, 2026-09-29, as recommended).
+Ruling: option 2, for 1.5 (the developer, 2026-09-29).
 
 A Fable review of the first build, before it merged, found three ways it fell short:
 - it judged a watch by its start, and a watch begun before the cutoff can have beaten inside it,
@@ -80,9 +82,8 @@ fetches to be bounded like its deletes. The decision below is the build after bo
   conservative server-date anchor as the media purge (ADR 0036 supersedes the original
   phone-clock cutoff). An unavailable anchor defers trimming; an older anchor only delays it. SECURITY.md and the README say what the retention pass
   deletes.
-- Every leftover errs toward keeping, a few KB each: this phone's watches from before a reinstall
-  come back as copies and never join the list (a restore from a device backup brings the list
-  and the log back, and those are trimmed as before); 1.4's watches whose arm records had left
+- Every leftover errs toward keeping: this phone's watches from before a reinstall
+  come back as copies and never join the list, and those from before a restore from a device backup stay too; 1.4's watches whose arm records had left
   the log before the upgrade's first successful read never join it either; a beat more than 12 numbers
   past its latest record's stays; a watch whose latest record never saved is taken as never
   having beaten; and so is a watch looked at while the phone reads another iCloud account, or

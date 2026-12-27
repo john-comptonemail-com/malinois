@@ -23,6 +23,7 @@ final class Item248RoundNTests: XCTestCase {
 
     override func tearDown() {
         Heartbeat.otherDevicesReadIntervalForTesting = nil
+        Heartbeat.otherDevicesLinePeriodForTesting = nil
         TestIsolation.tearDown()
         super.tearDown()
     }
@@ -124,6 +125,42 @@ final class Item248RoundNTests: XCTestCase {
 
     // MARK: - Home
 
+    /// A device whose last sign of life was over 15 minutes old as it was read is said to be silent, with the time, and the day where
+    /// it is not today's: one is due every five (field-15; BACKLOG 290, the second round; the owner, 2026-12-22: "Approve all"). Only
+    /// a real answer counts, by when it was read, never by the time now. Red: "Last heard 3 hr. ago", as of any other.
+    func testASilentDevicesLineAndWhenItIsOne() throws {
+        let now = try XCTUnwrap(Calendar.current.date(bySettingHour: 14, minute: 5, second: 0, of: date(0)))
+        let since = now.addingTimeInterval(-3_600)
+        XCTAssertEqual(Heartbeat.silentLine(since: since, now: now),
+                       "Not heard from since \(since.formatted(date: .omitted, time: .shortened)). It may no longer be watching.")
+        let older = now.addingTimeInterval(-3 * 86_400)
+        XCTAssertEqual(Heartbeat.silentLine(since: older, now: now),
+                       "Not heard from since \(older.formatted(.dateTime.month(.abbreviated).day().hour().minute())). It may no longer be "
+                           + "watching.", "an earlier day: its date, as \"Last heard\" has it")
+        XCTAssertTrue(Heartbeat.isSilent(.at(now.addingTimeInterval(-901)), readAt: now))
+        XCTAssertFalse(Heartbeat.isSilent(.at(now.addingTimeInterval(-900)), readAt: now), "a control: three beats late, not more")
+        XCTAssertFalse(Heartbeat.isSilent(.at(now.addingTimeInterval(60)), readAt: now), "a control: iCloud's clock ahead of this one's")
+        XCTAssertFalse(Heartbeat.isSilent(.never, readAt: now), "a control: a device that sends none")
+        XCTAssertFalse(Heartbeat.isSilent(.unknown, readAt: now), "a control: iCloud could not be asked")
+    }
+
+    /// On Home, in orange, read aloud as a warning; a device heard from lately stays as it was, beside it. Red: both grey, both "Last
+    /// heard".
+    func testHomeWarnsOfAnArmedDeviceNotHeardFrom() async throws {
+        let rig = makeRig(.trial)
+        let silent = mirrored("armed", from: "iPad mini", at: 100), lively = mirrored("armed", from: "iPhone Air", at: 90)
+        rig.store.merge([silent, lively])
+        let long = Date().addingTimeInterval(-3 * 3_600), lately = Date().addingTimeInterval(-240)
+        rig.engine.latestBeatFetchForTesting = { session in .at(session == silent.id ? long : lately) }
+        let shown = try await shownOnScreen(home(rig).environment(\.scenePhase, .active), until: { shown in
+            shown.contains { $0.hasPrefix("Not heard from since ") } && shown.contains { $0.hasPrefix("Last heard ") }
+        }).shown
+        let line = Heartbeat.silentLine(since: long, now: Date())
+        XCTAssertTrue(shown.contains("Spoken: Warning: " + line), "\(shown)")
+        XCTAssertTrue(shown.contains(HomeView.tintReport(line, warns: true)), "\(shown)")
+        XCTAssertEqual(shown.filter { $0.hasPrefix("Last heard ") }.count, 1, "a control: the other one: \(shown)")
+    }
+
     /// On Pro, Home shows the section: its title, the armed device's name, when it was last heard from, its battery,
     /// and the line under it. Red: Home showed none of it.
     func testHomeShowsEachArmedDeviceOnPro() async throws {
@@ -200,6 +237,34 @@ final class Item248RoundNTests: XCTestCase {
         XCTAssertTrue(read, "read again at each interval: \(asked) reads")
     }
 
+    /// The time gone by counts on while the row is on screen, with no further answer from iCloud, as offline: otherwise a device that
+    /// has been silent for hours still reads as heard from a minute ago (BACKLOG 290, the audit's 162). Counted faster here, and in
+    /// seconds, as iOS words a time under a minute. Three different lines, not two: Home drawn anew for a reason of its own would
+    /// change the line once.
+    func testTheTimeGoneByCountsOnWithNoFurtherAnswer() async throws {
+        Heartbeat.otherDevicesReadIntervalForTesting = 300
+        Heartbeat.otherDevicesLinePeriodForTesting = 0.2
+        let rig = makeRig(.trial)
+        rig.store.merge([mirrored("armed", from: "iPad mini", at: 100)])
+        let heard = Date().addingTimeInterval(-20)
+        var asked = 0
+        rig.engine.latestBeatFetchForTesting = { _ in asked += 1; return .at(heard) }
+        let screen = try layOut(home(rig).environment(\.scenePhase, .active))
+        defer { screen.close() }
+        func line() -> String? { screen.recorder.shown.first { $0.hasPrefix("Last heard ") } }
+        let first = await waitUntil(timeout: 5) { line() != nil }
+        XCTAssertTrue(first, "the row's line - a control: \(screen.recorder.shown)")
+        try await Task.sleep(for: .seconds(1))   // Home's own first drawings are over
+        let reads = asked
+        var lines: Set<String> = []
+        _ = await waitUntil(timeout: 8) {
+            if let now = line() { lines.insert(now) }
+            return lines.count >= 3
+        }
+        XCTAssertGreaterThanOrEqual(lines.count, 3, "the line counts on: \(lines.sorted())")
+        XCTAssertEqual(asked, reads, "with no further answer - a control")
+    }
+
     // MARK: - The detail screen
 
     /// The arm record's detail screen shows the battery too, in the same words. Red: it showed when only.
@@ -225,7 +290,7 @@ final class Item248RoundNTests: XCTestCase {
     }
 
     private func makeRig(_ status: ProEntitlements.Status) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         let entitlements = ProEntitlements(resolvedAs: status)
         let cloud = CloudExfiltrator()
         let store = EventStore()

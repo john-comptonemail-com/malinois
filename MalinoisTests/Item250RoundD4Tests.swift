@@ -302,7 +302,7 @@ final class Item250RoundD4Tests: XCTestCase {
                          settings: AppSettings? = nil, phone: LockState = LockState(),
                          protectedDataAvailable: (@MainActor () -> Bool)? = nil) -> Rig {
         let settings = settings ?? {
-            let fresh = AppSettings()
+            let fresh = AppSettings(alarm: true)
             fresh.gracePeriodSeconds = 0
             fresh.requireGuidedAccess = false
             fresh.responseMode = .alert
@@ -330,7 +330,7 @@ final class Item250RoundD4Tests: XCTestCase {
     /// A launch before the first unlock with the owner's settings saying backup is off: the settings' canary and the
     /// log are sealed, the log's "backup turned off" entry not yet sent, and UIKit says locked to both.
     private func sealedBackupOffLaunch(with entry: Event) throws -> Rig {
-        let owner = AppSettings()
+        let owner = AppSettings(alarm: true)
         owner.cloudBackup = false
         owner.gracePeriodSeconds = 0
         owner.requireGuidedAccess = false

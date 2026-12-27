@@ -54,6 +54,8 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
     var micUnavailableForClips = false
     /// Item 112: the store that holds clips until the log takes them has no room.
     var clipStorageFull = false
+    /// How many clips it has room for, where it has room for some (BACKLOG 290).
+    var clipsThatFit = Int.max
     /// What every low-light probe answers — front, rear, or the active camera alike.
     var lowLight = false
     /// Thrown by every warm-up while set: a camera that cannot come up.
@@ -191,8 +193,8 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
     private var _multiCamWarmUps = 0
     private var _stills: [Bool] = []          // hardwareFlash per still
     private var _clips: [Bool] = []           // torch per clip
-    private var _bothStills = 0
-    private var _bothClips = 0
+    private var _bothStills: [Bool] = []      // the rear's light per photo of both
+    private var _bothClips: [Bool] = []       // the rear's torch per clip of both
     private var _clipEnds = 0
     private var _bothClipEnds = 0
     private var _shutDowns = 0
@@ -213,8 +215,11 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
     var multiCamWarmUps: Int { lock.withLock { _multiCamWarmUps } }
     var stills: [Bool] { lock.withLock { _stills } }
     var clips: [Bool] { lock.withLock { _clips } }
-    var bothStills: Int { lock.withLock { _bothStills } }
-    var bothClips: Int { lock.withLock { _bothClips } }
+    var bothStills: Int { lock.withLock { _bothStills.count } }
+    var bothClips: Int { lock.withLock { _bothClips.count } }
+    /// The light asked for the rear camera, for each photo and each clip of both (BACKLOG 290, the audit's 293 and 294).
+    var bothStillLights: [Bool] { lock.withLock { _bothStills } }
+    var bothClipLights: [Bool] { lock.withLock { _bothClips } }
     /// How many clips' room each storage check asked for (item 116).
     var roomChecks: [Int] { lock.withLock { _roomChecks } }
     /// For each room check, whether it ran on the main thread (item 243's 35).
@@ -435,7 +440,7 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
             }
             if !held { cont.resume() }
         }
-        return !clipStorageFull
+        return !clipStorageFull && outputs <= clipsThatFit
     }
     func shutDown() {
         lock.withLock {
@@ -501,7 +506,7 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
     }
 
     func captureBothStills(rearHardwareFlash: Bool) async throws -> (front: Data?, rear: Data?) {
-        lock.withLock { _bothStills += 1 }
+        lock.withLock { _bothStills.append(rearHardwareFlash) }
         if let bothPhotoProbeForTesting { await bothPhotoProbeForTesting() }
         return (omittedBothCameras.contains("front") ? nil : stillData,
                 omittedBothCameras.contains("rear") ? nil : stillData)
@@ -509,7 +514,7 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
 
     func captureBothStills(rearHardwareFlash: Bool,
                            onFinalized: @escaping @Sendable (Data, CameraChoice) async -> Void) async -> (front: Data?, rear: Data?) {
-        lock.withLock { _bothStills += 1 }
+        lock.withLock { _bothStills.append(rearHardwareFlash) }
         let first: CameraChoice = heldBothPhotoLensForTesting == .rear ? .front : .rear
         if !omittedBothCameras.contains(first.rawValue) { await onFinalized(stillData, first) }
         if let bothPhotoProbeForTesting { await bothPhotoProbeForTesting() }
@@ -521,7 +526,7 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
     }
 
     func beginBothClips(rearTorch: Bool) async -> Set<CameraChoice> {
-        lock.withLock { _bothClips += 1 }
+        lock.withLock { _bothClips.append(rearTorch) }
         return Set<CameraChoice>([.front, .rear]).subtracting(refusedBothClipLenses)
     }
     func endBothClips() async throws -> (front: URL?, rear: URL?) {
@@ -599,6 +604,7 @@ enum TestIsolation {
                                                    "com.malinois.retention.",   // item 116's marker limit
                                                    "com.malinois.rating.",   // item 137: the calm disarms
                                                    "com.malinois.testAlert.",   // ADR 0102's keys (GPT-6-m2.14)
+                                                   "com.malinois.unlock.",   // the unlock a PIN screen turned off (item 278)
                                                    "com.malinois.cloud.owedDisarmAlerts",   // BACKLOG 265's group 3, part 2
                                                    "com.malinois.settings.resetPending"]   // codex-10's residual: owed
 
@@ -612,6 +618,11 @@ enum TestIsolation {
             if let root = EventStore.rootOverrideForTesting {
                 CloudEnrollment.sharedForTesting = CloudEnrollment(file: root.appendingPathComponent("enrollment/state.json"),
                                                                    authenticate: { _ in false })
+            }
+            // The live session's ID and its two copies agree after each move of every engine (BACKLOG 290), or the test fails, where a
+            // Debug build would stop and end the whole run with it. A test that listens to its engine itself takes this one's place.
+            MonitoringEngine.moveComparedInEveryTest = { move, disagreements in
+                XCTAssertEqual(disagreements, [], "the live session's ID and its copies, after \(move)")
             }
         }
         clearRecoveryFlags()
@@ -723,9 +734,11 @@ final class TestFlag: @unchecked Sendable {
 
 /// What a real screen shows when laid out in a window of `size` (item 82's pattern: at the origin, safe
 /// areas ignored): the texts its reporting views show (`OnScreenText.swift`, Debug only) and where each
-/// is laid out, read before the window closes. For tests that check a screen, rather than its source.
+/// is laid out, read before the window closes. For tests that check a screen, rather than its source. `then`: something to
+/// press once it is laid out; when it answers that it did, the screen has as long again to follow.
 @MainActor
-func shownOnScreen<V: View>(_ view: V, in size: CGSize = CGSize(width: 402, height: 874))
+func shownOnScreen<V: View>(_ view: V, in size: CGSize = CGSize(width: 402, height: 874),
+                            then press: (OnScreenRecorder) -> Bool = { _ in false })
     throws -> (shown: [String], frames: [String: CGRect]) {
     let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
                               "the test host has no window scene")
@@ -743,6 +756,10 @@ func shownOnScreen<V: View>(_ view: V, in size: CGSize = CGSize(width: 402, heig
     controller.view.layoutIfNeeded()
     RunLoop.main.run(until: Date().addingTimeInterval(0.3))
     controller.view.layoutIfNeeded()
+    if press(recorder) {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        controller.view.layoutIfNeeded()
+    }
     return (recorder.shown, recorder.frames)
 }
 
@@ -778,14 +795,24 @@ func shownOnScreen<V: View>(_ view: V, in size: CGSize = CGSize(width: 402, heig
     return (recorder.shown, recorder.frames)
 }
 
-/// What Settings shows, laid out with a test's own services in a window tall enough for every row
-/// (the test-suite audit's P4: these checks read the screen's source before). `configure` sets the
-/// settings first; the Pro check answers `status` (Pro by default: the iCloud rows show only with it);
-/// the engine's camera is `camera` (one camera, by default).
+/// Thrown when the page of Settings a test asked for is not on screen (item 278), with what was.
+struct SettingsPageNotShown: Error, CustomStringConvertible {
+    let page: SettingsPage
+    let shown: [String]
+
+    var description: String { "Settings' page \(page) is not on screen. Shown: \(shown)" }
+}
+
+/// What Settings shows on `page`, laid out with a test's own services in a window tall enough for every row (the
+/// test-suite audit's P4: these checks read the screen's source before). Throws when that page is not on screen: a text
+/// is always absent from another page (item 278). `configure` sets the settings first; the Pro check answers `status`
+/// (Pro by default: the iCloud rows show only with it); the engine's camera is `camera` (one camera, by default).
+/// On iOS 18 a text under a switch stands here twice: iOS builds the switch's label twice there and draws it once (seen in
+/// a Simulator, 2026-12-25; on iOS 27.3 it stands once). So a check asks which texts of a switch are shown, not how many.
 @MainActor
-func settingsShownOnScreen(status: ProEntitlements.Status = .trial, camera: FakeCamera = FakeCamera(),
+func settingsShownOnScreen(_ page: SettingsPage, status: ProEntitlements.Status = .trial, camera: FakeCamera = FakeCamera(),
                            _ configure: (AppSettings) -> Void = { _ in }) throws -> [String] {
-    let settings = AppSettings()
+    let settings = AppSettings(alarm: true)
     configure(settings)
     let entitlements = ProEntitlements(resolvedAs: status)
     let cloud = CloudExfiltrator()
@@ -797,7 +824,42 @@ func settingsShownOnScreen(status: ProEntitlements.Status = .trial, camera: Fake
         .environmentObject(settings).environmentObject(cloud)
         .environmentObject(entitlements).environmentObject(engine)
         .environmentObject(store).environmentObject(CameraController())   // the Debug rows read the log
-    return try shownOnScreen(screen, in: CGSize(width: 402, height: 12_000)).shown
+    return try shownOnSettingsPage(page, on: screen)
+}
+
+/// What `screen`, laid out in that tall window, shows on `page` of Settings, opened from its row where it has one. Throws
+/// when that page is not on it.
+@MainActor
+func shownOnSettingsPage<V: View>(_ page: SettingsPage, on screen: V) throws -> [String] {
+    let shown = try shownOnScreen(screen, in: CGSize(width: 402, height: 12_000), then: { recorder in
+        guard !recorder.shown.contains(page.mark), let open = recorder.actions[page.openAction] else { return false }
+        open()
+        return true
+    }).shown
+    guard shown.contains(page.mark) else { throw SettingsPageNotShown(page: page, shown: shown) }
+    return shown
+}
+
+/// Opens `page` of a Settings that a test laid out itself, with `recorder`: presses its row on the overview once it has been
+/// offered for ten looks in a row, waits for the page, and throws when it is not on screen within `timeout` (item 278). A row
+/// pressed in the instant Settings comes up, sooner than any finger, is the supposed cause of a Settings found on its overview
+/// again after the page had opened. It is pressed once only: a second press would hide a page that closes by itself.
+@MainActor
+func openSettingsPage(_ page: SettingsPage, in recorder: OnScreenRecorder, timeout: Duration = .seconds(5)) async throws {
+    let clock = ContinuousClock()
+    let deadline = clock.now.advanced(by: timeout)
+    var pressed = false
+    var looks = 0
+    while !recorder.shown.contains(page.mark) {
+        guard clock.now < deadline else { throw SettingsPageNotShown(page: page, shown: recorder.shown) }
+        let open = recorder.actions[page.openAction]
+        looks = open == nil ? 0 : looks + 1
+        if !pressed, looks > 10 {
+            pressed = true
+            open?()
+        }
+        try await Task.sleep(for: .milliseconds(10))
+    }
 }
 
 // MARK: - Fake fetches for Home's pulls (1.14's round r)

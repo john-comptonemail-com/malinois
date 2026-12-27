@@ -37,6 +37,7 @@ final class Item144VoiceControlBriefingTests: XCTestCase {
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem144Voice")
+        emergencyCallsPart()   // acknowledged: its tests are in Item290SecondRoundTests
         for key in Self.keys { saved[key] = UserDefaults.standard.object(forKey: key) }
         // Part 4, the Side Button (BACKLOG 153), has tests of its own: acknowledged here, so these tests see parts
         // 1 to 3 as before.
@@ -63,7 +64,7 @@ final class Item144VoiceControlBriefingTests: XCTestCase {
     private var voiceControlAcknowledged: Bool { UserDefaults.standard.bool(forKey: Self.voiceControlKey) }
 
     private func engine() -> (engine: MonitoringEngine, entitlements: ProEntitlements, settings: AppSettings) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let entitlements = ProEntitlements(resolvedAs: .trial)
@@ -168,7 +169,7 @@ final class Item144VoiceControlBriefingTests: XCTestCase {
         acknowledgments(disarm: true, guidedAccess: true, voiceControl: false)
         UserDefaults.standard.set(true, forKey: Self.pendingReArmKey)
         let entitlements = ProEntitlements.unresolvedForTesting()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),

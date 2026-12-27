@@ -15,6 +15,10 @@ struct EventLogView: View {
 
     @ObservedObject private var enrollment = CloudEnrollment.shared
     @State private var isRetrying = false
+    /// This visit's reads of iCloud under way, the opening one and a pull-down's or Retry's beside it, and whether one has run to
+    /// its end (full-22, field-26; BACKLOG 290, the second round).
+    @State private var readsUnderWay = 0
+    @State private var readInThisVisit = false
     /// The held-event keys the last Hide covered (owner, 2026-10-11), read once per visit.
     @State private var hiddenHeldKeys = EventLogView.dismissedHeldKeys()
 
@@ -31,7 +35,7 @@ struct EventLogView: View {
     /// Shares the banner's eligibility/counting rules with regression tests.
     static func syncSummary(events: [Event], enrollment: CloudEnrollment) -> SyncSummary {
         var summary = SyncSummary()
-        for event in events where !event.isMirrored && event.cloudSyncState != .synced {
+        for event in events where !event.isMirrored && event.cloudSyncState != .synced && !event.staysByItsKind {
             if let reason = enrollment.uploadHoldReason(for: event) {
                 summary.heldCount += 1
                 summary.heldKeys.insert(heldBannerKey(eventID: event.id, reason: reason))
@@ -78,38 +82,55 @@ struct EventLogView: View {
         viewRetrying || sweepActive
     }
 
+    /// Pure (unit-tested): the banner's first line: how many events wait, or, for an account that can't take them,
+    /// its state in the words of Home's row, each of which names iCloud.
+    nonisolated static func bannerLine(count: Int, account: CloudExfiltrator.AccountState) -> String {
+        account.isReady ? "\(count) event(s) not yet synced to iCloud" : account.displayName
+    }
+
     /// Pure (unit-tested; item 79): the banner's second line. iCloud being unavailable is the
     /// bigger news and keeps its instruction; otherwise, while the sweep waits out a throttle
     /// or an outage between passes, the banner says so — the count has stopped moving, and
     /// without a reason that reads as stuck.
     /// Since 1.16 (feature 1): the owner is asked to sign in only with no account, not when iCloud is restricted (an
-    /// account can be signed in and restricted), needs attention, is still being checked or answered inconclusively.
+    /// account can be signed in and restricted), needs attention, is still being checked or answered inconclusively. Since 1.17 it names
+    /// iOS's switch for Malinois too, for which iOS gives the same answer.
     nonisolated static func bannerCaption(account: CloudExfiltrator.AccountState, sweepWaiting: Bool) -> String? {
-        if account == .noAccount { return "Sign in to iCloud and confirm the app's CloudKit setup, then tap Retry." }
+        if account == .noAccount { return "In iOS Settings, sign in to iCloud or switch it on for Malinois, then tap Retry." }
         if sweepWaiting { return "Uploads are paused for a moment. The rest will continue automatically." }
         return nil
     }
 
     var body: some View {
         let summary = Self.syncSummary(events: eventStore.events, enrollment: enrollment)
-        // What Deletes of set-aside logs left to tell (item 227's DS-5): first in the list, each until the owner
+        // What Deletes of set-aside logs left to tell (item 227's DS-5): above the entries, each until the owner
         // dismisses it, and shown even with nothing else to list.
         let deleteNotices = eventStore.setAsideDeletionsToTell
-        // How the last pull from iCloud went (item 227's Codex-1; the owner's W7 and W8), at the very top: a list the owner
+        // How the last pull from iCloud went (item 227's Codex-1; the owner's W7 and W8), above those: a list the owner
         // can pull down to try again, even with nothing else to list.
         let pullNotices = engine.cloudRestoreInProgress ? [] : engine.lastCloudPull?.logLines ?? []
+        // A log that could be neither read nor set aside, or one set aside that the list below can't show, in Home's words
+        // (full-194; BACKLOG 290, the second round).
+        let unreadableNotices = (eventStore.loadFailed ? [HomeView.logUnreadableNotice] : [])
+            + (eventStore.setAsideNotListed ? [HomeView.setAsideNotListedNotice] : [])
+        // The line on this visit's read has its place for the whole visit, on Pro once an account was verified here.
+        let readsICloud = entitlements.proActive && cloud.enrollment.enrolledAccount != nil
         return Group {
-            if eventStore.events.isEmpty && eventStore.setAsideLogs.isEmpty && deleteNotices.isEmpty && pullNotices.isEmpty {
-                // Still a list the owner can pull down, and, while a restore is owed on a Pro installation verified this
-                // launch that has read no event log to the end, the owner's approved words (Q7) over an all-clear nothing
-                // confirmed.
-                let granted = cloud.enrollment.enrolledAccount
-                let empty = Self.emptyWords(restoreOwed: Self.iCloudLogUnread(
-                    restoreOwed: eventStore.restoreOwedSince != nil, pro: entitlements.proActive,
-                    verified: cloud.enrollment.verified,
-                    readToTheEnd: granted != nil && engine.iCloudLogReadFor == granted))
+            if eventStore.events.isEmpty && eventStore.setAsideLogs.isEmpty && deleteNotices.isEmpty && pullNotices.isEmpty
+                && unreadableNotices.isEmpty {
+                // Still a list the owner can pull down, and, on a Pro installation verified before, until this visit's
+                // read of iCloud has run to its end, the owner's approved words (Q7) over an all-clear nothing confirmed; on
+                // one never verified, how to see iCloud's events here (1.17's S1), and where iCloud can't be read at all, that. A
+                // reinstall whose entry is not written yet comes first (BACKLOG 290).
+                let empty = Self.emptyWords(
+                    reinstallOwed: engine.owesReinstallRecord,
+                    unread: Self.iCloudLogUnread(pro: entitlements.proActive, grantStands: cloud.enrollment.grantStands,
+                                                 signedOut: cloud.accountState.isDefinitiveAbsence, readInThisVisit: readInThisVisit),
+                    neverVerified: entitlements.proActive && cloud.enrollment.noAccountEverGranted,
+                    readInThisVisit: readInThisVisit || !entitlements.proActive)
                 List {
-                    ContentUnavailableView(empty.title, systemImage: "checkmark.shield", description: Text(empty.detail))
+                    if readsICloud { checkingRow }
+                    ContentUnavailableView(empty.title, systemImage: "list.bullet.rectangle", description: Text(empty.detail))
                         .reportedOnScreen(empty.title)
                         .reportedOnScreen(empty.detail)
                         .listRowSeparator(.hidden)
@@ -118,6 +139,18 @@ struct EventLogView: View {
                 .refreshable { await retry() }
             } else {
                 List {
+                    if eventStore.events.isEmpty {
+                        if EventLogReinstallLine.shows(owed: engine.owesReinstallRecord, over: eventStore.events) { EventLogReinstallLine() }
+                        if readsICloud { checkingRow }
+                    } else {
+                        VStack(alignment: .leading, spacing: 4) {
+                            EventLogHeader(store: eventStore, iCloud: !entitlements.proActive ? .none : readInThisVisit ? .finished : .notFinished)
+                            if readsICloud { checkingLine }   // in the header's row: a row of its own left an empty band above the first entry
+                        }
+                        .listRowSeparator(.hidden)
+                        if EventLogReinstallLine.shows(owed: engine.owesReinstallRecord, over: eventStore.events) { EventLogReinstallLine() }
+                    }
+                    MainActorForEach(unreadableNotices, id: \.self) { line in unreadableNoticeRow(line) }
                     MainActorForEach(pullNotices, id: \.self) { line in pullNoticeRow(line) }
                     MainActorForEach(deleteNotices, id: \.self) { outcome in
                         if let notice = SetAsideLogWords.deleteNotice(for: outcome) { deleteNoticeRow(notice, of: outcome) }
@@ -151,7 +184,7 @@ struct EventLogView: View {
                         NavigationLink {
                             EventDetailView(event: event)
                         } label: {
-                            EventRow(event: event)
+                            EventRow(event: event, isNew: eventStore.isNew(event))
                         }
                     }
                 }
@@ -163,10 +196,41 @@ struct EventLogView: View {
         .navigationBarTitleDisplayMode(.inline)
         // Opportunistically re-sync anything stuck when the log opens.
         // The opening read, on the screen's own task: the Event Log closing cancels it (1.16's feature 1).
-        .task { await engine.eventLogOpened() }
+        .task { await readICloud() }
         // Home's authenticated navigation binding marks records seen before each
         // open/close transition. Appearance callbacks can run later than the return
         // to Home; a late callback must not clear records received after the visit.
+    }
+
+    /// This visit's read of iCloud, while it runs, in Home's words. Its room stays when it has ended, blank, so that no row moves
+    /// under a finger.
+    private var checkingRow: some View { checkingLine.listRowSeparator(.hidden) }
+
+    private var checkingLine: some View {
+        let words = MonitoringCloudCoordinator.LaunchPullKind.checking.homeLabel
+        let reading = readsUnderWay > 0
+        return Label(words, systemImage: "icloud.and.arrow.down")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .opacity(reading ? 1 : 0)
+            .accessibilityHidden(!reading)
+            .reportedFact(reading ? words : Self.readEnded)
+    }
+
+    /// The Event Log could not be read, as Home says it in red.
+    private func unreadableNoticeRow(_ line: String) -> some View {
+        Label(line, systemImage: "externaldrive.badge.exclamationmark")
+            .font(.caption)
+            .foregroundStyle(.red)
+            .reportedOnScreen(line)
+            .listRowSeparator(.hidden)
+    }
+
+    /// The opening read, or a pull-down's or Retry's: each is counted while it runs, and one that ran to its end is this visit's.
+    private func readICloud() async {
+        readsUnderWay += 1
+        if await engine.readForTheOpenEventLog() { readInThisVisit = true }
+        readsUnderWay -= 1
     }
 
     /// What a Delete of a set-aside log left to tell (item 227's DS-5): that its photos and clips may still be on the
@@ -209,10 +273,9 @@ struct EventLogView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Circle().fill(cloud.accountState.isReady ? .orange : .red).frame(width: 8, height: 8)
-                Text(cloud.accountState.isReady
-                     ? "\(count) event(s) not yet synced to iCloud"
-                     : "iCloud unavailable - \(cloud.accountState.displayName)")
+                Text(Self.bannerLine(count: count, account: cloud.accountState))
                     .font(.caption)
+                    .reportedOnScreen(Self.bannerLine(count: count, account: cloud.accountState))
                 Spacer()
                 if Self.bannerShowsSpinner(viewRetrying: isRetrying, sweepActive: engine.pendingSweepActive) {
                     ProgressView()
@@ -278,23 +341,65 @@ struct EventLogView: View {
     private func retry() async {
         guard !isRetrying else { return }
         isRetrying = true
-        await engine.eventLogPullDown()
+        await readICloud()
         isRetrying = false
     }
 
-    /// Pure (unit-tested): whether the empty Event Log says its iCloud log has not been read (Q7): a restore owed, on Pro,
-    /// the installation verified this launch (so a pull-down can read), and no read of that account's run to the end
-    /// since the launch (c1). Without a live verification (a relaunch before the first lookup, after a notice, another
-    /// account named, signed out): today's words, Home's row naming the account's state (s2; the owner's ruling (b),
-    /// simplify, and the design's limit 8).
-    nonisolated static func iCloudLogUnread(restoreOwed: Bool, pro: Bool, verified: Bool, readToTheEnd: Bool) -> Bool {
-        restoreOwed && pro && verified && !readToTheEnd
+    /// What `checkingLine` tells a test once no read runs, never drawn.
+    static let readEnded = "Event Log: no read of iCloud runs"
+
+    /// Whether the empty Event Log says its iCloud log has not been read (Q7): on Pro, on an installation verified before
+    /// (`CloudEnrollment.grantStands`), whether or not iCloud has named its account again since the launch, and no read run to its
+    /// end in this visit, offline among the reasons. Up to 1.16 only while a restore was owed, with a verification of this launch, and
+    /// a read since the launch counted, so an empty log said "No tamper events have been recorded." while it looked, and offline
+    /// (full-22; the owner, 2026-12-22, in place of the design's limit 8). Not with another account named, or signed out, where a
+    /// pull-down can't read (s2, g3; the owner's ruling (b), simplify): the empty log says that instead (`emptyWords`).
+    nonisolated static func iCloudLogUnread(pro: Bool, grantStands: Bool, signedOut: Bool, readInThisVisit: Bool) -> Bool {
+        pro && grantStands && !signedOut && !readInThisVisit
     }
 
-    /// Pure (unit-tested): the empty Event Log's words; while its iCloud log is unread, the owner's approved words (Q7).
-    nonisolated static func emptyWords(restoreOwed: Bool) -> (title: String, detail: String) {
-        restoreOwed ? ("No events on this device yet", "Your event log in iCloud hasn't been read yet. Pull down to try again.")
-            : ("No events", "No tamper events have been recorded.")
+    /// Pure (unit-tested): the empty Event Log's words; while its iCloud log is unread, the owner's approved words (Q7). On
+    /// Pro, on a device never verified for iCloud (`neverVerified`), which can show another device's alert and cannot read
+    /// the event behind it: how to see it, not an all-clear (1.16's mythos-3; the owner, 2026-12-21: "approve all ten").
+    /// Before either, while a reinstall's entry is owed (`reinstallOwed`), that entry's own words: the log is empty because the
+    /// earlier one was deleted (BACKLOG 290; the developer, 2026-12-23). And what is left without a read that ran to its end in this
+    /// visit (`readInThisVisit`; true without Pro, where nothing is read) can't read iCloud at all: signed out, restricted, another account
+    /// named, or a verification record that is damaged. No all-clear there either (1.17's full review, astra-117-2; the developer, 2026-12-24).
+    nonisolated static func emptyWords(reinstallOwed: Bool, unread: Bool, neverVerified: Bool,
+                                       readInThisVisit: Bool) -> (title: String, detail: String) {
+        let title = "No events on this device yet"
+        if reinstallOwed {
+            let iCloud = unread || neverVerified ? " " + emptyWords(reinstallOwed: false, unread: unread, neverVerified: neverVerified, readInThisVisit: false).detail : ""
+            return (title, Event.reinstalledWords + "." + iCloud)
+        }
+        if unread { return (title, "Your event log in iCloud hasn't been read yet. Pull down to try again.") }
+        if neverVerified {
+            return (title, "To see events from your iCloud here, including your other devices', verify iCloud access in Settings.")
+        }
+        guard readInThisVisit else { return (title, "Malinois can't read your event log in iCloud right now. Check iCloud in Settings.") }
+        return ("No events", "No tamper events have been recorded.")
+    }
+}
+
+/// The line under the header of an Event Log that other entries, or its notices, have filled while a reinstall's own entry is not written yet:
+/// the empty log's sentence (`EventLogView.emptyWords`), without which the earlier events would be gone and nothing would say why.
+/// Above every notice: what was lost stands before what is late (BACKLOG 290; the developer, 2026-12-23).
+struct EventLogReinstallLine: View {
+    private let words = Event.reinstalledWords + "."
+
+    /// Pure: never beside the entry itself, should Malinois have stopped between writing it and noting it. Another device's
+    /// entry, or one that came back from iCloud, is a copy and tells of another log.
+    static func shows(owed: Bool, over events: [Event]) -> Bool {
+        owed && !events.contains { $0.stateChange == "reinstalled" && !$0.isMirrored }
+    }
+
+    var body: some View {
+        Label(words, systemImage: EventRow.placeholderIcon(for: "reinstalled"))
+            .font(.caption)
+            .foregroundStyle(.orange)
+            .read(as: words)
+            .reportedOnScreen(words)
+            .listRowSeparator(.hidden)
     }
 }
 
@@ -308,6 +413,11 @@ struct EventRow: View {
     /// A set-aside record the event log also has (item 214's fable-4): no iCloud badge, since the event log's row for it
     /// has the one that is true now. Only the set-aside log's screen sets it.
     var alsoInLog = false
+    /// Not seen before this visit of the Event Log, which says so (BACKLOG 290's number 19; the owner's word, 2026-12-22).
+    var isNew = false
+    static let newWord = "New"
+    /// The mark of the owner's own handling: recorded while the phone was being disarmed, and the right PIN followed.
+    static let ownerWord = "You (disarm)"
     @ObservedObject private var enrollment = CloudEnrollment.shared
     @EnvironmentObject private var entitlements: ProEntitlements
 
@@ -329,9 +439,15 @@ struct EventRow: View {
                     .lineLimit(Self.summaryLineLimit(for: event))
                     .reportedFrame(Self.summaryFrame)   // for a test of its drawn height (gpt6.3-astra-f5e9)
                 HStack(spacing: 6) {
+                    if isNew {
+                        Text(Self.newWord)
+                            .bold()
+                            .reportedOnScreen(Self.newWord)
+                    }
                     if event.ownerAttributed == true {
-                        Label("You (disarm)", systemImage: "person.fill.checkmark")
+                        Label(Self.ownerWord, systemImage: "person.fill.checkmark")
                             .foregroundStyle(.secondary)
+                            .reportedOnScreen(Self.ownerWord)
                     }
                     // A mirrored copy is a claim about another device, not evidence this
                     // device witnessed — it must never read as first-hand. Only the facts and
@@ -376,16 +492,31 @@ struct EventRow: View {
     /// Delete, whose numbers are at its sentence's end and would be cut off (item 234); one otherwise.
     static func summaryLineLimit(for event: Event) -> Int? {
         if isAlarm(event) { return nil }
+        if (event.wrongPINCount ?? 0) > 0 { return nil }   // the PIN tried stands last, after the tripwires (full-105; BACKLOG 290)
         if event.stateChange.flatMap(Event.setAsideDeleted(kind:)) != nil { return nil }   // item 234
         if event.stateChange.flatMap(Event.iCloudMediaPurged(kind:)) != nil { return nil }   // item 235's A10
         if let kind = event.stateChange, Event.iCloudMediaAutoPurged(kind: kind) != nil || kind == Event.sessionRecordsRemovedKind
             || kind == Event.uploadAllowanceReachedKind { return nil }   // ADR 0114's entries, every word shown
-        if Event.isStopRecordWithItsTimes(event) { return nil }   // its times end its sentence (ADR 0100)
-        if event.motionBarRaised { return nil }   // W7, every word shown (BACKLOG 265's group 6, part 2 (c))
-        // The entries that say later ones are not recorded, every word shown (BACKLOG 276's mythos-13).
+        if event.stateChange == "reinstalled" { return nil }   // what was deleted, at its end (BACKLOG 290)
+        if event.stateChange == "unsyncedRemoved" { return nil }   // what went, and why, at its end (1.16's mythos-92)
+        // Vision's outages and Motion's second entry, whose cause is at the end (1.17, BACKLOG 290).
         if let kind = event.stateChange,
-           [Event.signalLossCappedKind, Event.lapsesCappedKind, Event.countdownLapsesCappedKind].contains(kind) { return nil }
+           [Event.motionNotBackKind, Event.visionStoodDownKind, Event.visionInterruptedKind, Event.visionNotStartedKind,
+            Event.visionCaptureStuckKind].contains(kind) { return nil }
+        // A stop's times end its sentence (ADR 0100); what a departure before it was armed means ends that one's (BACKLOG 290).
+        if Event.isStopRecordWithItsTimes(event)
+            || event.interruptionCause == InterruptionCause.backgroundedDuringCountdown.rawValue { return nil }
+        if event.motionBarRaised || event.motionWasUnread { return nil }   // W7, every word shown (BACKLOG 265's group 6, part 2 (c)); 290
+        // The entries that say later ones are not recorded, every word shown (BACKLOG 276's mythos-13), and another screen's two,
+        // with a length or a number inside their sentences; what "stays disarmed" and Guided Access's end while arming mean ends theirs
+        // (BACKLOG 290).
+        if let kind = event.stateChange,
+           [Event.signalLossCappedKind, Event.networkLossesCappedKind, Event.lapsesCappedKind, Event.countdownLapsesCappedKind, Event.coversCappedKind,
+            Event.coveredKind, Event.stayedDisarmedKind, Event.guidedAccessEndedWhileArmingKind].contains(kind) { return nil }
         if Event.isSirenNotSounded(event.stateChange) { return nil }   // every word shown (BACKLOG 276's mythos-14, f5w5)
+        if event.stateChange == Event.unlockEnrollmentChangedKind { return nil }   // its reason ends its sentence (item 278)
+        // What it means ends it (BACKLOG 290).
+        if event.stateChange.flatMap(Event.LogNews.init(kind:)) != nil || event.staysByItsKind { return nil }
         return 1
     }
 
@@ -425,15 +556,16 @@ struct EventRow: View {
         case "disarmed": return "lock.open.fill"
         case "gaLifted": return "lock.slash"
         case "armingCancelled":   return "xmark.shield"
-        case "armingInterrupted": return "exclamationmark.shield"
+        case "armingInterrupted", Event.stayedDisarmedKind?: return "exclamationmark.shield"
         case "thermalSerious":    return "thermometer.medium"   // item 38
         case "thermalCritical":   return "thermometer.high"
         case "soundUnavailable":  return "mic.slash"   // item 105, F-09
         case "soundRestored":     return "mic"
-        case "motionStalled":     return SensorType.motion.iconName   // item 144 (g)
+        case "motionStalled", Event.motionNotBackKind: return SensorType.motion.iconName   // item 144 (g); BACKLOG 290
         case "reinstalled":       return "arrow.down.app"   // item 148's 5
         case "pinChanged":        return "key.fill"   // item 153's MAL-03
-        case "guidedAccessEnded": return "lock.trianglebadge.exclamationmark"   // item 153's MAL-05
+        case "guidedAccessEnded", Event.guidedAccessEndedWhileArmingKind?:
+            return "lock.trianglebadge.exclamationmark"   // item 153's MAL-05
         case "unsyncedRemoved":   return "tray.full"   // item 114
         case "reArmSkipped":      return "exclamationmark.arrow.triangle.2.circlepath"   // item 153's MAL-10, Home's notice's symbol
         case "settingsReset":     return "arrow.counterclockwise"   // codex-10
@@ -451,6 +583,9 @@ struct EventRow: View {
         if Event.isProtectionChangeKind(kind) { return "slider.horizontal.3" }   // item 91; step 22's seven
         if Event.clockChangeSeconds(kind: kind) != nil { return "clock.badge.exclamationmark" }   // item 113
         if Event.resumedSeconds(kind: kind) != nil { return "eye" }   // item 153's MAL-06
+        if kind == Event.coveredKind || kind == Event.coversCappedKind { return "rectangle.on.rectangle" }   // BACKLOG 290
+        if [Event.voiceOverOnKind, Event.assistiveTouchOnKind, Event.voiceOverOnWhileArmingKind,
+            Event.assistiveTouchOnWhileArmingKind].contains(kind) { return "accessibility" }
         if Event.sirenElsewhereDevice(kind: kind) != nil { return "headphones" }   // 1.8.2's step 26
         if Event.setAsideDeleted(kind: kind) != nil || Event.iCloudMediaPurged(kind: kind) != nil
             || Event.iCloudMediaAutoPurged(kind: kind) != nil {
@@ -463,6 +598,8 @@ struct EventRow: View {
             return "exclamationmark.triangle.fill"   // items 182 and 190, in red
         }
         if WrongPINPad(kind: kind) != nil { return "exclamationmark.lock" }   // a wrong PIN on a pad (ADR 0109)
+        if let news = Event.LogNews(kind: kind) { return news.icon }   // BACKLOG 290
+        if kind == Event.storageLowKind { return "internaldrive" }
         return outageIcon(for: kind)
     }
 
@@ -470,15 +607,18 @@ struct EventRow: View {
     /// 3, parts 4 to 6); nil for any other kind.
     private static func outageIcon(for kind: String) -> String? {
         switch kind {
-        case Event.visionStoodDownKind, Event.visionInterruptedKind: return "eye.slash"
+        case Event.visionStoodDownKind, Event.visionInterruptedKind, Event.visionNotStartedKind, Event.visionCaptureStuckKind:
+            return "eye.slash"
         case Event.iCloudUnreachableKind: return "icloud.slash"
         case Event.signalLossCappedKind: return "antenna.radiowaves.left.and.right.slash"
+        case Event.networkLostKind, Event.networkLossesCappedKind: return "wifi.slash"
         default: break
         }
         switch Event.outageEnd(kind: kind)?.end {
         case .motion?: return SensorType.motion.iconName
         case .vision?: return SensorType.vision.iconName
         case .iCloud?: return "icloud"
+        case .network?: return "wifi"
         case nil: return nil
         }
     }
@@ -491,9 +631,9 @@ struct EventRow: View {
         // record that never left the device is the most consequential upload failure the owner
         // can have: the cloud copy is the entire reason that record survives an attacker who
         // deletes the app, and silence about it read as success. Its words and colour are the event's screen's too
-        // (`CloudSyncState.badge` and `tint`): a set-aside record's is never green (item 227's DS-2), nor a record past
-        // its allowance's (ADR 0117).
-        let held = holdReason != nil, recordOnly = event.filesStayOnThisPhone == true
+        // (`CloudSyncState.badge` and `tint`): a set-aside record's is never green (item 227's DS-2), nor one of which only
+        // the record is known to be in iCloud (`Event.onlyItsRecordIsKnownSynced`).
+        let held = holdReason != nil || event.staysByItsKind, recordOnly = event.onlyItsRecordIsKnownSynced
         let badge = event.cloudSyncState.badge(held: held, setAside: setAside, recordOnly: recordOnly)
         Label(badge, systemImage: "icloud")
             .badgeTint(event.cloudSyncState.tint(held: held, setAside: setAside, recordOnly: recordOnly))

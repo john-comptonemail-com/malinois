@@ -1,10 +1,10 @@
 # ADR 0053: The countdown warns when the siren would play away from the iPhone
 
 - **Status:** superseded by ADR 0062 (2026-10-28, 1.8.2: in Siren mode the siren plays from the iPhone's speaker, and
-  the countdown's warning is removed). Accepted before (BACKLOG 141, the owner's ruling "Approved on your 1-4 plan":
+  the countdown's warning is removed). Accepted before (BACKLOG 141, the developer's ruling:
   fable-2's fix "as the test shows"; the test, 2026-10-20); for 1.8 (76).
 - **Date:** 2026-10-20
-- **Amended 2026-10-23** (1.8.2, BACKLOG 155's A13, the owner's ruling (a)): "before the tripwires start" is held by a
+- **Amended 2026-10-23** (1.8.2, BACKLOG 155's A13, the developer's ruling (a)): "before the tripwires start" is held by a
   guard in the engine (`MonitoringEngine.sirenRouteCheckAllowed`), since the check sets the audio setting and the Sound
   tripwire records from calibration on; the check's function is named for what it does,
   `SirenPlayer.setSirenCategoryAndReadOutputs()`.
@@ -15,7 +15,7 @@ Fable's fresh review of 1.8 (75), fable-2 (Medium, suspected): the siren plays w
 no route override, so it goes wherever the iPhone's sound goes. With headphones, AirPods, a Bluetooth speaker, AirPlay
 or a car connected, it would not be heard in the room. The siren code has not changed since 1.7.1.
 
-The owner's test on the iPhone (TestFlight 75's step 14): "the siren plays only through airpods when connected, and
+The developer's test on the iPhone (TestFlight 75's step 14): "the siren plays only through airpods when connected, and
 moves to phone immediately when airpods are placed in the case". So the suspicion holds, and a disconnect needs no
 handling: the siren carries on from the iPhone by itself.
 

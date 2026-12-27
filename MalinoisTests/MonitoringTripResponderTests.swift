@@ -33,6 +33,10 @@ final class MonitoringTripResponderTests: XCTestCase {
         var beats = 0
         var saves = 0
         var uploaded: [Event] = []
+        /// Whether iCloud refuses photos, how many it refused, and the names of those it took.
+        var refusesPhotos = false
+        var photosRefused = 0
+        var photosTaken: [String] = []
         var richGate: Gate?
         var richID: UUID?
         var trace: [String] = []
@@ -153,6 +157,13 @@ final class MonitoringTripResponderTests: XCTestCase {
         cloud.automaticSetupFinishedForTesting = { observations.setupFinished += 1 }
         cloud.saveAttemptForTesting = { records in
             observations.saves += 1
+            for record in records where record.recordType == CloudExfiltrator.photoRecordTypeV2 {
+                if observations.refusesPhotos {
+                    observations.photosRefused += 1
+                    throw CKError(.quotaExceeded)
+                }
+                observations.photosTaken.append(record.recordID.recordName)
+            }
             for record in records where record.recordType == CloudExfiltrator.metaRecordTypeV2 {
                 guard let event = CloudExfiltrator.event(from: record) else {
                     XCTFail("a real incident metadata save must decode")
@@ -167,7 +178,7 @@ final class MonitoringTripResponderTests: XCTestCase {
                 }
             }
         }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.enabledSensors = [.touch, .camera]
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
@@ -328,6 +339,13 @@ final class MonitoringTripResponderTests: XCTestCase {
         }
     }
 
+    /// For people: a trip is answered in the step in which it comes, by one answer. Its record is in the log, and tied to the
+    /// account it may go to, before the camera has taken anything, so that a phone stopped during the photo still has the trip.
+    /// And when the phone says that it is watching again it is: the next trip is answered, not turned away as part of the last.
+    ///
+    /// How it is announced (ADR 0122; BACKLOG 290): "triggered", then the trip's time, then the count of the events, the last two
+    /// with the old value still to be read. "Triggered" and "an answer is under way" are one value, told once it is changed: so
+    /// whoever hears "triggered" cannot begin a second answer, and whoever hears "armed" finds none under way.
     func testTriggerAndFactPublicationsObserveTheOriginalStateAndBindingOrder() async throws {
         try await withRigs(["publication"]) { created in
             let rig = created[0]
@@ -338,12 +356,12 @@ final class MonitoringTripResponderTests: XCTestCase {
             let coordinator = rig.coordinator
             let oldCount = try XCTUnwrap(rig.engine).eventCount
             rig.subscriptions = [
-                try XCTUnwrap(rig.engine).$state.dropFirst().sink { state in
-                    if state == .triggered {
+                try XCTUnwrap(rig.engine).armedSessionToldForTesting.sink { session in
+                    if session.phase == .responding {
                         observations.trace.append("triggered")
                         observations.triggerGetters.append(probe.value?.state)
                         observations.handlingAtTrigger.append(responder.isHandlingTrigger)
-                    } else if state == .armed {
+                    } else if session.phase == .watching {
                         observations.trace.append("armed")
                         observations.handlingAtRearm.append(responder.isHandlingTrigger)
                     }
@@ -361,26 +379,33 @@ final class MonitoringTripResponderTests: XCTestCase {
             ]
             rig.camera.holdStills = true
             rig.engine?.handleTrip(.touch)
-            // Deliberately before any actor yield: root publication cannot be a later mirror.
-            XCTAssertEqual(observations.trace, ["triggered", "stamp"])
-            XCTAssertEqual(observations.triggerGetters, [.armed])
-            XCTAssertEqual(observations.handlingAtTrigger, [true])
+            // For people. Deliberately before any actor yield: root publication cannot be a later mirror.
+            XCTAssertEqual(observations.trace, ["triggered", "stamp", "fact"], "answered and on record in the trip's own step, once")
+            XCTAssertEqual(observations.handlingAtTrigger, [true], "whoever hears of it cannot begin a second answer")
+            // How it is announced.
+            XCTAssertEqual(observations.triggerGetters, [.triggered])
             try await self.require({ rig.camera.stills.count == 1 }, "the real fact precedes the held capture")
-            XCTAssertEqual(observations.trace, ["triggered", "stamp", "fact"])
+            // For people.
+            XCTAssertEqual(observations.trace, ["triggered", "stamp", "fact"], "one record, while the photo is still being taken")
+            XCTAssertEqual(observations.publishedCounts, [oldCount + 1], "counted once")
+            XCTAssertEqual(observations.factPresentAtCount, [true], "in the log")
+            XCTAssertEqual(observations.bindingPresentAtCount, [true], "and tied to the account it may go to")
+            XCTAssertEqual(observations.mediaAbsentAtCount, [true], "before the camera has taken anything")
+            // How it is announced today.
             XCTAssertEqual(observations.countGetters, [oldCount])
-            XCTAssertEqual(observations.publishedCounts, [oldCount + 1])
-            XCTAssertEqual(observations.factPresentAtCount, [true])
-            XCTAssertEqual(observations.bindingPresentAtCount, [true])
-            XCTAssertEqual(observations.mediaAbsentAtCount, [true])
             let id = try XCTUnwrap(self.incident(in: rig)?.id)
             rig.camera.releaseStills()
             try await self.require({ self.completed(id, in: rig) }, "the real response and upload finished")
-            XCTAssertEqual(observations.handlingAtRearm, [false])
-            XCTAssertEqual(observations.trace.last, "armed")
+            // For people.
+            XCTAssertEqual(observations.handlingAtRearm, [false], "whoever hears that it watches again finds no answer under way")
+            XCTAssertEqual(observations.trace.last, "armed", "watching again, once the answer is done")
             try self.assertStoredFile(try XCTUnwrap(rig.store.events.first { $0.id == id }), in: rig)
         }
     }
 
+    /// A trip's answer goes on to its end though nothing else holds the engine. And what iCloud gets first, with the entry and before
+    /// the full photo, has the small picture of it: where the phone is destroyed before the photo is up, that is the only one there
+    /// is (BACKLOG 290, the audit's 241).
     func testQueuedTripRetainsItsPipelineHostUntilStoredEvidenceAndCloudBindingFinish() async throws {
         try await withRigs(["queued-trip"]) { created in
             let rig = created[0]
@@ -400,6 +425,8 @@ final class MonitoringTripResponderTests: XCTestCase {
             try self.assertStoredFile(event, in: rig)
             XCTAssertEqual(event.primaryCamera, CameraChoice.front.rawValue)
             XCTAssertTrue(rig.observations.uploaded.contains { $0.id == id && $0.primaryCamera == CameraChoice.front.rawValue })
+            XCTAssertNotNil(event.thumbnailData, "the small picture, on this phone")
+            XCTAssertNotNil(rig.observations.uploaded.last { $0.id == id }?.thumbnailData, "and in iCloud, before the full photo")
             XCTAssertNotNil(rig.weakEngine.value, "cloud handoff keeps the original host alive")
             XCTAssertGreaterThan(rig.coordinator.bindingsInUse[id] ?? 0, 0)
             XCTAssertTrue(rig.store.uploadsUnderWay.contains(id))
@@ -460,6 +487,54 @@ final class MonitoringTripResponderTests: XCTestCase {
             try await self.require({ rig.weakEngine.value == nil }, "the admitted retry releases its host")
             XCTAssertEqual(rig.camera.stills.count, attempts + 1, "one parked incident spends one attempt")
         }
+    }
+
+    /// An entry can reach iCloud while its photo is still being taken: a flood's, a signal loss's, or one that waits to be taken again.
+    /// When iCloud then refuses the photo, the entry is no longer "iCloud synced", and the photo goes at the next try. Left as synced,
+    /// it would never be sent again, and the log would say that all is in iCloud (BACKLOG 290, the audit's 240, 242 and 248).
+    func testAPhotoICloudRefusesStaysOwedThoughItsEntryArrivedFirst() async throws {
+        try await withRigs(["owed-photo"]) { created in
+            let rig = created[0]
+            for blackout in [false, true] {
+                let whose = blackout ? "a signal loss's" : "a flood's"
+                let before = Set(rig.store.events.map(\.id)), stills = rig.camera.stills.count
+                rig.camera.holdStills = true
+                let worker = Task { _ = await rig.engine?.captureCadenceForTesting(blackout: blackout) }
+                self.workers.append(worker)
+                try await self.require({ rig.camera.stills.count > stills }, "\(whose) photo is being taken")
+                let id = try XCTUnwrap(rig.store.events.first { !before.contains($0.id) && !$0.isStateChange }?.id)
+                await rig.engine?.retryPendingSync()
+                try await self.photoRefusedAfterItsEntry(id, whose, in: rig) {
+                    rig.camera.releaseStills()
+                    await worker.value
+                }
+            }
+            let id = try await self.failedCapture(in: rig)
+            try await self.photoRefusedAfterItsEntry(id, "a retried", in: rig) {
+                rig.camera.onSessionEvent?(.interruptionEnded)
+            }
+        }
+    }
+
+    /// The entry `id` is in iCloud without its photo; `photo` brings the photo, which iCloud refuses: the entry waits again, and the
+    /// photo goes at the next try, once iCloud takes it.
+    private func photoRefusedAfterItsEntry(_ id: UUID, _ whose: String, in rig: Rig, photo: () async -> Void,
+                                           file: StaticString = #filePath, line: UInt = #line) async throws {
+        func stored() -> Event? { rig.store.events.first { $0.id == id } }
+        func noUploads() -> Bool { rig.store.uploadsUnderWay.isEmpty && !rig.coordinator.pendingSweepActive }
+        try await require({ stored()?.cloudSyncState == .synced && noUploads() }, "\(whose) entry is in iCloud", file: file, line: line)
+        XCTAssertNil(stored()?.mediaFilename, "before its photo - a control", file: file, line: line)
+        let refused = rig.observations.photosRefused
+        rig.observations.refusesPhotos = true
+        await photo()
+        try await require({ rig.observations.photosRefused > refused && noUploads() && rig.coordinator.bindingsInUse.isEmpty },
+                          "iCloud refuses \(whose) photo", file: file, line: line)
+        XCTAssertNotNil(stored()?.mediaFilename, "it is on this phone - a control", file: file, line: line)
+        XCTAssertNotEqual(stored()?.cloudSyncState, .synced, "\(whose) entry is no longer synced", file: file, line: line)
+        rig.observations.refusesPhotos = false
+        await rig.engine?.retryPendingSync()
+        let went = await until({ rig.observations.photosTaken.contains { $0.hasSuffix(id.uuidString) } && self.completed(id, in: rig) })
+        XCTAssertTrue(went, "\(whose) photo goes at the next try", file: file, line: line)
     }
 
     func testBlackoutAndFloodCadenceShareOneOwnerAcrossTheRootAndComponentEntries() async throws {

@@ -16,6 +16,8 @@ struct OtherDevicesSection: View {
     let devices: [Heartbeat.ArmedDevice]
     /// Each session's latest answer; the last one stays shown while the next read runs.
     let heard: [UUID: LastHeard]
+    /// The sessions whose latest answer was already old as it was read (`Heartbeat.isSilent`; field-15).
+    var silent: Set<UUID> = []
     /// Whether the device is online: offline, nothing reads, so a row with no answer says so (round q, GPT-6-p.3).
     let online: Bool
 
@@ -44,13 +46,25 @@ struct OtherDevicesSection: View {
                 .font(.subheadline)
                 .reportedOnScreen(device.name)
             // The time gone by, in iOS's words, kept current between reads; built on the main thread (item 246).
-            MainActorTimelineView(.periodic(from: .now, by: 60)) { now in
+            MainActorTimelineView(.periodic(from: .now, by: Heartbeat.otherDevicesLinePeriod)) { now in
                 // Offline with no answer yet, iCloud could not be asked: ADR 0020's words, not "Checking iCloud".
-                let line = Heartbeat.lastHeardLine(heard[device.session] ?? (online ? nil : .unknown), now: now)
-                Text(line)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .reportedOnScreen(line)
+                let answer = heard[device.session] ?? (online ? nil : .unknown)
+                if silent.contains(device.session), case .at(let date, _)? = answer {   // field-15
+                    let line = Heartbeat.silentLine(since: date, now: now)
+                    Text(line)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .read(as: HomeView.spoken(line, warns: true))
+                        .reportedOnScreen(line)
+                        .reportedFact(HomeView.tintReport(line, warns: true))
+                } else {
+                    let line = Heartbeat.lastHeardLine(answer, now: now)
+                    Text(line)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .reportedOnScreen(line)
+                }
             }
             if let battery = Heartbeat.batteryLine(heard[device.session]) {
                 Text(battery)

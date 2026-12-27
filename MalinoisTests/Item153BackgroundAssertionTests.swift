@@ -34,16 +34,19 @@ final class Item153BackgroundAssertionTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// What the provider and the identity lookup saw, in order: "begin <name>", "lookup", "end <name>".
+    /// What the provider, the identity lookup and the uploads saw, in order: "begin <name>", "lookup", "save", "end <name>".
     @MainActor
     private final class Timeline {
         private(set) var entries: [String] = []
         private var names: [Int: String] = [:]
+        /// What iOS calls when the time of an assertion is up, one for each begun.
+        private(set) var timeIsUp: [@MainActor @Sendable () -> Void] = []
         func note(_ entry: String) { entries.append(entry) }
 
         var provider: BackgroundAssertion.Provider {
             BackgroundAssertion.Provider(
-                begin: { [self] name, _ in
+                begin: { [self] name, expired in
+                    timeIsUp.append(expired)
                     let id = UIBackgroundTaskIdentifier(rawValue: names.count + 1)
                     names[id.rawValue] = name
                     note("begin \(name)")
@@ -82,7 +85,7 @@ final class Item153BackgroundAssertionTests: XCTestCase {
         cloud.accountIdentityForTesting = { "account-A" }
         let enrolled = await cloud.enrollCloudAccess().granted
         try XCTSkipUnless(enrolled, "the enrollment could not be written")
-        cloud.saveAttemptForTesting = { _ in }
+        cloud.saveAttemptForTesting = { _ in timeline.note("save") }
         cloud.accountIdentityForTesting = { timeline.note("lookup"); return "account-A" }
         BackgroundAssertion.providerForTesting = timeline.provider
         return CloudRig(policy: policy, cloud: cloud, directory: directory)
@@ -109,6 +112,22 @@ final class Item153BackgroundAssertionTests: XCTestCase {
         return condition()
     }
 
+    // MARK: - iOS's time is up
+
+    /// iOS ends the extra running time while an upload is still going: Malinois gives it back at once, and not a second time when the
+    /// upload ends. Kept, iOS would close Malinois: an armed phone that somebody locked would stop for good, instead of going on when
+    /// it is back on the screen (BACKLOG 290, the audit's 301).
+    func testAnAssertionWhoseTimeIsUpIsGivenBackOnce() throws {
+        let timeline = Timeline()
+        BackgroundAssertion.providerForTesting = timeline.provider
+        let assertion = BackgroundAssertion.begin("an upload")
+        let timeIsUp = try XCTUnwrap(timeline.timeIsUp.first, "iOS has something to call - a control")
+        timeIsUp()
+        XCTAssertEqual(timeline.entries, ["begin an upload", "end an upload"], "given back at once")
+        assertion.end()
+        XCTAssertEqual(timeline.entries, ["begin an upload", "end an upload"], "and once only")
+    }
+
     // MARK: - The three pushes
 
     /// The fact push begins its assertion before the identity lookup runs and ends it after the push returns.
@@ -121,13 +140,16 @@ final class Item153BackgroundAssertionTests: XCTestCase {
         timeline.assertCovered()
     }
 
-    /// The evidence push the same: its lease attempt is its first step.
+    /// The evidence push the same: its lease attempt is its first step. Its upload is under way before the end too: given back as soon as
+    /// iCloud has named the account, the extra time would be gone when the phone is locked, and iOS would stop a photo or clip half
+    /// sent (BACKLOG 290, the audit's 176).
     func testTheEvidencePushBeginsItsAssertionBeforeTheIdentityLookup() async throws {
         let timeline = Timeline()
         let rig = try await verifiedRig(timeline)
         defer { try? FileManager.default.removeItem(at: rig.directory) }
         let outcome = await rig.cloud.exfiltrate(touchEvent(rig), fullMediaURL: nil)
         XCTAssertNotEqual(outcome.syncState, .localOnly, "the push landed: \(timeline.entries)")
+        XCTAssertTrue(timeline.entries.contains("save"), "a control: the upload is on the timeline: \(timeline.entries)")
         timeline.assertCovered()
     }
 
@@ -181,7 +203,7 @@ final class Item153BackgroundAssertionTests: XCTestCase {
                                      authenticate: { _ in true })
         let cloud = CloudExfiltrator(enrollment: policy)
         cloud.accountIdentityForTesting = { "account-A" }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
@@ -231,6 +253,8 @@ final class Item153BackgroundAssertionTests: XCTestCase {
         rig.engine.handleEnteredBackground()
         XCTAssertTrue(timeline.entries.first?.hasPrefix("begin") == true,
                       "held before the push task runs, while the scene is still leaving: \(timeline.entries)")
+        // Given back here, iOS could stop Malinois before the record has left the phone (BACKLOG 290, the audit's 60).
+        XCTAssertEqual(timeline.ends, 0, "and still held as the call returns: \(timeline.entries)")
         XCTAssertEqual(timeline.lookups, 0, "the push task has not run yet: \(timeline.entries)")
         let pushed = await waitFor({ timeline.lookups >= 1 && timeline.begins == timeline.ends }, timeout: 5)
         XCTAssertTrue(pushed, "the push ran and every assertion ended: \(timeline.entries)")
@@ -246,6 +270,7 @@ final class Item153BackgroundAssertionTests: XCTestCase {
         rig.engine.logStateChange("armed")
         XCTAssertTrue(timeline.entries.first?.hasPrefix("begin") == true,
                       "held before the push task runs: \(timeline.entries)")
+        XCTAssertEqual(timeline.ends, 0, "and still held as the call returns: \(timeline.entries)")
         XCTAssertEqual(timeline.lookups, 0, "the push task has not run yet: \(timeline.entries)")
         let pushed = await waitFor({ timeline.lookups >= 1 && timeline.begins == timeline.ends }, timeout: 5)
         XCTAssertTrue(pushed, "the push ran and every assertion ended: \(timeline.entries)")

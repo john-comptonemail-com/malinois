@@ -66,7 +66,7 @@ final class Item170ReviewTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: gate)
         cloud.accountIdentityForTesting = { nil }   // offline: no account answers
         cloud.saveAttemptForTesting = { _ in throw CKError(.networkUnavailable) }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
@@ -97,6 +97,7 @@ final class Item170ReviewTests: XCTestCase {
     func testALaterCancelIsOnDiskWhenTheCancelReturns() async throws {
         let phone = try await offlinePhone()
         cancelACountdown(phone)
+        try markTheFirstFiveCancelsTold()   // BACKLOG 290, full-77
         phone.store.drainIOForTesting()
         switches.writeDelay = 0.3
         cancelACountdown(phone)
@@ -112,6 +113,7 @@ final class Item170ReviewTests: XCTestCase {
     func testACancelBeforeTheRunsLastStartsARunOfItsOwn() async throws {
         let phone = try await offlinePhone()
         cancelACountdown(phone)
+        try markTheFirstFiveCancelsTold()   // BACKLOG 290, full-77
         var run = try XCTUnwrap(UserDefaults.standard.dictionary(forKey: MonitoringEngine.cancelRunKey))
         run["last"] = Date().addingTimeInterval(3600).timeIntervalSince1970
         UserDefaults.standard.set(run, forKey: MonitoringEngine.cancelRunKey)
@@ -126,6 +128,7 @@ final class Item170ReviewTests: XCTestCase {
     func testACancelWithinTheGapStillJoinsTheRun() async throws {
         let phone = try await offlinePhone()
         cancelACountdown(phone)
+        try markTheFirstFiveCancelsTold()   // BACKLOG 290, full-77
         var run = try XCTUnwrap(UserDefaults.standard.dictionary(forKey: MonitoringEngine.cancelRunKey))
         let then = Date().addingTimeInterval(-30).timeIntervalSince1970
         run["last"] = then
@@ -174,6 +177,7 @@ final class Item170ReviewTests: XCTestCase {
         phone.enrollment.registerLocalEvent(a)
         phone.store.add(a)
         cancelACountdown(phone)
+        try markTheFirstFiveCancelsTold()   // BACKLOG 290, full-77
         let first = try XCTUnwrap(cancels(phone).first)
         let started = Date().addingTimeInterval(-30 * 60)
         let b = Event(id: first.id, startDate: started, endDate: started, triggeredSensors: [],

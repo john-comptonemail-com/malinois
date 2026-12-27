@@ -239,7 +239,7 @@ final class Item116ReviewTests: XCTestCase {
     /// backup is off, and the switch's text says so instead of "no alerts".
     func testTheSwitchSaysThePairedWatchStillGetsAlerts() throws {
         // As Settings shows it (laid out; it read the screen's source before: the test-suite audit's P4).
-        let shown = try settingsShownOnScreen()
+        let shown = try settingsShownOnScreen(.iCloud)
         let caption = try XCTUnwrap(shown.first { $0.hasPrefix("Uploads this iPhone's events") }, "\(shown)")
         XCTAssertTrue(caption.contains("paired Apple Watch"), caption)
         XCTAssertFalse(caption.contains("your other devices get no alerts from this iPhone."), caption)
@@ -306,7 +306,7 @@ final class Item116ReviewTests: XCTestCase {
 
         let relaunched = EventStore()   // the same folder: the log as the ended app left it
         XCTAssertFalse(relaunched.events.contains { $0.id == oldest.id }, "trimmed while loading")
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: relaunched,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: relaunched,
                                                           cloud: CloudExfiltrator(enrollment: gate),
                                                           camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
@@ -577,7 +577,7 @@ final class Item116ReviewTests: XCTestCase {
 
         let relaunched = EventStore()
         XCTAssertFalse(relaunched.events.contains { $0.id == oldest.id }, "trimmed while loading")
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: relaunched,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: relaunched,
                                                           cloud: CloudExfiltrator(enrollment: gate),
                                                           camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
@@ -653,7 +653,7 @@ final class Item116ReviewTests: XCTestCase {
 
     private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
                          gate: CloudEnrollment? = nil, store existing: EventStore? = nil) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.responseMode = .alert

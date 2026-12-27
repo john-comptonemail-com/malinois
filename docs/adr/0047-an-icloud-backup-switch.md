@@ -1,10 +1,10 @@
 # ADR 0047: An "iCloud backup" switch that needs device authentication to turn off
 
-- **Status:** accepted (the owner, 2026-10-13: item 108's decision 4, option C, "an 'iCloud backup' switch
+- **Status:** accepted (the developer, 2026-10-13: item 108's decision 4, option C, "an 'iCloud backup' switch
   (needing device-owner authentication to turn off) later"; on events recorded while it is off, option a).
   For 1.7 (BACKLOG 115). **Amended 2026-10-14** after Codex's review of 1.7 (BACKLOG 116) showed the switch did
   not hold: decisions 2 to 5 now say how it is enforced, and the path inventory below lists every place it
-  applies. The owner's rulings that day: kept events are also registered to no account (R3, option 1); the
+  applies. The developer's rulings that day: kept events are also registered to no account (R3, option 1); the
   paired watch keeps its direct alerts (R8, option 1). Codex's second look the same day found eight of the
   ten fixed; its N1 (a lost sweep request) is fixed in decision 5.
 - **Amended by ADR 0094, since superseded with it by ADR 0097 (the next note)** (1.14): `Event.keptLocal` is also set, and a binding turned to the hold, when a record written
@@ -13,7 +13,7 @@
   switch is not changed while the event log's reading waits, nor, where a record that waited for the switch was
   decided in this run, before the log is seen saved with that decision. `changeCloudBackup(to:)` answers why not, and
   `setCloudBackup` asks it.
-- **Amended by ADR 0097** (1.14's round h; the owner, 2026-11-18: "ADR 0097 approved, wording approved"), in ADR
+- **Amended by ADR 0097** (1.14's round h; the developer, 2026-11-18), in ADR
   0094's place: `Event.keptLocal` is also set, and the record registered to no account, when a record is written while
   the settings cannot be read, at its writing; and decision 2's "only while disarmed" has lost the two conditions of
   1.14's round g.
@@ -28,8 +28,8 @@
 The 1.6 review's P-01 found that the privacy policy promised an in-app way to stop cloud use and none existed
 after iCloud verification: the Cross-device alerts switch changes alerts, not uploads, and an enrolled Pro
 install uploads every event. For 1.6 the policy was corrected to point at iOS's own iCloud switch for Malinois
-(device-checked by the owner on 2026-10-13: uploads stop, and what was recorded meanwhile uploads once it is
-back on). The owner chose to add the in-app switch later, with device authentication to turn it off so that
+(device-checked by the developer on 2026-10-13: uploads stop, and what was recorded meanwhile uploads once it is
+back on). The developer chose to add the in-app switch later, with device authentication to turn it off so that
 someone holding the unlocked phone cannot quietly stop evidence leaving it.
 
 ## Decision
@@ -53,7 +53,7 @@ someone holding the unlocked phone cannot quietly stop evidence leaving it.
    nothing is cancelled mid-transfer (that would cancel the `backupOff` entry's own upload too). Alerts to other
    devices through iCloud come from uploaded records, so this phone raises none while off; alerts from other devices
    still arrive. The paired watch's direct relay (WatchConnectivity, no iCloud) carries on, and the switch's text says
-   so (R8, the owner's ruling). Retention clean-up of existing cloud copies keeps to its own setting.
+   so (R8, the developer's ruling). Retention clean-up of existing cloud copies keeps to its own setting.
 5. **Recorded while off, kept for good, in two independent ways.** The event store marks every event added while
    backup is off (`Event.keptLocal`) (a record written again under its first ID goes only where its first writing went:
    ADR 0098), and the mark survives every whole-value write-back (`EventStore.preservingMonotonicFields`;
@@ -81,7 +81,7 @@ Every cloud write, and how the switch applies (checked in the code, 2026-10-14):
 | Heartbeat records | `pushBeat` | none created while off (`beat()`); `backupOn` after the account wait |
 | Retention deletes (full media, heartbeat trails) | `purgeFullMedia`, `trimBeatTrails` | not gated: retention keeps its own setting |
 | Alert subscriptions (save, delete) | `ensureSubscription`, `removeSubscription` | not gated: account-wide alert controls, not this phone's evidence |
-| Paired-watch alerts (not iCloud) | `WatchAlertRelay` over WatchConnectivity | not gated: the owner's ruling |
+| Paired-watch alerts (not iCloud) | `WatchAlertRelay` over WatchConnectivity | not gated: the developer's ruling |
 
 Where an event's hold lives: `Event.keptLocal` (set in `EventStore.add`; kept by `update` through
 `preservingMonotonicFields`; a first-hand event is never replaced in `merged` or unlock reconciliation; the

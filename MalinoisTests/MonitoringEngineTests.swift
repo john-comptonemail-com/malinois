@@ -28,7 +28,7 @@ final class MonitoringEngineTests: XCTestCase {
     }
 
     private func makeEngine(_ configure: (AppSettings) -> Void = { _ in }) -> MonitoringEngine {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         configure(settings)
         return TestIsolation.track(MonitoringEngine(settings: settings,
                                                     eventStore: EventStore(),
@@ -116,7 +116,7 @@ final class MonitoringEngineTests: XCTestCase {
 
     private func assertStaleCapturePreservesReplacement(path: String, replaceWatch: Bool = true,
                                                         file: StaticString = #filePath, line: UInt = #line) async {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.enabledSensors = [.touch, .camera]
         settings.captureMode = .photo
         settings.cameraPosition = .front
@@ -211,7 +211,7 @@ final class MonitoringEngineTests: XCTestCase {
 
     private func assertOldUploadDoesNotHideLateClip(throughSweep: Bool, completeNewerFirst: Bool = false) async throws {
         let store = EventStore()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.jammingResponse = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
             cloud: CloudExfiltrator(), camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
@@ -1056,7 +1056,7 @@ final class MonitoringEngineTests: XCTestCase {
     /// unanswered (test-suite audit, ME61).
     func testATapOnArmBeforeTheProCheckAnswersIsRefused() {
         let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: EventStore(),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: CameraController(),
                                                           entitlements: entitlements))
         engine.beginArming()
@@ -1383,13 +1383,15 @@ final class MonitoringEngineTests: XCTestCase {
     /// nothing cleared it — and a dry run requires being disarmed, so no `disarm()` follows to
     /// clear it either. The stale snapshot kept `cloudAllowed` true after a trial lapsed,
     /// letting a connectivity flap re-establish the push subscription for a now-free user —
-    /// the same class of leak the disarm path already closed (P-01).
+    /// the same class of leak the disarm path already closed (P-01). Since BACKLOG 290 the answer
+    /// is the visit's own, and not even lent while it is open (`Item290ArmedMovesTests`).
     func testTestSensorsReleasesItsProSnapshotWhenItEnds() {
         let engine = makeEngine()
         engine.startDryRun()
-        XCTAssertTrue(engine.armedPro, "the dry run runs with the session's real entitlement")
+        XCTAssertEqual(engine.testSensorsVisit?.pro, true, "the dry run runs with the owner's real entitlement")
         engine.stopDryRun()
-        XCTAssertFalse(engine.armedPro, "the Pro snapshot must not outlive the dry run")
+        XCTAssertNil(engine.testSensorsVisit, "the Pro snapshot must not outlive the dry run")
+        XCTAssertFalse(engine.armedPro)
     }
 
     // MARK: - Interruption cause (BACKLOG 53)
@@ -1425,7 +1427,7 @@ final class MonitoringEngineTests: XCTestCase {
             clearRecoveryDefaults()
         }
         let store = EventStore()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: ProEntitlements.unresolvedForTesting()))
         XCTAssertEqual(engine.state, .disarmed, "the owed re-arm defers behind the entitlement gate")
         XCTAssertNil(defaults.object(forKey: Self.armedBootTimeKey), "the stamp is consumed with the marker")
@@ -1470,13 +1472,16 @@ final class MonitoringEngineTests: XCTestCase {
                      "nor is an unclassified ending")
     }
 
-    /// The pure rule behind both, as a truth table.
+    /// The rule behind both, in the start's table (`SavedSession.Found.outcome`), as a truth table.
     func testRelaunchInterruptionRule() {
-        XCTAssertTrue(MonitoringEngine.shouldLogRelaunchInterruption(cause: nil, lapseAlreadyLogged: false))
-        XCTAssertTrue(MonitoringEngine.shouldLogRelaunchInterruption(cause: .terminated, lapseAlreadyLogged: false))
-        XCTAssertTrue(MonitoringEngine.shouldLogRelaunchInterruption(cause: .rebooted, lapseAlreadyLogged: true))
-        XCTAssertFalse(MonitoringEngine.shouldLogRelaunchInterruption(cause: .terminated, lapseAlreadyLogged: true))
-        XCTAssertFalse(MonitoringEngine.shouldLogRelaunchInterruption(cause: nil, lapseAlreadyLogged: true))
+        func isRecorded(_ cause: InterruptionCause?, lapseAlreadyLogged: Bool) -> Bool {
+            SavedSession.Found(armed: 0.5, leftScreen: lapseAlreadyLogged, cause: cause).outcome.record == .stop
+        }
+        XCTAssertTrue(isRecorded(nil, lapseAlreadyLogged: false))
+        XCTAssertTrue(isRecorded(.terminated, lapseAlreadyLogged: false))
+        XCTAssertTrue(isRecorded(.rebooted, lapseAlreadyLogged: true))
+        XCTAssertFalse(isRecorded(.terminated, lapseAlreadyLogged: true))
+        XCTAssertFalse(isRecorded(nil, lapseAlreadyLogged: true))
     }
 
     /// A marker with no stamp — left by a build before 53 — stays a bare interruption.
@@ -1513,7 +1518,7 @@ final class MonitoringEngineTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: Self.pendingReArmKey)
 
         let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: EventStore(),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: CameraController(),
                                                           entitlements: entitlements))
         XCTAssertEqual(engine.state, .disarmed,
@@ -1543,7 +1548,7 @@ final class MonitoringEngineTests: XCTestCase {
         clearRecoveryDefaults()
         defer { clearRecoveryDefaults() }
         let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: EventStore(),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: CameraController(),
                                                           entitlements: entitlements))
         entitlements.resolveForTesting(as: .free)
@@ -1564,7 +1569,7 @@ final class MonitoringEngineTests: XCTestCase {
             UserDefaults.standard.set(Date().timeIntervalSince1970 - ago, forKey: Self.recoveryTimeKey)
         }
         let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: EventStore(),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: CameraController(),
                                                           entitlements: entitlements))
         entitlements.resolveForTesting(as: .free)
@@ -1650,5 +1655,16 @@ final class MonitoringEngineTests: XCTestCase {
                        "a routine launch pull is not a restore")
         XCTAssertEqual(MonitoringEngine.LaunchPullKind.restoring.homeLabel, "Restoring your event log from iCloud…")
         XCTAssertEqual(MonitoringEngine.LaunchPullKind.checking.homeLabel, "Checking iCloud for new events…")
+    }
+
+    /// The times the installed app runs on, each as README.md or SECURITY.md states it. Every test puts its own in their place, so
+    /// none but this one would notice another number (BACKLOG 290, the audit's 37 to 39).
+    func testTheShippedTimesAreTheOnesTheDocumentsState() {
+        let shipped = EngineTiming.production
+        XCTAssertEqual(shipped.blackoutDebounce, 30, "a lost network, on a phone lying still, before the alarm")
+        XCTAssertEqual(shipped.stationaryWindow, 10, "no movement in the seconds before that alarm")
+        XCTAssertEqual(shipped.tripwireOutageThreshold, 30, "Vision without its camera, before its entry")
+        XCTAssertEqual(shipped.heartbeatInterval, 300, "an armed phone's heartbeat, and its check")
+        XCTAssertEqual(shipped.warmUpDeadline, 8, "a camera started cold, which takes up to 2 s, before its photo is given up")
     }
 }

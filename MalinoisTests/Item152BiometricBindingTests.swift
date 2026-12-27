@@ -77,7 +77,7 @@ final class Item152BiometricBindingTests: XCTestCase {
     /// read (no biometric enrolled), it turns on unbound, and the first offer then turns it off again.
     func testTurningTheUnlockOnBindsItAndOffClearsIt() throws {
         try requireKeychain()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         BiometricBinding.canEvaluateForTesting = true
         BiometricBinding.stateForTesting = { [stateA] in stateA }
         BiometricBinding.setUnlock(true, settings: settings)
@@ -92,14 +92,25 @@ final class Item152BiometricBindingTests: XCTestCase {
         XCTAssertNil(KeychainService.enrolledBiometricState)
     }
 
-    /// Settings' toggle goes through the binding, not straight to the setting (the harness cannot flip a toggle: read
-    /// from the screen's source).
-    func testSettingsToggleGoesThroughTheBinding() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let source = try String(contentsOf: root.appendingPathComponent("Malinois/Views/SettingsView.swift"), encoding: .utf8)
-        let start = try XCTUnwrap(source.range(of: "get: { settings.biometricUnlock },"), "the toggle not found")
-        let setter = source[start.upperBound...].prefix(160)
-        XCTAssertTrue(setter.contains("BiometricBinding.setUnlock("), "the toggle's setter does not bind: \(setter)")
+    /// Settings' toggle goes through the binding, not straight to the setting: pressed on a laid-out Settings, it binds the
+    /// unlock to what is enrolled now, and pressed again clears that (since 1.17; its source was read before).
+    func testSettingsToggleGoesThroughTheBinding() async throws {
+        try requireKeychain()
+        BiometricBinding.canEvaluateForTesting = true
+        BiometricBinding.stateForTesting = { [stateA] in stateA }
+        let phone = try await Item265Rig.phone()
+        let settings = try SettingsVisits(phone)
+        defer { settings.end() }
+        let open = try await settings.open(.security)
+        let toggle = BiometricKind.current.unlockToggleTitle
+        let offered = await Item265Rig.waitUntil(timeout: 5) { open.actions[toggle] != nil }
+        XCTAssertTrue(offered, "the toggle: \(open.actions.keys.sorted())")
+        open.actions[toggle]?()
+        XCTAssertTrue(phone.settings.biometricUnlock)
+        XCTAssertEqual(KeychainService.enrolledBiometricState, stateA, "bound to what is enrolled now")
+        open.actions[toggle]?()
+        XCTAssertFalse(phone.settings.biometricUnlock)
+        XCTAssertNil(KeychainService.enrolledBiometricState, "off clears the binding")
     }
 
     // MARK: - The pad
@@ -108,7 +119,7 @@ final class Item152BiometricBindingTests: XCTestCase {
     /// verdict for the caption; a matching one leaves everything as it is.
     func testAChangedEnrolmentTurnsTheUnlockOffBeforeAnyOffer() throws {
         try requireKeychain()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.biometricUnlock = true
         KeychainService.recordEnrolledBiometricState(stateA)
         BiometricBinding.stateForTesting = { [stateB] in stateB }
@@ -130,10 +141,15 @@ final class Item152BiometricBindingTests: XCTestCase {
     }
 
     /// The pad itself, on the real path: appearing with the unlock on and a changed enrolment, it turns the unlock off,
-    /// shows the caption and leaves the PIN pad standing; with none on record, the other caption.
+    /// shows the caption and leaves the PIN pad standing; with none on record, the other caption. Neither time is iOS asked for a face or
+    /// a finger: otherwise whoever added their own with the iPhone's passcode opens the Event Log without the Malinois PIN, under a line
+    /// that says the unlock is off (BACKLOG 290, the audit's 383).
     func testThePadSaysWhyAndKeepsThePIN() throws {
         try requireKeychain()
-        let settings = AppSettings()
+        var asked: [LAPolicy] = []
+        PINScreenAuthentication.evaluateForTesting = { policy, _ in asked.append(policy) }
+        defer { PINScreenAuthentication.evaluateForTesting = nil }
+        let settings = AppSettings(alarm: true)
         settings.biometricUnlock = true
         KeychainService.recordEnrolledBiometricState(stateA)
         BiometricBinding.canEvaluateForTesting = true
@@ -143,11 +159,18 @@ final class Item152BiometricBindingTests: XCTestCase {
         XCTAssertTrue(shown.contains("Enter PIN"), "the pad stands")
         XCTAssertFalse(settings.biometricUnlock, "the unlock is off")
         XCTAssertNil(KeychainService.enrolledBiometricState)
+        XCTAssertEqual(asked, [], "a face or finger was added: none is asked for")
 
         settings.biometricUnlock = true   // an install updating with the unlock on, nothing on record
         shown = try shownOnScreen(pad(settings)).shown
         XCTAssertTrue(shown.contains(BiometricKind.current.bindingCaption(for: .unbound)), "shown: \(shown)")
         XCTAssertFalse(settings.biometricUnlock)
+        XCTAssertEqual(asked, [], "never set up here: none is asked for")
+
+        settings.biometricUnlock = true   // set up again, for the faces there are now
+        KeychainService.recordEnrolledBiometricState(stateB)
+        _ = try shownOnScreen(pad(settings))
+        XCTAssertEqual(asked, [.deviceOwnerAuthenticationWithBiometrics], "then one is - a control")
     }
 
     private func pad(_ settings: AppSettings) -> some View {
@@ -158,13 +181,15 @@ final class Item152BiometricBindingTests: XCTestCase {
     // MARK: - The captions
 
     /// Each caption names the phone's biometric, says what happened and what to do, and never blocks the PIN.
+    /// Changed faces or fingers since 1.17 with where to look first (A4, field-23; the owner, 2026-12-22: "Approve all eight"). Red: "to
+    /// use Face ID again, turn it on in Settings", which lets someone else's face in.
     func testTheCaptionsNameTheBiometricAndSayWhatToDo() {
         XCTAssertEqual(BiometricKind.faceID.bindingCaption(for: .changed),
                        "Face ID unlock turned off: a face or finger was added or removed on this iPhone since you turned "
-                       + "it on. Enter your PIN; to use Face ID again, turn it on in Settings.")
+                       + "it on. Enter your PIN. If that wasn't you, check iOS Settings → Face ID & Passcode before you turn it on again.")
         XCTAssertEqual(BiometricKind.touchID.bindingCaption(for: .changed),
                        "Touch ID unlock turned off: a face or finger was added or removed on this iPhone since you turned "
-                       + "it on. Enter your PIN; to use Touch ID again, turn it on in Settings.")
+                       + "it on. Enter your PIN. If that wasn't you, check iOS Settings → Touch ID & Passcode before you turn it on again.")
         XCTAssertEqual(BiometricKind.faceID.bindingCaption(for: .unbound),
                        "Face ID unlock is off until you turn it on again in Settings, which now ties it to the faces "
                        + "enrolled on this iPhone. Enter your PIN.")

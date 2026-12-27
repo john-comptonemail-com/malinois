@@ -72,7 +72,7 @@ final class Item258RoundWTests: XCTestCase {
     private func makeTestRig(_ calls: Calls) async throws -> Rig {
         calls.existing = [CloudExfiltrator.makeTamperSubscription(), CloudExfiltrator.makeDisarmSubscription()]
         let cloud = try await makeCloud(calls)
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         settings.responseMode = .siren

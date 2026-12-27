@@ -351,7 +351,10 @@ final class Item277IdentityAnswerTests: XCTestCase {
         let check = DeviceCheck()
         let (p, _) = try await phone(check)
         let gate = Item265Gate()
+        var asked = 0
         p.cloud.accountIdentityForTesting = {
+            asked += 1
+            guard asked == 1 else { throw CKError(.networkFailure) }   // the notice's own lookup (full-82) gets no answer
             await gate.wait()
             return "account-b"
         }
@@ -451,8 +454,14 @@ final class Item277IdentityAnswerTests: XCTestCase {
     func testAVerifyThatNamesTheVerifiedAccountLeavesItVerifiedWhenDeclined() async throws {
         let check = DeviceCheck()
         let (p, _) = try await phone(check)
-        p.cloud.accountIdentityForTesting = { throw CKError(.networkFailure) }
+        var noticed = false
+        p.cloud.accountIdentityForTesting = {
+            noticed = true
+            throw CKError(.networkFailure)
+        }
         p.cloud.noteAccountChanged()
+        let asked = await Item265Rig.waitUntil(timeout: 5) { noticed }
+        XCTAssertTrue(asked, "the notice's own lookup (full-82) over, so that Verify's is the one that answers")
         await p.cloud.refreshAccountState()
         XCTAssertFalse(p.enrollment.verified, "a control: waiting for account-a")
         p.cloud.accountIdentityForTesting = { "account-a" }
@@ -739,7 +748,7 @@ extension Item277IdentityAnswerTests {
 // MARK: - Task 2's end look (gpt6.3-astra on 871b68ac): the four cases its mutations needed (n8)
 
 extension Item277IdentityAnswerTests {
-    /// Never verified: a record's binding fails to save; a lookup then names A, and its words ("iCloud is paused…")
+    /// Never verified: a record's binding fails to save; a lookup then names A, and its words ("Verify iCloud access…")
     /// replace the storage message while that binding is still unsaved. A Verify declined, every save still failing,
     /// says the storage message again; once space is back and a save succeeds, writing that binding, the next one
     /// declined says its own words (the end look's n8; its mutation 1, the storage message only while the caption still
@@ -756,7 +765,7 @@ extension Item277IdentityAnswerTests {
         XCTAssertFalse(reopened(file).holdsForGood(record), "a control: not in the file")
         _ = await cloud.userRecordName()
         XCTAssertFalse(enrollment.verified)
-        XCTAssertTrue(enrollment.notice.hasPrefix("iCloud is paused."), "a control: the name's words: \(enrollment.notice)")
+        XCTAssertTrue(enrollment.notice.hasPrefix("Verify iCloud access"), "a control: the name's words: \(enrollment.notice)")
         let outcome = await cloud.enrollCloudAccess()
         XCTAssertEqual(outcome, .notVerified)
         XCTAssertFalse(reopened(file).holdsForGood(record), "a control: still not in the file")

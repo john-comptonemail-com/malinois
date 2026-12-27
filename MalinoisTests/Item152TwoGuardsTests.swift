@@ -47,7 +47,7 @@ final class Item152TwoGuardsTests: XCTestCase {
     private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
                          entitlements: ProEntitlements = ProEntitlements(resolvedAs: .trial),
                          _ configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         configure(settings)
@@ -175,7 +175,8 @@ final class Item152TwoGuardsTests: XCTestCase {
     }
 
     /// Past the ramp, or after an escalation sent it loud, or with no ramp at all, a restart is at full volume, as
-    /// before.
+    /// before. The escalation sets the siren that plays to full volume itself, and at once: a siren nobody stops has no
+    /// restart that would.
     func testARestartAfterTheRampOrAnEscalationIsAtFullVolume() {
         let siren = SirenPlayer()
         var now: TimeInterval = 1_000
@@ -188,7 +189,9 @@ final class Item152TwoGuardsTests: XCTestCase {
         XCTAssertEqual(siren.startLevelForTesting, 1, "past the ramp")
         siren.stop()
         siren.start(rampUp: true)
+        XCTAssertTrue(pump(until: { siren.isPlaying }, timeout: 3), "it plays, quietly yet - a control")
         siren.goFullVolume()
+        XCTAssertEqual(siren.fadesForTesting.last, SirenPlayer.Fade(level: 1, seconds: 0), "the one that plays is loud at once")
         siren.silenceForTesting()
         siren.ensureSounding()
         XCTAssertEqual(siren.startLevelForTesting, 1, "an escalation ended the ramp")
@@ -249,7 +252,7 @@ final class Item152TwoGuardsTests: XCTestCase {
         rig.engine.disarm()
     }
 
-    // MARK: - codex-1 on step 10: a lit clip's white screen covered the warning
+    // MARK: - codex-1 on step 10: a lit clip's white screen covered the warning; since 1.17 the warning stands on it
 
     private func litUntilClearRig(_ mode: ResponseMode, camera position: CameraChoice,
                                   warningAfter: TimeInterval = 0.3, padQuietFor: TimeInterval? = nil) -> Rig {
@@ -268,11 +271,11 @@ final class Item152TwoGuardsTests: XCTestCase {
         return rig
     }
 
-    /// The armed screen draws a lit clip's white screen over the warning, so the early warning ended nothing and
-    /// nobody saw it (front camera, or Both, with the light on). The warning now ends the light, and the clip goes on
-    /// recording. Red at the codex-1 red commit: the light stayed on over the warning. Both's clips end through
-    /// `endBothClips`, counted apart; the count reaching 1 later shows it was live when it read 0 (Codex's note).
-    func testTheEarlyWarningEndsTheCaptureLightSoItCanBeSeen() {
+    /// The early warning comes while the clip is still lit (front camera, or Both), and the light stays: the warning is drawn on the
+    /// white screen (`Item290WarningLightTests`), so the rest of the clip shows whoever is there. The light goes with the clip. Red
+    /// at 1.17's red commit: the warning ended it, and up to two minutes were black. Both's clips end through `endBothClips`,
+    /// counted apart; the count reaching 1 later shows it was live when it read 0 (Codex's note).
+    func testTheEarlyWarningLeavesTheClipItsLight() {
         for position in [CameraChoice.front, .both] {
             let rig = litUntilClearRig(.alert, camera: position)
             let clipEnds = { position == .both ? rig.camera.bothClipEnds : rig.camera.clipEnds }
@@ -280,23 +283,25 @@ final class Item152TwoGuardsTests: XCTestCase {
             rig.engine.handleTrip(.motion)
             XCTAssertTrue(pump(until: { rig.engine.captureFlash }, timeout: 3), "\(position): the clip is lit")
             XCTAssertTrue(pump(until: { rig.engine.alertActive }, timeout: 1.5), "\(position): the warning shows")
-            XCTAssertFalse(rig.engine.captureFlash, "\(position): and the light that would cover it is off")
+            XCTAssertTrue(rig.engine.captureFlash, "\(position): and the light stays on")
             XCTAssertEqual(clipEnds(), 0, "\(position): while the clip still records")
             XCTAssertTrue(pump(until: { clipEnds() == 1 }, timeout: 6), "\(position): the clip ends later, once")
             XCTAssertTrue(pump(until: { rig.engine.state == .armed }, timeout: 6))
+            XCTAssertFalse(rig.engine.captureFlash, "\(position): and its light with it")
+            XCTAssertTrue(rig.engine.alertActive, "\(position): a control: the warning is still up")
             rig.engine.disarm()
         }
     }
 
-    /// The same for an escalation's warning during a lit clip (a sensor flood): it ended no light either.
-    func testAnEscalationsWarningEndsTheCaptureLight() {
+    /// The same for an escalation's warning during a lit clip (a sensor flood).
+    func testAnEscalationsWarningLeavesTheClipItsLight() {
         let rig = litUntilClearRig(.alert, camera: .front, warningAfter: 60)
         arm(rig)
         rig.engine.handleTrip(.motion)
         XCTAssertTrue(pump(until: { rig.engine.captureFlash }, timeout: 3), "the clip is lit")
         rig.engine.escalate(.flood)
         XCTAssertTrue(rig.engine.alertActive)
-        XCTAssertFalse(rig.engine.captureFlash, "the flood's warning can be seen")
+        XCTAssertTrue(rig.engine.captureFlash, "the flood's warning stands on the lit screen")
         rig.engine.disarm()
     }
 

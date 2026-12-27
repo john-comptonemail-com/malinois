@@ -43,7 +43,7 @@ final class Item96DownloadTests: XCTestCase {
     /// runs with a higher flood count: the download lands, and the count stays.
     func testADownloadKeepsWhatAFetchTaughtTheRecordMeanwhile() async throws {
         let store = EventStore()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
@@ -80,7 +80,7 @@ final class Item96DownloadTests: XCTestCase {
     /// the newly learned rear slot and leave the front slot available for a later retry.
     func testPartialDownloadUsesCameraLabelsLearnedDuringFetchAndCanRetryFront() async throws {
         let store = EventStore()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))

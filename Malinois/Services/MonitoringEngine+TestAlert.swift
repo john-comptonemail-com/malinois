@@ -106,7 +106,7 @@ extension MonitoringEngine {
 
     /// Whether the arming has not gone past its first screen: a test runs from Settings or that screen, and stops once a
     /// countdown begins (gpt-6.2-astra-m.5).
-    private var testAlertPhaseAllowsIt: Bool { state == .disarmed || state == .guidedAccessCheck }
+    private var testAlertPhaseAllowsIt: Bool { !countdownHasBegun }
 
     /// Whether the test `attempt` may go on, asked by iCloud's part after each wait: still this test (no countdown has
     /// ended it), the owner's switch on, and the arming not past its first screen (gpt-6.2-astra-m.5, GPT-6-m2.8).

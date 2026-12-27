@@ -113,19 +113,19 @@ final class Item265CopiesCheckTests: XCTestCase {
         XCTAssertEqual(phone.engine.cloudResetNotice, MonitoringCloudCoordinator.cloudReuploadNotice(requeued: 29, backupOn: true))
     }
 
-    /// A batch of the rest with no conclusive answer requeues nothing of its own; the next check asks again. Red: nothing
-    /// found.
+    /// A batch of the rest with no conclusive answer requeues nothing of its own; the next check asks again. The batches behind it are
+    /// asked about all the same (BACKLOG 290, the audit's 255). Red: nothing found.
     func testABatchWithNoAnswerRequeuesNothingOfItsOwn() async throws {
         let (phone, records) = try await checkPhone(count: 60)
         let newest = Set(records.prefix(10).map(\.id))
         let calls = Counter()
         phone.engine.cloudPresenceForTesting = { names in
             calls.value += 1
-            return calls.value == 3 ? nil : Self.present(names, newest)   // the rest's second batch: no answer
+            return calls.value == 2 ? nil : Self.present(names, newest)   // the rest's first batch: no answer
         }
         await phone.engine.checkCloudCopies()
         XCTAssertEqual(calls.value, 3, "the groups, then the rest in two batches")
-        XCTAssertEqual(pending(phone).count, 30, "the older picks and the first batch's")
+        XCTAssertEqual(pending(phone).count, 30, "the older picks and the second batch's")
     }
 
     /// Once a deletion is found, a batch of the rest with no answer is asked about at the next check, though that check's
@@ -421,6 +421,7 @@ final class Item265CopiesCheckTests: XCTestCase {
     }
 
     private func pending(_ phone: Item265Phone) -> [Event] {
-        phone.store.events.filter { $0.cloudSyncState == .pending }
+        // Not the entry that says so since 1.17 (BACKLOG 290's number 25).
+        phone.store.events.filter { $0.cloudSyncState == .pending && !$0.isStateChange }
     }
 }

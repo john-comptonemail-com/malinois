@@ -1,7 +1,7 @@
 # ADR 0068: The Mac verifier
 
-- **Status:** accepted: the owner's rulings of 2026-10-31 ("1 - a, 2 - a, 3 - a"). Built on `claude/1.10`, 2026-10-31
-  (phase 5's steps 1 and 2), then the bundle's README and SECURITY.md's section (step 3; the owner: "wording approved").
+- **Status:** accepted: the developer's rulings of 2026-10-31. Built on `claude/1.10`, 2026-10-31
+  (phase 5's steps 1 and 2), then the bundle's README and SECURITY.md's section (step 3; the wording approved by the developer).
   Amended 2026-10-31 (item 182; below): two more problems; and 2026-11-01 (Codex's change review; below): what a key a
   later key follows may have signed; and again 2026-11-01 (item 185; below): an earlier revision's attachments, and what
   a ZIP unpacked to. Amends ADR 0065: the core takes the App ID's hash; and ADR 0067: the README in the layout.
@@ -25,7 +25,7 @@ from a stranger.
 
 - **The core takes the App ID's hash.** `EvidenceVerifier.certify` and `EvidenceBundle.check` take the SHA-256 of the
   App ID, as Apple writes it into every attestation; the forms that take the App ID hash it and call them.
-- **The verifier knows Malinois by that hash** (the owner's ruling 1 (a)): `MalinoisVerifier.appIDHash`, the 32 bytes
+- **The verifier knows Malinois by that hash** (the developer's ruling 1 (a)): `MalinoisVerifier.appIDHash`, the 32 bytes
   every Malinois attestation carries, so nothing new is published and the team ID stays out of the source. A test ties
   it to the hash in the iPhone Air's attestation (the Phase 0 fixture).
 - **Apple's root is built in** (ruling 2 (a)): Apple's App Attestation Root CA, byte for byte the file Apple publishes
@@ -45,9 +45,9 @@ from a stranger.
   version, build or team settings of its own. The release tools export, compare and sweep `MalinoisVerifier/` from its
   first commit (`ed1fb332`), and their tests build it with the reader's command.
 
-- **The bundle's README** (`README.txt`, beside the index; `EvidenceBundle.readme`), in the owner's approved words:
+- **The bundle's README** (`README.txt`, beside the index; `EvidenceBundle.readme`), in the developer's approved words:
   what the archive is, where the verifier's source is and how to run it, that the README is not signed and that the
-  verifier does not read it. A test pins the words; a change to them is a change for the owner. SECURITY.md's
+  verifier does not read it. A test pins the words; a change to them is a change for the developer. SECURITY.md's
   "Evidence someone else can check" says what the signatures are, what a bundle holds, and what a passing check shows
   and cannot; the public README's "Checking an evidence bundle" waits in `tools/release/readme-edits/1.10.json` for
   1.10's stage.
@@ -80,7 +80,7 @@ A restore from a backup brings a new key (App Attest's keys survive no restore, 
 statement names the key it follows but not where that key ended. The verifier finds missing counters only below the
 highest it is shown, so the old key's last signatures, an absence statement among them, can go without a trace when
 the restored backup was edited, or simply older (Codex's codex-2 on `73441cbe`). Nothing kept on the phone alone can
-show where the old key ended: the restored files are all it has. The owner chose to say so (2026-10-31: "2 - a"): under
+show where the old key ended: the restored files are all it has. The developer chose to say so (2026-10-31): under
 COUNTERS, for each key a later certified key follows, the report says that any signatures it made after its last one
 in the bundle cannot be accounted for; for a key the bundle's unsigned index leaves out too, with none of its counters
 at hand (Codex's codex-2 on `417158fe`). A limit of the check, not a problem: such a bundle can still pass. SECURITY.md
@@ -88,7 +88,7 @@ narrows its two claims to the export's own key.
 
 ## Amendment (2026-11-01, item 185): an earlier revision's attachments, and what a ZIP unpacked to
 
-The full review of 1.10 found two things the verifier should do (BACKLOG item 185; the owner: "yes"):
+The full review of 1.10 found two things the verifier should do (BACKLOG item 185; approved by the developer):
 
 - **Attachments an earlier revision signed** (ds4agent-3). The phone's storage limit can remove a photo or clip it had
   uploaded, and the record's next revision is signed without it; the verifier checked attachments against the last

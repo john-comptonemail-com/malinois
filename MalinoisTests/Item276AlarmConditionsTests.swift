@@ -37,7 +37,7 @@ final class Item276AlarmConditionsTests: XCTestCase {
     /// A free-tier phone in Stealth with the switch on, armed at once, as `configure` then sets it.
     private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
                          _ configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.jammingResponse = true
@@ -193,9 +193,9 @@ final class Item276AlarmConditionsTests: XCTestCase {
     }
 
     /// An interruption's record gets only the first quick send when it is written: that send failing on the network
-    /// sounds nothing; the full retry as Malinois comes back to the screen, failing the same way, sounds the alarm
-    /// (gpt6.3-astra-f4w5; SECURITY.md: "its failure is silent until a full retry fails").
-    func testAnInterruptionsFirstSendFailingIsSilentAndItsRetryFailingSoundsTheAlarm() async throws {
+    /// sounds nothing, and nor does the full retry as Malinois comes back to the screen, failing the same way: only a trip's own first full send
+    /// starts the alarm (BACKLOG 290, the response page's change 3; until 1.17 the retry did, gpt6.3-astra-f4w5). Red: it does.
+    func testAnInterruptionsSendsFailingAreSilentTheFirstAndTheRetry() async throws {
         let phone = try await armedPhone()
         defer { phone.engine.disarm() }
         phone.saves.answer = { $0.recordID.recordName.hasPrefix("meta-v2-") ? CKError(.networkFailure) : nil }
@@ -210,9 +210,10 @@ final class Item276AlarmConditionsTests: XCTestCase {
         XCTAssertEqual(phone.saves.attempted(name).count, 3, "the first send's three tries, and nothing more")
         XCTAssertNil(phone.engine.escalation, "the first send's failure is silent")
         phone.engine.handleScenePhase(true)   // back on the screen: the retry, a full upload
-        let loud = await Item265Rig.waitUntil(timeout: 15) { phone.engine.escalation == .blackout }
-        XCTAssertTrue(loud, "the retry's failure sounds the alarm")
-        XCTAssertGreaterThan(phone.saves.attempted(name).count, 3, "the retry tried the record again")
+        let triedAgain = await Item265Rig.waitUntil(timeout: 15) { phone.saves.attempted(name).count >= 6 }
+        XCTAssertTrue(triedAgain, "the retry tried the record again, three times - a control: \(phone.saves.attempted(name).count)")
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        XCTAssertNil(phone.engine.escalation, "and its failure is silent")
     }
 
     /// Malinois checks the iCloud account before it decides whether a record may leave the iPhone, so that check failing

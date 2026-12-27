@@ -53,7 +53,7 @@ final class Item153SettingsRecordsTests: XCTestCase {
     }
 
     /// A trial install with no grace period and Guided Access not required, launched on `settings`.
-    private func makeRig(_ settings: AppSettings = AppSettings(), configure: (AppSettings) -> Void = { _ in }) -> Rig {
+    private func makeRig(_ settings: AppSettings = AppSettings(alarm: true), configure: (AppSettings) -> Void = { _ in }) -> Rig {
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         configure(settings)
@@ -123,7 +123,7 @@ final class Item153SettingsRecordsTests: XCTestCase {
         XCTAssertEqual(words("settingSet.responseMode.stealth"), "Response mode set to Stealth (covert) in Settings")
         XCTAssertEqual(words("settingSet.sensitivity.motion.low"), "Device motion sensitivity set to Low in Settings")
         XCTAssertEqual(words("settingSet.sensitivity.audio.high"), "Sound sensitivity set to High in Settings")
-        XCTAssertEqual(words("settingSet.gracePeriod.60"), "Arming grace period set to 60 s in Settings")
+        XCTAssertEqual(words("settingSet.gracePeriod.60"), "Arming delay set to 60 s in Settings")
         XCTAssertEqual(words("settingSet.cameraReadiness.battery"), "Camera battery mode set to Battery saver in Settings")
         XCTAssertEqual(words("settingSet.illumination.off"), "Illumination set to Off in Settings")
         XCTAssertEqual(words("settingOn.biometricUnlock"), "Face ID or Touch ID unlock switched on in Settings")
@@ -201,11 +201,14 @@ final class Item153SettingsRecordsTests: XCTestCase {
     }
 
     /// The update's first launch: the baseline 1.8.1 recorded lacks the seven, and launch adopts them without a record,
-    /// before Settings can edit them, so the first visit's change is caught (ADR 0019's first look).
+    /// before Settings can edit them, so the first visit's change is caught (ADR 0019's first look). Each of the seven: one that the
+    /// launch did not take over, say a tripwire's sensitivity, could be lowered at that visit with nothing in the log (BACKLOG 290,
+    /// the audit's 103).
     func testABaselineFrom181AdoptsTheSevenAtLaunch() throws {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
+        settings.biometricUnlock = true
         let recorded181 = ProtectionSettings(tripwires: settings.enabledSensors,
                                              requireGuidedAccess: settings.requireGuidedAccess,
                                              otherDeviceAlerts: settings.notifyOtherDevices,
@@ -214,7 +217,13 @@ final class Item153SettingsRecordsTests: XCTestCase {
         let rig = makeRig(settings)   // the update's first launch
         XCTAssertEqual(settingsRecords(rig), [], "launch adds no row")
         rig.settings.responseMode = .stealth
+        rig.settings.sensitivities[.motion] = .low
+        rig.settings.gracePeriodSeconds = 60
+        rig.settings.cameraReadiness = .batterySaver
+        rig.settings.illumination = .off
+        rig.settings.biometricUnlock = false
+        rig.settings.cloudRetention = .months1
         rig.engine.recordProtectionChanges()   // the first Settings visit closes
-        XCTAssertEqual(settingsRecords(rig), ["settingSet.responseMode.stealth"], "the first visit's change is caught")
+        XCTAssertEqual(settingsRecords(rig).sorted(), everyKind.sorted(), "the first visit's changes are caught, each once")
     }
 }

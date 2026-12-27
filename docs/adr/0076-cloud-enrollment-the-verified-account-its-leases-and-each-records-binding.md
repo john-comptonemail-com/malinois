@@ -1,26 +1,26 @@
 # ADR 0076: Cloud enrollment: the verified account, its leases and each record's binding
 
-- **Status:** accepted: the owner's rulings on ADR 0039 (1.5.1, 2026-10-11: option B of the reinstall recovery
+- **Status:** accepted: the developer's rulings on ADR 0039 (1.5.1, 2026-10-11: option B of the reinstall recovery
   options) and on the fifteen sections added to it after its decision (1.5.1 to 1.10, 2026-10-11 to 2026-10-30), with
   ADR 0045's change to the alert extension, as they stand in 1.11 (83). It states the design those sections built one
-  review at a time (BACKLOG item 186; the owner, 2026-11-01: "a, rule approved"); ADR 0039 keeps its decision as made.
+  review at a time (BACKLOG item 186; the developer, 2026-11-01); ADR 0039 keeps its decision as made.
   Each defect, the review that found it and the ruling: the BACKLOG items named below. Amended 2026-11-16 (BACKLOG item
-  123's remainder; the owner: "a", item 248's round d): a binding that cannot be written when its record is made, or
+  123's remainder; the developer's ruling, item 248's round d): a binding that cannot be written when its record is made, or
   read, is owed and written later, to the account in force when the record was made (section 4); the amendment's
   example and the restore's rebuild made right in round d2 (2026-11-17; GPT-6-d.5 and d.6).
 - **Amended by ADR 0094, since superseded with it by ADR 0097 (the next note)** (1.14): a record can be made while the enrollment file cannot be read (the launch's recovery
   with the app on screen before the phone's keys arrive), where this record knew of none; its binding is owed and
   written at the file's first read, as this record has it. And a binding written to the account can be turned to the
   hold afterwards, in that one case; nothing binds a record at an upload, as before.
-- **Amended by ADR 0097** (1.14's round h; the owner, 2026-11-18: "ADR 0097 approved, wording approved"), in ADR
+- **Amended by ADR 0097** (1.14's round h; the developer, 2026-11-18), in ADR
   0094's place: section 4's binding owed while the file cannot be read is written at the file's first read as the
   backup rule decided it when the record was made (to no account for a record made while backup was off or not known;
   otherwise, as before, to the account the file names then); and no binding is changed once written, ADR 0094's one
   change toward the hold having gone with it.
 - **Corrected** (round i, 2026-11-18; BACKLOG item 252, the documents sweep): section 4's binding rule and the
   pruning's list name ADR 0097's decision 7.
-- **Amended by ADR 0098** (round j; the owner, 2026-11-19: "b, Mythos now", then "a", then "ADR 0098 and 0099
-  approved, wording approved"): a record written again under its first ID is bound only to the account its first
+- **Amended by ADR 0098** (round j; the developer, 2026-11-19):
+  a record written again under its first ID is bound only to the account its first
   writing was tied to (its binding's, or its copy's), or to none, never to the account verified at its second writing;
   and the bindings' pruning waits until the evidence signer has named the lines it still owes (the paragraph on the
   pruning below).
@@ -36,7 +36,7 @@ Deleting and reinstalling the app must not turn a new app PIN into access to the
 restored from a backup, or signed into another iCloud account, must not upload one account's evidence to another or
 read another's. ADR 0039 (1.5.1) decided that the owner verifies each installation and iCloud account with iOS's
 device-owner authentication, that every iCloud step needs a lease on the verified account, and that each record is
-bound to an account when it is made. Fifteen sections followed, from reviews, audits and the owner's reports: the
+bound to an account when it is made. Fifteen sections followed, from reviews, audits and the developer's reports: the
 screens' words, a temporary iCloud answer that is not an account change, the iCloud-copies check, the bindings' size
 and durability, a restore that holds every restored record, the alert switch's "off", and a restored record's reads.
 This record states the design they built, as it stands; ADR 0039 lists them, each with the section here that states it
@@ -167,7 +167,7 @@ ADR 0075 states.
 - The grant's file is excluded from device backups, so a phone restored from its backup has neither the grant nor the
   bindings. Once a complete log is readable, a one-time rebuild holds every first-hand record the log holds, tied to
   no account, whatever its history, and notes each as restored, its upload history unknown, in the same write as its
-  binding (`holdRestoredEvents`, `restoredHolds`; item 163's codex-7, item 166's codex-29 and codex-31; the owner's
+  binding (`holdRestoredEvents`, `restoredHolds`; item 163's codex-7, item 166's codex-29 and codex-31; the developer's
   rulings (a), hold rather than guess). Other devices' copies are left unbound, for the next fetch from the verified
   account to bind. An update from before 1.5.1 runs the same rebuild. A binding already there is never relabelled, nor
   one owed since its write failed (section 4; round d2).
@@ -177,7 +177,7 @@ ADR 0075 states.
   tied to no account carries no note and can be marked: a known limit, which SECURITY.md states.
 - A restored record makes no claim of its own for a read: as for a record another device made, the account that
   supplied a copy under its ID reads it, and before any copy was seen there is nothing to read (item 180's A6; the
-  owner's ruling (a), 2026-10-30).
+  developer's ruling (a), 2026-10-30).
 - Records made after the restore bind as section 4 says. The cost is the owner's: with one account only, a restored
   record that had not reached iCloud before the backup never uploads, and a copy later deleted from iCloud is not put
   back for a restored record.
@@ -224,3 +224,61 @@ ADR 0075 states.
   cut power.
 - Not taken: the account identity cached to skip the lookup (ADR 0075); record reads in the alert extensions, which
   cannot check this installation's grant.
+
+## Amendment (2026-12-22, 1.17): the alerts' switch with no verified account, and one lookup after iOS's notice
+
+From the full review of 1.17 (full-81 and full-82, BACKLOG 278).
+
+- **With no verified account the alerts' switch is this iPhone's own** (`MonitoringEngine.alertsAreLocal`): none was ever verified
+  here, another account has been seen since, or iOS says that there is none. "Off" then takes the same device-owner check and saves
+  the choice on this iPhone alone, which ends its alerts to its Apple Watch (ADR 0043) and its own setups; it is asked again after the
+  check whose the switch is, since the account can come back meanwhile. "On" takes no check, and notes the account's setup as owed, so
+  that Settings, its iCloud page and the five-minute check see to it once the account is back. Before,
+  the switch waited for a lease that could not come, so it went back to on for good, and Settings warned of an account that nothing
+  the owner wanted needed. iCloud is asked first: where it names the verified account, the change is the account's, as section 2 says.
+  Alerts that any device has set up in the account stay, and Settings says so beside the switch. A verified installation that only
+  waits for iCloud is not one of these: its change fails, and says so, as before. **A limit:** turned off here and then signed in
+  again, the switch reads off while the account's alerts are still set up. They go on coming; turning it on and off again removes them.
+- **After iOS's account-changed notice the name is looked up once** (`nameAnAwaitedAccount`), when iOS then says that the account is
+  ready, this installation was verified before and Pro is active; and again as Settings opens, for a notice whose lookup failed or
+  came before iOS had an account again. Without Pro nothing else looks an account up, so another one seen for a moment would have held
+  every later record for good. Until 1.17 the notice voided every lookup under way and nothing asked
+  again, so Settings went on saying "This iPhone is verified", with no Verify button, while another account was signed in. The answer
+  is applied as every lookup's is; so another account is noted, and records are held (section 4), from that answer on and not from the
+  next upload's. A failure goes on no record for the sweep. **Not taken:** the sweep and Home's owed pull with it. They would change when
+  uploads start, while armed too, and wait for 1.18.
+- Tests: `Item278ReviewTests`.
+
+## Amendment (2026-12-22, 1.17): another account, said and recorded
+
+BACKLOG item 290's number 24 (the developer, 2026-12-22). Whoever has Malinois's PIN and the
+iPhone's passcode could verify another iCloud account, and the evidence went there from then on without a trace; and while another account
+was signed in, Home and the arming list said "Verify iCloud access in Settings", which leads the owner to do that very thing. Now:
+
+- **An entry:** a verification that changes the verified account writes "iCloud access verified for another iCloud account than before:
+  new events and alerts go there". Home counts it as new (ADR 0018). It is bound as any entry made then, so it goes to the account
+  verified now: whoever did it knows it already. The first verification, and the same account again, write none.
+  It is written once the grant is saved, before iCloud is asked again. With iCloud backup off, when nothing new goes there, it ends
+  after "than before".
+- **Words of their own** on Home and in the arming list, and for a test alert, while iCloud names another account than the verified one
+  and iOS has an account: that this is so, with one's own account as the first way out. Signed out since, or never verified, the words
+  are as before.
+- **(Amended 2026-12-23, the developer)** Home goes on saying it while iOS calls the account temporarily unavailable, or can't say:
+  only no account, or a restricted one, ends it. The arming list has a line of its own on such a state, which stands there alone.
+- **(Amended 2026-12-23, the developer)** Settings' iCloud row says "Another account", in amber, whatever is switched on, as Home
+  does. Where two things are wrong, Home's order holds: with backup on, what iOS says of the account comes first, as Home's iCloud row
+  stands above that line; with backup off, where Home has that line alone, the other account does.
+
+Settings' own page says "Cloud access paused" and offers Verify in this case, under the sentence on the other account. Since 2026-12-23 that
+sentence goes by the same fact as the row and Home: it is there from Malinois's start on, before iCloud names the account again; it is
+not there while iOS has no account, or a restricted one; and a verification that did not go through is said after it, not in its place. Tests: `Item290AfterSettingsTests`, `Item140HomePauseTests`,
+`Item278SettingsRowsTests`, `Item278ReviewTests`.
+
+## Amendment (2026-12-22, 1.17): a restored log says so
+
+BACKLOG item 290's number 31 (the developer, 2026-12-22). A restore from a backup puts an earlier event
+log in place of the one that was there, which can hide what happened since. The bindings' one-time rebuild already ran then, since the
+backup leaves this file out, and said nothing. Now, where Malinois can tell that this happened, the rebuild writes one entry: "This event log may come from a backup: events recorded after Dec 14, 2026 at 2:15 PM may
+be missing", with the time of the newest record it held. Home counts it as new (ADR 0018). "May", for iCloud can bring the later records back,
+and a move to a new iPhone looks the same. It is written only once the rebuild is saved. **Limit:** Malinois can't tell every restore, so a
+log without this entry can still be an older one. Test: `Item290AfterSettingsTests`.

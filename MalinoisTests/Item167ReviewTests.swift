@@ -226,6 +226,28 @@ final class Item167ReviewTests: XCTestCase {
         rig.engine.disarm()
     }
 
+    /// With Camera off, nothing is recorded, so the standard warning doesn't say so (A14, full-255; the owner, 2026-12-22: "3 - 7
+    /// approved"); the owner's own message stays as it is, and with Camera on the standard one does, as App Review wants recording named
+    /// (the tests above). Red: "Recording in progress." with no camera.
+    func testWithCameraOffTheStandardWarningClaimsNoRecording() throws {
+        var timing = Self.padTiming
+        timing.disarmActivityGrace = 0.5
+        timing.alertDuration = 6
+        let rig = makeRig(timing: timing) { $0.responseMode = .alert; $0.enabledSensors.remove(.camera) }
+        arm(rig)
+        try withArmedScreen(rig) { screen in
+            rig.engine.beginDisarmEntry()
+            settle(0.8)
+            rig.engine.handleTrip(.motion)
+            let words = "This device is protected. Unauthorized access has been logged."
+            XCTAssertTrue(pump(until: { screen.shown.contains(words) }, timeout: 4), "\(screen.shown)")
+            XCTAssertFalse(screen.shown.contains(Self.message), "\(screen.shown)")
+            rig.settings.alertMessage = "Hands off."
+            XCTAssertTrue(pump(until: { screen.shown.contains("Hands off.") }, timeout: 2), "\(screen.shown)")
+        }
+        rig.engine.disarm()
+    }
+
     /// codex-4 on 0920241: at the largest text size on the short screens, with the camera running, the warning above
     /// the open pad shows its whole default message, and the REC badge, the armed time and the warning all sit above
     /// the pad's title; a message of the owner's own at its longest (300 characters) keeps to four lines there, the
@@ -596,7 +618,7 @@ final class Item167ReviewTests: XCTestCase {
         let verified = await enrollment.enroll(account: "account-a", resolve: { "account-a" })
         XCTAssertTrue(verified, "a verified installation")
         let store = EventStore()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         let cloud = CloudExfiltrator(enrollment: enrollment)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
@@ -720,7 +742,7 @@ final class Item167ReviewTests: XCTestCase {
 
     private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
                          _ configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         configure(settings)

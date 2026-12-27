@@ -9,6 +9,7 @@
 //  red at that commit; the guards say so. For 1.16.1, and for 1.17 as it is.
 //
 
+import UIKit
 import XCTest
 @testable import Malinois
 
@@ -230,5 +231,23 @@ final class Item290AutoLensTests: XCTestCase {
             XCTAssertFalse(phone.engine.phonePosition.isRunning, what)
             phone.engine.cancelArming()
         }
+    }
+
+    /// Malinois asks iOS to report how the phone lies, which Auto goes by where the accelerometer has said nothing for a second.
+    /// Unasked, iOS says "unknown" and such a phone, left face down, takes its photos with the camera that sees only the table
+    /// (BACKLOG 290, the audit's 24). iOS counts the requests of everything that asked before, so those are taken back first, and
+    /// made again at the end.
+    func testMalinoisAsksIOSHowThePhoneLies() {
+        let device = UIDevice.current
+        var takenBack = 0
+        while device.isGeneratingDeviceOrientationNotifications, takenBack < 100_000 {
+            device.endGeneratingDeviceOrientationNotifications()
+            takenBack += 1
+        }
+        defer { for _ in 0..<takenBack { device.beginGeneratingDeviceOrientationNotifications() } }
+        XCTAssertFalse(device.isGeneratingDeviceOrientationNotifications, "nobody asks - a control")
+        let phone = autoPhone(Clock())
+        XCTAssertTrue(device.isGeneratingDeviceOrientationNotifications, "asked for as the engine is made")
+        XCTAssertEqual(phone.engine.state, .disarmed, "before any arm - a control")
     }
 }

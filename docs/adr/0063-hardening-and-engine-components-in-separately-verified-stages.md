@@ -3,8 +3,8 @@
 - **Status:** accepted; stages 1 to 4 implemented and their simulator checks passed on the candidate `42791a33`, and
   again on the candidate `de9a0045` (`docs/verification/1.9-development.md`); stage 5: the Xcode Cloud Test action run
   on `de9a0045`'s files on 2026-10-30 (the gate's 1,683 tests; its 43 failures all from the test machine, which has
-  neither the project's files nor a working audio device for the speaker setting; both gaps accepted by the owner), and
-  TestFlight 80, archived from `de9a0045`, passed every step on the owner's devices on 2026-10-30, live iCloud alerts
+  neither the project's files nor a working audio device for the speaker setting; both gaps accepted by the developer), and
+  TestFlight 80, archived from `de9a0045`, passed every step on the developer's devices on 2026-10-30, live iCloud alerts
   included; the device checks it could not walk stay unobserved (`store/DEVICE_TEST_CHECKLIST.md`)
 - **Date:** 2026-10-29
 - **Summary:** 1.9's cloud and recovery fixes, then the engine's split into a cloud coordinator, a trip responder and an
@@ -12,12 +12,12 @@
 
 ## Authority and base
 
-The owner said, "Let's proceed with 1.9 on top of this", after the 1.8.2 repair passed all 1,603 tests on
+The developer ruled that 1.9 goes ahead on top of this, after the 1.8.2 repair passed all 1,603 tests on
 iOS 18.0 and iOS 26.5. Development therefore starts on `codex/1.9` from repair documentation commit
 `8051aecf28057d0642b8ccd11a49d1a203bf4b3d` (tested source `aef95dad`). This supersedes the earlier wait
 for approval day for development. It does not authorize a merge, archive, publication, submission change or
-public push. The submitted 1.8.2 build remains unchanged. Codex's ledger updates stayed local at the owner's request;
-they came to `main` when 1.9 returned to Claude (the owner: only Codex had been asked to keep them local).
+public push. The submitted 1.8.2 build remains unchanged. Codex's ledger updates stayed local at the developer's request;
+they came to `main` when 1.9 returned to Claude (the developer: only Codex had been asked to keep them local).
 
 The scope and architectural decisions are the existing rulings in items 158, 160, 173, 175 and 178, read from
 `origin/main` at `0ce553eaa689c5378f9d3d12acfa64b87be49360`. No evidence signing or camera app ships here.
@@ -36,7 +36,7 @@ The scope and architectural decisions are the existing rulings in items 158, 160
    Zero failures are required; any unavailable-feature skips must name the tests and reasons. This is once per
    candidate, not every intermediate gate. Run the final full suites on 18.0 and the current runtime.
 5. Verify the private Xcode Cloud Test action and count. Device walks and live iCloud checks remain explicit
-   evidence requirements; simulator results do not substitute for them. Release actions wait for the owner.
+   evidence requirements; simulator results do not substitute for them. Release actions wait for the developer.
 
 ## Temporary thumbnail path inventory
 

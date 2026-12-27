@@ -50,7 +50,7 @@ final class Item153BindingFlushTests: XCTestCase {
     /// The real path: a trip binds its event and journals it; the binding reached the medium before the journal's
     /// line did, as the order of the two calls on every path puts it.
     func testATripsBindingIsSyncedBeforeItsJournalLine() {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.captureMode = .photo

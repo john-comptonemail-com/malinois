@@ -1,11 +1,14 @@
 # ADR 0089: One derived phase answers whether an armed session's sensors are running
 
-- **Status:** accepted (the owner, 2026-11-16: "ADR 0089 approved"; BACKLOG items 247 and 248, round b: the
+- **Status:** accepted (the developer, 2026-11-16; BACKLOG items 247 and 248, round b: the
   inventory's M1, ruled to be named in 1.14). Corrected the same day before its code was committed (Claude, told to
-  the owner): the phase reads whether the sensors have started, not the card's flag (decision 1 says why). Amended
-  the same day after Fable's look at round b found two places this decision had left out (the owner: "a"; item 248's
+  the developer): the phase reads whether the sensors have started, not the card's flag (decision 1 says why). Amended
+  the same day after Fable's look at round b found two places this decision had left out (the developer's ruling; item 248's
   round b2): the camera's warming again after a failure, and the arming flow's cancel that needs no PIN, ask the
   phase too (decision 2); decision 2's last sentence and the consequences' D1 test made exact.
+- **Superseded in part by ADR 0122** (1.17, BACKLOG 290): decision 1's "derived, never stored" and decision 4. The phase
+  is read from the armed session's one value, which also gives `state`, so neither has a setter. Decision 2's questions
+  and decision 3 stand.
 - **Date:** 2026-11-16
 
 ## Context
@@ -26,7 +29,7 @@ covert (past the card); they are running and no trip is being answered; or the p
 One site asked the wrong question (item 247's D1, CONFIRMED by reading): the charger handler tests `.armed`, so a
 plug-in under the card, with the Power tripwire off, left the camera cold for the whole armed session in Auto, though
 SECURITY.md says charging keeps the camera ready; an unplug there left it warm on battery. The camera standby check has
-the same test. The owner ruled this machine named in 1.14 (item 247's ruling 2 (a)).
+the same test. The developer ruled this machine named in 1.14 (item 247's ruling 2 (a)).
 
 ## Decision
 

@@ -123,23 +123,16 @@ final class Item165ReviewTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "then the photo goes")
     }
 
-    // MARK: - A2: the arming screen's Vision note with Both cameras
+    // MARK: - A2: the arming screen's Vision note
 
-    /// item 165's A2: with Both cameras the arming screen said only that Vision watches through the front camera, also
-    /// when the camera is kept cold (Battery saver, and Auto on battery). The readiness caveat now comes with the Both
-    /// note; the tap's own failure still says only that.
-    func testTheVisionNoteSaysWhenTheCameraIsColdWithBothCameras() {
+    /// item 165's A2: the countdown says when the camera is kept cold (Battery saver, and Auto on battery), whichever camera is
+    /// chosen; it once left that out with Both. The tap's own failure still says only that. Which camera Vision watches through is
+    /// a line of the arm check's list since 1.17 (`Item290VisionLensLineTests`).
+    func testTheVisionNoteSaysWhenTheCameraIsCold() {
         for readiness in CameraReadiness.allCases {
-            let both = ArmingView.visionGuidance(tapUnavailable: false, both: true, readiness: readiness)
-            let single = ArmingView.visionGuidance(tapUnavailable: false, both: false, readiness: readiness)
-            if readiness == .instant {
-                XCTAssertEqual(both, [ArmingView.visionBothNote], "kept warm: \(readiness)")
-                XCTAssertEqual(single, [], "kept warm: \(readiness)")
-            } else {
-                XCTAssertEqual(both, [ArmingView.visionBothNote, ArmingView.visionWarmOnlyNote], "cold on battery: \(readiness)")
-                XCTAssertEqual(single, [ArmingView.visionWarmOnlyNote], "cold on battery: \(readiness)")
-            }
-            XCTAssertEqual(ArmingView.visionGuidance(tapUnavailable: true, both: true, readiness: readiness),
+            XCTAssertEqual(ArmingView.visionGuidance(tapUnavailable: false, readiness: readiness),
+                           readiness == .instant ? [] : [ArmingView.visionWarmOnlyNote], "\(readiness)")
+            XCTAssertEqual(ArmingView.visionGuidance(tapUnavailable: true, readiness: readiness),
                            [ArmingView.visionUnavailableNote], "the tap's own failure: \(readiness)")
         }
     }

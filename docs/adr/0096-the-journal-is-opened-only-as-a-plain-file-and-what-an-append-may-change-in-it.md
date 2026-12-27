@@ -1,17 +1,19 @@
 # ADR 0096: The journal is opened only as a plain file, and what an append may change in it
 
-- **Status:** accepted (the owner, 2026-11-18: "ADR amendments approved, wording approved"; proposed the same day on
-  the owner's "a" to gpt6.2-astra's look at round f,
+- **Status:** accepted (the developer, 2026-11-18; proposed the same day on
+  the developer's ruling on gpt6.2-astra's look at round f,
   its findings f.5 and f.8, and a second path inventory; BACKLOG item 252, round g). It restates ADR 0090's decision 5
   as it now stands, that decision having been amended once and corrected twice, with two changes: the append and the
   checkpoint no longer follow a link in the journal's place, and an append that cannot look at the journal's last byte
   ends what is there. ADR 0090's other decisions stand, and so does ADR 0005, the journal itself, as amended.
-  Corrected as its code was written (Claude, told to the owner): decision 2 said the append and the checkpoint both
+  Corrected as its code was written (Claude, told to the developer): decision 2 said the append and the checkpoint both
   open the journal without following a link; the append does, and the checkpoint first looks at what is there,
   following no link, and reads only a plain file, as the launch's reading does.
-- **Corrected** (1.14's round h; the owner, 2026-11-18: "ADR 0097 approved, wording approved"; gpt6.2-astra-g.12, BACKLOG
+- **Corrected** (1.14's round h; the developer, 2026-11-18; gpt6.2-astra-g.12, BACKLOG
   item 252): decision 2 said the checkpoint reads the journal "as the launch's reading does"; the launch's reading
   also reads where the look itself failed, and the decision now says so.
+- **Amended 2026-12-23** (1.17, BACKLOG 290's full-180; the developer, that day): decision 1's line on Home no longer goes when
+  Malinois closes, but once the Event Log has been opened after Home could show it.
 - **Date:** 2026-11-18
 
 ## Context
@@ -39,9 +41,15 @@ gpt6.2-astra's look at round f found two things in the append (BACKLOG item 252)
 
 1. **What Home is told** (ADR 0090's decision 5, unchanged). When a launch cannot read the journal, because it is
    unreadable or is not a plain file, or when a line that ended does not decode, an empty line included, whether a
-   launch or the checkpoint meets it, Home shows one line until Malinois closes, in the owner's words of 2026-11-16:
+   launch or the checkpoint meets it, Home shows one line (until when: below), in the developer's words of 2026-11-16:
    "The event journal couldn't be read in full - an event recorded just before Malinois last closed may be missing
    from the log." A torn last line, one with no newline after it, says nothing, by design (item 144's F5).
+   **Until when** (amended 2026-12-23): until 1.16 the line went when Malinois closed, so a start that nobody saw, a silent
+   push's, used it up, and the log has no entry of the damage. Since 1.17 it is kept, also across starts, until the
+   Event Log is opened, behind its gate, after Home was in front for a second with nothing over it. Looking at Home
+   takes nothing away: anybody can look at Home. A log that a tapped alert opens before Home could be read leaves the
+   line. A damaged line that Home was told of is not told again as the checkpoint drops it; new damage is, also where it
+   is found while the log is open.
 2. **The journal is opened only as a plain file.** The append opens the journal without following a link, and goes on
    only when what it has opened is a plain file. The checkpoint reads the journal only where a look that follows no
    link has found a plain file. The launch's reading (ADR 0090's decision 3) refuses whatever such a look finds not to

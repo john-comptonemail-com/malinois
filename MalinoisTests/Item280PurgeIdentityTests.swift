@@ -229,10 +229,12 @@ final class Item280PurgeIdentityTests: XCTestCase {
     /// not counted, and an honest old record beside it, C, is purged; the same in the legacy type, `meta-D` naming E
     /// skipped and `meta-F` purged. A guard: the tests above stand iCloud in with the walk's rule applied by the
     /// stand-in, so they cannot fail if the walk stops applying `purgeWalkEvents`; this test does, and it fails too if
-    /// either type's results are dropped.
+    /// either type's results are dropped. G is honest and of yesterday: whatever period the owner chose, its photos and clips stay
+    /// (BACKLOG 290, the audit's 189).
     func testTheRealWalkSkipsARecordWhoseFieldNamesAnotherEvent() async throws {
         let (a, b, c) = (UUID(), UUID(), UUID())
         let (d, e, f) = (UUID(), UUID(), UUID())
+        let g = UUID()
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         let enrollment = CloudEnrollment(file: root.appendingPathComponent("grant-284/state.json"), authenticate: { _ in true })
         let granted = await enrollment.enroll(account: "owner", resolve: { "owner" })
@@ -255,8 +257,11 @@ final class Item280PurgeIdentityTests: XCTestCase {
             record["eventID"] = field.uuidString as CKRecordValue
             return record
         }
-        let pages = [CloudExfiltrator.metaRecordTypeV2: [old(a, field: b), old(c, field: c)],
-                     CloudExfiltrator.metaRecordType: [legacy(d, field: e), legacy(f, field: f)]]
+        let yesterday = icloud.server.addingTimeInterval(-86_400)
+        let recent = DatedRecord(name: "meta-v2-" + g.uuidString, created: yesterday, modified: yesterday)
+        recent.encryptedValues["eventID"] = g.uuidString as CKRecordValue
+        let pages: [String: [CKRecord]] = [CloudExfiltrator.metaRecordTypeV2: [old(a, field: b), old(c, field: c), recent],
+                                           CloudExfiltrator.metaRecordType: [legacy(d, field: e), legacy(f, field: f)]]
         cloud.readSubmitForTesting = { operation in
             guard let query = operation as? CKQueryOperation else { return }
             let type = query.query?.recordType ?? "a later page"
@@ -282,9 +287,74 @@ final class Item280PurgeIdentityTests: XCTestCase {
                        "a control: both record types walked by query")
         XCTAssertEqual(Set(icloud.batches.joined().map(\.recordName)),
                        Set([c, f].flatMap { CloudExfiltrator.fullMediaRecordNames(for: $0) }),
-                       "C's and F's alone: nothing of A's, B's, D's or E's")
-        XCTAssertEqual(result.eventsExamined, 2, "A's and D's records not counted")
+                       "C's and F's alone: nothing of A's, B's, D's or E's, nor of yesterday's G's")
+        XCTAssertEqual(result.eventsExamined, 2, "A's, D's and G's records not counted")
         XCTAssertFalse(result.failed, "skipping it is no failure")
+    }
+
+    /// The clean-up goes by iCloud's own clock, which it reads from the newest record there. iCloud gives no date, and nothing is deleted:
+    /// by the iPhone's clock, set ahead by whoever holds the PIN, every photo and clip in iCloud would be old enough. Then iCloud gives
+    /// one, and the old event's go (BACKLOG 290, the audit's 188).
+    func testACleanUpWithNoDateFromICloudDeletesNothing() async throws {
+        let cloud = CloudExfiltrator(enrollment: try await Item265Rig.verifiedEnrollment())
+        cloud.accountStatusForTesting = .available
+        cloud.accountIdentityForTesting = { "account-a" }
+        let leased = await cloud.acquireCloudLease()
+        let lease = try XCTUnwrap(leased, "a control: a lease for the account")
+        let icloud = ICloud(), event = UUID()
+        let made = icloud.server.addingTimeInterval(-800 * 86_400)
+        let old = DatedRecord(name: "meta-v2-" + event.uuidString, created: made, modified: made)
+        let newest = DatedRecord(name: "state-v2-" + UUID().uuidString, created: icloud.server, modified: icloud.server,
+                                 type: CloudExfiltrator.stateRecordTypeV2)
+        let records = [CloudExfiltrator.metaRecordTypeV2: old, CloudExfiltrator.stateRecordTypeV2: newest]
+        let givesADate = TestFlag()
+        cloud.readSubmitForTesting = { operation in
+            guard let query = operation as? CKQueryOperation else { return }
+            if query.resultsLimit == 1, !givesADate.value {   // the newest record alone: the question for the date
+                query.queryResultBlock?(.failure(CKError(.networkFailure)))
+                return
+            }
+            if let record = query.query.flatMap({ records[$0.recordType] }) { query.recordMatchedBlock?(record.recordID, .success(record)) }
+            query.queryResultBlock?(.success(nil))
+        }
+        cloud.retentionAccessForTesting = CloudExfiltrator.RetentionAccess(
+            serverDate: { [weak cloud] type in await cloud?.newestServerCreationDateForTesting(type: type, lease: lease) },
+            mediaEvents: { [weak cloud] cutoff, type in
+                guard let cloud else { return ([], false) }
+                return await cloud.eventIDsOfMetaRecordsForTesting(olderThan: cutoff, type: type, lease: lease)
+            },
+            beatRecords: { _, _ in [:] },
+            delete: { ids in
+                icloud.batches.append(ids)
+                return .deletedAll(ids)
+            })
+        let undated = await cloud.purgeFullMedia(monthsOld: 1)
+        XCTAssertTrue(icloud.batches.isEmpty, "nothing is asked deleted without iCloud's date")
+        XCTAssertTrue(undated.failed, "and the clean-up says that it failed")
+        givesADate.value = true
+        let dated = await cloud.purgeFullMedia(monthsOld: 1)
+        XCTAssertFalse(dated.failed)
+        XCTAssertEqual(Set(icloud.batches.joined().map(\.recordName)), Set(CloudExfiltrator.fullMediaRecordNames(for: event)),
+                       "by iCloud's date the old event's go")
+    }
+
+    // MARK: - A date far ahead
+
+    /// A record made a month ago on a phone whose clock was wrong says that it is from ten days later. It counts as a day after iCloud got
+    /// it, at every read. Held to a day from now instead, it would keep its false date or stand above today's events each time, and in a
+    /// full log push this iPhone's own out (BACKLOG 290, the audit's 181).
+    func testARecordDatedFarAheadIsHeldToADayAfterItReachedICloud() {
+        let made = Date().addingTimeInterval(-30 * 86_400), claimed = made.addingTimeInterval(10 * 86_400)
+        let incident = DatedRecord(name: "meta-v2-" + UUID().uuidString, created: made, modified: made)
+        let entry = DatedRecord(name: "state-v2-" + UUID().uuidString, created: made, modified: made, type: CloudExfiltrator.stateRecordTypeV2)
+        entry.encryptedValues["kind"] = "armed" as CKRecordValue
+        for record in [incident, entry] {
+            record.encryptedValues["eventID"] = UUID().uuidString as CKRecordValue
+            record.encryptedValues["startDate"] = claimed as CKRecordValue
+        }
+        let held = made.addingTimeInterval(86_400)
+        XCTAssertEqual(CloudExfiltrator.event(from: incident)?.startDate, held, "an incident")
+        XCTAssertEqual(CloudExfiltrator.stateEvent(from: entry)?.startDate, held, "a status entry")
     }
 
     // MARK: - Helpers
@@ -318,7 +388,7 @@ final class Item280PurgeIdentityTests: XCTestCase {
     /// An engine on Pro, its settings at `retention` as the owner left them (the launch records them as its baseline),
     /// iCloud's side stood in.
     private func makeRig(_ retention: CloudRetention) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudRetention = retention
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }   // no account: the trail's trim finds no lease at once

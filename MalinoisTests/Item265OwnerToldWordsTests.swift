@@ -16,7 +16,8 @@ final class Item265OwnerToldWordsTests: XCTestCase {
 
     private static let newKinds = ["motionRestored.125", Event.visionStoodDownKind, Event.visionInterruptedKind,
                                    "visionRestored.720", Event.iCloudUnreachableKind, "iCloudReachable.1500",
-                                   Event.signalLossCappedKind]
+                                   Event.signalLossCappedKind, "visionNotStarted", "motionNotBack",
+                                   "visionCaptureStuck"]
 
     private static func entry(_ kind: String) -> Event {
         Event(startDate: Date(), endDate: Date(), triggeredSensors: [], cloudSyncState: .pending, stateChange: kind)
@@ -29,6 +30,8 @@ final class Item265OwnerToldWordsTests: XCTestCase {
             (Event.visionStoodDownKind,
              "Vision tripwire unavailable while armed: this iPhone went on battery, and Battery mode Auto turns the camera off"),
             (Event.visionInterruptedKind, "Vision tripwire unavailable while armed: iOS interrupted the camera"),
+            // 1.17 (BACKLOG 290; the owner, 2026-12-21: "Add the entry").
+            ("visionNotStarted", "Vision tripwire unavailable while armed: the camera didn't start"),
             ("visionRestored.720", "Vision tripwire working again after 12 min"),
             (Event.iCloudUnreachableKind,
              "iCloud unreachable while armed: this iPhone showed a network but couldn't reach iCloud, so uploads and alerts may not have gone out"),
@@ -36,6 +39,11 @@ final class Item265OwnerToldWordsTests: XCTestCase {
             (Event.signalLossCappedKind,
              "Signal lost again while armed: later signal losses in this armed session sound the siren but are not recorded or sent to your other devices or this iPhone's paired Apple Watch"),
             ("motionStalled", "Motion tripwire stalled and was restarted"),
+            // 1.17 (BACKLOG 290, the second round; the owner, 2026-12-22).
+            ("motionNotBack",
+             "Motion tripwire unavailable while armed: its readings stopped, and restarting it didn't bring them back"),
+            ("visionCaptureStuck",
+             "Vision tripwire unavailable while armed: a photo or clip that didn't finish still has the camera"),
         ]
         for (kind, sentence) in words {
             XCTAssertEqual(Self.entry(kind).sensorSummary, sentence, kind)
@@ -73,6 +81,16 @@ final class Item265OwnerToldWordsTests: XCTestCase {
             let bad = CloudExfiltrator.makeStateRecord(Self.entry(malformed), kind: malformed, deviceName: "iPhone Air")
             XCTAssertNil(CloudExfiltrator.stateEvent(from: bad), malformed)
         }
+    }
+
+    /// Vision's outages and Motion's second entry show their whole sentence in the Event Log, the cause being at its end (1.17,
+    /// BACKLOG 290).
+    @MainActor
+    func testVisionsOutagesShowTheirWholeSentence() {
+        for kind in [Event.visionStoodDownKind, Event.visionInterruptedKind, "visionNotStarted", "visionCaptureStuck", "motionNotBack"] {
+            XCTAssertNil(EventRow.summaryLineLimit(for: Self.entry(kind)), kind)
+        }
+        XCTAssertEqual(EventRow.summaryLineLimit(for: Self.entry("disarmed")), 1, "a control: another entry as before")
     }
 
     /// Each new entry has an icon of its own in the Event Log, not the placeholder of a kind the build does not know,

@@ -12,19 +12,12 @@ extension MonitoringEngine {
     var tripsDuringCapture: [Int: Set<SensorType>] { tripResponder.tripsDuringCapture }
     var wrongPINsDuringCapture: [Int: Int] { tripResponder.wrongPINsDuringCapture }
     var liveFloodAnchorID: UUID? { tripResponder.liveFloodAnchorID }
-    nonisolated static let floodTripThreshold = MonitoringTripResponder.floodTripThreshold
-    nonisolated static let aggregateFloodThreshold = MonitoringTripResponder.aggregateFloodThreshold
     #if DEBUG
     var captureStoredForTesting: ((UUID) async -> Void)? {
         get { tripResponder.captureStoredForTesting }
         set { tripResponder.captureStoredForTesting = newValue }
     }
     #endif
-
-    /// Pure (unit-tested): is a per-sensor recent trip count high enough to be a flood?
-    nonisolated static func isFloodCount(_ count: Int) -> Bool {
-        MonitoringTripResponder.isFloodCount(count)
-    }
 
     /// Called by sensor monitors and by the touch overlay.
     func handleTrip(_ sensor: SensorType) {
@@ -36,18 +29,6 @@ extension MonitoringEngine {
     nonisolated static func foldedSensors(_ current: [SensorType],
                                           adding trips: Set<SensorType>) -> [SensorType] {
         MonitoringTripResponder.foldedSensors(current, adding: trips)
-    }
-
-    /// Pure (unit-tested): whether a cadence capture (blackout / flood) may use the camera
-    /// right now. The trigger response owns the pipeline outright (34.H10; ADR 0003), and
-    /// cadence captures also exclude EACH OTHER — a blackout escalating during a flood is
-    /// exactly when both would otherwise fire together, reconfiguring the session out from
-    /// under one another. Cadence captures are the expendable side: skip them when busy,
-    /// never the trigger's capture.
-    nonisolated static func mayRunCadenceCapture(handlingTrigger: Bool,
-                                                 capturingUntilClear: Bool,
-                                                 cadenceBusy: Bool) -> Bool {
-        MonitoringTripResponder.mayRunCadenceCapture(handlingTrigger: handlingTrigger, capturingUntilClear: capturingUntilClear, cadenceBusy: cadenceBusy)
     }
 
     /// The capture session's life, as the camera reports it (item 54; absorbs 32.R9). An
@@ -88,10 +69,6 @@ extension MonitoringEngine {
         MonitoringTripResponder.refractoryDueSensors(latched: latched, trips: trips, now: now, window: window)
     }
 
-    nonisolated static func isAggregateFlood(_ triggerCount: Int) -> Bool {
-        MonitoringTripResponder.isAggregateFlood(triggerCount)
-    }
-
     /// A bounded, photo-only evidence capture taken during a flood (F-02). Keeps
     /// sustained real tampering photographed without the per-trip cost that made
     /// coalescing stop capture entirely. Mirrors captureBlackoutEvidence.
@@ -125,20 +102,9 @@ extension MonitoringEngine {
     }
 
     func captureFloodEvidence(_ sensors: [SensorType]) async {
-        let named = eventStore.armedSessionForNewEvents()   // the session live at this call (ADR 0095)
+        let session = armSession, named = eventStore.armedSessionForNewEvents()   // the session live at this call (ADR 0095)
         await withTripLifetime { responder in
-            await responder.captureFloodEvidence(sensors, armedSession: named)
-        }
-    }
-
-    /// `wrongPIN`: the response to a wrong disarm PIN (item 49) — the record carries the attempt,
-    /// and the capture is one front still whatever the settings say.
-    func respond(triggeredSensors: [SensorType], startDate: Date, session: Int,
-                 sustained: Bool = false, wrongPIN: Bool = false) async {
-        let named = eventStore.armedSessionForNewEvents()   // the session live at this call (ADR 0095)
-        await withTripLifetime { responder in
-            await responder.respond(triggeredSensors: triggeredSensors, startDate: startDate, session: session,
-                                    sustained: sustained, wrongPIN: wrongPIN, armedSession: named)
+            await responder.captureFloodEvidence(sensors, in: session, armedSession: named)
         }
     }
 
@@ -175,9 +141,9 @@ extension MonitoringEngine {
 
     /// The frame grab for a blackout record already in the log, pushed under the cloud
     /// authorization decided with that record (P-01's live-session no-downgrade).
-    func captureBlackoutEvidence(for logged: Event, cloudAllowed sessionAllowed: Bool) async {
+    func captureBlackoutEvidence(for logged: Event, of alarm: Int?, in session: Int, cloudAllowed sessionAllowed: Bool) async {
         await withTripLifetime { responder in
-            await responder.captureBlackoutEvidence(for: logged, cloudAllowed: sessionAllowed)
+            await responder.captureBlackoutEvidence(for: logged, of: alarm, in: session, cloudAllowed: sessionAllowed)
         }
     }
 

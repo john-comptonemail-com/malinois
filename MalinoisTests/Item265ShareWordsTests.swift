@@ -50,7 +50,7 @@ final class Item265ShareWordsTests: XCTestCase {
         XCTAssertEqual(record([.touch]).shareSentence(timestamp: Self.at),
                        "Malinois log entry on \(Self.at): Touch triggered \(Self.mark)")
         XCTAssertEqual(record([.motion], seconds: 3).shareSentence(timestamp: Self.at),
-                       "Malinois log entry on \(Self.at): Device motion triggered \(Self.mark) Recording: F 3.0s.")
+                       "Malinois log entry on \(Self.at): Device motion triggered \(Self.mark) Recording: Front 3.0 s.")
         let typo = record([.touch], wrongPINs: 1)
         XCTAssertEqual(typo.shareSentence(timestamp: Self.at),
                        "Malinois log entry on \(Self.at): \(typo.shareClause) \(Self.mark)")
@@ -77,11 +77,11 @@ final class Item265ShareWordsTests: XCTestCase {
     /// A flood with tripwires, a wrong PIN, a tamper record, a status entry and an interruption read as before (controls).
     func testOtherRecordsReadAsBefore() {
         let flood = record([.motion, .touch], marked: false, flood: 4)
-        XCTAssertTrue(flood.shareSentence(timestamp: Self.at).hasPrefix("Malinois detected tampering on \(Self.at) - "))
+        XCTAssertTrue(flood.shareSentence(timestamp: Self.at).hasPrefix("Malinois tamper event on \(Self.at) - "))
         XCTAssertEqual(record([.motion], marked: false).shareSentence(timestamp: Self.at),
-                       "Malinois detected tampering on \(Self.at) - Device motion triggered.")
+                       "Malinois tamper event on \(Self.at) - Device motion triggered.")
         let typo = record([.touch], marked: false, wrongPINs: 2)
-        XCTAssertEqual(typo.shareSentence(timestamp: Self.at), "Malinois detected tampering on \(Self.at) - \(typo.shareClause).")
+        XCTAssertEqual(typo.shareSentence(timestamp: Self.at), "Malinois tamper event on \(Self.at) - \(typo.shareClause).")
         let start = Date(timeIntervalSince1970: 1_793_000_000)
         let armed = Event(startDate: start, endDate: start, triggeredSensors: [], stateChange: "armed")
         XCTAssertEqual(armed.shareSentence(timestamp: Self.at), "Malinois log entry on \(Self.at): Monitoring armed.")
@@ -101,5 +101,19 @@ final class Item265ShareWordsTests: XCTestCase {
         }
         XCTAssertTrue(try shown(record([.touch])).contains(Self.screenMark), "the mark")
         XCTAssertFalse(try shown(record([.touch], marked: false)).contains(Self.screenMark), "a control: unmarked")
+    }
+
+    /// In the Event Log only an entry that the owner's own disarm accounts for has the mark "You (disarm)". One nobody accounted for
+    /// has none, whether its mark is missing, as on almost every entry, or says no. Otherwise a stranger's trip stands in the log
+    /// as the owner's own, and the owner passes over it (BACKLOG 290, the audit's 169).
+    func testTheLogsRowHasTheMarkOnlyWhereItIsSet() throws {
+        let entitlements = ProEntitlements(resolvedAs: .free)
+        var denied = record([.touch], marked: false)
+        denied.ownerAttributed = false
+        for (what, event, mark) in [("the owner's own", record([.touch]), true), ("no mark", record([.touch], marked: false), false),
+                                    ("a mark that says no", denied, false)] {
+            let row = try shownOnScreen(EventRow(event: event).environmentObject(entitlements)).shown
+            XCTAssertEqual(row.contains(EventRow.ownerWord), mark, "\(what): \(row)")
+        }
     }
 }

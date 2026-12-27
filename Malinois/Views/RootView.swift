@@ -33,9 +33,6 @@ struct RootView: View {
     @State private var showVerificationStep = false
     @State private var trialWelcomeAfterStep = false
 
-    /// One-time Guided Access nudge, evaluated when a session ends (see `maybePromptGuidedAccess`).
-    @State private var showGuidedAccessPrompt = false
-
     /// The welcome screen's "Set a PIN" was tapped, and its "See it work" (Test sensors before any PIN) is open
     /// (item 240; `Welcome.launchScreen`).
     @State private var pinSetupChosen = false
@@ -43,7 +40,7 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            switch Welcome.launchScreen(pinUnresolved: pinStateUnresolved, disarmed: engine.state == .disarmed,
+            switch Welcome.launchScreen(pinUnresolved: pinStateUnresolved, disarmed: !engine.isUnderWay,
                                         recovery: recovery != nil, needsPINSetup: needsPINSetup,
                                         pinSetupChosen: pinSetupChosen) {
             case .pinStorageUnavailable:
@@ -103,12 +100,6 @@ struct RootView: View {
             for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
             refreshPINStateIfUnresolved()
         }
-        // Fires when a watch ends: `lastArmedDuration` is set only by `disarm()`, and only for a
-        // session that actually went live — so cancelling the arming flow never triggers this.
-        .onChange(of: engine.lastArmedDuration) { _, duration in
-            guard duration != nil else { return }
-            maybePromptGuidedAccess()
-        }
         .onAppear { noteLaunchQuestionIfAnswered() }
         .fullScreenCover(isPresented: $showVerificationStep, onDismiss: {
             if trialWelcomeAfterStep { trialWelcomeAfterStep = false; showTrialWelcome = true }
@@ -118,32 +109,20 @@ struct RootView: View {
         .fullScreenCover(isPresented: $showTrialWelcome) {
             TrialWelcomeView { OnboardingState.hasSeenTrialWelcome = true; showTrialWelcome = false }
         }
-        .fullScreenCover(isPresented: $showGuidedAccessPrompt) {
+        // The one-time walkthrough, raised by the disarm (`MonitoringEngine.noteDisarmForWalkthrough`).
+        .fullScreenCover(isPresented: $engine.guidedAccessWalkthroughDue) {
             GuidedAccessPromptView {
                 OnboardingState.hasSeenGuidedAccessPrompt = true
-                showGuidedAccessPrompt = false
+                engine.guidedAccessWalkthroughDue = false
             }
             // It comes at a disarm, over Home, while the camera may still be stopping: its own badge
             // (gpt6.3-astra-f5e2).
             .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher,
                             reportedAs: GuidedAccessPromptView.badgePlace)
         }
-        // The camera's live signal for the REC rows of the screens with no engine of their own: Welcome, the trial
-        // welcome and the support screen, wherever they open (BACKLOG 276's C′).
+        // The camera's live signal for the REC rows of the screens with no engine of their own: Welcome and
+        // the trial welcome (BACKLOG 276's C′).
         .environment(\.recordingSignal, engine.camera.isRecordingActivePublisher)
-    }
-
-    /// Offer the Guided Access walkthrough once, after the owner has actually watched a session
-    /// run. The arming screen already coaches this, but it's easy to skim past while impatient to
-    /// arm; afterwards there's context for why it matters. Skipped entirely when Guided Access is
-    /// already on — telling an owner who set it up that they're unprotected is how a security
-    /// prompt gets trained into reflexive dismissal.
-    private func maybePromptGuidedAccess() {
-        guard OnboardingState.shouldPromptForGuidedAccess(
-                completedASession: true,
-                guidedAccessOn: engine.guidedAccessEnabled,
-                alreadySeen: OnboardingState.hasSeenGuidedAccessPrompt) else { return }
-        showGuidedAccessPrompt = true
     }
 
     /// Re-runs the launch-time setup/recovery judgment once the Keychain can actually

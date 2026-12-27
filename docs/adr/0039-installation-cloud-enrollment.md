@@ -1,7 +1,7 @@
 # ADR 0039: Device-owner verification before cloud enrollment
 
 - **Status:** accepted; shipped in 1.5.1 (58), released 2026-10-12. Build 56 phone checks passed; switching iCloud accounts on
-  hardware is untested (owner-accepted limitation) and initial enrollment cancellation was waived. Amended by ADR 0045
+  hardware is untested (developer-accepted limitation) and initial enrollment cancellation was waived. Amended by ADR 0045
   (1.6): the extension shows tamper alerts Time Sensitive, decided from the push's subscription without reading a record.
   Its design as it stands in 1.11, with the fifteen sections added after its decision (2026-10-11 to 2026-10-30, 1.5.1
   to 1.10), is stated by ADR 0076 (BACKLOG item 186); the sections are listed at the end.
@@ -16,7 +16,7 @@ and account-wide subscription changes.
 
 ## Decision
 
-The owner selected option B in `docs/design/reinstall-recovery-options.md`: preserve surviving
+The developer selected option B in `docs/design/reinstall-recovery-options.md`: preserve surviving
 PINs and use iOS device-owner authentication (Face ID, Touch ID, or device passcode) to enroll
 each installation and iCloud account. Existing cloud users verify once after migration. Local
 monitoring and ordinary PIN-only disarm remain available without cloud enrollment.
@@ -42,7 +42,7 @@ to bind; already-held evidence is never adopted automatically. Changing accounts
 old evidence automatically. Returned mirrors retain their source
 account binding; stale results cannot merge into the log or attach downloaded media.
 
-The owner selected generic notifications for this maintenance update. The notification extension
+The developer selected generic notifications for this maintenance update. The notification extension
 returns the subscription's content immediately and never fetches private records. Device/sensor
 wording and Vision-only quieting are deferred until a shared authorization design is separately
 reviewed and tested across reinstalls. Generic alerts retain the sound and interruption level
@@ -65,9 +65,9 @@ sent by the subscription. No shared-storage or signing capability is added.
 ## Added sections, now ADR 0076
 
 From 2026-10-11 to 2026-10-30 this record took fifteen sections after its decision, from the reviews and audits of
-1.5.1 to 1.9 and the owner's reports: three on the screens, one on a transient identity failure, ten amendments and
+1.5.1 to 1.9 and the developer's reports: three on the screens, one on a transient identity failure, ten amendments and
 an implementation note. ADR 0076 states the design they built, as it stands; the BACKLOG items named hold each defect,
-the review that found it and the owner's ruling. The sections, for what cites them (the code and its tests cite the
+the review that found it and the developer's ruling. The sections, for what cites them (the code and its tests cite the
 fourth and the eighth):
 
 1. 2026-10-11, 1.5.1: the Event Log's presentation (ADR 0076, section 8).

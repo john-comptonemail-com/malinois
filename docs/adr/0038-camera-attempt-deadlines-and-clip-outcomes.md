@@ -8,7 +8,7 @@
   waiting is claimed, and a launch that cannot read the intents removes none; the store keeps such an
   intent past 30 days while its movie waits (codex-1).
 - Date: 2026-10-11
-- Decision: authorized by the owner after the deadline/label investigation
+- Decision: authorized by the developer after the deadline/label investigation
 - Extends ADR0008 (capture failure honesty), ADR0025 (microphone handoff), and ADR0037 (recoverable attachments)
 
 ## Problem

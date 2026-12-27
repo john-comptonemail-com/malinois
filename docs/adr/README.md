@@ -3,8 +3,10 @@
 These are the project's architecture decision records: one file per decision, written when the decision was
 made and amended in place when it changed, as the source cites them ("ADR 0039"). A record that was later
 superseded, suspended or rejected stays here with its status, because the code and later records refer to it.
+Every review, look, reading or audit of the code or a design that they name was made by an AI model, whatever a record
+calls it. App Review is Apple's.
 The records cite a private findings ledger by item number; those entries are not published, and
-the numbers are kept so the records read as written. Taken from the private repository at commit 0f1d519;
+the numbers are kept so the records read as written. Taken from the private repository at commit 8b495de;
 published with each release from 1.8 on, as the source is.
 
 ◆ marks the records the security model rests on: the record comes before any response (ADR 0005), only the size limits remove records (ADR 0035), a sealed or surviving PIN is never taken for none (ADR 0040) and the covert response goes loud only on evidence of interference (ADR 0001). The PIN's rate limit, which fails closed, has no record of its own: SECURITY.md's PIN reference states it.
@@ -17,9 +19,9 @@ published with each release from 1.8 on, as the source is.
 | [ADR 0004: A record is synced only on its own reported confirmation](0004-per-record-save-confirmation.md) | accepted |
 | [ADR 0005: A write-ahead journal makes detection durable before response](0005-write-ahead-journal.md) ◆ | accepted |
 | [ADR 0006: Store writes preserve monotonic fields; mirrors are copies, not custody](0006-monotonic-store-writes.md) | accepted |
-| [ADR 0007: Hardware-key disarm rides CryptoTokenKit PIV, not FIDO2](0007-hardware-key-piv-over-fido2.md) | accepted |
+| [ADR 0007: Hardware-key disarm rides CryptoTokenKit PIV, not FIDO2](0007-hardware-key-piv-over-fido2.md) | see the record |
 | [ADR 0008: A capture that produces nothing says why, and gets one bounded retry](0008-capture-failure-honesty.md) | accepted |
-| [ADR 0009: Early-Access — Pro is free and permanent for every install made while the program is open](0009-early-access-pro-free-and-permanent.md) | accepted |
+| [ADR 0009: Early-Access — Pro is free and permanent for every install made while the program is open](0009-early-access-pro-free-and-permanent.md) | superseded or suspended |
 | [ADR 0010: The first arm on a fresh install auto-lifts the Guided Access requirement](0010-first-arm-guided-access-auto-lift.md) | accepted |
 | [ADR 0011: Permissions are asked on first use, and clip audio is off by default](0011-permissions-on-first-use.md) | accepted |
 | [ADR 0012: The camera captures from the front unless the Vision tripwire is on](0012-front-unless-vision.md) | accepted |
@@ -121,4 +123,12 @@ published with each release from 1.8 on, as the source is.
 | [ADR 0117: A record past its allowance reads "Record synced", the still stays with its record, and the clean-up counts what iCloud deleted](0117-a-record-past-its-allowance-reads-record-synced-the-still-stays-with-its-record-and-the-clean-ups-count.md) | accepted |
 | [ADR 0118: A PIN pad's answer counts only for its own visit, REC shows on every Malinois screen, and the Guided Access line comes first through calibration](0118-a-pin-pads-answer-counts-only-for-its-own-visit-rec-shows-on-every-malinois-screen-and-the-guided-access-line-comes-first-through-calibration.md) | accepted |
 | [ADR 0119: Under a root that is not Apple's, the Mac verifier's verdict is NOT CHECKED AGAINST APPLE, with exit status 3](0119-under-a-root-that-is-not-apples-the-mac-verifiers-verdict-is-not-checked-against-apple-with-exit-status-3.md) | accepted |
+| [ADR 0120: Settings opens on an overview, and a row warns only of what its page explains](0120-settings-opens-on-an-overview-and-a-row-warns-only-of-what-its-page-explains.md) | accepted |
 | [ADR 0121: The Proximity tripwire is taken out, and its name stays for older events](0121-the-proximity-tripwire-is-taken-out-and-its-name-stays-for-older-events.md) | accepted |
+| [ADR 0122: The armed session is one value, and changes by moves that are admitted whole or refused](0122-the-armed-session-is-one-value-and-changes-by-moves-that-are-admitted-whole-or-refused.md) | accepted |
+| [ADR 0123: The warning stands on the light for a photo or clip, and Vision waits when a light of Malinois's own goes off](0123-the-warning-stands-on-the-light-for-a-photo-or-clip-and-vision-waits-when-a-light-goes-off.md) | accepted |
+| [ADR 0124: The Event Log's header says when it was last opened, and a time that was not kept is "Unknown"](0124-the-event-logs-header-says-when-it-was-last-opened-and-a-time-that-was-not-kept-is-unknown.md) | accepted |
+| [ADR 0125: Until the Event Log is opened, Home says what it has of the time before, and says it calmly only where nothing speaks against it](0125-until-the-event-log-is-opened-home-says-what-it-has-of-the-time-before-and-calm-only-where-nothing-speaks-against-it.md) | accepted |
+| [ADR 0126: What a trip, a wrong PIN or a lost network leads to is said in one table](0126-what-a-trip-a-wrong-pin-or-a-lost-network-leads-to-is-said-in-one-table.md) | accepted |
+| [ADR 0127: A noise that persists is an event of Sound's own](0127-a-noise-that-persists-is-an-event-of-sounds-own.md) | accepted |
+| [ADR 0128: Malinois has no paid part, and no screen names Pro](0128-malinois-has-no-paid-part.md) | accepted |

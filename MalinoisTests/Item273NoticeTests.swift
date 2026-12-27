@@ -9,6 +9,7 @@
 //  stood in. Written before the change, red at that commit.
 //
 
+import SwiftUI
 import XCTest
 @testable import Malinois
 
@@ -25,12 +26,24 @@ final class Item273NoticeTests: XCTestCase {
         super.tearDown()
     }
 
-    /// Five events missing, backup on: the approved words.
+    /// Five events missing, backup on: the approved words, on Home, the only place that has them. Otherwise someone deletes
+    /// Malinois's data from the owner's iCloud, Malinois finds the copies gone and sends them again, and the owner never hears of it
+    /// (BACKLOG 290, the audit's 161).
     func testFiveMissingWithBackupOn() async throws {
-        let (engine, _, _) = try await wipedEngine(count: 5, backupOn: true)
+        let words = "5 of this iPhone's events were missing from iCloud, for example because "
+            + "Malinois's iCloud data was deleted in iOS Settings. Malinois is uploading them again."
+        let (engine, store, _) = try await wipedEngine(count: 5, backupOn: true)
+        engine.cloudFetchForTesting = { _ in ([], true) }   // Home's pulls read nothing
         await engine.checkCloudCopies()
-        XCTAssertEqual(engine.cloudResetNotice, "5 of this iPhone's events were missing from iCloud, for example because "
-                       + "Malinois's iCloud data was deleted in iOS Settings. Malinois is uploading them again.")
+        XCTAssertEqual(engine.cloudResetNotice, words)
+        let shown = try await shownOnScreen(home(engine, store), until: { $0.contains(words) }).shown
+        XCTAssertTrue(shown.contains(words), "on Home: \(shown)")
+    }
+
+    private func home(_ engine: MonitoringEngine, _ store: EventStore) -> some View {
+        HomeView()
+            .environmentObject(engine).environmentObject(engine.settings).environmentObject(engine.cloud)
+            .environmentObject(store).environmentObject(engine.entitlements).environmentObject(CameraController())
     }
 
     /// Five events missing, backup off: they wait for the switch.
@@ -107,7 +120,7 @@ final class Item273NoticeTests: XCTestCase {
             store.add(event)
             records.append(event)
         }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudBackup = backupOn
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),

@@ -210,68 +210,63 @@ final class Item252RoundFTests: XCTestCase {
                        "the session's entries: its disarm, and not the Delete's")
     }
 
-    /// An incident's record is written a step after its trip. A disarm that lands in that step comes first in the log,
-    /// and the incident still names the session that was live at its trip, so its ZIP shows that session's arm and
-    /// disarm. At the red commit it named nothing.
+    /// An incident's record is written in its trip's own step (since BACKLOG 290's stage 6; a step later before that). It names the session that was live
+    /// then, and a disarm in the same step comes after it, so its ZIP shows that session's arm and disarm. At the first red commit it named nothing.
     func testAnIncidentWrittenAfterADisarmInTheSameStepNamesTheSessionOfItsTrip() async throws {
         let rig = plainRig()
         await arm(rig.engine)
         let armed = try XCTUnwrap(rig.store.events.first { $0.stateChange == "armed" })
-        rig.engine.handleTrip(.motion)   // the trip fires; its record is written a step later
-        rig.engine.disarm()              // the owner's disarm lands first
+        rig.engine.handleTrip(.motion)
+        rig.engine.disarm()   // in the same step
         let written = await waitUntil(timeout: 5) { rig.store.events.contains { $0.triggeredSensors == [.motion] } }
         XCTAssertTrue(written, "the incident's record")
         let incident = try XCTUnwrap(rig.store.events.first { $0.triggeredSensors == [.motion] })
         let disarmed = try XCTUnwrap(rig.store.events.first { $0.stateChange == "disarmed" })
         let order = rig.store.events.map(\.id)
-        XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: incident.id)), try XCTUnwrap(order.firstIndex(of: disarmed.id)),
-                          "the incident's record was written after the disarm's entry")
+        XCTAssertGreaterThan(try XCTUnwrap(order.firstIndex(of: incident.id)), try XCTUnwrap(order.firstIndex(of: disarmed.id)),
+                             "the incident's record comes before the disarm's entry")
         XCTAssertEqual(incident.armedSession, armed.id.uuidString, "it names the session live at its trip")
         XCTAssertEqual(EvidenceExporter.watch(around: incident, in: rig.store.events), [armed.id, disarmed.id],
                        "its session's arm and disarm")
     }
 
-    /// The same for a wrong PIN on the disarm pad, whose record is written a step later too: a disarm in that step comes
-    /// first, and the record names the session the PIN was tried in. At the red commit it named nothing.
+    /// The same for a wrong PIN on the disarm pad: the record names the session the PIN was tried in. At the first red commit it named nothing.
     func testAWrongPINsRecordWrittenAfterADisarmNamesTheSessionItWasTriedIn() async throws {
         let rig = plainRig()
         await arm(rig.engine)
         let armed = try XCTUnwrap(rig.store.events.first { $0.stateChange == "armed" })
-        rig.engine.noteWrongDisarmPIN()   // its record is written a step later
-        rig.engine.disarm()               // the right PIN lands first
+        rig.engine.noteWrongDisarmPIN()
+        rig.engine.disarm()   // the right PIN, in the same step
         let written = await waitUntil(timeout: 5) { rig.store.events.contains { $0.wrongPINCount == 1 } }
         XCTAssertTrue(written, "the wrong PIN's record")
         let record = try XCTUnwrap(rig.store.events.first { $0.wrongPINCount == 1 })
         XCTAssertEqual(record.armedSession, armed.id.uuidString, "it names the session the PIN was tried in")
     }
 
-    /// A flood's onset is written a step after its trip too, from the same helper at a site of its own: a disarm in
-    /// that step comes first, and the onset's record names the session live at its trip. At the red commit it named
-    /// nothing. (A flood is made as item 153's tests make one: the threshold's trips, each settled, then one more.)
+    /// The same for a flood's onset. At the first red commit it named nothing. (A flood is made as item 153's tests make one: the threshold's
+    /// trips, each settled, then one more.)
     func testAFloodsOnsetWrittenAfterADisarmNamesTheSessionOfItsTrip() async throws {
         let rig = plainRig(flood: true)
         await arm(rig.engine)
         let armed = try XCTUnwrap(rig.store.events.first { $0.stateChange == "armed" })
         await tripToTheFloodsThreshold(rig.engine)
-        rig.engine.handleTrip(.motion)   // the flood's onset; its record is written a step later
-        rig.engine.disarm()              // the owner's disarm lands first
+        rig.engine.handleTrip(.motion)   // the flood's onset
+        rig.engine.disarm()              // in the same step
         let written = await waitUntil(timeout: 5) { rig.store.events.contains { $0.sustainedCount != nil } }
         XCTAssertTrue(written, "the onset's record")
         let onset = try XCTUnwrap(rig.store.events.first { $0.sustainedCount != nil })
         let disarmed = try XCTUnwrap(rig.store.events.first { $0.stateChange == "disarmed" })
         let order = rig.store.events.map(\.id)
-        XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: onset.id)), try XCTUnwrap(order.firstIndex(of: disarmed.id)),
-                          "the onset's record was written after the disarm's entry")
+        XCTAssertGreaterThan(try XCTUnwrap(order.firstIndex(of: onset.id)), try XCTUnwrap(order.firstIndex(of: disarmed.id)),
+                             "the onset's record comes before the disarm's entry")
         XCTAssertEqual(onset.armedSession, armed.id.uuidString, "it names the session live at its trip")
     }
 
-    /// And a flood's still, taken on the flood's cadence and written a step after the trip that asks for it: a disarm
-    /// in that step comes first, and the still's record names the session live at that trip. At the red commit it
-    /// named nothing.
-    func testAFloodsStillWrittenAfterADisarmNamesTheSessionOfItsTrip() async throws {
+    /// A flood's still, taken on the flood's cadence a step after the trip that asks for it, is taken for the live session alone: a disarm in that step
+    /// leaves no record of one, and so no photo, and the trip is on the flood's record. Red: it was taken after the disarm.
+    func testAFloodsStillIsNotTakenAfterADisarm() async throws {
         let rig = plainRig(flood: true)
         await arm(rig.engine)
-        let armed = try XCTUnwrap(rig.store.events.first { $0.stateChange == "armed" })
         await tripToTheFloodsThreshold(rig.engine)
         rig.engine.handleTrip(.motion)   // the onset, captured at once: the flood's anchor
         let anchored = await waitUntil(timeout: 5) {
@@ -280,17 +275,11 @@ final class Item252RoundFTests: XCTestCase {
         XCTAssertTrue(anchored, "the anchor")
         let anchor = try XCTUnwrap(rig.store.events.first { $0.sustainedCount != nil })
         try? await Task.sleep(nanoseconds: 400_000_000)   // past the cadence's interval
-        rig.engine.handleTrip(.motion)   // coalesced into the anchor, with a cadence still: its record a step later
-        rig.engine.disarm()              // the owner's disarm lands first
-        let isTheStill: (Event) -> Bool = { $0.sustainedCount != nil && $0.id != anchor.id }
-        let written = await waitUntil(timeout: 5) { rig.store.events.contains(where: isTheStill) }
-        XCTAssertTrue(written, "the still's record")
-        let still = try XCTUnwrap(rig.store.events.first(where: isTheStill))
-        let disarmed = try XCTUnwrap(rig.store.events.first { $0.stateChange == "disarmed" })
-        let order = rig.store.events.map(\.id)
-        XCTAssertLessThan(try XCTUnwrap(order.firstIndex(of: still.id)), try XCTUnwrap(order.firstIndex(of: disarmed.id)),
-                          "the still's record was written after the disarm's entry")
-        XCTAssertEqual(still.armedSession, armed.id.uuidString, "it names the session live at its trip")
+        rig.engine.handleTrip(.motion)   // it joins the anchor, and a still is due
+        rig.engine.disarm()
+        let taken = await waitUntil(timeout: 1) { rig.store.events.contains { $0.sustainedCount != nil && $0.id != anchor.id } }
+        XCTAssertFalse(taken, "no record of a still")
+        XCTAssertEqual(rig.store.events.first { $0.id == anchor.id }?.sustainedCount, 2, "the trip is counted")
     }
 
     /// The window by name (pure): the entries that name the shared record's session, wherever they are in the log. An
@@ -526,7 +515,7 @@ final class Item252RoundFTests: XCTestCase {
     /// test.
     private func plainRig(requireGuidedAccess: Bool = false, grace: Int = 0, flood: Bool = false)
         -> (engine: MonitoringEngine, settings: AppSettings, store: EventStore) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = grace
         settings.requireGuidedAccess = requireGuidedAccess
         settings.triggerMode = .any

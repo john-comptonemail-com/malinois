@@ -216,6 +216,7 @@ final class Item148DecoderFuzzTests: XCTestCase {
                        "thermalSerious", "thermalCritical", "soundUnavailable", "soundRestored", "unsyncedRemoved",
                        Event.backupOffKind, Event.backupOnKind, "motionStalled", "reinstalled",
                        "pinChanged", "guidedAccessEnded",   // item 153's MAL-03 and MAL-05
+                       Event.guidedAccessEndedWhileArmingKind, Event.stayedDisarmedKind,
                        "reArmSkipped", "settingsReset",   // item 153's MAL-10; codex-10 on 1.8.2
                        Event.sirenElsewhereKind(device: "Owner's AirPods Pro"), Event.sirenElsewhereKind(device: "")]   // step 26
             + Event.protectionChangeKinds.sorted()

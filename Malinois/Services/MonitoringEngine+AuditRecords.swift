@@ -140,7 +140,19 @@ extension MonitoringEngine {
     /// the sensors already watch; not the countdown): one "guidedAccessEnded" record, written at iOS's notice or at
     /// the resume re-sample. The watch keeps running; a re-sample with the same value records nothing.
     func noteGuidedAccessChange(from wasOn: Bool, to isOn: Bool) {
-        guard wasOn, !isOn, sessionPhase.sensorsRunning else { return }   // 155's A6: the review is live
+        if isOn { noteGuidedAccessWhileArming() }
+        guard wasOn, !isOn, isLive else { return }   // 155's A6: the review is live
         logStateChange("guidedAccessEnded")
+    }
+
+    /// Guided Access is on during the countdown or calibration: looked at as the countdown begins and at each change.
+    func noteGuidedAccessWhileArming() {
+        if guidedAccessEnabled, [.countdown, .calibrating].contains(sessionPhase) { tally.guidedAccessWhileArming = true }
+    }
+
+    /// The sensors begin to run without Guided Access, which was on during the countdown or calibration: one entry, after "armed". An
+    /// end that iOS has yet to tell of is the armed session's own, a moment later (full-199, BACKLOG 290).
+    func noteGuidedAccessEndedWhileArming() {
+        if tally.guidedAccessWhileArming, !guidedAccessEnabled { logStateChange(Event.guidedAccessEndedWhileArmingKind) }
     }
 }

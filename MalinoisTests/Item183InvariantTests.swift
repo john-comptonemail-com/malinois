@@ -34,7 +34,7 @@ final class Item183InvariantTests: XCTestCase {
     /// An engine with its own settings, store, cloud sender and camera, answering the Pro check with `status`.
     private func engine(_ status: ProEntitlements.Status, camera: FakeCamera = FakeCamera())
         -> (engine: MonitoringEngine, settings: AppSettings, store: EventStore, cloud: CloudExfiltrator) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.captureMode = .photo

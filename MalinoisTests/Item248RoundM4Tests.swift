@@ -136,7 +136,7 @@ final class Item248RoundM4Tests: XCTestCase {
     /// Red: read only once iCloud's change landed.
     func testTheSwitchReadsTheNotificationsRightAfterThePromptWhateverICloudAnswers() async {
         let steps = Steps()
-        let landed = await SettingsView.changeCrossDeviceAlerts(
+        let landed = await MonitoringEngine.changeCrossDeviceAlerts(
             to: true, ask: { steps.list.append("ask") }, readAgain: { steps.list.append("read") },
             change: { _ in
                 steps.list.append("change")
@@ -551,7 +551,7 @@ final class Item248RoundM4Tests: XCTestCase {
     /// Round l's rig: no camera or microphone tripwire, the volume and passcode stood in, a minute's countdown.
     private func makeArmRig(cloud: CloudExfiltrator = CloudExfiltrator(), configure: (AppSettings) -> Void = { _ in })
         -> (engine: MonitoringEngine, store: EventStore, settings: AppSettings, entitlements: ProEntitlements) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
@@ -605,7 +605,7 @@ final class Item248RoundM4Tests: XCTestCase {
 
     /// A new launch's engine, on the same phone's stored state.
     private func relaunch(cloud: CloudExfiltrator = CloudExfiltrator()) -> MonitoringEngine {
-        TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: EventStore(), cloud: cloud,
+        TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(), cloud: cloud,
                                              camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                              timing: EngineCharacterizationTests.fastTiming, thermalState: { .nominal }))
     }

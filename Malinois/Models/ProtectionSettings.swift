@@ -96,7 +96,8 @@ struct ProtectionSettings: Codable, Equatable {
 
     /// The seven since 1.8.2 (item 153's MAL-09), in the order of the Settings screen: the response mode, sensitivity
     /// (only where Settings offers it), the grace period, the battery mode, illumination, Face ID unlock, retention. A
-    /// setting either snapshot lacks is not compared.
+    /// setting either snapshot lacks is not compared. A tripwire without a sensitivity of its own runs on the default, and is compared as that
+    /// (full-197, BACKLOG 290): one that came after the install has none saved until somebody chooses it.
     private static func valueChangeKinds(from old: ProtectionSettings, to new: ProtectionSettings) -> [String] {
         var kinds: [String] = []
         func compare(_ name: String, _ before: String?, _ after: String?) {
@@ -104,8 +105,8 @@ struct ProtectionSettings: Codable, Equatable {
         }
         compare("responseMode", old.responseMode?.rawValue, new.responseMode?.rawValue)
         for tripwire in SensorType.sensitivityTripwires {
-            compare("sensitivity." + tripwire.rawValue, old.sensitivities?[tripwire]?.rawValue,
-                    new.sensitivities?[tripwire]?.rawValue)
+            compare("sensitivity." + tripwire.rawValue, old.sensitivities.map { ($0[tripwire] ?? .whenNoneIsSaved).rawValue },
+                    new.sensitivities.map { ($0[tripwire] ?? .whenNoneIsSaved).rawValue })
         }
         compare("gracePeriod", old.gracePeriodSeconds.map(String.init), new.gracePeriodSeconds.map(String.init))
         compare("cameraReadiness", old.cameraReadiness?.rawValue, new.cameraReadiness?.rawValue)

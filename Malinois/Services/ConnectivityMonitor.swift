@@ -35,6 +35,8 @@ final class ConnectivityMonitor: ObservableObject {
 
     /// Fired on every online↔offline transition (true == a usable path exists).
     var onChange: ((Bool) -> Void)?
+    /// Fired at iOS's first report where it changes nothing: a network was taken as there from the start, and now one has been seen.
+    var onUnchangedFirstReport: ((Bool) -> Void)?
 
     private let monitor = NWPathMonitor()
     private let queue = DispatchQueue(label: "com.malinois.connectivity", qos: .utility)
@@ -46,14 +48,29 @@ final class ConnectivityMonitor: ObservableObject {
     /// around a loss is exactly what the tests pin. Debug-only, like the engine's other seams.
     private var simulatedForTesting = false
 
+    /// As before iOS's first report: a network is taken as there, and none has been seen.
+    func forgetTheFirstReportForTesting() {
+        simulatedForTesting = true
+        hasFirstReport = false
+        isOnline = true
+    }
+
     func simulateForTesting(online: Bool) {
         simulatedForTesting = true
+        report(online)
+    }
+    #endif
+
+    private func report(_ online: Bool) {
+        let isFirst = !hasFirstReport
         hasFirstReport = true
-        guard isOnline != online else { return }
+        guard isOnline != online else {
+            if isFirst { onUnchangedFirstReport?(online) }
+            return
+        }
         isOnline = online
         onChange?(online)
     }
-    #endif
 
     func start() {
         guard !started else { return }
@@ -65,10 +82,7 @@ final class ConnectivityMonitor: ObservableObject {
                 #if DEBUG
                 if self.simulatedForTesting { return }
                 #endif
-                self.hasFirstReport = true
-                guard self.isOnline != online else { return }
-                self.isOnline = online
-                self.onChange?(online)
+                self.report(online)
             }
         }
         monitor.start(queue: queue)

@@ -2,6 +2,13 @@
 
 What each App Store release of Malinois changed, newest first. The current release is under What's new in the [README](README.md).
 
+**Shipped in 1.16.2**
+
+- The Proximity tripwire has been removed. Touch, Device motion and Power / Cable go on watching as before. If you keep Device motion off, turn it on so that Malinois notices the iPhone being picked up.
+- A touch at the very top or bottom of the armed screen is now recorded, like any other touch.
+- With Camera set to Auto, photos and clips now come from the rear camera when your iPhone lies face down, even with Portrait Orientation Lock on.
+- Settings now says which camera lets the Vision tripwire watch the room when your iPhone lies face down.
+
 **Shipped in 1.16**
 
 Mostly fixes and clearer wording in this release:

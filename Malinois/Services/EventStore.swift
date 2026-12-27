@@ -128,10 +128,20 @@ final class EventStore: ObservableObject {
     /// The journal could not be read in full: at a launch the file could not be read while UIKit said the phone was
     /// unlocked, or was not a plain file; or a line that ended did not decode, an empty one included, as a launch read it
     /// or as the checkpoint was about to drop it (item 252's rounds e and f). So a record only the journal named may be
-    /// missing from the log. Home says so until Malinois closes (item 224's point 12; ADR 0090's decision 5). The journal
-    /// itself is never written over: the append does not write over one it cannot open, nor the checkpoint one it cannot
-    /// read.
-    @Published private(set) var journalNotReadInFull = false
+    /// missing from the log. Home says so (item 224's point 12; ADR 0090's decision 5), at every start, until the Event Log
+    /// has been opened after Home could show it (full-180): the log has no entry of it, and for one run alone a start that
+    /// nobody saw, a silent push's, used it up. The journal itself is never written over: the append does not write over one
+    /// it cannot open, nor the checkpoint one it cannot read.
+    @Published private(set) var journalNotReadInFull = UserDefaults.standard.bool(forKey: EventStore.journalDamageUnseenKey)
+    private static let journalDamageUnseenKey = "com.malinois.recovery.journalDamageUnseen"
+    /// A log was set aside, and the Event Log has not been opened since, at this start or an earlier one: nobody may have read what stood in it, so Home asks
+    /// for the log to be read and calls no night a quiet one (`stateForHome`; ADR 0125). `reading` says it of this launch alone.
+    @Published private(set) var aLogSetAsideIsUnread = UserDefaults.standard.bool(forKey: EventStore.logSetAsideUnreadKey)
+    private static let logSetAsideUnreadKey = "com.malinois.recovery.logSetAsideUnread"
+    /// Home could be read while it said so (`homeCouldBeRead`): the next opening of the log takes the line away.
+    private var homeCouldShowTheJournalsDamage = false
+    /// The damaged lines Home was told of that are still in the journal: the checkpoint that drops them has nothing new to say.
+    private var journalDamageSaid: Set<Data> = []
     /// ioQueue-confined mirror, so the main-actor hop happens only on state CHANGES. Held to the queue by its type, as
     /// the four like it are (`QueueConfined`, item 220's defect 2): each was a field marked unsafe, kept to the queue
     /// by its comment alone.
@@ -267,6 +277,8 @@ final class EventStore: ObservableObject {
     var onDurableWrite: ((Int, [Event]) -> Void)?
     /// The number of the last write queued, for `onDurableWrite`.
     private var writesQueued = 0
+    /// The saves of the log queued whose end the main actor has not heard of yet (`saveForTheArm`).
+    private var savesOut = 0
     /// This phone's own records in the log as the store first read it: at launch, or at the unlock when the launch could
     /// not read it; nil until then. The signer tells by it history the log kept from a reinstall's empty log (item 190's
     /// codex-2 and deepseek-3 on b7702f5, the owner's "a").
@@ -562,9 +574,10 @@ final class EventStore: ObservableObject {
     /// they never sync, which stopped being true when BACKLOG 8 started pushing the audit
     /// trail. Leaving them out meant a disarm record that failed to upload raised nothing at
     /// all — and that is the failure that matters most, because the cloud copy is the whole
-    /// reason a disarm record outlives an attacker deleting the app.
+    /// reason a disarm record outlives an attacker deleting the app. Not an entry that never leaves this iPhone
+    /// (`Event.staysByItsKind`).
     nonisolated static func unsyncedCount(in events: [Event]) -> Int {
-        events.filter { $0.cloudSyncState != .synced }.count
+        events.filter { $0.cloudSyncState != .synced && !$0.staysByItsKind }.count
     }
 
     /// Reconciles the on-disk log with entries queued while the log was unreadable.
@@ -624,8 +637,8 @@ final class EventStore: ObservableObject {
     /// The records the owner has seen: every record in the log when the Event Log was last
     /// opened or closed (it is PIN-gated, so opening it means the owner), plus the history a
     /// restore brought in (`mergeFromCloud(_:)`), plus the records seen before that the log has since dropped, up to
-    /// `seenDroppedLimit` of them (the end look's finding 2 on 1.15's PIN screens). Kept on this device only, beside
-    /// the log. Nil until established: the first time the log can be read with this feature, whatever it
+    /// `seenDroppedLimit` of them (the end look's finding 2 on 1.15's PIN screens), less another device's copies that something joined
+    /// since (`joinedSince`). Kept on this device only, beside the log. Nil until established: the first time the log can be read with this feature, whatever it
     /// already holds counts as seen (history, not news).
     @Published private(set) var seenIDs: Set<UUID>?
 
@@ -652,14 +665,33 @@ final class EventStore: ObservableObject {
 
     private var seenURL: URL { rootURL.appendingPathComponent(Self.seenFileName) }
 
+    /// When the log was last opened, and what its header says of the entries (BACKLOG 290; ADR 0124).
+    private(set) lazy var openings = LogOpenings(folder: { [unowned self] in self.rootURL }, options: writeProtection)
+
     /// Pure (unit-tested): how many records are new since the owner last looked: the records
-    /// Home counts (everything but arm/disarm and the other status entries, a wrong PIN's on a pad
-    /// other than the armed screen's excepted, ADR 0109) that are not in `seen`. Nothing is new
-    /// until the mark exists.
+    /// Home counts (everything but arm/disarm and the other status entries, but for a wrong PIN's on a pad
+    /// other than the armed screen's, ADR 0109, and the unlock's going off for changed faces, ADR 0056)
+    /// that are not in `seen`. Nothing is new until the mark exists.
     nonisolated static func newRecordCount(in events: [Event], seen: Set<UUID>?) -> Int {
         guard let seen else { return 0 }
-        return events.lazy.filter { (!$0.isStateChange || $0.isWrongPINEntry) && !seen.contains($0.id) }.count
+        return events.lazy.filter { isNew($0, seen: seen) }.count
     }
+
+    /// Pure: the same of one record, for Home's count and for the Event Log's rows.
+    nonisolated private static func isNew(_ event: Event, seen: Set<UUID>) -> Bool {
+        (!event.isStateChange || event.isStatusEntryCountedAsNew) && !seen.contains(event.id)
+    }
+
+    /// The records that Home counted as the Event Log opened: their rows say "New" until it closes (BACKLOG 290's number 19).
+    private(set) var newAsTheLogOpened: Set<UUID> = []
+
+    /// Whether `event`'s row says "New" in this visit: Home counted it, or it came while the log is open.
+    func isNew(_ event: Event) -> Bool {
+        newAsTheLogOpened.contains(event.id) || seenIDs.map { Self.isNew(event, seen: $0) } ?? false
+    }
+
+    /// Whether somebody with the PIN has seen the record `id`; not where that is not known.
+    func hasBeenSeen(_ id: UUID) -> Bool { seenIDs?.contains(id) == true }
 
     /// What Home's Event Log button counts.
     var newRecordCount: Int { Self.newRecordCount(in: events, seen: seenIDs) }
@@ -670,8 +702,19 @@ final class EventStore: ObservableObject {
     /// log's (`acceptsWrites`): while the reading waits they are only those made meanwhile, and a mark of them alone made
     /// the whole history read as new after the unlock (item 251's note); on a frozen log the mark would lose the history's
     /// too. The mark set when none could be read is `establishSeenMark`'s, which a frozen log still gets.
-    func markAllSeen() {
+    /// `opening`: the log opens, and its rows go on saying which records were new; otherwise it closes, and none does.
+    func markAllSeen(opening: Bool = false) {
+        if opening { noteJournalDamageSeen() }   // of a log that can't be read too
+        // For the header (BACKLOG 290), and before the guard: an opening counts also where the log can't be read or written.
+        let unseen = seenIDs.map { seen in Set(events.lazy.map(\.id).filter { !seen.contains($0) }) } ?? []
+        if opening { openings.begin(unseen: unseen) } else { openings.end(unseen: unseen) }
         guard acceptsWrites else { return }
+        if opening, aLogSetAsideIsUnread {   // a log set aside stands at the top of the list that opens
+            UserDefaults.standard.removeObject(forKey: Self.logSetAsideUnreadKey)
+            aLogSetAsideIsUnread = false
+        }
+        // By the seen mark alone, not by the visit before (`newAsTheLogOpened`), whose end can have been missed.
+        newAsTheLogOpened = if opening, let seen = seenIDs { Set(events.lazy.filter { Self.isNew($0, seen: seen) }.map(\.id)) } else { [] }
         let log = events.map(\.id)
         saveSeenIDs(Self.seenMark(seen: log, log: Set(log), previous: seenOrder, droppedLimit: Self.seenDroppedLimit))
     }
@@ -702,11 +745,14 @@ final class EventStore: ObservableObject {
     /// A pull from iCloud: `merge(_:)`, and while a restore is owed, the records it inserted
     /// that are dated before the install count as seen: history, not news. Anything dated after
     /// it, and any record the log already held, keeps its own state, and what the log has dropped stays seen, as at
-    /// the log's opening (the end look's finding 2 on 1.15's PIN screens).
+    /// the log's opening (the end look's finding 2 on 1.15's PIN screens). A copy that something joined after it was read is new again
+    /// (`joinedSince`), unless a restore's.
     @discardableResult
     func mergeFromCloud(_ incoming: [Event]) -> Int {
-        let before = Set(events.map(\.id))
+        let held = events, before = Set(held.map(\.id))
         let changed = merge(incoming)
+        let again = Self.joinedSince(held, in: events.filter { $0.startDate >= restoreOwedSince ?? .distantPast })
+        if seenIDs?.isDisjoint(with: again) == false { saveSeenIDs(seenOrder.filter { !again.contains($0) }) }
         if let since = restoreOwedSince, let seen = seenIDs {
             let inserted = events.filter { !before.contains($0.id) }
             let history = Self.historyIDs(inserted: inserted, installedAt: since)
@@ -718,6 +764,18 @@ final class EventStore: ObservableObject {
             }
         }
         return changed
+    }
+
+    /// Pure (unit-tested): which of another device's copies in `log` have a tripwire that the copy in `held` had not, or their first wrong PIN: news to who
+    /// has read that one (1.17's full review, astra-117-1). No other change is, a late photo or an upload's progress among them, nor one that came with
+    /// "You (disarm)". A noise that persists is no trip (ADR 0127), so Sound's own trip in it is a tripwire more.
+    nonisolated static func joinedSince(_ held: [Event], in log: [Event]) -> Set<UUID> {
+        func tripped(_ event: Event) -> Set<SensorType> { Set(event.triggeredSensors).subtracting(event.persistentNoise == true ? [.audio] : []) }
+        let before = Dictionary(held.lazy.filter(\.isMirrored).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return Set(log.lazy.filter { now in
+            guard let was = before[now.id], now.ownerAttributed != true else { return false }
+            return !tripped(now).isSubset(of: tripped(was)) || (now.wrongPINCount ?? 0) > 0 && (was.wrongPINCount ?? 0) == 0
+        }.map(\.id))
     }
 
     /// Pure (unit-tested; item 89, C1): which of the records a pull inserted are history: the
@@ -739,6 +797,7 @@ final class EventStore: ObservableObject {
     /// it adopts is the real one.
     private func establishSeenMark() {
         guard seenIDs == nil, !isWaitingForUnlock else { return }
+        openings.noteAStart()   // before anybody opens the log in this run
         let restore = ProtectedFile.read(restoreOwedURL, protectedDataAvailable: protectedDataAvailable)
         let seen = ProtectedFile.read(seenURL, protectedDataAvailable: protectedDataAvailable)
         guard restore != .sealed, seen != .sealed else {   // never written over while the phone is locked (item 242's A11)
@@ -751,8 +810,15 @@ final class EventStore: ObservableObject {
         if case .bytes(let data) = seen, let stored = try? StoredJSON.decode([UUID].self, from: data) {
             seenIDs = Set(stored)
             seenOrder = stored
+            judgeWhatTheLimitTook(takenBeforeTheMark)
+        } else if seen != .nothing {
+            // A mark that is there and cannot be read: what was seen is not known, so nothing counts as seen, and Home's count
+            // is too high for once. As seen, it hid whatever had happened (full-188; BACKLOG 290). No restore is owed: this is no
+            // new install, so what iCloud brings is news.
+            saveSeenIDs([])
+            judgeWhatTheLimitTook(takenBeforeTheMark)
         } else {
-            // The first launch with this feature, or a mark that cannot be read: the log's history is adopted as seen. Not
+            // The first launch with this feature: the log's history is adopted as seen. Not
             // what this phone made while the reading waited, which the unlock's reload has placed by now: those are new
             // (round i: gpt6.2-astra-h.5). An empty history here is a new install: iCloud's records are still to come, and
             // they are history (round i's N5). Noted before the mark, so a stop between the two notes it again.
@@ -762,6 +828,23 @@ final class EventStore: ObservableObject {
             if !(firstReadHadHistory ?? !history.isEmpty), restoreOwedSince == nil { oweRestore(since: Date()) }
             saveSeenIDs(history.map(\.id))
         }
+        takenBeforeTheMark = []
+    }
+
+    /// Records of this phone's own that the count limit took before the seen mark was read, as a launch's trim does.
+    private var takenBeforeTheMark: [UUID] = []
+
+    /// The count limit took records of this phone's own: whether anybody had seen them, for the header (BACKLOG 290).
+    private func judgeWhatTheLimitTook(_ ids: [UUID]) {
+        guard let seen = seenIDs else { return takenBeforeTheMark += ids }
+        if ids.contains(where: { !seen.contains($0) }) { openings.anUnreadEntryDroppedOut() }
+    }
+
+    /// The mark as it is stored, for the trims of a start, which come before `establishSeenMark`: read alone, nothing adopted. Nil where there is
+    /// none, or it can't be read yet.
+    private func storedSeenMark() -> Set<UUID>? {
+        guard case .bytes(let data) = ProtectedFile.read(seenURL, protectedDataAvailable: protectedDataAvailable) else { return nil }
+        return (try? StoredJSON.decode([UUID].self, from: data)).map(Set.init)
     }
 
     private func oweRestore(since date: Date) {
@@ -808,18 +891,25 @@ final class EventStore: ObservableObject {
         // o and p, GPT-6-n.2 and o.4).
         let listedArms = Set(Heartbeat.listedOnHome(events).map(\.session))
         // The armed session live at this pass, its first rows passed over (ADR 0114).
+        let seen = seenIDs ?? (overACountBudget ? storedSeenMark() : nil)
         let pinned = Self.liveSessionPins(events, liveSession: armedSessionForNewEvents())
+            .union(Self.unseenPins(events, seen: seen))   // and the first wrong PINs nobody has seen (full-183)
         let victims = Set(Self.countEvictionOrder(
             events: events.map { EvictionRow(id: $0.id,
+                                             at: $0.startDate,
                                              isFlood: $0.sustainedCount != nil,
+                                             isAFloodsRecord: ($0.sustainedCount ?? 0) > 1,
+                                             hasNoPicture: $0.isKnownToHaveNoPicture,
+                                             session: $0.armedSession,
                                              isSynced: Self.countsAsSyncedAtTheEventLimit($0),   // ADR 0117
                                              isAudit: $0.isStateChange || $0.interrupted == true,
                                              isMirrored: $0.isMirrored,
                                              inFlight: uploadsInFlight[$0.id] != nil || linesHeldForTheSigner.contains($0.id)
                                                  || $0.id == spared,
                                              armsAListedDevice: listedArms.contains($0.id),
-                                             isOwnerDisarm: $0.ownerAttributed == true && !$0.isMirrored,
-                                             pinned: pinned.contains($0.id)) },
+                                             // Unseen, it may show somebody else who knew the PIN (full-211, BACKLOG 290).
+                                             isOwnerDisarm: $0.ownerAttributed == true && !$0.isMirrored && seen?.contains($0.id) == true,
+                                             pinned: pinned.contains($0.id) || $0.id == openFloodRecord || capturesUnderWay[$0.id] != nil) },
             incidentCap: Self.maxIncidentEvents, auditCap: Self.maxAuditEvents, mirroredAuditCap: Self.maxMirroredAuditEvents))
         // Item 114: a budget still over after this pass waited for an upload, or for a line the evidence signer holds;
         // check again when it ends or is let go.
@@ -838,6 +928,7 @@ final class EventStore: ObservableObject {
         // This phone's own records the limit removed, for evidence signing: on disk before the log that drops them
         // (item 182; `persist`), each with what the removed row was (codex-1 on eaac8b96).
         for event in removed where !event.isMirrored { limitRemovalsAsRemoved[event.id] = event.evidenceIdentity }
+        judgeWhatTheLimitTook(removed.filter { !$0.isMirrored }.map(\.id))
         // Every row the limit removes owes its journal line's retirement, whichever path asked for the pass (codex-2 on
         // 2bbc3574): kept owed until a checkpoint retires it.
         journalRetirementsOwed.formUnion(removed.lazy.map(\.id))
@@ -1360,6 +1451,12 @@ final class EventStore: ObservableObject {
     /// What a record added now says of its armed session (ADR 0095): the ID of the live session's "armed" entry, or
     /// `Event.noArmedSession`; the engine supplies it. Nil, with no engine, and the record names nothing.
     var armedSessionForNewEvents: () -> String? = { nil }
+    /// The record of the flood that goes on, which counts its trips: the event limit never takes it (117e; BACKLOG 290). What was counted after it had gone
+    /// would be nowhere in the log. Once the flood is over it goes with the floods.
+    var openFloodRecord: UUID?
+    /// The records whose photo or clip is being taken now, and by how many captures: the event limit never takes them (BACKLOG 290). What a capture brings, and
+    /// what joined it meanwhile, would have no record to go to. In memory alone, as a capture is. (`captureBegins`, `captureEnds`.)
+    var capturesUnderWay: [UUID: Int] = [:]
 
     /// Told of each camera file stored for one of this phone's records, with its size: the engine counts the armed
     /// session's files for iCloud (ADR 0114).
@@ -2048,6 +2145,13 @@ final class EventStore: ObservableObject {
         #else
         let protected = Self.protects(descriptor)
         #endif
+        #if DEBUG
+        if switchesForTesting.journalRewriteFails {   // a descriptor that only reads: the write below fails, as on a full phone
+            let readsOnly = open(staging.path, O_RDONLY | O_CLOEXEC)
+            dup2(readsOnly, descriptor)
+            close(readsOnly)
+        }
+        #endif
         guard protected, (try? handle.write(contentsOf: data)) != nil else {
             try? handle.close()
             unlink(staging.path)
@@ -2122,10 +2226,38 @@ final class EventStore: ObservableObject {
     /// with no word on Home). An empty line that ended is one too (gpt6.2-astra-e.6): the split used to drop it. The
     /// writer makes one only where it could not look at the journal's last byte, and that byte was a newline or the
     /// journal was empty (ADR 0096).
-    nonisolated static func journalSkipsALineThatEnded(_ data: Data) -> Bool {
+    nonisolated static func journalSkipsALineThatEnded(_ data: Data) -> Bool { !journalLinesDamaged(in: data).isEmpty }
+
+    /// Pure: those lines, their bytes.
+    nonisolated private static func journalLinesDamaged(in data: Data) -> Set<Data> {
         var lines = data.split(separator: 0x0A, omittingEmptySubsequences: false)
         lines.removeLast()   // what follows the last newline: nothing, or the torn line
-        return lines.contains { (try? StoredJSON.decode(Event.self, from: Data($0))) == nil }
+        return Set(lines.map { Data($0) }.filter { (try? StoredJSON.decode(Event.self, from: $0)) == nil })
+    }
+
+    /// The journal is damaged: Home says so from now on (`journalNotReadInFull`).
+    private func noteJournalDamage() {
+        UserDefaults.standard.set(true, forKey: Self.journalDamageUnseenKey)
+        journalNotReadInFull = true
+    }
+
+    /// Home has been in front for a moment with nothing over it, so what it says could be read.
+    func homeCouldBeRead() { homeCouldShowTheJournalsDamage = journalNotReadInFull }
+
+    /// The Event Log opens, behind its gate: what Home could show of the journal has been seen by its owner.
+    private func noteJournalDamageSeen() {
+        guard homeCouldShowTheJournalsDamage else { return }
+        homeCouldShowTheJournalsDamage = false
+        UserDefaults.standard.removeObject(forKey: Self.journalDamageUnseenKey)
+        journalNotReadInFull = false
+    }
+
+    /// Home's two marks of missing entries (`journalNotReadInFull`, `aLogSetAsideIsUnread`) again, once the wait for the unlock has ended: a start
+    /// before the first unlock after a restart read them as empty, as the whole preferences store (ADR 0055), and Home could have called a night quiet in
+    /// that run. Only ever set here: what takes a mark away is an opening of the log.
+    private func readHomesMarksAgain() {
+        if UserDefaults.standard.bool(forKey: Self.journalDamageUnseenKey) { journalNotReadInFull = true }
+        if UserDefaults.standard.bool(forKey: Self.logSetAsideUnreadKey) { aLogSetAsideIsUnread = true }
     }
 
     /// Pure (unit-tested): saved rows read back at the unlock, each row of a record this phone made while the reading
@@ -2175,12 +2307,14 @@ final class EventStore: ObservableObject {
             // Neither read nor written over (the append opens no journal it cannot open, and the checkpoint rewrites none it
             // cannot read): Home says so (item 224's point 12). No journal at all is nothing to say.
             if read != .nothing {
-                journalNotReadInFull = true
+                noteJournalDamage()
                 Log.store.error("The journal could not be read; it is left as it is")
             }
         case .bytes(let data):
-            if Self.journalSkipsALineThatEnded(data) {   // a torn last line is the one skipped by design (item 144's F5)
-                journalNotReadInFull = true
+            let damaged = Self.journalLinesDamaged(in: data)   // a torn last line is the one skipped by design (item 144's F5)
+            if !damaged.isEmpty {
+                noteJournalDamage()
+                journalDamageSaid = damaged
                 Log.store.error("A journal line that ended did not decode and was passed over")
             }
             journalHasEntries = !data.isEmpty
@@ -2345,8 +2479,10 @@ final class EventStore: ObservableObject {
         guard case .plainFile = ProtectedFile.look(at: url), let data = try? Data(contentsOf: url) else { return }
         // A line that ended and is not a record is dropped below: Home says so first, whether or not a launch read it
         // (item 252's round f, gpt6.2-astra-e.5). A torn last line is not one, and is shed quietly, as before.
-        if Self.journalSkipsALineThatEnded(data), !journalNotReadInFull {
-            journalNotReadInFull = true
+        let damaged = Self.journalLinesDamaged(in: data)
+        if !damaged.isSubset(of: journalDamageSaid) {
+            noteJournalDamage()
+            journalDamageSaid = damaged   // a rewrite that fails below leaves them, and the next has nothing new to say
             Log.store.error("A journal line that ended did not decode; the checkpoint drops it")
         }
         let survivors = Self.journaledEvents(in: data).filter { !persistedIDs.contains($0.id) }
@@ -2359,6 +2495,7 @@ final class EventStore: ObservableObject {
             // The rewrite reaches the medium before it takes the journal's place, as each append does (item 234's A3).
             guard replaceJournal(at: url, with: out) else { return }   // still owed: the journal as it was
         }
+        journalDamageSaid = []   // gone with the rewrite: the same bytes again are new damage
         journalRetirementsOwed.subtract(persistedIDs)   // retired (codex-2 on 995f7d98)
         forgetRemovalsNoLongerOwed()
     }
@@ -3237,7 +3374,7 @@ final class EventStore: ObservableObject {
                         // it: readable on a locked device, in the one file most likely to show a
                         // face. Failing here is honest — the capture is reported as not stored,
                         // which is what the badge and the retry path already know how to handle.
-                        try Self.applyClipProtectionOrRemove(at: dest)
+                        try Self.applyClipProtectionOrRemove(at: dest, applying: self.raiseClipProtection)
                         thumbnail = CameraController.videoThumbnail(from: dest)
                     }
                     cont.resume(returning: StoredMedia(filename: name, thumbnail: thumbnail))
@@ -3305,7 +3442,8 @@ final class EventStore: ObservableObject {
         currentClass(descriptor) == completeUnlessOpenClass || setClass(descriptor)
     }
 
-    /// Raises a clip to the store's protection ("complete unless open"), in place.
+    /// Raises a clip to the store's protection ("complete unless open"), in place: one the camera left, or one just moved in
+    /// (`store(_:ext:)`).
     nonisolated private func raiseClipProtection(_ url: URL) throws {
         #if DEBUG
         if switchesForTesting.clipProtectionRefused { throw CocoaError(.fileWriteNoPermission) }
@@ -3323,16 +3461,9 @@ final class EventStore: ObservableObject {
     /// filename, yet the moved clip stayed on disk at the temp file's weaker protection —
     /// readable on a locked device, invisible to the byte cap, and outside the tmp sweeper's
     /// reach. An untracked under-protected clip is the exact artefact the attribute exists
-    /// to prevent, so failing must not manufacture one. `apply` is injectable only so the
-    /// failure path is testable — `setAttributes` cannot be made to fail on demand in a test.
-    nonisolated static func applyClipProtectionOrRemove(
-        at dest: URL,
-        applying apply: (URL) throws -> Void = { url in
-            try FileManager.default.setAttributes(
-                [.protectionKey: FileProtectionType.completeUnlessOpen],
-                ofItemAtPath: url.path)
-        }
-    ) throws {
+    /// to prevent, so failing must not manufacture one. `apply` is the store's
+    /// `raiseClipProtection`, or a test's own: `setAttributes` cannot be made to fail on demand.
+    nonisolated static func applyClipProtectionOrRemove(at dest: URL, applying apply: (URL) throws -> Void) throws {
         do { try apply(dest) }
         catch {
             try? FileManager.default.removeItem(at: dest)
@@ -3357,6 +3488,7 @@ final class EventStore: ObservableObject {
         let snapshot = events
         writesQueued += 1
         let writeNumber = writesQueued
+        savesOut += 1
         let url = metadataURL
         let options = writeProtection
         let cleanLoad = hasReadTheLog
@@ -3375,6 +3507,10 @@ final class EventStore: ObservableObject {
             if delay > 0 { Thread.sleep(forTimeInterval: delay) }
             #endif
             guard let self else { return }
+            defer { Task { @MainActor in self.savesOut -= 1 } }
+            #if DEBUG
+            self.switchesForTesting.logSaveBegins?()
+            #endif
             do {
                 // The limit's removals before the log that drops them (item 182): a write that fails is tried again by the
                 // next log write, and never holds this one up.
@@ -3421,6 +3557,45 @@ final class EventStore: ObservableObject {
                 }
             }
         }
+    }
+
+    /// Tries a failed save of the log again, once (BACKLOG 290; ADR 0100's decision 6): asked by the five-minute check while
+    /// armed and by the return to the screen. The file queue looks, after every save queued before now, whether the last one
+    /// failed; if so, the log is saved by the ordinary `persist`, as it is then. A save queued since the asking is that try,
+    /// whatever comes of it, so two askings at once make one. While the reading waits for the unlock, and on a frozen log,
+    /// `persist` refuses as it always does.
+    func tryAFailedSaveAgain() {
+        let asked = writesQueued
+        ioQueue.async { [weak self] in
+            guard let self, self.persistFailedOnQueue.get() else { return }
+            Task { @MainActor in
+                if self.writesQueued == asked { self.persist() }
+            }
+        }
+    }
+
+    /// One save of the log as the owner taps ARM (full-15; ADR 0101's decision 3), by the ordinary `persist`: on an iPhone that
+    /// was full before, no save has failed yet, and nothing would ask "Arm anyway". A save already waiting its turn is that
+    /// try, the tap's own entry's or a second try's; and a second try asked for just before finds this one queued. The tap
+    /// does not wait: the arming list says it as the save fails, and Start countdown asks `lastSaveFailed`.
+    func saveForTheArm() {
+        guard savesOut == 0 else { return }
+        persist()
+    }
+
+    /// Whether the last save of the log failed, as the file queue has it after every save queued before now: the screens hear
+    /// of it a moment later (`persistDegraded`). It waits `seconds` at most, for the owner's own tap: where a clip being
+    /// stored holds the queue longer, the answer is what the screens have heard. The queue hurries for it.
+    func lastSaveFailed(waitingAtMost seconds: TimeInterval) -> Bool {
+        let through = DispatchSemaphore(value: 0)
+        let answer = OSAllocatedUnfairLock(initialState: false)
+        ioQueue.async(qos: .userInitiated, flags: .enforceQoS) { [persistFailedOnQueue] in
+            let failed = persistFailedOnQueue.get()
+            answer.withLock { $0 = failed }
+            through.signal()
+        }
+        guard through.wait(timeout: .now() + seconds) == .success else { return persistDegraded }
+        return answer.withLock { $0 }
     }
 
     /// Reads the log from disk, telling a SEALED file from a DAMAGED one (V-01, item 86 and its
@@ -3510,7 +3685,11 @@ final class EventStore: ObservableObject {
         boundedCopiesOwedAWrite = false
         persist()
     }
+}
 
+// MARK: - Set-aside logs, and the wait for the unlock (beside the class, whose size the lint limits)
+
+extension EventStore {
     /// Lists the set-aside event logs in the store's folder again (item 122).
     func refreshSetAsideLogs() {
         setAsideLogs = SetAsideLog.all(in: Self.ensured(root))
@@ -3739,6 +3918,10 @@ final class EventStore: ObservableObject {
         // timestamped backup, then start fresh (F-11). Under a name not yet taken (item 220's defect 4): a second
         // set-aside in the same second as one still kept failed to move, and persistence stayed off until a relaunch.
         // A link is moved as itself, never its file (item 224's point 11).
+        // Home's mark goes first (`aLogSetAsideIsUnread`): after a stop between the two the damaged log is still in its place, and never set aside with no
+        // mark. It stays where the move fails: a log that this start could not read is not called whole at the next one.
+        UserDefaults.standard.set(true, forKey: Self.logSetAsideUnreadKey)
+        aLogSetAsideIsUnread = true
         let backup = Self.setAsideURL(for: url)
         if (try? fileManager.moveItem(at: url, to: backup)) == nil {
             // Couldn't even preserve it — so refuse to overwrite it either (R-05).
@@ -3804,6 +3987,7 @@ final class EventStore: ObservableObject {
             isReadingHistory = false
             return
         }
+        readHomesMarksAgain()
         // Once a reload ends with the reading settled, what was made while it waited is ordinary history (ADR 0091).
         defer {
             if !isWaitingForUnlock {
@@ -4088,10 +4272,12 @@ private struct SwitchesForTestingState {
     var limitRemovalsKey: (@Sendable (Bool) -> SymmetricKey?)?
     var journalOpenFails = false
     var journalTailLookFails = false
+    var journalRewriteFails = false
     var reportsOwedSetAsideFails = false
     var afterTheLogIsRead: (@MainActor () -> Void)?
     var checkpointObserver: (@Sendable (URL, [Event], Data) -> Void)?
     var writeDelay: TimeInterval = 0
+    var logSaveBegins: (@Sendable () -> Void)?
 }
 
 extension EventStore {
@@ -4139,7 +4325,7 @@ extension EventStore {
             get { read(\.killBeforeReplacing) }
             set { write(\.killBeforeReplacing, newValue) }
         }
-        /// Step 63: iOS refuses to raise a waiting clip to the store's protection.
+        /// Step 63: iOS refuses to raise a waiting clip to the store's protection, or a downloaded one (BACKLOG 290).
         var clipProtectionRefused: Bool {
             get { read(\.clipProtectionRefused) }
             set { write(\.clipProtectionRefused, newValue) }
@@ -4177,6 +4363,11 @@ extension EventStore {
             get { read(\.journalTailLookFails) }
             set { write(\.journalTailLookFails, newValue) }
         }
+        /// The journal written again cannot be written, as on a full phone (BACKLOG 290, the audit's 212).
+        var journalRewriteFails: Bool {
+            get { read(\.journalRewriteFails) }
+            set { write(\.journalRewriteFails, newValue) }
+        }
         /// An unreadable file of reports owed cannot be set aside either, so it is frozen (round j2; the second documents
         /// sweep's K3).
         var reportsOwedSetAsideFails: Bool {
@@ -4201,6 +4392,11 @@ extension EventStore {
         var writeDelay: TimeInterval {
             get { read(\.writeDelay) }
             set { write(\.writeDelay, newValue) }
+        }
+        /// Called on the file queue as each save of the log begins, whatever comes of it: a test counts the tries (BACKLOG 290).
+        var logSaveBegins: (@Sendable () -> Void)? {
+            get { read(\.logSaveBegins) }
+            set { write(\.logSaveBegins, newValue) }
         }
     }
 }

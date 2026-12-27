@@ -54,7 +54,7 @@ final class Item248RoundKTests: XCTestCase {
     private func makeRig(pro: Bool = true, timing: EngineTiming = Item248RoundKTests.checkTiming,
                          cloud: CloudExfiltrator = CloudExfiltrator(), online: Bool? = true,
                          configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
@@ -258,6 +258,27 @@ final class Item248RoundKTests: XCTestCase {
         rig.engine.disarm()
     }
 
+    /// The connection comes back while the phone is armed, and iCloud can't say at that moment whose account it is. The alerts are still
+    /// to be set up, and a later check does it. Counted as done, nothing would try again until the next arm, and the owner's other devices
+    /// would get no alert (BACKLOG 290, the audit's 2).
+    func testASetupThatFindsNoAccountWhenTheConnectionReturnsStaysOwed() async throws {
+        let (rig, calls) = try await makeAlertsRig()
+        calls.lookupFails = true
+        await armBySuspending(rig)
+        let armsSetupRan = await waitUntil(timeout: 3) { calls.setupsFinished >= 1 }
+        XCTAssertTrue(armsSetupRan, "a control: the arm's setup ran")
+        rig.engine.simulateConnectivityForTesting(online: false)
+        rig.engine.simulateConnectivityForTesting(online: true)
+        let returnsSetupRan = await waitUntil(timeout: 3) { calls.setupsFinished >= 2 }
+        XCTAssertTrue(returnsSetupRan, "a control: another ran after it")
+        await pause(0.1)   // its answer noted
+        XCTAssertTrue(rig.engine.alertSetupOwed, "the alerts are still to be set up")
+        calls.lookupFails = false
+        let setUp = await waitUntil(timeout: 3) { calls.saves >= 2 }
+        XCTAssertTrue(setUp, "a later check set both up")
+        rig.engine.disarm()
+    }
+
     /// A setup that fails again at a check stays owed, and a later check tries again (ADR 0100's decision 3). Red:
     /// nothing tries it again.
     func testAnAlertSetupThatFailsAgainAtACheckIsTriedAgainAtTheNext() async throws {
@@ -293,7 +314,7 @@ final class Item248RoundKTests: XCTestCase {
     func testAConnectionFirstSeenAtACheckTurnsTheSignalLossResponseOn() {
         let rig = makeRig()
         arm(rig)
-        rig.engine.connectionSeenWhileArmed = false   // gone live before the first report, which then changed nothing
+        rig.engine.tally.connectionSeen = false   // gone live before the first report, which then changed nothing
         XCTAssertTrue(pump(until: { rig.engine.connectionSeenWhileArmed }, timeout: 3), "a check saw the connection")
         rig.engine.simulateConnectivityForTesting(online: false)
         XCTAssertTrue(pump(until: { rig.engine.escalation == .blackout }, timeout: 3), "the canary fires")
@@ -332,7 +353,7 @@ final class Item248RoundKTests: XCTestCase {
         defaults.set(armedStamp.takenAt, forKey: MonitoringEngine.armedBootStampAtKey)
         if let lastRan { defaults.set(lastRan.timeIntervalSince1970, forKey: Self.lastRanKey) }
         let store = EventStore()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: ProEntitlements.unresolvedForTesting()))
         XCTAssertEqual(engine.state, .disarmed, "the owed re-arm waits for the entitlement", file: file, line: line)
         let record = try XCTUnwrap(store.events.first { $0.interrupted == true }, "the launch wrote its record",
@@ -468,7 +489,8 @@ final class Item248RoundKTests: XCTestCase {
         let record = Event(startDate: start, endDate: end, triggeredSensors: [], cloudSyncState: .pending,
                            interrupted: true, interruptionCause: InterruptionCause.rebooted.rawValue)
         XCTAssertEqual(record.sensorSummary, "Monitoring interrupted: the device restarted while armed. Monitoring last ran at "
-                       + "\(clock(start)), and the device started again at \(clock(end)).")
+                       + "\(clock(start)), and the device started again at \(clock(end)). After a restart, nothing is watched until "
+                       + "Malinois is opened again.")   // the last sentence since 1.17 (field-8; BACKLOG 290, the second round)
     }
 
     /// A kill's record says when monitoring last ran and when it was recorded (W6). Red: today's sentence.
@@ -481,15 +503,16 @@ final class Item248RoundKTests: XCTestCase {
                        + "ran at \(clock(start)); recorded when Malinois next started, at \(clock(end)).")
     }
 
-    /// Guard: a record from an earlier build, start and end the same, says what it said before (W6).
+    /// Guard: a record from an earlier build, start and end the same, says what it said before (W6), but for "while armed" since 1.17: an automatic re-arm
+    /// that was closed during its countdown has this sentence too, and was not armed then.
     func testAnEarlierRecordSaysWhatItSaidBefore() {
         let at = Date()
         let restart = Event(startDate: at, endDate: at, triggeredSensors: [], cloudSyncState: .pending,
                             interrupted: true, interruptionCause: InterruptionCause.rebooted.rawValue)
-        XCTAssertEqual(restart.sensorSummary, "Monitoring interrupted: the device restarted while armed")
+        XCTAssertEqual(restart.sensorSummary, "Monitoring interrupted: the device restarted")
         let kill = Event(startDate: at, endDate: at, triggeredSensors: [], cloudSyncState: .pending,
                          interrupted: true, interruptionCause: InterruptionCause.terminated.rawValue)
-        XCTAssertEqual(kill.sensorSummary, "Monitoring interrupted: the app was closed or crashed while armed")
+        XCTAssertEqual(kill.sensorSummary, "Monitoring interrupted: the app was closed or crashed")
     }
 
     /// A stop's sentence ends with its times, so the log does not cut it to one line (the path inventory; item 234's

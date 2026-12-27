@@ -128,7 +128,7 @@ final class Item153BindingPruneTests: XCTestCase {
     }
 
     private func makeEngine(store: EventStore, enrollment: CloudEnrollment) -> MonitoringEngine {
-        TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                              cloud: CloudExfiltrator(enrollment: enrollment),
                                              camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                              timing: EngineCharacterizationTests.fastTiming))
@@ -233,7 +233,8 @@ final class Item153BindingPruneTests: XCTestCase {
         var timing = EngineCharacterizationTests.fastTiming
         timing.sustainedIdleClear = 30   // the flood outlasts the test
         timing.floodCaptureInterval = 0.3
-        let settings = AppSettings()
+        timing.floodSendInterval = 0   // every tenth trip, not once in 20 seconds (since 1.17)
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.jammingResponse = false
@@ -257,6 +258,7 @@ final class Item153BindingPruneTests: XCTestCase {
         let onset = await waitFor({ engine.state == .armed && anchor() != nil }, timeout: 3)
         XCTAssertTrue(onset, "the anchor")
         let anchorID = try XCTUnwrap(anchor())
+        store.openFloodRecord = nil   // since 1.17 the limit keeps the record of a flood that goes on; this test asks what happens once one is gone all the same
         let uploaded = await waitFor({ !store.isUploading(anchorID) }, timeout: 3)
         XCTAssertTrue(uploaded, "its own upload over")
         try? await Task.sleep(nanoseconds: 400_000_000)   // past the cadence's interval
@@ -329,7 +331,8 @@ final class Item153BindingPruneTests: XCTestCase {
         var timing = EngineCharacterizationTests.fastTiming
         timing.sustainedIdleClear = 30   // the flood outlasts the test
         timing.floodCaptureInterval = 0.3
-        let settings = AppSettings()
+        timing.floodSendInterval = 0   // every tenth trip (since 1.17 once in 20 seconds at most)
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.jammingResponse = false
@@ -356,6 +359,7 @@ final class Item153BindingPruneTests: XCTestCase {
     /// failure raises) takes its place in the full log, its removal is reported, and the app comes back to the
     /// foreground (from Control Centre, say), whose active scene prunes. Returns with the capture still held.
     private func evictDuringItsCapture(_ id: UUID, in rig: FloodRig) async {
+        rig.store.capturesUnderWay = [:]   // since 1.17 the limit keeps such a record; these tests ask what happens once one is gone all the same
         rig.engine.escalate(.blackout)
         let evicted = await waitFor({ !rig.store.events.contains { $0.id == id } }, timeout: 3)
         XCTAssertTrue(evicted, "the record left the log during its capture")
@@ -425,6 +429,64 @@ final class Item153BindingPruneTests: XCTestCase {
         rig.engine.disarm()
     }
 
+    // MARK: - Since 1.17 a record whose photo or clip is being taken stays (BACKLOG 290)
+
+    /// A flood's first photo is held on a full log, and "Signal loss" is written meanwhile. The flood's record stays, has its photo and counts on, and all of it is
+    /// there when the log is read anew. Red: it was the first to go, and what came after was nowhere on this iPhone.
+    func testAFloodsRecordStaysWhileItsFirstPhotoIsTaken() async throws {
+        let rig = try await armedOnAFullLog()
+        rig.camera.holdStills = true
+        rig.engine.handleTrip(.motion)
+        let onset = { rig.store.events.first { !$0.isStateChange && $0.sustainedCount != nil }?.id }
+        let recorded = await waitFor({ onset() != nil }, timeout: 3)
+        XCTAssertTrue(recorded, "the onset's record - a control")
+        let id = try XCTUnwrap(onset())
+        let landed = await waitFor({ rig.sent.events.contains { $0.id == id } && !rig.store.isUploading(id) }, timeout: 3)
+        XCTAssertTrue(landed, "no upload holds it - a control")
+        rig.engine.escalate(.blackout)
+        XCTAssertTrue(rig.store.events.contains(where: \.isSignalLoss), "a control")
+        rig.camera.releaseStills()
+        for trip in 2...10 {
+            let settled = await waitFor({ rig.engine.state == .armed }, timeout: 3)
+            XCTAssertTrue(settled, "trip \(trip) - a control")
+            rig.engine.handleTrip(.motion)
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        rig.store.flush()
+        rig.store.drainIOForTesting()
+        let found = EventStore().events.first { $0.id == id }
+        XCTAssertEqual(found?.sustainedCount, 10, "the flood's record counts on")
+        XCTAssertNotNil(found?.mediaFilename, "and has its photo")
+        rig.engine.disarm()
+    }
+
+    /// In a flood on a full log a photo is being taken, and another tripwire has a record of its own. The photo's record stays and has it. Red: it was the only one
+    /// of the flood that could go, and went, with no network failure.
+    func testAFloodsPhotoStaysWhileItIsTaken() async throws {
+        let rig = try await armedOnAFullLog()
+        rig.engine.handleTrip(.motion)
+        let flood = { rig.store.events.first { !$0.isStateChange && $0.sustainedCount != nil }?.id }
+        let anchored = await waitFor({ rig.engine.state == .armed && flood() != nil }, timeout: 3)
+        XCTAssertTrue(anchored, "a flood - a control")
+        let first = try XCTUnwrap(flood())
+        try? await Task.sleep(nanoseconds: 400_000_000)   // the next photo is due
+        rig.camera.holdStills = true
+        rig.engine.handleTrip(.motion)
+        let photo = { rig.store.events.first { !$0.isStateChange && $0.sustainedCount != nil && $0.id != first }?.id }
+        let recorded = await waitFor({ photo() != nil }, timeout: 3)
+        XCTAssertTrue(recorded, "its photo's record - a control")
+        let id = try XCTUnwrap(photo())
+        let landed = await waitFor({ rig.sent.events.contains { $0.id == id } && !rig.store.isUploading(id) }, timeout: 3)
+        XCTAssertTrue(landed, "no upload holds it - a control")
+        rig.engine.handleTrip(.power)
+        let other = await waitFor({ rig.store.events.contains { $0.triggeredSensors == [.power] } }, timeout: 3)
+        XCTAssertTrue(other, "the cable's own record - a control")
+        rig.camera.releaseStills()
+        let stored = await waitFor({ rig.store.events.first { $0.id == id }?.mediaFilename != nil }, timeout: 3)
+        XCTAssertTrue(stored, "its record, with the photo")
+        rig.engine.disarm()
+    }
+
     /// The live armed session's first 50 incidents stay while it is live (ADR 0114): fifty of its records come first, so
     /// the flood's records, past them, can leave the full log as these tests need.
     private func spendTheSessionsFirstRows(_ engine: MonitoringEngine, _ store: EventStore) throws {
@@ -437,7 +499,7 @@ final class Item153BindingPruneTests: XCTestCase {
     }
 
     private func makeEngine(store: EventStore, cloud: CloudExfiltrator) -> MonitoringEngine {
-        TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: cloud,
+        TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
                                              camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                              timing: EngineCharacterizationTests.fastTiming))
     }

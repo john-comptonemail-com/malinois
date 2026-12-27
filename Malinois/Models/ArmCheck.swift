@@ -10,9 +10,9 @@ import AVFoundation
 import Foundation
 
 /// What the arming screens say won't work in the armed session about to start (ADR 0101): an event log that can't be
-/// saved in red, the rest in orange, and, in Alert and Stealth with Alarm on suspected attack on, one grey line on the
-/// siren. A pure function of what the phone knows at the arm, tested state by state. Lines that Home shows too keep
-/// Home's words; the new ones are the owner's (N1 to N13, approved 2026-11-20).
+/// saved in red, the rest in orange, and in grey what is no fault: the siren with Alarm on suspected attack on, and one line on
+/// Camera, on Vision's camera or on Sound in a noise that persists. A pure function of what the phone knows at the arm, tested
+/// state by state. Lines that Home shows too keep Home's words; the new ones are the owner's (N1 to N13, approved 2026-11-20).
 enum ArmCheck {
 
     /// A line's weight: red asks again at Start countdown ("Arm anyway"), orange only warns, grey only says.
@@ -48,7 +48,7 @@ enum ArmCheck {
         var journalFailing = false
         /// The free storage read at the ARM tap; nil when it was not read or the look failed.
         var freeStorageBytes: Int64?
-        /// `AppSettings.loadWasReset`: the settings could not be read and are the defaults.
+        /// `AppSettings.loadWasReset`: the settings could not be read and were reset, and the owner has not been in Settings since.
         var settingsWereReset = false
         var pro = true
         var backupOn = true
@@ -60,6 +60,8 @@ enum ArmCheck {
         var verified = true
         /// `CloudEnrollment.isDamaged`: the verification record cannot be read, so Verify iCloud access is greyed out.
         var enrollmentDamaged = false
+        /// `MonitoringEngine.anotherAccountSignedIn`: another iCloud account than the verified one.
+        var anotherAccount = false
         /// `CloudEnrollment.newEventsBindToVerifiedAccount`: new events wait for the verified account.
         var newEventsBound = true
         /// iCloud's answer that there is no account to use, or an error (`accountUnavailable(_:)`).
@@ -112,12 +114,23 @@ enum ArmCheck {
         /// 265's group 3, RULED 36 a). The defaults monitor (item 258's Codex-1, mythos-5).
         var visionOn = false
         var cameraOn = true
+        /// Device motion, as the arm would run it (field-6; BACKLOG 290).
+        var motionOn = true
+        /// Sound, as the arm would run it (Pro's; ADR 0127).
+        var soundOn = false
+        /// Why Device motion, on, can't trip: `MonitoringEngine.motionSilence` (BACKLOG 290).
+        var motionSilence: MotionMonitor.Silence?
+        /// VoiceOver and AssistiveTouch are on, as iOS says (full-12, full-85; `MonitoringEngine.assistiveFeatures`).
+        var voiceOverOn = false
+        var assistiveTouchOn = false
         /// Malinois may use the camera (`AVAuthorizationStatus.authorized`): denied, restricted, or not yet asked because
         /// iOS cannot ask under Guided Access, Vision gets no frames (item 258's round u).
         var cameraAllowed = true
         var cameraReadiness: CameraReadiness = .instant
         var charging = true
         var visionFramesUnavailable = false
+        /// Which camera, as the arm would use it (`AppSettings.effectiveCameraPosition`): Vision watches through it.
+        var visionLens: CameraChoice = .front
     }
 
     // MARK: - The words (N1 to N13; the owner, 2026-11-20: "wording approved")
@@ -126,7 +139,8 @@ enum ArmCheck {
     static let heading = "Check before you arm"
     static let nothingToFix = "Nothing to fix."
     static let armAnywayTitle = "The event log can't be saved"
-    static let armAnywayMessage = "Events from this armed session may not be saved on this iPhone."
+    /// Since 1.17 with what goes with the events (full-207; the owner, 2026-12-22: "8 approved").
+    static let armAnywayMessage = "Events from this armed session may not be saved on this iPhone, and no photo or clip will be kept."
     static let armAnywayButton = "Arm anyway"
     static let lowStorageLine = "Less than 1 GB of storage is free. If it fills up while armed, new events, photos and "
         + "clips can't be saved."
@@ -153,27 +167,41 @@ enum ArmCheck {
     /// In place of "Nothing to fix." on the first screen, and on the countdown's list, while the owner's ARM tap's iCloud
     /// checks are out; the words of Home's iCloud row while iOS answers.
     static let iCloudCheckingLine = "Checking iCloud…"
+    /// The owner's words, 2026-12-22 ("Approve all"; BACKLOG 290's number 24): "Verify it in Settings" sent everything to that account.
+    static let anotherAccountLine = "This iPhone is signed in to another iCloud account than the one you verified, so nothing from "
+        + "this armed session will upload or alert your other devices through iCloud."
     static let lowBatteryLine = "The battery is at 20% or less and not charging. Plug in this iPhone, or it may shut down "
         + "while armed."
-    static let alarmOffLine = "Alarm on suspected attack is off: losing the network won't sound the siren, and a flood of "
-        + "triggers won't escalate."
+    // The second round's (BACKLOG 290; the owner, 2026-12-22: "Approve all"): what is off, and so leaves less behind.
+    static let motionOffLine = "Device motion is off, so lifting or moving this iPhone may leave no record."
+    // Device motion on, and no readings (BACKLOG 290; the owner, 2026-12-22: "approve all eleven texts").
+    static let motionReadingsLine = "Device motion gets no readings, so it can't trip."
+    static let motionNotAllowedLine = "Malinois isn't allowed to read motion data, so Device motion can't trip."
+    static let motionNoSensorLine = "Device motion isn't available on this device, so it can't trip."
+    static let cameraOffLine = "Camera is off, so no photo or clip will be captured."
+    static let voiceOverLine = "VoiceOver is on, so a touch on the armed screen may leave no record, and holding it for 5 seconds "
+        + "may not open the PIN screen."
+    /// iOS says it only under Guided Access, where iOS Settings can't be reached: hence the last sentence.
+    static let assistiveTouchLine = "AssistiveTouch is on. Its button stays on the armed screen, and anyone can lock this iPhone "
+        + "with it, which pauses monitoring. To turn it off, end Guided Access and go to iOS Settings → Accessibility → Touch."
     /// In Alert and Stealth with Alarm on suspected attack on: what can sound the siren on this phone, in words true
     /// without exact timings, which SECURITY.md gives in full (BACKLOG 276's mythos-8, route (b), and its end look's round;
     /// the owner, 2026-12-15: "yes, words approved").
     static let sirenInEveryModeLine = "In this mode too, the siren can sound (Alarm on suspected attack) once this iPhone has "
-        + "had a network while armed: when the network stays gone, or when a trip is handled with the network gone."
+        + "had a network while armed: when the network stays gone, or when a trip is handled with the network gone. "
+        + networkAlarmsEnd
+    /// How long the network's alarm lasts and what starts it again, after either line (BACKLOG 290; approved 2026-12-21).
+    static let networkAlarmsEnd = "It stops after two minutes, at your PIN, or when a lost network returns; another trip can start it again."
     /// In Siren mode with it on, whatever the tier (gpt6.3-astra-f4w6): a lost network alone can sound the siren there,
-    /// at full volume and until the PIN or the network's return, which a trip's siren does not wait for. Reworded in the
+    /// at full volume and for two minutes at most, which a trip's siren does not wait for. Reworded in the
     /// follow-up look's last round so that no trip is promised that alarm (f4x1; the owner, 2026-12-15: "A, and i, as you
     /// recommend, except put the setting name in quotes"): a trip under 2 seconds of loss gets the ordinary alarm.
     static let sirenModeLine = "With “Alarm on suspected attack” on, losing the network can also sound the siren, with or "
-        + "without a trip, once this iPhone has had a network while armed. That alarm starts at full volume and lasts until "
-        + "your PIN or until the network comes back."
-    /// After either, on Pro with backup on in a build with iCloud: what a failed send adds, the account's check and a
-    /// later retry among it (f4w4, f4w5), and how long it lasts.
-    static let sirenOnAFailedSendSentence = "A network failure while checking your iCloud account or sending to iCloud can "
-        + "sound it too, even on a later retry or for a record that stays on this iPhone; it then lasts until your PIN while "
-        + "a network still shows."
+        + "without a trip, once this iPhone has had a network while armed. That alarm starts at full volume. " + networkAlarmsEnd
+    /// After either, on Pro with backup on in a build with iCloud: what a failed send adds, the account's check among it (f4w4; the later retry of
+    /// f4w5 starts no alarm since BACKLOG 290).
+    static let sirenOnAFailedSendSentence = "A network failure while sending a trip to iCloud can sound it too, a check of your iCloud "
+        + "account included."
 
     // Round t's words, W1 to W3 (BACKLOG item 258; the owner, 2026-11-23: "wording approved, except change "Vision won't
     // watch" to "vision won't monitor""); when Vision's frames did not come up, the countdown's own sentence
@@ -188,6 +216,14 @@ enum ArmCheck {
     // says how to allow it.
     static let visionCameraNotAllowedLine = "Malinois isn't allowed to use the camera, so Vision won't monitor this "
         + "armed session."
+
+    // Which camera Vision watches through, in grey (the developer, 2026-12-23; BACKLOG 290). With Both it is the front one.
+    static let visionThroughTheFrontLine = "Vision watches through the front camera. With this iPhone face down, it sees only the table."
+    static let visionThroughTheRearLine = "Vision watches through the rear camera."
+    static let visionThroughAutosCameraLine = "Vision watches through the front camera, or through the rear one while this iPhone lies face down."
+
+    // What Sound misses in a noise that persists, in grey (approved by the developer, 2026-12-24; ADR 0127).
+    static let persistentNoiseLine = "During a persistent noise, Sound can't hear quieter ones. With Vision on, the camera still watches."
 
     // Words already on the arming screens, kept as they were (the owner's earlier approvals).
     static let lowVolumeLine = "Media volume is low - turn it up now so the siren is audible (it can't override the "
@@ -244,6 +280,10 @@ enum ArmCheck {
     @MainActor
     static func lines(_ input: Input) -> [Line] {
         var lines = storeLines(input) + iCloudLines(input) + networkAndSirenLines(input) + deviceLines(input)
+        // Grey: events and alerts still come without the camera. With Vision on, its own orange line says it (field-6).
+        if !input.cameraOn && !input.visionOn { lines.append(Line(.grey, cameraOffLine, systemImage: "video.slash")) }
+        if let text = visionLensLine(input) { lines.append(Line(.grey, text, systemImage: SensorType.vision.iconName)) }
+        if showsThePersistentNoiseLine(input) { lines.append(Line(.grey, persistentNoiseLine, systemImage: SensorType.audio.iconName)) }
         if input.alarmOn {   // grey: the alarm sounds the siren in every mode, for its own causes (BACKLOG 276's mythos-8)
             let own = input.mode == .siren ? sirenModeLine : sirenInEveryModeLine
             let failedSend = input.pro && input.backupOn && !input.cloudUnavailable
@@ -272,6 +312,9 @@ enum ArmCheck {
     /// wait for a verified account (N4's condition; `CloudEnrollment.newEventsBindToVerifiedAccount`).
     static func staysOnThisPhone(_ input: Input) -> Bool { !input.verified && !input.newEventsBound }
 
+    /// What such an installation is told: that another account is signed in, or that none is verified (BACKLOG 290's number 24).
+    static func notVerifiedLine(_ input: Input) -> String { input.anotherAccount ? anotherAccountLine : iCloudNotVerifiedLine }
+
     /// iCloud, backup and the other devices' alerts.
     @MainActor
     private static func iCloudLines(_ input: Input) -> [Line] {
@@ -292,7 +335,7 @@ enum ArmCheck {
                               systemImage: cloud))
         }
         if unverified {   // a damaged record greys out the button the unverified line points to (ADR 0113)
-            lines.append(Line(.orange, input.enrollmentDamaged ? CloudEnrollment.damagedRecordLine : iCloudNotVerifiedLine,
+            lines.append(Line(.orange, input.enrollmentDamaged ? CloudEnrollment.damagedRecordLine : notVerifiedLine(input),
                               systemImage: cloud))
         }
         if iCloud && input.uploadRefused {
@@ -321,17 +364,32 @@ enum ArmCheck {
                               systemImage: "wifi.slash"))
         }
         if !input.online && input.alarmOn { lines.append(Line(.orange, noNetworkAlarmLine, systemImage: "wifi.slash")) }
-        if !input.alarmOn { lines.append(Line(.orange, alarmOffLine, systemImage: "speaker.slash")) }
         if input.volumeLow { lines.append(Line(.orange, lowVolumeLine, systemImage: "speaker.slash.fill")) }
         if input.batteryLow { lines.append(Line(.orange, lowBatteryLine, systemImage: "battery.25percent")) }   // mythos-18
         return lines
     }
 
-    /// The camera, Vision (item 258) and the microphone (item 120's notices), then Guided Access and the passcode.
+    /// Device motion on, and no readings; no line while the first is awaited.
+    static func motionLine(_ silence: MotionMonitor.Silence) -> String? {
+        switch silence {
+        case .notAllowed: return motionNotAllowedLine
+        case .noSensor: return motionNoSensorLine
+        case .noReadings: return motionReadingsLine
+        case .firstAwaited: return nil
+        }
+    }
+
+    /// Device motion off or without readings, the camera, Vision (item 258) and the microphone (item 120's notices), then VoiceOver and
+    /// AssistiveTouch, Guided Access and the passcode.
     @MainActor
     private static func deviceLines(_ input: Input) -> [Line] {
         let warning = "exclamationmark.triangle.fill"
         var lines: [Line] = []
+        // A warning, though it is the owner's choice, as backup or alerts off is: it is what notices a pick-up (field-6).
+        if !input.motionOn { lines.append(Line(.orange, motionOffLine, systemImage: SensorType.motion.iconName)) }
+        if let text = input.motionSilence.flatMap(motionLine) {
+            lines.append(Line(.orange, text, systemImage: SensorType.motion.iconName))
+        }
         if input.cameraAskBlocked, input.guidedAccessOn {
             lines.append(Line(.orange, cameraAskLine, systemImage: "camera.badge.ellipsis", title: cameraAskTitle))
         } else if input.cameraUnanswered {   // W5 (BACKLOG 265's group 6, part 1 (d))
@@ -346,6 +404,8 @@ enum ArmCheck {
             lines.append(Line(.orange, unansweredMicLine(clause, on: input.permissionScreen), systemImage: "mic.slash"))
         }
         if let notice = input.audioNotice { lines.append(Line(.orange, notice, systemImage: "mic.slash")) }
+        if input.voiceOverOn { lines.append(Line(.orange, voiceOverLine, systemImage: "accessibility")) }   // full-12
+        if input.assistiveTouchOn { lines.append(Line(.orange, assistiveTouchLine, systemImage: "accessibility")) }   // full-85
         if input.unconfined { lines.append(Line(.orange, ArmingView.unconfinedWarning, systemImage: warning)) }
         if let text = input.noPasscodeWarning { lines.append(Line(.orange, text, systemImage: warning)) }
         return lines
@@ -366,12 +426,9 @@ enum ArmCheck {
     }
 
     /// Whether the list's lines leave room for "Nothing to fix.": no red or orange line, the grey one being no problem.
-    /// The first arming screen also leaves it out while Start countdown waits for Guided Access (GPT-6-c.1).
+    /// The first arming screen also leaves it out while Start countdown waits for Guided Access (GPT-6-c.1), and while
+    /// Device motion's first reading is awaited (BACKLOG 290).
     static func showsNothingToFix(_ lines: [Line]) -> Bool { !lines.contains { $0.level != .grey } }
-
-    /// Whether a siren can sound in the armed session: Siren mode, or Alarm on suspected attack in any mode (item 252's
-    /// mythos-B7 (c)).
-    static func sirenCanSound(mode: ResponseMode, alarmOn: Bool) -> Bool { mode == .siren || alarmOn }
 
     /// Pure (unit-tested): the line when Vision is on and will not monitor in the armed session about to start (item
     /// 258's Codex-1 and mythos-5 (b)): Camera off; the camera not allowed (round u); Battery saver; Auto on battery; or
@@ -387,6 +444,31 @@ enum ArmCheck {
         case .instant, .auto: break
         }
         return input.visionFramesUnavailable ? ArmingView.visionUnavailableNote : nil
+    }
+
+    /// Pure (unit-tested; BACKLOG 290): which camera Vision watches through, while it will watch (`visionLine`) and no line says
+    /// that the camera fails. Of the camera's lines, only the two that say that Both runs on the front camera alone leave it: Vision
+    /// watches through that one then too.
+    @MainActor
+    static func visionLensLine(_ input: Input) -> String? {
+        guard input.visionOn, visionLine(input) == nil else { return nil }
+        if let notice = input.cameraNotice,
+           notice != MonitoringEngine.bothUnsupportedNotice, notice != MonitoringEngine.bothFallbackNotice { return nil }
+        switch input.visionLens {
+        case .front, .both: return visionThroughTheFrontLine
+        case .rear: return visionThroughTheRearLine
+        case .auto: return visionThroughAutosCameraLine
+        }
+    }
+
+    /// Pure (unit-tested; ADR 0127): whether the list says what Sound misses in a noise that persists: with Sound on and Vision off, where
+    /// Vision would watch if it were on, by the rule of its own two lines. Elsewhere its second sentence would be untrue.
+    @MainActor
+    static func showsThePersistentNoiseLine(_ input: Input) -> Bool {
+        guard input.soundOn, !input.visionOn else { return false }
+        var withVision = input
+        withVision.visionOn = true
+        return visionLensLine(withVision) != nil
     }
 
     /// Whether the free storage read at the arm is under the threshold; an unread or failed look is no answer, and
@@ -431,6 +513,7 @@ extension MonitoringEngine {
         input.verified = cloud.enrollment.verified
         input.newEventsBound = cloud.enrollment.newEventsBindToVerifiedAccount
         input.enrollmentDamaged = cloud.enrollment.isDamaged
+        input.anotherAccount = anotherAccountSignedIn
         input.accountUnavailable = ArmCheck.accountUnavailable(cloud.accountState)
         // No confirmed absence (GPT-6-m2.12): an error, or "temporarily unavailable" (1.16's feature 1, s6), greys no test.
         switch cloud.accountState {
@@ -467,10 +550,16 @@ extension MonitoringEngine {
         // Vision as the arm would run it, and what decides whether it monitors (item 258's Codex-1 and mythos-5).
         input.visionOn = settings.effectiveEnabledSensors(pro: entitlements.proActive).contains(.vision)
         input.cameraOn = settings.isEnabled(.camera)
+        input.motionOn = settings.effectiveEnabledSensors(pro: entitlements.proActive).contains(.motion)
+        input.motionSilence = motionSilence
+        input.soundOn = settings.effectiveEnabledSensors(pro: entitlements.proActive).contains(.audio)
+        input.voiceOverOn = assistiveFeatures.voiceOver
+        input.assistiveTouchOn = assistiveFeatures.assistiveTouch
         input.cameraAllowed = camera.videoPermission == .authorized
         input.cameraReadiness = settings.cameraReadiness
         input.charging = chargingNow
         input.visionFramesUnavailable = visionTapUnavailable
+        input.visionLens = settings.effectiveCameraPosition(pro: entitlements.proActive)
         return input
     }
 }

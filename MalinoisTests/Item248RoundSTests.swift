@@ -27,6 +27,7 @@ final class Item248RoundSTests: XCTestCase {
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem248S")
+        emergencyCallsPart()   // acknowledged: its tests are in Item290SecondRoundTests
         onboardingFlags = [OnboardingState.acknowledgedDisarmBriefing, OnboardingState.acknowledgedGuidedAccessBriefing,
                            OnboardingState.acknowledgedVoiceControlBriefing, OnboardingState.acknowledgedSideButtonBriefing,
                            OnboardingState.acknowledgedNoDeleteBriefing, OnboardingState.hasArmedOnce]
@@ -64,7 +65,7 @@ final class Item248RoundSTests: XCTestCase {
     /// Simulator's own leave no line, a minute's countdown, Require Guided Access on, and Guided Access as the test says.
     private func makeRig(cloud: CloudExfiltrator, guidedAccessOn: Bool,
                          configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = true
         settings.responseMode = .siren
@@ -120,7 +121,7 @@ final class Item248RoundSTests: XCTestCase {
     private func launchOwingAReArm(guidedAccessOn: Bool) async -> Rig {
         UserDefaults.standard.set(true, forKey: "com.malinois.recovery.pendingReArm")
         UserDefaults.standard.set(Date().timeIntervalSince1970 - 600, forKey: "com.malinois.recovery.lastAt")
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = true
         settings.responseMode = .alert
@@ -156,7 +157,8 @@ final class Item248RoundSTests: XCTestCase {
                                                  line: UInt = #line) {
         let lines = ArmCheck.lines(input)
         XCTAssertEqual(lines.filter { $0.level != .grey }.map(\.text), [], "no warning on this phone", file: file, line: line)
-        XCTAssertEqual(lines.count, 1, "one line: \(lines.map(\.text))", file: file, line: line)
+        // The rig has Camera off, which 1.17 says in grey (BACKLOG 290, the second round).
+        XCTAssertEqual(lines.filter { !$0.text.hasPrefix("Camera is off") }.count, 1, "one line: \(lines.map(\.text))", file: file, line: line)
         XCTAssertTrue(lines.last?.text.hasPrefix(Item276AlarmWordsTests.sirenModeLine) == true,
                       "the alarm's grey line: \(lines.map(\.text))", file: file, line: line)
     }

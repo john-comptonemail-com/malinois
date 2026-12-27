@@ -55,7 +55,7 @@ final class Item163SettingsResetTests: XCTestCase {
     /// A complete 1.8.2 baseline from the owner's settings (a 60 s grace period, one-month retention, Guided Access not
     /// required), then a settings blob that no longer decodes, loaded as a launch loads it.
     private func damagedSettingsOverABaseline() throws -> AppSettings {
-        let owners = AppSettings()
+        let owners = AppSettings(alarm: true)
         owners.gracePeriodSeconds = 60
         owners.cloudRetention = .months1
         owners.requireGuidedAccess = false
@@ -108,7 +108,7 @@ final class Item163SettingsResetTests: XCTestCase {
 
     /// Control: settings that load cleanly leave no reset record.
     func testAnOrdinaryLaunchLeavesNoResetRecord() {
-        let (_, store) = launch(AppSettings())
+        let (_, store) = launch(AppSettings(alarm: true))
         XCTAssertTrue(store.events.filter { $0.stateChange == "settingsReset" }.isEmpty)
     }
 
@@ -264,7 +264,7 @@ final class Item163SettingsResetTests: XCTestCase {
             let enrollment = CloudEnrollment(file: file, authenticate: { _ in true })
             let verified = await enrollment.enroll(account: "account-A", resolve: { "account-A" })
             XCTAssertTrue(verified, "a verified installation")
-            UserDefaults.standard.set(try JSONEncoder().encode(ProtectionSettings(AppSettings())), forKey: Self.protectionKey)
+            UserDefaults.standard.set(try JSONEncoder().encode(ProtectionSettings(AppSettings(alarm: true))), forKey: Self.protectionKey)
             UserDefaults.standard.set(Data(blob.utf8), forKey: Self.settingsKey)
             let settings = AppSettings.load()
             XCTAssertTrue(settings.wasResetAtLoad, "a reset: \(blob)")

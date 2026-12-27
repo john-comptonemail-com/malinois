@@ -12,12 +12,12 @@ the opposite failure.
 
 Under Guided Access, iOS can wake a phone that slept into the notification pull-down with every
 dismissal gesture blocked; only the triple-click and the Guided Access passcode get out (README,
-*Known iOS quirks*; device checklist C6, found by the owner 2026-08-28). Armed, it cannot
+*Known iOS quirks*; device checklist C6, found by the developer 2026-08-28). Armed, it cannot
 happen. Disarmed under Guided Access it can: Guided Access started on the Home screen before
-ARM, a cancelled countdown, or the minutes after a disarm. The owner met it again on 2026-09-29,
+ARM, a cancelled countdown, or the minutes after a disarm. The developer met it again on 2026-09-29,
 with the phone stood up and unplugged, and asked whether Malinois should hold the screen on.
 
-Three options were put to the owner:
+Three options were put to the developer:
 1. hold the screen on whenever Guided Access is on;
 2. hold it on for ten minutes after each moment that begins the disarmed Guided Access state,
    then let iOS sleep it as before;
@@ -27,7 +27,7 @@ Three options were put to the owner:
 Option 1 covers every path, but a phone left in Guided Access after a disarm stays lit until
 the battery runs out, and a disarmed phone stays awake on Malinois, not asleep and locked, for
 as long as Guided Access is on. Ruling: option 2, with option 3's README
-correction (the owner, 2026-09-29: "I agree with your recommendation").
+correction (the developer, 2026-09-29).
 
 ## Decision
 
@@ -54,7 +54,7 @@ correction (the owner, 2026-09-29: "I agree with your recommendation").
   and the sensor test; Home itself shows counts and times (the new records, the last watch),
   never the evidence. SECURITY.md says so.
 - A phone forgotten in Guided Access costs ten minutes of lit screen, not the battery.
-- Device evidence (2026-09-30, owner, Air / iOS 27.0, 1.4 candidate): face down stayed awake
+- Device evidence (2026-09-30, the developer, Air / iOS 27.0, 1.4 candidate): face down stayed awake
   for more than one minute during the hold. The upright and post-disarm holds each lasted ten
   minutes; ending Guided Access restored 30-second auto-lock, with no stuck screen in any part.
   Immediate face-down sleep did not reproduce in that configuration. Other iOS versions and

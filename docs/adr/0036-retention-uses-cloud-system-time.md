@@ -9,7 +9,7 @@ Both full-media cleanup and heartbeat trimming protected the most recent 30 days
 while computing that boundary from the phone's wall clock. Moving the clock forward
 could make recent server-stamped evidence eligible. The app PIN alone does not grant
 iOS clock-setting access, but the advertised floor should not depend on that setting.
-The owner authorized the evidence-preservation recommendations following three reviews.
+The developer authorized the evidence-preservation recommendations following three reviews.
 These maintenance changes are based on submitted 1.5; release numbering remains a
 separate preparation step. Device-authenticated records are explicitly outside scope.
 

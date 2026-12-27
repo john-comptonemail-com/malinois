@@ -72,18 +72,19 @@ final class Item124ReviewTests: XCTestCase {
         let restarted = Event(startDate: Date(), endDate: Date(), triggeredSensors: [], cloudSyncState: .pending,
                               interrupted: true, interruptionCause: InterruptionCause.rebooted.rawValue)
         XCTAssertEqual(restarted.shareSentence(timestamp: Self.when),
-                       "Malinois log entry on Oct 17, 2026 at 9:15 PM: Monitoring interrupted: the device restarted while armed.")
+                       "Malinois log entry on Oct 17, 2026 at 9:15 PM: Monitoring interrupted: the device restarted.")
     }
 
-    /// Guard: a tamper event keeps its sentence, with the recording's length when it has one.
-    func testShareStillCallsATamperEventDetectedTampering() {
+    /// A tamper event has its own sentence, with the recording's length when it has one: since 1.17 "tamper event" for "detected
+    /// tampering", which Malinois can't know, and the camera by its name (A9 and A11; BACKLOG 290; the owner's own form, 2026-12-22).
+    func testShareCallsATamperEventATamperEvent() {
         let trip = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion], cloudSyncState: .synced)
         XCTAssertEqual(trip.shareSentence(timestamp: Self.when),
-                       "Malinois detected tampering on Oct 17, 2026 at 9:15 PM - \(trip.sensorSummary) triggered.")
+                       "Malinois tamper event on Oct 17, 2026 at 9:15 PM - \(trip.sensorSummary) triggered.")
         let clip = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion], primaryCamera: "front",
                          primaryDuration: 5, cloudSyncState: .synced)
         XCTAssertEqual(clip.shareSentence(timestamp: Self.when),
-                       "Malinois detected tampering on Oct 17, 2026 at 9:15 PM - \(clip.sensorSummary) triggered. Recording: F 5.0s.")
+                       "Malinois tamper event on Oct 17, 2026 at 9:15 PM - \(clip.sensorSummary) triggered. Recording: Front 5.0 s.")
     }
 
     // MARK: - F10: a cancelled countdown reaches the watch
@@ -105,7 +106,7 @@ final class Item124ReviewTests: XCTestCase {
     /// watching the log sends the disarm alert to the watch.
     @MainActor
     func testACountdownCancelledOnThePhoneReachesTheWatch() {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         settings.notifyOtherDevices = true
@@ -139,30 +140,59 @@ final class Item124ReviewTests: XCTestCase {
         XCTAssertTrue(overlay.contains(".allowsHitTesting(false)"), "the REC badge catches taps meant for Touch")
     }
 
+    /// What the armed screen lays over its Touch layer lets touches through to it: the full-screen warning, the white light for a
+    /// photo, and the REC badge. Otherwise, while the warning is up, someone's touch leaves no entry, and the owner's five-second
+    /// hold brings no PIN pad to stop a signal loss's siren (BACKLOG 290, the audit's 152). From the source, as above: SwiftUI's
+    /// view answers iOS for the warning and for the layer under it alike. Each part up to its own end, so that none answers for
+    /// the next.
+    func testEverythingOverTheArmedScreensTouchLayerLetsTouchesThrough() throws {
+        let armed = try text("Malinois/Views/ArmedView.swift")
+        for (what, condition) in [("the warning", "if engine.alertActive && !engine.disarmEntryActive {"),
+                                  ("the white light", "if engine.captureFlash && !engine.disarmEntryActive {"),
+                                  ("the REC badge", "if camera.isRecordingActive && !engine.disarmEntryActive {")] {
+            let start = try XCTUnwrap(armed.range(of: condition), "\(what) - a control")
+            let rest = armed[start.upperBound...]
+            let end = try XCTUnwrap(rest.range(of: "\n            }"), "\(what)'s end - a control")
+            XCTAssertTrue(rest[..<end.lowerBound].contains(".allowsHitTesting(false)"), "\(what) takes the touches meant for the layer")
+        }
+    }
+
     /// The "Calibrated" card now has the Touch layer the armed screen has, laid out over it only while
-    /// the card shows (the engine already treats a trip then as live); the countdown has none.
+    /// the card shows (the engine already treats a trip then as live); the countdown has none. A finger on it is a Touch trip:
+    /// otherwise someone who touches the phone in those six seconds, when it is already watching, leaves no entry, no photo and no
+    /// alert (BACKLOG 290, the audit's 156).
     @MainActor
     func testTheCalibratedCardHasTheArmedScreensTouchLayer() throws {
         var timing = EngineCharacterizationTests.fastTiming
         timing.calibrationReview = 60
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let entitlements = ProEntitlements(resolvedAs: .trial)
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
+        let store = EventStore()
+        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: entitlements, timing: timing))
         engine.beginArming()
         engine.confirmGuidedAccessAndStartGrace()
         XCTAssertTrue(pump(until: { engine.showingCalibrationReview }, timeout: 5), "the Calibrated card")
         let card = ArmingView().environmentObject(engine).environmentObject(entitlements).environmentObject(settings)
         XCTAssertTrue(try shownTexts(on: card).contains(Self.touchLayer), "the Calibrated card has no Touch layer")
+        func touched() -> Bool { store.events.contains { $0.triggeredSensors == [.touch] } }
+        XCTAssertFalse(touched(), "nothing has touched it yet - a control")
+        XCTAssertTrue(engine.showingCalibrationReview, "the card is still up - a control")
+        _ = try shownOnScreen(card, then: { recorder in
+            guard let finger = recorder.actions[ArmingView.cardPress + ": down"] else { return false }
+            finger()
+            return true
+        })
+        XCTAssertTrue(pump(until: { touched() }, timeout: 3), "a finger on the card is a Touch trip")
         engine.disarm()   // the PIN's way: under the card the sensors run, and the cancel refuses them (fable-b3)
     }
 
     /// Guard: the armed screen has had its Touch layer all along, and the countdown has none.
     @MainActor
     func testTheArmedScreenHasTheTouchLayerAndTheCountdownNone() throws {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let entitlements = ProEntitlements(resolvedAs: .trial)
@@ -273,7 +303,7 @@ final class Item124ReviewTests: XCTestCase {
     /// switch keep uploading, as since item 115).
     @MainActor   // `AppSettings.load()` runs on the main actor since 1.8.1 (ADR 0055)
     func testSettingsThatDecodeLoadAsTheyAre() throws {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudBackup = false
         let saved = try XCTUnwrap(String(bytes: try JSONEncoder().encode(settings), encoding: .utf8))
         withStoredSettings(saved) { XCTAssertFalse(AppSettings.load().cloudBackup) }
@@ -304,7 +334,9 @@ final class Item124ReviewTests: XCTestCase {
     // MARK: - F14: Early-Access before StoreKit
 
     /// While the program is open, Pro settles from Early-Access alone, before StoreKit answers, so arming
-    /// is not held behind StoreKit's walk; a purchase it finds afterwards still counts.
+    /// is not held behind StoreKit's walk; a purchase it finds afterwards still counts, and is Pro for everything that asks:
+    /// otherwise an owner who paid gets no iCloud backup, no alerts and no Sound or Vision tripwire, while Settings says that Pro is
+    /// active (BACKLOG 290, the audit's 106).
     @MainActor
     func testEarlyAccessSettlesBeforeStoreKitAnswers() async {
         XCTAssertTrue(ProEntitlements.earlyAccessProgramOpen, "this build's program is open")
@@ -323,7 +355,23 @@ final class Item124ReviewTests: XCTestCase {
             gate.value = true
             await refresh.value
             XCTAssertEqual(entitlements.status, purchase ? .pro : .earlyAccess, "after StoreKit answered")
+            XCTAssertTrue(entitlements.proActive, "Pro is on, purchase \(purchase)")
         }
+    }
+
+    /// The launch asks about Pro by itself: the Pro check it makes runs with nobody calling it. Otherwise Malinois waits for its answer
+    /// for good: ARM stays grey, and an armed session that was cut off is not armed again (BACKLOG 290, the audit's 107).
+    @MainActor
+    func testTheLaunchAsksAboutProByItself() async {
+        KeychainService.clearEarlyAccessMemberForTesting()   // the check marks a member of the program
+        defer { KeychainService.clearEarlyAccessMemberForTesting() }
+        let launch = ProEntitlements()   // as the launch makes it
+        launch.purchaseCheckForTesting = { false }   // before the check begins, at the first wait below: StoreKit is not asked
+        XCTAssertFalse(launch.hasResolved, "no answer yet - a control")
+        let deadline = Date().addingTimeInterval(3)
+        while !launch.hasResolved && Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(launch.hasResolved, "the check has run by itself")
+        XCTAssertTrue(launch.proActive, "and Early-Access is Pro")
     }
 
     // MARK: - Item 155's A8 (step 23): the Early-Access marker precedes the purchase return

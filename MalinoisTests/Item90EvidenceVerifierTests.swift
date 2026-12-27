@@ -96,6 +96,9 @@ final class Item90EvidenceVerifierTests: XCTestCase {
         }
     }
 
+    /// Only the root given counts. On a Mac, neither does a root that the Mac trusts by itself, a public authority's or one that a
+    /// company installed: the Mac check would say "certified by Apple" of a key that Apple never certified (BACKLOG 290, the
+    /// audit's 335).
     func testAChainToAnotherRootIsNotTrusted() throws {
         let chain = try TestAttestationChain()
         let made = try chain.certify(at: certifiedAt)
@@ -104,7 +107,36 @@ final class Item90EvidenceVerifierTests: XCTestCase {
                 try EvidenceVerifier.certify(attestation: made.attestation, statement: made.statement, appID: TestApp.id, roots: roots)
             }
         }
+        #if os(macOS)
+        let trusted = try XCTUnwrap(Self.aRootThisMacTrusts(), "a root this Mac trusts by itself - a control")
+        let foreign = TestCBOR.encode(TestCBOR.map([("fmt", .text("apple-appattest")),
+                                                    ("attStmt", TestCBOR.map([("x5c", .array([.bytes(trusted)]))])),
+                                                    ("authData", .bytes(Data([0])))]))
+        assertProblem(.chainNotTrusted, "a root this Mac trusts, and not the one given") {
+            try EvidenceVerifier.certify(attestation: foreign, statement: made.statement, appID: TestApp.id, roots: [chain.rootDER])
+        }
+        #endif
     }
+
+    #if os(macOS)
+    /// The first of this Mac's own roots that the verifier reads as a certificate and the Mac trusts with no root given, at the
+    /// moment the verifier judges one: a third into its life.
+    private static func aRootThisMacTrusts() -> Data? {
+        var anchors: CFArray?
+        guard SecTrustCopyAnchorCertificates(&anchors) == errSecSuccess, let roots = anchors as? [SecCertificate] else { return nil }
+        for root in roots {
+            let der = SecCertificateCopyData(root) as Data
+            guard let read = try? EvidenceDER.certificate(der), read.validFrom < read.validUntil else { continue }
+            let moment = read.validFrom.addingTimeInterval(read.validUntil.timeIntervalSince(read.validFrom) / 3)
+            var made: SecTrust?
+            guard SecTrustCreateWithCertificates([root] as CFArray, SecPolicyCreateBasicX509(), &made) == errSecSuccess, let trust = made,
+                  SecTrustSetNetworkFetchAllowed(trust, false) == errSecSuccess,
+                  SecTrustSetVerifyDate(trust, moment as CFDate) == errSecSuccess else { continue }
+            if SecTrustEvaluateWithError(trust, nil) { return der }
+        }
+        return nil
+    }
+    #endif
 
     func testEveryCertificateGivenMustBeOne() throws {
         let chain = try TestAttestationChain()
@@ -356,6 +388,9 @@ final class Item90EvidenceVerifierTests: XCTestCase {
         XCTAssertEqual(EvidenceVerifier.sequence(of: [], keyID: keyA, followers: []).counters, [])
     }
 
+    /// A gap in a key's counters is the log's limit's doing only where a statement names those counters of that key. The same
+    /// numbers named of the phone's other key, after a restore, say nothing of it: a signature someone took out would pass as
+    /// removed by the limit (BACKLOG 290, the audit's 336).
     func testAGapIsRetiredWhenARetentionStatementNamesItAndMissingOtherwise() {
         let retiring = entry(7, statement: retention([(keyA, [3...4])]))
         let accounted = EvidenceVerifier.sequence(of: [1, 2, 5, 6].map { entry($0) } + [retiring], keyID: keyA, followers: [])
@@ -370,6 +405,10 @@ final class Item90EvidenceVerifierTests: XCTestCase {
         let partly = EvidenceVerifier.sequence(of: [1, 2, 7].map { entry($0) } + [entry(8, statement: retention([(keyA, [4...5])]))], keyID: keyA, followers: [])
         XCTAssertEqual(partly.retired, [4...5])
         XCTAssertEqual(partly.missing, [3...3, 6...6])
+        let others = EvidenceVerifier.sequence(of: [1, 2, 5].map { entry($0) } + [entry(9, key: keyB, statement: retention([(keyB, [3...4])]))],
+                                               keyID: keyA, followers: [keyB])
+        XCTAssertEqual(others.missing, [3...4], "named of the other key only")
+        XCTAssertEqual(others.retired, [])
     }
 
     func testARetentionStatementAccountsOnlyForWhatCameBeforeIt() {

@@ -1,9 +1,9 @@
 # ADR 0092: The pending sweep's requests: none is lost, and none runs for nothing
 
-- **Status:** accepted (the owner, 2026-11-17: "a", on BACKLOG item 248's options for gpt6-astra's look at round d3).
+- **Status:** accepted (the developer, 2026-11-17, on BACKLOG item 248's options for gpt6-astra's look at round d3).
   It states the current decision for when the pending sweep is asked for and what a request that comes while one runs
   is owed: ADR 0075's section 5, its first two bullets, as amended twice in 1.14 (rounds d2 and d3), restated with round
-  d4's change (the owner's rule: a third amendment becomes a new ADR); and the part of ADR 0055's decision 3 that asked
+  d4's change (the developer's rule: a third amendment becomes a new ADR); and the part of ADR 0055's decision 3 that asked
   for a sweep once the settings are read with backup on. The rest of ADR 0075's decisions stand, the sweep's passes
   and their waits among them, and so does the rest of ADR 0055's decision 3. The history is in BACKLOG item 248 and
   `docs/verification/1.14-development.md`.

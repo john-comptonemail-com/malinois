@@ -289,7 +289,7 @@ final class Item120ScreensTests: XCTestCase {
 
     private func makeRig(tier: ProEntitlements.Status = .trial, timing: EngineTiming = EngineCharacterizationTests.fastTiming,
                          _ configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.enabledSensors.insert(.camera)

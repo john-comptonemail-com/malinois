@@ -188,6 +188,28 @@ final class Item90EvidenceBundleTests: XCTestCase {
         XCTAssertEqual(report.problems, [])
     }
 
+    /// The check of a ZIP from an iPhone in ordinary use, in the sizes a real one has: Apple's certification with its receipt, the
+    /// signatures of 200 events, and the signed statement that 600 events are gone, a full log's. A limit of the check's set below
+    /// one of them would call every genuine ZIP's key uncertified, read none of its signatures, or leave that statement out
+    /// (BACKLOG 290, the audit's 328, 329 and 334).
+    func testAFullPhonesBundleChecksOut() throws {
+        let phone = try TestPhone()
+        let key = try phone.certifyKey(receipt: Data(repeating: 0x5A, count: 4_000))
+        // In the order of their IDs, as the phone writes them: the reader takes no other.
+        let gone = (1...600).map { _ in UUID() }.sorted { $0.uuidString < $1.uuidString }
+            .map { EvidenceForm.Absent(id: $0, revision: 1, startDate: 1_793_000_000_000) }
+        try phone.sign(.absence(EvidenceForm.Absence(signedAt: 1_793_000_000_700, app: "1.10 (81)", records: gone)), shown: true)   // 1
+        for _ in 1...200 { try phone.sign(record(UUID(), 1)) }                                                               // 2 to 201
+        try phone.sign(record(shared, 1, attachments: latestAttachments), shown: true)                                       // 202
+        try phone.sign(export(shared, 1, shown: [EvidenceForm.KeyCounters(keyID: key.keyID, counters: [1...1, 202...202])]), shown: true)
+        let report = try check(try written(try contents(phone)), phone)
+        XCTAssertEqual(report.keys.compactMap(\.problem), [], "the key is certified")
+        XCTAssertEqual(report.problems, [], "every file of the ZIP is read")
+        XCTAssertEqual(report.signatures.count, 203, "every signature is read")
+        XCTAssertEqual(report.signatures.compactMap(\.problem), [], "and holds")
+        XCTAssertEqual(report.absences.map(\.records.count), [600], "the statement that events are gone is read in full")
+    }
+
     func testACounterNothingAccountsForIsMissing() throws {
         let phone = try TestPhone()
         try phone.certifyKey()
@@ -251,7 +273,9 @@ final class Item90EvidenceBundleTests: XCTestCase {
     }
 
     /// The export statement names every statement its bundle shows (item 182, the owner's "B"): one sent as its hash
-    /// alone, by someone passing the bundle on, is named, and its counter still counts.
+    /// alone, by someone passing the bundle on, is named, and its counter still counts. After a restore, when each of the
+    /// phone's two keys counts from 1, the other key's statement at the same counter doesn't stand in for it: the Mac check
+    /// would pass with an entry hidden (BACKLOG 290, the audit's 327).
     func testAStatementTheExportNamesAsShownMustBeShown() throws {
         let phone = try TestPhone()
         let key = try phone.certifyKey()
@@ -265,6 +289,19 @@ final class Item90EvidenceBundleTests: XCTestCase {
         let report = try check(try written(try contents(phone)), phone)
         XCTAssertEqual(report.unshown, [EvidenceForm.KeyCounters(keyID: key.keyID, counters: [2...2])])
         XCTAssertEqual(report.sequences.first?.missing, [], "its counter still counts")
+        let restored = try TestPhone()
+        let before = try restored.certifyKey()
+        try restored.sign(record(shared, 1, attachments: latestAttachments), shown: true)   // A1
+        try restored.sign(record(armed, 1), shown: false)                                   // A2: named as shown, sent as its hash
+        let after = try restored.certifyKey(follows: before.keyID)
+        try restored.sign(record(disarmed, 1), shown: true)                                 // B1
+        try restored.sign(record(other, 1), shown: true)                                    // B2, at the hidden one's counter
+        // The keys in ascending order, as the phone writes them: the reader takes no other.
+        let named = [before.keyID, after.keyID].sorted { $0.lexicographicallyPrecedes($1) }
+            .map { EvidenceForm.KeyCounters(keyID: $0, counters: [1...2]) }
+        try restored.sign(export(shared, 1, shown: named), shown: true)
+        XCTAssertEqual(try check(try written(try contents(restored)), restored).unshown,
+                       [EvidenceForm.KeyCounters(keyID: before.keyID, counters: [2...2])], "hidden, whatever the other key shows")
     }
 
     /// And the other way (item 190, codex-1 and deepseek-4): a statement shown in full that the export does not name was
@@ -478,6 +515,8 @@ final class Item90EvidenceBundleTests: XCTestCase {
         XCTAssertTrue(listedTwice.revisionsInOrder)
     }
 
+    /// Each photo, clip and trace against what the last revision signed: one changed, missing, left out or never signed is named,
+    /// and so is one that is there and can't be read, as a sender can store it (BACKLOG 290, the audit's 330).
     func testEachAttachmentIsCheckedAgainstTheLatestRevision() throws {
         let phone = try standardPhone()
         // The photo gone from the phone (the storage cap), and a file the latest revision does not sign.
@@ -489,6 +528,14 @@ final class Item90EvidenceBundleTests: XCTestCase {
         XCTAssertEqual(try check(folder, phone).attachments,
                        [found("primary", .notInBundle), found("thumbnail", .matches), found("motionTrace", .matches),
                         found("secondary", .notSigned)])
+        // A file that can't be read: never compared with what was signed, so it must be named.
+        let unreadable = folder.appendingPathComponent("attachments/thumbnail.jpg").path
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: unreadable)
+        XCTAssertEqual(try check(folder, phone).attachments,
+                       [found("primary", .notInBundle),
+                        found("thumbnail", .unreadable(.unreadable("attachments/thumbnail.jpg cannot be read"))),
+                        found("motionTrace", .matches), found("secondary", .notSigned)])
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: unreadable)
         // A byte changed, and a file the index lists that is not there.
         try Data("a thumbnail's bytez".utf8).write(to: folder.appendingPathComponent("attachments/thumbnail.jpg"))
         try FileManager.default.removeItem(at: folder.appendingPathComponent("attachments/motionTrace"))
@@ -712,7 +759,8 @@ final class Item90EvidenceBundleTests: XCTestCase {
     /// passed unseen, in `attachments/` or anywhere else in it, while SECURITY.md says a passing check covers each photo,
     /// clip and trace in the ZIP. Every file and folder in the bundle must now be one its layout names, and any other is
     /// named; Finder's own `.DS_Store` files, which it leaves in a folder it shows, are named apart and not judged (the
-    /// owner's "codex-1 a").
+    /// owner's "codex-1 a"). A photo is hidden neither in a folder with that file's name, nor in one named as a folder of the
+    /// layout inside another (BACKLOG 290, the audit's 331 and 332).
     func testEveryFileInTheBundleIsOneItsLayoutNames() throws {
         let phone = try standardPhone()
         let folder = try written(try contents(phone))
@@ -733,8 +781,13 @@ final class Item90EvidenceBundleTests: XCTestCase {
         try manager.createSymbolicLink(at: folder.appendingPathComponent("statements/linked"), withDestinationURL: base)
         try add(".DS_Store")
         try add("attachments/.DS_Store")
+        for hiding in ["statements/.DS_Store", "attachments/keys"] {
+            try manager.createDirectory(at: folder.appendingPathComponent(hiding), withIntermediateDirectories: true)
+            try add(hiding + "/photo.jpg")
+        }
         report = try check(folder, phone)
-        XCTAssertEqual(report.unlisted, ["attachments/another.jpg", keyFile, "more", "notes.txt", hidden, "statements/linked"].sorted(),
+        XCTAssertEqual(report.unlisted, ["attachments/another.jpg", "attachments/keys", keyFile, "more", "notes.txt", hidden,
+                                         "statements/.DS_Store", "statements/linked"].sorted(),
                        "each named, a folder the layout does not name as itself, a link never followed")
         XCTAssertEqual(report.ignored, [".DS_Store", "attachments/.DS_Store"], "Finder's own files, named apart")
         XCTAssertEqual(report.attachments, [found("primary", .matches), found("thumbnail", .matches), found("motionTrace", .matches)],
@@ -885,11 +938,13 @@ final class TestPhone {   // also the Mac verifier's tests (Item90VerifierTests)
         self.appIDHash = appIDHash
     }
 
-    /// A new key certified by the chain, its statement naming the key it follows after a restore, or none.
+    /// A new key certified by the chain, its statement naming the key it follows after a restore, or none, with Apple's receipt
+    /// when a test gives one.
     @discardableResult
-    func certifyKey(follows: Data? = nil, app: String = "1.10 (81)") throws -> TestCertifiedKey {
+    func certifyKey(follows: Data? = nil, app: String = "1.10 (81)", receipt: Data = Data()) throws -> TestCertifiedKey {
         var shape = TestAttestationShape()
         shape.appIDHash = appIDHash
+        shape.receipt = receipt
         let made = try chain.certify(at: TestApp.date(2026, 10, 31, 1, 0), shape: shape) { keyID in
             EvidenceForm.bytes(.key(EvidenceForm.KeyStatement(keyID: keyID, signedAt: 1_793_000_000_000, app: app, follows: follows)))
         }

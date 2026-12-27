@@ -22,6 +22,10 @@ extension MonitoringCloudCoordinator {
     /// Stamped before every attempt — the short-backoff half of the R3-9 cadence.
     private static let cloudRetentionLastAttemptKey = "com.malinois.cloudRetention.lastAttempt"
 
+    /// When the last automatic clean-up failed, until one goes through (item 278, full-116).
+    private static let cloudRetentionLastFailureKey = "com.malinois.cloudRetention.lastFailure"
+    static var automaticCleanUpFailedAt: Date? { UserDefaults.standard.object(forKey: cloudRetentionLastFailureKey) as? Date }
+
     /// Pure (unit-tested): the automatic purge runs at most about daily on SUCCESS, and a
     /// failed attempt retries after a short backoff instead of waiting the full day (R3-9)
     /// — but never a hot loop: every attempt, failed included, backs off at least an hour. A saved time later than now
@@ -76,11 +80,20 @@ extension MonitoringCloudCoordinator {
     /// (`CloudEnrollment.holdRestoredEvents`; codex-7 on 1.8.2, twice; the owner's ruling (a), hold rather than guess).
     /// Then the bindings no record needs any longer go (item 153's MAL-08). Moved here from MonitoringEngine.swift, which
     /// sits at the lint size limit.
+    /// Where an earlier start had kept that file (`bindingsFileKeptKey`), a restore put this log back, and an entry says what may be
+    /// missing from it (BACKLOG 290's number 31): only once the rebuild is saved, or it came again at every return.
     func seedCloudOwnershipIfReadable() {
         guard eventStore.hasReadTheLog else { return }
-        cloud.enrollment.holdRestoredEvents(eventStore.events)
+        let newestRestored = cloud.enrollment.holdRestoredEvents(eventStore.events)
+        let keptBefore = UserDefaults.standard.bool(forKey: Self.bindingsFileKeptKey)
+        if keptBefore, let newestRestored, let news = Event.LogNews.fromABackup(newest: newestRestored) { logStateChange(news.kind) }
+        if !keptBefore { UserDefaults.standard.set(true, forKey: Self.bindingsFileKeptKey) }
         pruneCloudBindingsIfReadable()
     }
+
+    /// That a start of 1.17 or later has kept the bindings' file: in the preferences, which the iPhone's backup keeps, where it leaves
+    /// that file out. So a backup made by an earlier version is not told from an update.
+    private static let bindingsFileKeptKey = "com.malinois.recovery.bindingsFileKept"
 
     /// Prunes the account bindings no record needs any longer (item 153's MAL-08), once the complete log is read: a log
     /// not read from disk reads as empty, and pruning from it would drop every binding. Kept: the log's records,
@@ -185,7 +198,9 @@ extension MonitoringCloudCoordinator {
         let result = await cloud.purgeFullMedia(monthsOld: months, stillWanted: wanted)
         if !result.failed, !result.stopped {   // a stopped pass is tried again as soon as a failed one
             defaults.set(Date(), forKey: Self.cloudRetentionLastRunKey)
+            defaults.removeObject(forKey: Self.cloudRetentionLastFailureKey)
         }
+        if result.failed { defaults.set(Date(), forKey: Self.cloudRetentionLastFailureKey) }   // Settings says so (full-116)
         noteAutomaticDeletion(months: months, result)
         guard wanted() else { return }
         await trimOldBeatTrails(olderThan: cutoff, monthsOld: months, stillWanted: wanted)   // its progress is per watch

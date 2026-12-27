@@ -307,6 +307,8 @@ final class Item90SignerTests: XCTestCase {
         }
     }
 
+    /// The photo or clip an event names is signed with it. An event whose file can't be read now waits alone: the older ones
+    /// after it in the log are signed all the same (BACKLOG 290, the audit's 317), so both writes have it first, as the log has.
     func testAPhotoOrClipIsCoveredByItsFileWhenItIsThere() async throws {
         let (signer, _, chain) = try makeSigner()
         await signer.certifyIfNeeded(records: [])
@@ -319,16 +321,16 @@ final class Item90SignerTests: XCTestCase {
         var waiting = event(2)
         waiting.mediaFilename = "sealed.mov"
         try FileManager.default.createDirectory(at: media.appendingPathComponent("sealed.mov"), withIntermediateDirectories: true)
-        await signer.logWritten(generation: 1, events: [record, waiting])
+        await signer.logWritten(generation: 1, events: [waiting, record])
         var checked = try verify(try XCTUnwrap(file.read()), chain)
-        XCTAssertEqual(checked.compactMap(recordID), [record.id])
+        XCTAssertEqual(checked.compactMap(recordID), [record.id], "the older event signed, the one with the unreadable file waiting")
         if case .record(let form)? = checked.first?.statement {
             XCTAssertEqual(form.attachments.map(\.name), ["primary", "motionTrace"], "the clip and the trace; the missing photo left out")
             XCTAssertEqual(form.attachments.first?.digest, EvidenceForm.Digest(sha256: TestApp.sha256(clip), bytes: 3_000))
         }
         try FileManager.default.removeItem(at: media.appendingPathComponent("sealed.mov"))
         try Data([1, 2, 3]).write(to: media.appendingPathComponent("sealed.mov"))
-        await signer.logWritten(generation: 2, events: [record, waiting])
+        await signer.logWritten(generation: 2, events: [waiting, record])
         checked = try verify(try XCTUnwrap(file.read()), chain)
         XCTAssertEqual(checked.compactMap(recordID), [record.id, waiting.id], "signed once its file could be read")
     }
@@ -580,6 +582,9 @@ final class Item90SignerTests: XCTestCase {
 
     // MARK: - In the app
 
+    /// Each save that has landed is told, in order, and one that failed is not: taken for landed, the signer signs records the
+    /// disk does not have, and a red entry on a missing record counts as written when no saved log has it (BACKLOG 290, the
+    /// audit's 222).
     func testTheEventLogTellsOfEachWriteOnDiskInOrder() throws {
         TestIsolation.setUp(folderPrefix: "Item90DurableWrite")
         defer { TestIsolation.tearDown() }
@@ -595,8 +600,20 @@ final class Item90SignerTests: XCTestCase {
         XCTAssertEqual(heard.map(\.0), [start, start + 1, start + 2], "rising: the log as read at launch, then one a write")
         XCTAssertEqual(heard.first?.1, [], "a first launch: no log on disk")
         XCTAssertEqual(heard.last?.1, [second.id, first.id])
+
+        switches.logSaveFails = true
+        store.add(event(3))
+        store.drainIOForTesting()
+        switches.logSaveFails = false
+        store.add(event(4))
+        store.drainIOForTesting()
+        XCTAssertTrue(pump(until: { heard.last?.0 == start + 4 }, timeout: 5), "the next save that lands is told - a control")
+        XCTAssertEqual(heard.map(\.0), [start, start + 1, start + 2, start + 4], "the save that failed is not")
     }
 
+    /// The app's own signing, as a launch builds it: the key certified, then an event the log writes signed, its photo with it.
+    /// Looked for in another folder, no photo or clip would ever be signed, and no event with one could be shared with signed
+    /// evidence (BACKLOG 290, the audit's 325).
     func testTheAppsSigningCertifiesAtLaunchAndSignsWhatTheLogWrites() throws {
         TestIsolation.setUp(folderPrefix: "Item90Signing")
         defer { TestIsolation.tearDown() }
@@ -605,8 +622,19 @@ final class Item90SignerTests: XCTestCase {
         let signing = EvidenceSigning(store: store, keys: keys, center: NotificationCenter())
         let appFile = EvidenceSignatureFile(url: store.evidenceSignaturesURL)
         XCTAssertTrue(pump(until: { appFile.read()?.contains { $0.kind == .keyCertified } == true }, timeout: 5), "certified at launch")
-        store.add(event(1))
+        let photo = Data("a photo".utf8)
+        try FileManager.default.createDirectory(at: store.mediaDirectory, withIntermediateDirectories: true)
+        try photo.write(to: store.mediaDirectory.appendingPathComponent("photo.jpg"))
+        var record = event(1)
+        record.mediaFilename = "photo.jpg"
+        store.add(record)
         XCTAssertTrue(pump(until: { appFile.read()?.contains { $0.kind == .signature } == true }, timeout: 5), "signed after the write")
+        let statement = try XCTUnwrap(appFile.read()?.first { $0.kind == .signature }?.statement)
+        var signedPhoto: EvidenceForm.Digest?
+        if case .record(let form) = try EvidenceForm.read(statement) {
+            signedPhoto = form.attachments.first { $0.name == "primary" }?.digest
+        }
+        XCTAssertEqual(signedPhoto, EvidenceForm.Digest(sha256: TestApp.sha256(photo), bytes: Int64(photo.count)), "its photo signed with it")
         withExtendedLifetime(signing) {}
     }
 
@@ -628,7 +656,7 @@ final class Item90SignerTests: XCTestCase {
     func testTheLaunchBuildsTheSigningBesideTheLog() {
         TestIsolation.setUp(folderPrefix: "Item90SigningLaunch")
         defer { TestIsolation.tearDown() }
-        let services = MalinoisApp.makeServices(settings: AppSettings(), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
                                                 relaySend: { _ in })
         XCTAssertNotNil(services.eventStore.onDurableWrite, "the signing hears the log's writes")
         withExtendedLifetime(services.evidenceSigning) {}
@@ -841,28 +869,6 @@ final class Item90SignerTests: XCTestCase {
         XCTAssertEqual(lines.written.count, 1)
     }
 
-    /// The store forgets a removal once the signer has accounted for it: at once for a record this phone never signed,
-    /// and for a signed one once its retention statement is signed.
-    func testTheLimitsRemovalsAreAccountedForOnceRetiredOrNeverSigned() async throws {
-        let chain = try TestAttestationChain()
-        let keys = FakeKeyService(chain: chain)
-        let accounted = AccountedRemovals()
-        let signer = EvidenceSigner(file: file, keys: keys, mediaDirectory: media, app: "1.10 (81)", now: { [signedAt] in signedAt },
-                                    retryAfter: 0, removalsAccounted: accounted.handler)
-        let before = event(1)   // held at the certification: never signed
-        await signer.certifyIfNeeded(records: [before.id])
-        let a = event(2), b = event(3)
-        await signer.logWritten(generation: 1, events: [b, a, before])
-        await keys.failNextAssertions([DCError(.unknownSystemFailure)])
-        await signer.logWritten(generation: 2, events: [b], limitRemoved: removed(a, before))
-        XCTAssertEqual(accounted.all, [before.id], "the record never signed at once; the other waits for its statement")
-        await signer.logWritten(generation: 3, events: [b], limitRemoved: removed(a))
-        XCTAssertEqual(accounted.all, [before.id, a.id])
-        let checked = try verify(try XCTUnwrap(file.read()), chain)
-        XCTAssertEqual(checked.compactMap(retention).count, 1)
-        XCTAssertEqual(checked.compactMap(absence).count, 0)
-    }
-
     /// A record the limit removed before a launch set the log aside went by the limit: retired, not named gone.
     func testARecordTheLimitRemovedIsRetiredEvenWhenTheLogWasNotRead() async throws {
         let (signer, keys, chain) = try makeSigner()
@@ -875,7 +881,7 @@ final class Item90SignerTests: XCTestCase {
         XCTAssertEqual(checked.compactMap(absence).map { $0.records.map(\.id) }, [[a.id]], "only a, gone with the log, named gone")
     }
 
-    /// The line's words (the owner, 2026-10-31: "wording approved"), its icon, and its copy in iCloud, which another
+    /// The line's words (the owner, 2026-10-31: "wording approved"; its second sentence, 2026-12-22, A10), its icon, and its copy in iCloud, which another
     /// device reads back; a malformed kind is never read as another line.
     func testTheLineSaysHowManySignedRecordsAndWhen() {
         let first = TestApp.date(2026, 10, 14, 21, 3), last = TestApp.date(2026, 10, 15, 8, 10)
@@ -884,13 +890,13 @@ final class Item90SignerTests: XCTestCase {
         }
         let one = Event.signedRecordsGoneKind(count: 1, first: first, last: first)
         let three = Event.signedRecordsGoneKind(count: 3, first: first, last: last)
-        XCTAssertEqual(stateEvent(one).sensorSummary, "A signed record from \(when(first)) is no longer in the log")
+        XCTAssertEqual(stateEvent(one).sensorSummary, "A signed record from \(when(first)) is no longer in the log. Later checks of evidence from this iPhone will report it")
         XCTAssertEqual(stateEvent(three).sensorSummary,
-                       "3 signed records, from \(when(first)) to \(when(last)), are no longer in the log")
+                       "3 signed records, from \(when(first)) to \(when(last)), are no longer in the log. Later checks of evidence from this iPhone will report it")
         XCTAssertEqual(stateEvent(Event.signedRecordsGoneKind(count: 2, first: nil, last: nil)).sensorSummary,
-                       "2 signed records are no longer in the log", "records whose times could not be written")
+                       "2 signed records are no longer in the log. Later checks of evidence from this iPhone will report it", "records whose times could not be written")
         XCTAssertEqual(stateEvent(Event.signedRecordsGoneKind(count: 1, first: nil, last: nil)).sensorSummary,
-                       "A signed record is no longer in the log")
+                       "A signed record is no longer in the log. Later checks of evidence from this iPhone will report it")
         XCTAssertEqual(Event.signedRecordsGone(kind: three)?.count, 3)
         XCTAssertEqual(Event.signedRecordsGone(kind: three)?.first, first)
         XCTAssertEqual(Event.signedRecordsGone(kind: three)?.last, last)
@@ -927,32 +933,6 @@ final class Item90SignerTests: XCTestCase {
     }
 
     // MARK: - The limit's removals, as the store keeps them (item 182)
-
-    /// The limit's removals reach the disk before the log that drops them, so a kill between the two cannot make one look
-    /// like a record that left another way (as the reports owed do, codex-22).
-    func testTheLimitsRemovalsReachTheDiskBeforeTheLogThatDropsThem() throws {
-        try KeychainTestEntitlement.require()
-        TestIsolation.setUp(folderPrefix: "Item182Removals")
-        defer { TestIsolation.tearDown() }
-        let removals = try removalsURL()
-        let oldest = statusEvent(0)
-        let seen = RemovalsSeenAtLogWrites()
-        switches.checkpointObserver = { _, snapshot, _ in
-            guard !snapshot.contains(where: { $0.id == oldest.id }) else { return }
-            let listed = (try? Data(contentsOf: removals)).flatMap { data in
-                KeychainService.limitRemovalsKey(create: false).flatMap { EventStore.limitRemovals(in: data, key: $0) }
-            } ?? [:]
-            seen.note(listed[oldest.id] != nil)
-        }
-        defer { switches.checkpointObserver = nil }
-        let store = EventStore(switchesForTesting: switches)
-        store.add(oldest)
-        for minute in 1...EventStore.maxAuditEvents { store.add(statusEvent(minute)) }
-        store.drainIOForTesting()
-        XCTAssertFalse(store.events.contains { $0.id == oldest.id }, "the limit removed the oldest status entry")
-        XCTAssertEqual(store.limitRemovals, [oldest.id])
-        XCTAssertEqual(seen.all, [true], "on disk before the one log written without it")
-    }
 
     func testTheLimitsRemovalsAreReadBackAtLaunchButNotForRecordsTheLogStillHolds() throws {
         try KeychainTestEntitlement.require()
@@ -1212,7 +1192,7 @@ final class Item90SignerTests: XCTestCase {
     func testTheLaunchWritesTheSignersLinesThroughTheEngine() {
         TestIsolation.setUp(folderPrefix: "Item182SigningLaunch")
         defer { TestIsolation.tearDown() }
-        let services = MalinoisApp.makeServices(settings: AppSettings(), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
                                                 relaySend: { _ in })
         XCTAssertTrue(services.evidenceSigning.writesLines, "the engine writes the signer's lines in the event log")
         withExtendedLifetime(services.evidenceSigning) {}
@@ -1376,7 +1356,7 @@ final class Item90SignerTests: XCTestCase {
         XCTAssertTrue(EvidenceSigning.defaultKeyList(forTesting: nil) is KeychainEvidenceKeyList)
         TestIsolation.setUp(folderPrefix: "Item190KeyList")
         defer { TestIsolation.tearDown() }
-        let services = MalinoisApp.makeServices(settings: AppSettings(), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
                                                 relaySend: { _ in })
         let kept = await services.evidenceSigning.signer.keyListForTesting
         XCTAssertNotNil(kept, "the signer has its list")
@@ -1803,7 +1783,7 @@ final class Item90SignerTests: XCTestCase {
         let store = EventStore(switchesForTesting: switches)
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }   // no account: nothing waits on CloudKit
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: cloud,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let id = UUID()
@@ -2771,6 +2751,81 @@ final class Item90SignerTests: XCTestCase {
 // length; an extension in this file reaches the class's private helpers.
 @MainActor
 extension Item90SignerTests {
+    // MARK: - The limit's removals (item 182), beside the class
+
+    /// The store forgets a removal once the signer has accounted for it: at once for a record this phone never signed,
+    /// and for a signed one once its retention statement is signed.
+    func testTheLimitsRemovalsAreAccountedForOnceRetiredOrNeverSigned() async throws {
+        let chain = try TestAttestationChain()
+        let keys = FakeKeyService(chain: chain)
+        let accounted = AccountedRemovals()
+        let signer = EvidenceSigner(file: file, keys: keys, mediaDirectory: media, app: "1.10 (81)", now: { [signedAt] in signedAt },
+                                    retryAfter: 0, removalsAccounted: accounted.handler)
+        let before = event(1)   // held at the certification: never signed
+        await signer.certifyIfNeeded(records: [before.id])
+        let a = event(2), b = event(3)
+        await signer.logWritten(generation: 1, events: [b, a, before])
+        await keys.failNextAssertions([DCError(.unknownSystemFailure)])
+        await signer.logWritten(generation: 2, events: [b], limitRemoved: removed(a, before))
+        XCTAssertEqual(accounted.all, [before.id], "the record never signed at once; the other waits for its statement")
+        await signer.logWritten(generation: 3, events: [b], limitRemoved: removed(a))
+        XCTAssertEqual(accounted.all, [before.id, a.id])
+        let checked = try verify(try XCTUnwrap(file.read()), chain)
+        XCTAssertEqual(checked.compactMap(retention).count, 1)
+        XCTAssertEqual(checked.compactMap(absence).count, 0)
+        // With no key to sign the statement (App Attest lost it, Apple not answering), the store must not forget the removal:
+        // once a key is there, the event would be reported in red as taken out (BACKLOG 290, the audit's 320).
+        let c = event(4), d = event(5)
+        await signer.logWritten(generation: 4, events: [c, b])
+        let key = try XCTUnwrap(file.read()?.first { $0.kind == .keyCertified }?.key)
+        await keys.lose(key.base64EncodedString())
+        await keys.failNextAttestations([DCError(.serverUnavailable)])
+        await signer.logWritten(generation: 5, events: [d, c, b])   // d's signature refused: the key is gone, and no new one yet
+        await signer.logWritten(generation: 6, events: [d, b], limitRemoved: removed(c))
+        XCTAssertEqual(accounted.all, [before.id, a.id], "no key to sign for the event the limit removed: its removal stays owed")
+        await signer.certifyIfNeeded(records: nil)
+        await signer.logWritten(generation: 7, events: [d, b], limitRemoved: removed(c))
+        XCTAssertEqual(accounted.all, [before.id, a.id, c.id], "signed for with the new key")
+        XCTAssertEqual(try verify(try XCTUnwrap(file.read()), chain).compactMap(absence).count, 0, "and never reported as taken out")
+    }
+
+    /// The limit's removals reach the disk before the log that drops them, so a kill between the two cannot make one look
+    /// like a record that left another way (as the reports owed do, codex-22). And when the log's save then fails, they are on
+    /// disk all the same: a start after it would otherwise say in red that a signed record is gone, when the limit removed it
+    /// (BACKLOG 290, the audit's 221).
+    func testTheLimitsRemovalsReachTheDiskBeforeTheLogThatDropsThem() throws {
+        try KeychainTestEntitlement.require()
+        TestIsolation.setUp(folderPrefix: "Item182Removals")
+        defer { TestIsolation.tearDown() }
+        let removals = try removalsURL()
+        let oldest = statusEvent(0)
+        let seen = RemovalsSeenAtLogWrites()
+        switches.checkpointObserver = { _, snapshot, _ in
+            guard !snapshot.contains(where: { $0.id == oldest.id }) else { return }
+            let listed = (try? Data(contentsOf: removals)).flatMap { data in
+                KeychainService.limitRemovalsKey(create: false).flatMap { EventStore.limitRemovals(in: data, key: $0) }
+            } ?? [:]
+            seen.note(listed[oldest.id] != nil)
+        }
+        defer { switches.checkpointObserver = nil; switches.logSaveFails = false }
+        let store = EventStore(switchesForTesting: switches)
+        store.add(oldest)
+        for minute in 1...EventStore.maxAuditEvents { store.add(statusEvent(minute)) }
+        store.drainIOForTesting()
+        XCTAssertFalse(store.events.contains { $0.id == oldest.id }, "the limit removed the oldest status entry")
+        XCTAssertEqual(store.limitRemovals, [oldest.id])
+        XCTAssertEqual(seen.all, [true], "on disk before the one log written without it")
+
+        let next = try XCTUnwrap(store.events.last, "the oldest entry now")
+        switches.logSaveFails = true
+        store.add(statusEvent(EventStore.maxAuditEvents + 1))
+        store.drainIOForTesting()
+        XCTAssertFalse(store.events.contains { $0.id == next.id }, "the limit removed it - a control")
+        let saved = try JSONDecoder().decode([Event].self, from: Data(contentsOf: try logURL()))
+        XCTAssertTrue(saved.contains { $0.id == next.id }, "the log without it could not be saved - a control")
+        XCTAssertEqual(try readRemovals(), [oldest.id, next.id], "its removal is on disk before that save is tried")
+    }
+
     // MARK: - Round j2: which lines are their first writing (ADR 0098), beside the class
 
     /// Round j2 (the documents sweep's J1; the owner's "a"): a line whose statement this run signed is handed to the
@@ -2813,7 +2868,8 @@ extension Item90SignerTests {
             lines.firsts.append(first)
             return true
         }
-        relaunched.add(event(2))
+        let added = event(2)
+        relaunched.add(added)
         XCTAssertTrue(pump(until: { lines.kinds.count == 1 }, timeout: 5), "the engine told")
         XCTAssertEqual(lines.kinds, [Event.signedRecordsGoneKind(count: 1, first: signed.startDate, last: signed.startDate)])
         // Its statement signed in this run: handed over as its first writing, through the app's signing (round j2).
@@ -2821,7 +2877,24 @@ extension Item90SignerTests {
         let checked = try verify(try XCTUnwrap(EvidenceSignatureFile(url: relaunched.evidenceSignaturesURL).read()), chain)
         XCTAssertEqual(checked.compactMap(absence).map { $0.records.map(\.id) }, [[signed.id]])
         XCTAssertFalse(checked.contains(where: isRetention), "not retired")
+        // The line never reached the log, so the next launch owes it still. Handed over as a first writing, it would go to
+        // whichever iCloud account is verified by then (BACKLOG 290, the audit's 387).
+        let appFile = EvidenceSignatureFile(url: relaunched.evidenceSignaturesURL)
+        XCTAssertTrue(pump(until: { appFile.read()?.contains { $0.record == added.id } == true }, timeout: 5), "that launch's signing done")
+        relaunched.drainIOForTesting()
         withExtendedLifetime(signing) {}
+        let later = EventStore(switchesForTesting: switches)
+        let next = EvidenceSigning(store: later, keys: keys, center: NotificationCenter())
+        let again = LoggedLines()
+        next.writeLines { kind, _, _, first in
+            again.kinds.append(kind)
+            again.firsts.append(first)
+            return true
+        }
+        later.add(event(3))
+        XCTAssertTrue(pump(until: { !again.kinds.isEmpty }, timeout: 5), "the line owed from the launch before")
+        XCTAssertEqual(again.firsts, [false], "written again: it goes only where its first writing went")
+        withExtendedLifetime(next) {}
     }
 
     /// Round j2 (the second documents sweep's K4): the keys-missing line was made, written and noted at a launch, but the
@@ -3004,6 +3077,12 @@ extension Item90SignerTests {
         XCTAssertEqual(list.current.certified, [first, second, third])
         XCTAssertEqual(list.current.made, [], "each certified, no longer only made")
         XCTAssertEqual(lines.written, [], "nothing lost")
+        // A new iPhone set up from the backup: the file is there, the Keychain's list isn't. The list takes the whole chain, or
+        // the next key would follow the first, and the Mac check would report the others in every evidence ZIP from then on
+        // (BACKLOG 290, the audit's 322).
+        list.set(EvidenceKeyList())
+        await relaunch(keys, keyList: list).logWritten(generation: 1, events: log)
+        XCTAssertEqual(list.current.certified, [first, second, third], "every key of the file, each after the one it follows")
     }
 
     /// Claude's self-review on round 190B: a key the Keychain did not take (its write failed) is still the last this
@@ -3292,7 +3371,7 @@ extension Item90SignerTests {
         defer { TestIsolation.tearDown() }
         let mine = event(1)
         try writeLog(mine: mine)
-        let services = MalinoisApp.makeServices(settings: AppSettings(), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
                                                 relaySend: { _ in })
         let signer = services.evidenceSigning.signer
         try await waitUntil { await signer.heldAtLaunchForTesting != nil }
@@ -3476,7 +3555,7 @@ extension Item90SignerTests {
     /// gone by the older log (codex-2 on 424d8ce; the undo check's need).
     func testAKeptWriteIsNeverComparedAfterANewerOne() async throws {
         let list = TestKeyList()
-        let (signer, keys, _) = try makeSigner(keyList: list)
+        let (signer, keys, chain) = try makeSigner(keyList: list)
         await signer.certifyIfNeeded(records: [])
         let a = event(1)
         await signer.logWritten(generation: 1, events: [a])
@@ -3490,6 +3569,15 @@ extension Item90SignerTests {
             guard let bytes = entry.statement, case .absence? = try? EvidenceForm.read(bytes) else { return false }
             return true
         }, "no record named gone by the older log")
+        // A write kept with what the log's limit removed is compared with it: else the event the limit removed is reported in
+        // red as taken out, and the phone signs that it was (BACKLOG 290, the audit's 316).
+        list.failNextReads(1)
+        let next = relaunch(keys, keyList: list)
+        await next.logWritten(generation: 1, events: [b], limitRemoved: removed(a))   // the Keychain cannot be read yet: kept
+        await next.certifyIfNeeded(records: [b.id])   // the app comes forward: compared now
+        let checked = try verify(try XCTUnwrap(file.read()), chain)
+        XCTAssertEqual(checked.compactMap(absence).count, 0, "the event the limit removed isn't reported as taken out")
+        XCTAssertEqual(checked.compactMap(retention).count, 1, "it is signed for as the limit's removal")
     }
 
     /// The keys the file lost, the file refusing their line at its read (a full disk), are dealt with at the next pass
@@ -3503,9 +3591,13 @@ extension Item90SignerTests {
         await restored.writeLines(with: lines.write)
         await restored.heardTheLogRead([a.id])
         XCTAssertFalse(try XCTUnwrap(file.read()).contains { $0.kind == .historyMissing }, "the file took no line")
+        // Counted as dealt with now, the missing signatures would never be said if Malinois stopped here (BACKLOG 290, the
+        // audit's 323).
+        XCTAssertEqual(list.current.accounted, [], "the lost key isn't dealt with while the file has no note of it")
         try setFileWritable(true)
         await restored.logWritten(generation: 1, events: [a])
         XCTAssertEqual(lines.written, [Event.signaturesMissingKind])
+        XCTAssertTrue(try XCTUnwrap(file.read()).contains { $0.kind == .historyMissing }, "noted in the file, for a launch after a stop")
     }
 
     /// With the list, a key this install made and noted, which Apple did not answer, is tried again with the same
@@ -3770,9 +3862,11 @@ extension Item90SignerTests {
     }
 
     /// codex-1 on c2202a26 (the owner's "a"): an interruption record signed as one is that record while the log holds
-    /// it, and the limit's removal of it retires it, never naming it gone.
+    /// it, and the limit's removal of it retires it, never naming it gone. After a relaunch too, when it is read back from the
+    /// signature file: taken for another record there, each "Monitoring interrupted" entry would be reported in red as taken out
+    /// (BACKLOG 290, the audit's 324).
     func testAnInterruptionRecordSignedAsOneIsItselfAndTheLimitRetiresIt() async throws {
-        let (signer, _, chain) = try makeSigner()
+        let (signer, keys, chain) = try makeSigner()
         await signer.certifyIfNeeded(records: [])
         let start = TestApp.date(2026, 10, 31, 1, 3)
         let r = Event(startDate: start, endDate: start, triggeredSensors: [], cloudSyncState: .pending, interrupted: true)
@@ -3780,7 +3874,10 @@ extension Item90SignerTests {
         await signer.logWritten(generation: 1, events: [r, b])
         await signer.logWritten(generation: 2, events: [r, b])
         XCTAssertFalse(namesGone([r.id], in: file, chain), "itself while the log holds it")
-        await signer.logWritten(generation: 3, events: [b], limitRemoved: removed(r))
+        let next = relaunch(keys)
+        await next.logWritten(generation: 1, events: [r, b])
+        XCTAssertFalse(namesGone([r.id], in: file, chain), "itself at the next launch, read back from the signature file")
+        await next.logWritten(generation: 2, events: [b], limitRemoved: removed(r))
         let checked = try verify(try XCTUnwrap(file.read()), chain)
         XCTAssertEqual(checked.compactMap(absence).count, 0, "never named gone")
         XCTAssertEqual(checked.compactMap(retention).count, 1, "retired")
@@ -3833,7 +3930,7 @@ extension Item90SignerTests {
         let store = EventStore(switchesForTesting: switches)
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }   // no account: nothing waits on CloudKit
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: cloud,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let id = UUID(), at = TestApp.date(2026, 10, 31, 3, 0)

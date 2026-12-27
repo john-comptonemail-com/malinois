@@ -35,7 +35,7 @@ final class Item258RoundTTests: XCTestCase {
     private let framesUnavailableLine = "Vision detection isn't running on this device with the current camera setup - "
         + "there wasn't capacity for it alongside the capture. The other tripwires still run."
     private let visionCaption = "Movement seen by the camera - with Camera on, and only while the camera is warm "
-        + "(plugged in on Auto, or Instant)."
+        + "(Battery mode on Instant, or on Auto while plugged in)."
     private let motionStallEntry = "Motion tripwire stalled and was restarted"
     private let sensitivityCaption = "Power and Touch have no sensitivity: a cable change or any touch trips them."
     private let deviceLabelCaption = "Names this device in evidence and on your other devices' Home. Leave blank to use "
@@ -92,7 +92,7 @@ final class Item258RoundTTests: XCTestCase {
     /// Access on, the Touch and Motion tripwires unless the test says otherwise.
     private func makeRig(cloud: CloudExfiltrator = CloudExfiltrator(), status: ProEntitlements.Status = .trial,
                          configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = true
         settings.responseMode = .siren
@@ -314,6 +314,7 @@ final class Item258RoundTTests: XCTestCase {
         let rig = makeRig()
         let screen = try layOut(settingsScreen(rig), height: 12_000)
         defer { screen.close() }
+        try await openSettingsPage(.tripwires, in: screen.recorder)
         let shown = await waitUntil(timeout: 5) { screen.recorder.shown.contains(self.sensitivityCaption) }
         XCTAssertTrue(shown, "the caption: \(screen.recorder.shown)")
         for sensor in [SensorType.motion, .audio, .vision] {
@@ -330,6 +331,7 @@ final class Item258RoundTTests: XCTestCase {
         let rig = makeRig()
         let screen = try layOut(settingsScreen(rig), height: 12_000)
         defer { screen.close() }
+        try await openSettingsPage(.iCloud, in: screen.recorder)
         let shown = await waitUntil(timeout: 5) { screen.recorder.shown.contains(self.deviceLabelCaption) }
         XCTAssertTrue(shown, "the caption: \(screen.recorder.shown)")
     }
@@ -354,7 +356,7 @@ final class Item258RoundTTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: gate)
         cloud.accountIdentityForTesting = { nil }   // offline: no account answers
         cloud.saveAttemptForTesting = { _ in throw CKError(.networkUnavailable) }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
@@ -403,6 +405,7 @@ final class Item258RoundTTests: XCTestCase {
     func testACancelWithinAMinuteOfTheLastToldCountsOnItsRecord() async throws {
         let phone = try await offlinePhone()
         cancelACountdown(phone)
+        try markTheFirstFiveCancelsTold()   // BACKLOG 290, full-77
         try ageTheRun(by: 30)
         cancelACountdown(phone)
         XCTAssertEqual(cancels(phone).count, 1)
@@ -413,7 +416,7 @@ final class Item258RoundTTests: XCTestCase {
 
     /// Item 77's rig: Pro, no Guided Access requirement, no countdown, the camera off.
     private func makeUploadRig() -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.jammingResponse = true
@@ -445,7 +448,9 @@ final class Item258RoundTTests: XCTestCase {
     /// An earlier armed session's record, still waiting to upload, fails for a network reason in the five-minute
     /// check's sweep while the phone reports a network: no alarm, since nothing of this armed session failed. Red: the
     /// sweep's retry raised the full siren with no trip. Since round u it first waits for the record's try, so a sweep
-    /// that left it out cannot pass for one that kept quiet (GPT-6-t.8).
+    /// that left it out cannot pass for one that kept quiet (GPT-6-t.8). The launch's own sweep has tried it before the arm, so that
+    /// try is forgotten first: left out while armed, the record would stay on this iPhone until the disarm (BACKLOG 290, the
+    /// audit's 256).
     func testAnEarlierSessionsRecordFailingInTheSweepRaisesNoAlarm() async throws {
         let (rig, _, enrollment) = try await makeVerifiedRig {
             $0.gracePeriodSeconds = 0
@@ -466,6 +471,7 @@ final class Item258RoundTTests: XCTestCase {
         let armed = await waitUntil(timeout: 5) { rig.engine.state == .armed }
         XCTAssertTrue(armed, "armed")
         defer { rig.engine.disarm() }
+        tried.ids.removeAll()
         rig.engine.runArmedCheck()
         let attempted = await waitUntil(timeout: 3) { tried.ids.contains(waiting.id) }
         XCTAssertTrue(attempted, "the sweep tried the earlier session's record")

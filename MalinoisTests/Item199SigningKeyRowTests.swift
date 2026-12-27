@@ -16,7 +16,6 @@ import XCTest
 
 @MainActor
 final class Item199SigningKeyRowTests: XCTestCase {
-    private static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     nonisolated private let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Item199-\(UUID().uuidString)")
     nonisolated private var media: URL { folder.appendingPathComponent("Media", isDirectory: true) }
     private var file: EvidenceSignatureFile { EvidenceSignatureFile(url: folder.appendingPathComponent(EvidenceSignatureFile.name)) }
@@ -96,16 +95,39 @@ final class Item199SigningKeyRowTests: XCTestCase {
         XCTAssertNil(shown)
     }
 
-    /// Settings (read from the source tree, as built) has the row, read from the signer each time it opens, with Copy for
-    /// the whole ID and the footer under it.
-    func testSettingsShowsTheRowFromTheSigner() throws {
-        let settings = try String(contentsOf: Self.root.appendingPathComponent("Malinois/Views/SettingsView.swift"), encoding: .utf8)
-        XCTAssertTrue(settings.contains("@Environment(\\.evidenceExporter) private var exporter"))
-        XCTAssertTrue(settings.contains("signingKey = await exporter?.signer.signingKey()"))
-        XCTAssertTrue(settings.contains("signingKeySection"))
-        XCTAssertTrue(settings.contains("SigningKeyRow.copyText("))
-        XCTAssertTrue(settings.contains("UIPasteboard.general.string = whole"))
-        XCTAssertTrue(settings.contains("Text(SigningKeyRow.footer)"))
+    /// Settings, laid out with a signer, has the row, read from the signer each time it opens: before a key is certified,
+    /// that it waits for Apple, with no footer; opened again once one is, that key, with Copy for the whole ID and the
+    /// footer under it. No row without a signer (since 1.17; the screen's source was read before).
+    func testSettingsShowsTheRowFromTheSigner() async throws {
+        TestIsolation.setUp(folderPrefix: "MalinoisItem199")
+        defer { TestIsolation.tearDown() }
+        let (signer, _) = try makeSigner()
+        let phone = try await Item265Rig.phone()
+        let settings = try SettingsVisits(phone, exporter: EvidenceExporter(signer: signer, mediaDirectory: media))
+        var open = try await settings.open(.security)
+        let waits = await Item265Rig.waitUntil(timeout: 5) { open.shown.contains(SigningKeyRow.waiting) }
+        XCTAssertTrue(waits, "\(open.shown)")
+        XCTAssertFalse(open.shown.contains(SigningKeyRow.footer), "no eight characters to speak of yet")
+        XCTAssertNil(open.actions[SigningKeyRow.copy], "nothing to copy")
+        await settings.close()
+
+        await signer.certifyIfNeeded(records: [])
+        let id = try XCTUnwrap(file.read()?.first { $0.kind == .keyCertified }?.key)
+        open = try await settings.open(.security)
+        let shows = await Item265Rig.waitUntil(timeout: 5) {
+            open.shown.contains(SigningKeyRow.value(.certified(id))) && open.shown.contains(SigningKeyRow.footer)
+                && open.actions[SigningKeyRow.copy] != nil
+        }
+        XCTAssertTrue(shows, "\(open.shown)")
+        open.actions[SigningKeyRow.copy]?()
+        XCTAssertEqual(UIPasteboard.general.string, SigningKeyRow.copyText(.certified(id)), "the whole ID")
+        settings.end()
+
+        let none = try SettingsVisits(phone)
+        defer { none.end() }
+        open = try await none.open(.security)
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(open.shown.contains(SigningKeyRow.waiting) || open.shown.contains(SigningKeyRow.footer), "\(open.shown)")
     }
 
     // MARK: - Helpers

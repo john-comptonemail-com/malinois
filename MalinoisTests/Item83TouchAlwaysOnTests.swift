@@ -34,7 +34,7 @@ final class Item83TouchAlwaysOnTests: XCTestCase {
 
     /// Whatever is assigned — a switch, a stale caller, a test — the settings keep Touch.
     func testTouchCannotBeSwitchedOff() {
-        let s = AppSettings()
+        let s = AppSettings(alarm: true)
         s.enabledSensors.remove(.touch)
         XCTAssertTrue(s.isEnabled(.touch), "removing it leaves it on")
         s.enabledSensors = [.motion]
@@ -44,7 +44,7 @@ final class Item83TouchAlwaysOnTests: XCTestCase {
     /// An install that switched Touch off before this build gets it back once, at the update:
     /// a save without Touch loads with Touch.
     func testASaveWithTouchOffLoadsWithTouchOn() throws {
-        let data = try JSONEncoder().encode(AppSettings())
+        let data = try JSONEncoder().encode(AppSettings(alarm: true))
         var blob = try XCTUnwrap(try JSONSerialization.jsonObject(with: data) as? [String: Any])
         blob["enabledSensors"] = ["motion", "power"]   // as a build with the switch saved it
         let loaded = try JSONDecoder().decode(AppSettings.self,
@@ -64,7 +64,7 @@ final class Item83TouchAlwaysOnTests: XCTestCase {
 
     /// Test Sensors counts a tap on its pad whatever the saved set said about Touch.
     func testTestSensorsCountsATouchWhateverTheSavedSet() {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.enabledSensors.remove(.touch)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),

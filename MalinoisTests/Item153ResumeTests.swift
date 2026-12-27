@@ -44,7 +44,7 @@ final class Item153ResumeTests: XCTestCase {
     }
 
     private func makeRig(grace: Int = 0) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = grace
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
@@ -173,17 +173,20 @@ final class Item153ResumeTests: XCTestCase {
     /// A phone moved while nobody could watch trips on the first sample back (10 degrees, set down still, past
     /// Medium's 3); one put back in the same pose cannot, which the resumed record covers.
     func testAPhoneMovedDuringTheLapseTripsOnTheFirstSampleBack() {
-        let motion = MotionMonitor()
-        motion.sensitivity = .medium
-        var trips = 0
-        motion.onTrip = { _ in trips += 1 }
-        motion.startWatchingForTesting(at: Date().addingTimeInterval(-60), restingGravity: (0, 0, -1))
-        motion.resumeAfterSuspension()
-        motion.sampleForTesting(gravity: (0, 0, -1), at: Date())
-        XCTAssertEqual(trips, 0, "the same pose: nothing to see")
         let angle = 10 * Double.pi / 180
-        motion.sampleForTesting(gravity: (sin(angle), 0, -cos(angle)), at: Date())
-        XCTAssertEqual(trips, 1, "moved: it trips")
-        motion.stop()
+        // The first reading back is the moved phone's: a reading of the old pose before it would hide a pose forgotten over the
+        // lapse (BACKLOG 290, the audit's 80).
+        for (what, gravity, expected) in [("the same pose: nothing to see", (0.0, 0.0, -1.0), 0),
+                                          ("moved: it trips", (sin(angle), 0.0, -cos(angle)), 1)] {
+            let motion = MotionMonitor()
+            motion.sensitivity = .medium
+            var trips = 0
+            motion.onTrip = { _ in trips += 1 }
+            motion.startWatchingForTesting(at: Date().addingTimeInterval(-60), restingGravity: (0, 0, -1))
+            motion.resumeAfterSuspension()
+            motion.sampleForTesting(gravity: gravity, at: Date())
+            XCTAssertEqual(trips, expected, what)
+            motion.stop()
+        }
     }
 }

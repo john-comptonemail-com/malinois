@@ -40,7 +40,7 @@ final class Item95FloodAnchorTests: XCTestCase {
         timing.sustainedIdleClear = 10     // the flood outlasts every step of a test
         timing.floodCaptureInterval = cadenceInterval
         timing.captureRetryWindow = retryWindow
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.captureMode = .photo

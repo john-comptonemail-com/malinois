@@ -31,6 +31,8 @@ final class FakeCaptureHost: CapturePipelineHost {
     @discardableResult func pauseAudioForCapture() -> Bool { audioPauses += 1; return audioHandoffNeeded }
     func resumeAudioAfterCapture() { audioResumes += 1 }
     func suppressVision(for seconds: TimeInterval) { visionSuppressions.append(seconds) }
+    private(set) var lampsOff = 0
+    func captureLampWentOff() { lampsOff += 1 }
     func syncVisionTap() { visionSyncs += 1 }
     func report(cameraNotice: String?) { notices.append(cameraNotice) }
     func captureCameraBecameAvailable() {}
@@ -77,11 +79,12 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         let host: FakeCaptureHost
     }
 
-    private func makeRig(_ configure: (FakeCamera) -> Void = { _ in }) -> Rig {
+    private func makeRig(timing: EngineTiming = EvidenceCapturePipelineTests.fastTiming,
+                         _ configure: (FakeCamera) -> Void = { _ in }) -> Rig {
         let camera = FakeCamera()
         configure(camera)
         let host = FakeCaptureHost()
-        let pipeline = EvidenceCapturePipeline(camera: camera, timing: Self.fastTiming)
+        let pipeline = EvidenceCapturePipeline(camera: camera, timing: timing)
         pipeline.host = host
         return Rig(pipeline: pipeline, camera: camera, host: host)
     }
@@ -93,6 +96,17 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition() && Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
         return condition()
+    }
+
+    /// When the stand-in camera was asked for what, to see that Malinois waited in between.
+    @MainActor
+    private final class Moments {
+        private var at: [String: ContinuousClock.Instant] = [:]
+        func note(_ what: String) { at[what] = .now }
+        func between(_ first: String, _ second: String) throws -> Duration {
+            let from = try XCTUnwrap(at[first], "\(first) never came"), to = try XCTUnwrap(at[second], "\(second) never came")
+            return from.duration(to: to)
+        }
     }
 
     // MARK: - Whole-attempt deadlines and measured movies
@@ -248,6 +262,8 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         // 11). Red at the step's red commit: a rear photo kept late read "B 0.0s".
         XCTAssertNil(current.primaryDuration)
         XCTAssertNil(current.secondaryDuration, "a rear photo kept after the deadline is no 0.0-second recording")
+        // And its record, which is signed, says which camera took it (BACKLOG 290, the audit's 286).
+        XCTAssertEqual(heldLens == .rear ? current.primaryCamera : current.secondaryCamera, heldLens == .rear ? "front" : "rear")
         await gate.release()
         try? await Task.sleep(for: .milliseconds(50))
     }
@@ -586,11 +602,26 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         XCTAssertTrue(rig.host.flashStates.isEmpty, "the screen is not flashed for a rear shot")
     }
 
-    /// Auto lights only a dim scene.
-    func testAutoIlluminationFollowsTheLightReading() async {
-        let dark = makeRig { $0.lowLight = true }
+    /// Auto lights only a dim scene. A camera just started sees nothing right for a moment, so Malinois waits before it asks how light it
+    /// is, and once more for the screen to light the room: without the first wait a dark room passes for a bright one and the photo is
+    /// black or white, without the second it is dark (BACKLOG 290, the audit's 287, 288 and 297).
+    func testAutoIlluminationFollowsTheLightReading() async throws {
+        var timing = Self.fastTiming
+        timing.reconfigureSettle = 0.3
+        timing.flashSettle = 0.2
+        let moments = Moments()
+        let dark = makeRig(timing: timing) {
+            $0.onWarmUpForTesting = { moments.note("the camera's start") }
+            $0.lowLightProbeForTesting = {
+                await moments.note("the look at the light")
+                return true
+            }
+            $0.onStillCapturedForTesting = { moments.note("the photo") }
+        }
         _ = await dark.pipeline.capture(from: .front, mode: .photo, illumination: .auto)
         XCTAssertEqual(dark.host.flashStates, [true, false], "dim scene → lit")
+        XCTAssertGreaterThanOrEqual(try moments.between("the camera's start", "the look at the light"), .milliseconds(290))
+        XCTAssertGreaterThanOrEqual(try moments.between("the look at the light", "the photo"), .milliseconds(190))
 
         let bright = makeRig { $0.lowLight = false }
         _ = await bright.pipeline.capture(from: .front, mode: .photo, illumination: .auto)
@@ -605,8 +636,7 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         XCTAssertTrue(rig.host.flashStates.isEmpty)
     }
 
-    /// The host can forbid the screen flash (PIN pad up, alert already on screen): the shot
-    /// is still taken, unlit.
+    /// The host can forbid the screen flash (the PIN pad up): the shot is still taken, unlit.
     func testTheScreenFlashYieldsToTheHost() async {
         let rig = makeRig()
         rig.host.mayFlashScreen = false
@@ -721,9 +751,14 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         XCTAssertFalse(rig.pipeline.isCapturingUntilClear)
     }
 
-    /// Continued activity holds the clip open until the ceiling.
+    /// Continued activity holds the clip open until the ceiling: the limit on the whole capture is no shorter, or the clip would be cut
+    /// off half a minute in while somebody still handles the phone. The next clip then starts its quiet time afresh: counted from the
+    /// first visit's last movement, a second visit's clip would end as it starts (BACKLOG 290, the audit's 285 and 296).
     func testUntilClearHoldsWhileActivityContinuesUntilTheCeiling() async throws {
-        let rig = makeRig()
+        var timing = Self.fastTiming
+        timing.captureFinalizationDeadline = 0.4   // not the shipped 12 seconds, which would hide a limit that is too short
+        let moments = Moments()
+        let rig = makeRig(timing: timing) { $0.endClipProbeForTesting = { await moments.note("the clip's end") } }
         let feeder = Task { @MainActor in
             for _ in 0..<40 {   // 40 × 50 ms = 2 s of activity, past the 1 s ceiling
                 try? await Task.sleep(nanoseconds: 50_000_000)
@@ -732,10 +767,17 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         }
         let started = Date()
         let captured = await rig.pipeline.capture(from: .rear, mode: .untilClear, illumination: .off)
-        _ = try XCTUnwrap(captured.capture)
         feeder.cancel()
+        _ = try XCTUnwrap(captured.capture, "no clip: \(String(describing: captured.failure))")
         XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(started), 0.9, "held to the ceiling")
         XCTAssertLessThan(Date().timeIntervalSince(started), 1.6)
+
+        await feeder.value   // the first visit is over
+        try? await Task.sleep(for: .milliseconds(200))   // longer than the quiet that ends a clip, 0.15 s
+        moments.note("the second visit")
+        let second = await rig.pipeline.capture(from: .rear, mode: .untilClear, illumination: .off)
+        _ = try XCTUnwrap(second.capture)
+        XCTAssertGreaterThanOrEqual(try moments.between("the second visit", "the clip's end"), .milliseconds(150))
     }
 
     /// Item 152's hardening (c) (1.8.2's step 10): an until-clear recording tells its host once, after
@@ -767,6 +809,18 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         let captured = await rig.pipeline.capture(from: .front, mode: .untilClear, illumination: .off)
         _ = try XCTUnwrap(captured.capture)
         XCTAssertLessThan(Date().timeIntervalSince(started), 0.15, "finalized at the first poll")
+        XCTAssertEqual(rig.camera.clipEnds, 1, "the partial is kept")
+    }
+
+    /// A clip of a fixed length ends as an Until clear one does when iOS interrupts the camera (Malinois left the screen): at once,
+    /// what it has kept (BACKLOG 290, the second round's number 34). Red: it waited out its three seconds with nothing recording,
+    /// time in which iOS can stop the app before the clip is saved.
+    func testAFixedClipFinalizesWhenTheCameraSessionIsInterrupted() async throws {
+        let rig = makeRig { $0.clipInterrupted = true }
+        let started = Date()
+        let captured = await rig.pipeline.capture(from: .front, mode: .clip3, illumination: .off)
+        _ = try XCTUnwrap(captured.capture)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1, "at the first look, not after three seconds")
         XCTAssertEqual(rig.camera.clipEnds, 1, "the partial is kept")
     }
 
@@ -911,7 +965,9 @@ final class EvidenceCapturePipelineTests: XCTestCase {
                                             "interruptedBySystemPressure", "interruptedBySharedScreen", "interrupted"])
         let summaries = CaptureFailureReason.allCases.map(\.summary)
         XCTAssertEqual(Set(summaries).count, summaries.count, "every reason reads differently")
-        XCTAssertTrue(summaries.allSatisfy { !$0.isEmpty && $0.first!.isLowercase }, "each is a clause that follows a dash")
+        // The app's own name keeps its capital there: "No photo or clip - Malinois wasn't allowed to use the camera." (1.17's S4).
+        let clauses = summaries.map { $0.hasPrefix("Malinois ") ? String($0.dropFirst("Malinois ".count)) : $0 }
+        XCTAssertEqual(clauses.filter { $0.first?.isLowercase != true }, [], "each is a clause that follows a dash")
     }
 
     // MARK: - Both cameras
@@ -934,7 +990,9 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         // covers both warm-ups); the front-only path itself is pinned above.
     }
 
-    /// Both stills, each lit its own way: the screen for the front lens, the LED for the rear.
+    /// Both stills, each lit its own way: the screen for the front lens, the LED for the rear, with the light on and, on Auto, in a dark
+    /// room; a clip of both too. Unlit, whoever handled the phone in the dark isn't to be seen. And two cameras just started get their
+    /// moment before the photos, which would be black or white without it (BACKLOG 290, the audit's 291 to 294).
     func testBothCamerasCaptureStillsWithPerCameraIllumination() async throws {
         let rig = makeRig { $0.supportsMultiCam = true }
         let both = await rig.pipeline.captureBoth(mode: .photo, illumination: .on)
@@ -943,7 +1001,26 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         XCTAssertEqual(rig.camera.multiCamWarmUps, 1)
         XCTAssertEqual(rig.camera.bothStills, 1)
         XCTAssertEqual(rig.host.flashStates, [true, false], "screen flash for the front lens")
-        XCTAssertEqual(rig.host.notices, [nil], "a working multi-cam clears any earlier notice")
+        XCTAssertEqual(rig.host.notices, [], "a working multi-cam says nothing, and clears only the rear camera's lines (BACKLOG 290)")
+        XCTAssertEqual(rig.camera.bothStillLights, [true], "the LED for the rear lens")
+
+        var timing = Self.fastTiming
+        timing.reconfigureSettle = 0.3
+        let moments = Moments()
+        let dark = makeRig(timing: timing) {
+            $0.supportsMultiCam = true
+            $0.lowLight = true
+            $0.bothPhotoProbeForTesting = { await moments.note("the photos") }
+        }
+        moments.note("the capture")
+        _ = await dark.pipeline.captureBoth(mode: .photo, illumination: .auto)
+        XCTAssertEqual(dark.host.flashStates, [true, false], "Auto in the dark: the screen")
+        XCTAssertEqual(dark.camera.bothStillLights, [true], "and the LED")
+        XCTAssertGreaterThanOrEqual(try moments.between("the capture", "the photos"), .milliseconds(290))
+
+        let clips = makeRig { $0.supportsMultiCam = true }
+        _ = await clips.pipeline.captureBoth(mode: .untilClear, illumination: .on)
+        XCTAssertEqual(clips.camera.bothClipLights, [true], "the LED for the rear lens's clip")
     }
 
     func testBothCaptureReportsMissingFrontWhileKeepingRear() async {

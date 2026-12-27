@@ -185,7 +185,7 @@ final class Item82FoldableTests: XCTestCase {
     }
 
     private func makeHomeRig(_ configure: (AppSettings) -> Void = { _ in }) -> HomeRig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.enabledSensors.insert(.camera)

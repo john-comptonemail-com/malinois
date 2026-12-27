@@ -78,6 +78,10 @@ extension Event {
         // so a record without them signs byte for byte as before.
         if let bar = motionJoltBarMicroG { facts.append(EvidenceJSON.Member("motionJoltBarMicroG", .int(Int64(bar)))) }
         if let sensitivity = motionSensitivity { facts.append(EvidenceJSON.Member("motionSensitivity", .string(sensitivity))) }
+        if let readings = motionReadings { facts.append(EvidenceJSON.Member("motionReadings", .int(Int64(readings)))) }   // BACKLOG 290
+        // The count of the shorter covered screens, likewise (BACKLOG 290).
+        if let covers = coverCount { facts.append(EvidenceJSON.Member("coverCount", .int(Int64(covers)))) }
+        if persistentNoise == true { facts.append(EvidenceJSON.Member("persistentNoise", .bool(true))) }   // likewise (ADR 0127)
         return facts
     }
 

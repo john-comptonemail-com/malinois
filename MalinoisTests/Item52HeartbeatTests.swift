@@ -44,7 +44,7 @@ final class Item52HeartbeatTests: XCTestCase {
     /// `thermal`: iOS's answer, injected so a hot Mac cannot flake the beat's temperature (item 38's rig).
     private func makeRig(pro: Bool = true, timing: EngineTiming = Item52HeartbeatTests.beatTiming,
                          thermal: @escaping @MainActor () -> ProcessInfo.ThermalState = { .nominal }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.responseMode = .alert

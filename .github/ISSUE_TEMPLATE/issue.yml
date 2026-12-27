@@ -1,0 +1,22 @@
+name: A bug or an idea
+description: Something doesn't work as it should, or something is missing.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **A security problem goes the private way:** [Report a vulnerability](https://github.com/john-comptonemail-com/malinois/security), or support@comptonemail.com. So does anything that Malinois should have noticed or recorded and didn't.
+
+        **Everybody can read what you write here.** Leave out anything private: no photo, clip or evidence file from Malinois, no picture of your Event Log, no PIN, nothing about your Apple Account.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, or what would you like?
+      description: "For a bug: what you did, what you expected, and what happened instead."
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: For a bug, which iPhone or iPad, and which versions of iOS and Malinois?
+      description: "Malinois's version: iOS Settings → General → iPhone Storage → Malinois."
+      placeholder: iPhone 17, iOS 27.3, Malinois 1.17

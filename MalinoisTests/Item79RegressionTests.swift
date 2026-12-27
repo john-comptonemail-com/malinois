@@ -47,7 +47,7 @@ final class Item79RegressionTests: XCTestCase {
     /// launch sweep once; it finds no iCloud on the simulator and ends, and the short settle
     /// lets it, so every sweep a test then sees is the one the test started.
     private func makeRig() async -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let store = EventStore()
@@ -141,7 +141,7 @@ final class Item79RegressionTests: XCTestCase {
                        "Uploads are paused for a moment. The rest will continue automatically.")
         XCTAssertEqual(EventLogView.bannerCaption(account: .noAccount, sweepWaiting: true),
                        EventLogView.bannerCaption(account: .noAccount, sweepWaiting: false))
-        XCTAssertEqual(EventLogView.bannerCaption(account: .noAccount, sweepWaiting: false)?.hasPrefix("Sign in to iCloud"), true)
+        XCTAssertEqual(EventLogView.bannerCaption(account: .noAccount, sweepWaiting: false)?.contains("sign in to iCloud"), true)
     }
 
     // MARK: - The sweep finishes the job (option 2)
@@ -271,6 +271,7 @@ final class Item79RegressionTests: XCTestCase {
         XCTAssertEqual(calls, 5, "every record gets its one attempt")
         XCTAssertFalse(sawWaiting)
         XCTAssertEqual(unsynced(rig), 5)
+        await sweepEnds(rig)   // on a slow Mac the launch's own sweep may only now have begun (1.17)
         XCTAssertFalse(rig.engine.pendingSweepActive)
     }
 
@@ -291,6 +292,7 @@ final class Item79RegressionTests: XCTestCase {
 
         XCTAssertFalse(sawWaiting, "offline: the reconnect trigger owns the retry")
         XCTAssertEqual(unsynced(rig), 5)
+        await sweepEnds(rig)   // as above
         XCTAssertFalse(rig.engine.pendingSweepActive)
     }
 

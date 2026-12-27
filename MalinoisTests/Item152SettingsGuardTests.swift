@@ -87,18 +87,18 @@ final class Item152SettingsGuardTests: XCTestCase {
     /// The owner's settings, every value away from its default, stored as the app stores them. The object is let
     /// go: its autosave must not write over what a test stores later.
     @discardableResult
-    private func storeOwnersSettings(backup: Bool = false, retention: CloudRetention = .forever) throws -> Data {
-        let owner = AppSettings()
+    private func storeOwnersSettings(backup: Bool = false, retention: CloudRetention = .forever, alerts: Bool = false) throws -> Data {
+        let owner = AppSettings(alarm: true)
         owner.enabledSensors = [.motion, .audio, .touch]
         owner.sensitivities[.motion] = .high
         owner.gracePeriodSeconds = 42
         owner.captureMode = .clip5
-        owner.cameraPosition = .front
+        owner.cameraPosition = .both   // Rear and Auto load as Front while Vision is off, as here
         owner.cameraReadiness = .batterySaver
         owner.deviceLabel = "Study iPhone"
         owner.illumination = .off
         owner.clipAudio = true
-        owner.notifyOtherDevices = false
+        owner.notifyOtherDevices = alerts
         owner.cloudBackup = backup
         owner.cloudRetention = retention
         owner.jammingResponse = false
@@ -173,6 +173,36 @@ final class Item152SettingsGuardTests: XCTestCase {
         XCTAssertEqual(AppSettings.storeReading(canary: .unreadable, stored: data), .sealed, "whatever the store says meanwhile")
     }
 
+    // MARK: - A store that can be read (BACKLOG 290, the audit's 101 and 147)
+
+    /// The owner switches a tripwire on, and the iPhone goes off before Settings is closed: the change was stored by itself, with
+    /// the settings loaded at a start and with a new install's own (the audit's 101).
+    func testAChangeIsStoredWithNothingElseCalled() throws {
+        try storeOwnersSettings()
+        for (what, seconds) in [("the owner's settings, loaded", 99), ("a new install's", 98)] {
+            let settings = AppSettings.load()
+            settings.gracePeriodSeconds = seconds
+            // Not by `storedSettings`: its unwrap is a failure of its own each time nothing is stored yet.
+            let saved = pump(until: {
+                UserDefaults.standard.data(forKey: Self.settingsKey)
+                    .flatMap { try? JSONDecoder().decode(AppSettings.self, from: $0) }?.gracePeriodSeconds == seconds
+            }, timeout: 3)
+            // Read again after the wait: the save holds the settings weakly, as the app's own keep themselves alive.
+            XCTAssertTrue(saved, "\(what): stored by itself, at \(settings.gracePeriodSeconds)")
+            UserDefaults.standard.removeObject(forKey: Self.settingsKey)   // the second time nothing is stored
+        }
+    }
+
+    /// Malinois starts on the owner's stored settings, every value, not on the defaults: the launch itself reads them. Every other
+    /// test hands the launch its settings (the audit's 147).
+    func testTheLaunchRunsOnTheStoredSettings() throws {
+        let stored = try storeOwnersSettings()
+        let services = MalinoisApp.makeServices(entitlements: ProEntitlements(resolvedAs: .free), relaySend: { _ in })
+        TestIsolation.track(services.engine)
+        try assertSameSettings(JSONEncoder().encode(services.settings), stored, "the launch's settings")
+        XCTAssertTrue(services.engine.settings === services.settings, "and the engine runs on them")
+    }
+
     // MARK: - A sealed store
 
     /// Sealed, the launch's settings are the defaults, flagged, and nothing writes them over the owner's: not a save,
@@ -193,7 +223,8 @@ final class Item152SettingsGuardTests: XCTestCase {
     }
 
     /// The stored settings load into the same object at the unlock notice, every value; the flag clears, the canary
-    /// is written again, and saves resume.
+    /// is written again, and saves resume. The camera chosen is one of them: left at Front, a Both would photograph with one camera
+    /// alone, and the next save would store Front for good (BACKLOG 290, the audit's 307).
     func testTheStoredSettingsLoadIntoTheSameObjectAtTheUnlock() throws {
         let stored = try storeOwnersSettings()
         try seal()
@@ -308,14 +339,17 @@ final class Item152SettingsGuardTests: XCTestCase {
     /// Uploads wait: while unresolved nothing is let through, no heartbeat goes out and the switch cannot be moved. A
     /// record made meanwhile is marked to stay on this phone and registered to no account, the switch not being known
     /// (since 1.14, ADR 0097: before, it was neither, and went up once backup was on). Resolved with backup on, that
-    /// record still stays, and one made from then on may upload as any other.
+    /// record still stays, and one made from then on may upload as any other. A record from before, waiting to go up and not marked,
+    /// waits too: the switch reads on by default, and the owner may have turned it off (BACKLOG 290, the audit's 365).
     func testUploadsWaitAndARecordMadeMeanwhileIsMarkedToStay() throws {
         try storeOwnersSettings(backup: true)
         try seal()
         let sealed = AppSettings.load()
         let (engine, store) = makeEngineAndStore(sealed, pro: true)
-        let event = engine.logStateChange("test")
+        let event = engine.logStateChange("thermalSerious")
         XCTAssertFalse(engine.backupAllows(event), "unresolved: the upload waits")
+        let earlier = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion], cloudSyncState: .pending)
+        XCTAssertFalse(engine.backupAllows(earlier), "and so does one from before")
         XCTAssertFalse(engine.cloud.backupOn(), "and no heartbeat goes out")
         XCTAssertTrue(engine.cloud.enrollment.holdsNewEventsLocal(), "held to no account: the switch is not known")
         XCTAssertEqual(store.events.first { $0.id == event.id }?.keptLocal, true, "marked to stay")
@@ -324,9 +358,10 @@ final class Item152SettingsGuardTests: XCTestCase {
         unseal()
         sealed.resolveIfReadable()
         XCTAssertFalse(engine.backupAllows(event), "resolved with backup on: the record made meanwhile still stays")
+        XCTAssertTrue(engine.backupAllows(earlier), "the one from before may go")
         XCTAssertTrue(engine.cloud.backupOn())
         XCTAssertFalse(engine.cloud.enrollment.holdsNewEventsLocal(), "a record made now is tied to the account")
-        let after = engine.logStateChange("test")
+        let after = engine.logStateChange("thermalSerious")
         XCTAssertTrue(engine.backupAllows(after), "and may upload as any other")
     }
 
@@ -337,11 +372,11 @@ final class Item152SettingsGuardTests: XCTestCase {
         try seal()
         let sealed = AppSettings.load()
         let (engine, store) = makeEngineAndStore(sealed)
-        let during = engine.logStateChange("test")
+        let during = engine.logStateChange("thermalSerious")
         XCTAssertEqual(store.events.first { $0.id == during.id }?.keptLocal, true, "recorded while unresolved: marked to stay")
         unseal()
         sealed.resolveIfReadable()
-        let after = engine.logStateChange("test")
+        let after = engine.logStateChange("thermalSerious")
         XCTAssertEqual(store.events.first { $0.id == after.id }?.keptLocal, true, "recorded with backup known off: marked")
         XCTAssertFalse(engine.backupAllows(during), "backup off refuses what waited, as it refuses everything")
     }
@@ -421,6 +456,39 @@ final class Item152SettingsGuardTests: XCTestCase {
         XCTAssertEqual(engine.state, .arming, "the owed re-arm runs once they have")
         XCTAssertEqual(engine.graceRemaining, 42, "on the owner's grace period")
         XCTAssertTrue(sent.messages.isEmpty, "and the owner's switch is off")
+    }
+
+    /// The same record with the owner's alerts on. An interruption noted before the first unlock waits for two answers, the stored
+    /// settings and the Pro check, and goes to the watch once both are in, whichever comes first. Such a record stays on this iPhone
+    /// (ADR 0097), so the watch's alert is the only one there is. With no release when the settings load it would wait for good; with one
+    /// that does not ask whether Pro has answered it would be thrown away (BACKLOG 290, the audit's 112 and 113).
+    func testAnInterruptionThatWaitsForTheSettingsAndTheProCheckGoesToTheWatchOnceBothAreIn() throws {
+        let store = EventStore()
+        for proFirst in [true, false] {
+            let order = proFirst ? "Pro's answer first" : "the settings first"
+            try storeOwnersSettings(alerts: true)
+            try seal()
+            let settings = AppSettings.load()
+            XCTAssertTrue(settings.awaitingUnlock, "- a control: before the first unlock; \(order)")
+            settings.useProtectedDataAnswerForTesting { false }   // UIKit: locked
+            let pro = ProEntitlements.unresolvedForTesting()
+            let sent = SentAlerts()
+            let relay = WatchAlertRelay(store: store, settings: settings, entitlements: pro, send: { sent.messages.append($0) })
+            relay.start()
+            let interruption = Event(startDate: Date(), endDate: Date(), triggeredSensors: [], interrupted: true)
+            store.add(interruption)
+            if proFirst { pro.resolveForTesting(as: .earlyAccess) }
+            XCTAssertTrue(sent.messages.isEmpty, "- a control: not before the settings load; \(order)")
+            unseal()
+            NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+            XCTAssertTrue(pump(until: { !settings.awaitingUnlock }, timeout: 3), "- a control: the settings load at the unlock; \(order)")
+            if !proFirst {
+                XCTAssertTrue(sent.messages.isEmpty, "- a control: not before the Pro check has answered")
+                pro.resolveForTesting(as: .earlyAccess)
+            }
+            XCTAssertEqual(sent.messages.map(\.eventID), [interruption.id], "sent once both are in; \(order)")
+            withExtendedLifetime(relay) {}
+        }
     }
 
     // MARK: - Item 165's A3 residual: automatic alert subscriptions (codex-19 on 946b248, codex-21 on b00a120)

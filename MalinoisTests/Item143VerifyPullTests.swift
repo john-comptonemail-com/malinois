@@ -7,8 +7,8 @@
 //  device's records, which arrive with the launch pull, and Verify iCloud access ran only the upload retry and a plain
 //  pull, which neither refreshes the line nor settles the restore owed since the install. Now a successful
 //  verification runs what a relaunch would have (`cloudAccessVerified()`: the retry, then the launch pull), still
-//  asking for everything the log can hold, as the button's pull did. The button's wiring is checked in its source:
-//  `enrollCloudAccess()` needs Face ID or the passcode, which a test cannot give. The notifications line also needs
+//  asking for everything the log can hold, as the button's pull did. The button is pressed on a laid-out Settings, the
+//  device check stood in (since 1.17, BACKLOG 278; its source was read before). The notifications line also needs
 //  iOS never to have asked this simulator for notifications (the app never asks at launch, and the test runs use a
 //  simulator of their own). Written before the change, red at that commit (against a stub that does what the button
 //  did).
@@ -44,7 +44,7 @@ final class Item143VerifyPullTests: XCTestCase {
         cloud.accountStatusForTesting = .available
         await cloud.refreshAccountState()
         let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: cloud,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(), entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
         return Rig(engine: engine, store: store, entitlements: entitlements)
@@ -140,10 +140,24 @@ final class Item143VerifyPullTests: XCTestCase {
 
     /// Settings' Verify iCloud access runs the engine's verification, which runs the verified pull when the outcome allows
     /// it (since 1.15, shared with the first run's step: BACKLOG 265's group 4, part 9).
-    func testTheVerifyButtonRunsTheVerifiedPull() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
-        let source = try String(contentsOf: root.appendingPathComponent("Malinois/Views/SettingsView.swift"), encoding: .utf8)
-        XCTAssertTrue(source.contains("await engine.verifyCloudAccess()"), "the button runs the engine's verification")
-        XCTAssertFalse(source.contains("cloud.enrollCloudAccess()"), "and not the uploader's alone")
+    func testTheVerifyButtonRunsTheVerifiedPull() async throws {
+        let file = try XCTUnwrap(EventStore.rootOverrideForTesting)
+            .appendingPathComponent("grant-" + UUID().uuidString).appendingPathComponent("state.json")
+        let phone = try await Item265Rig.phone(enrollment: CloudEnrollment(file: file, authenticate: { _ in true }))
+        await waitUntil { !phone.engine.cloudRestoreInProgress }   // the launch's own pull
+        var asked: [Int] = []
+        phone.engine.cloudFetchForTesting = { limit in
+            asked.append(limit)
+            return ([], true)
+        }
+        let settings = try SettingsVisits(phone)
+        defer { settings.end() }
+        let open = try await settings.open()
+        await waitUntil { open.actions[SettingsView.verifyAction] != nil }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(asked, [], "a control: no pull of its own before the button")
+        open.actions[SettingsView.verifyAction]?()
+        await waitUntil { !asked.isEmpty }
+        XCTAssertEqual(asked.first, EventStore.maxEvents, "the verified pull, for everything the log can hold")
     }
 }

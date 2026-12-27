@@ -38,7 +38,7 @@ final class Item144ArmPINCheckTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeEngine(camera: FakeCamera = FakeCamera(), settings: AppSettings = AppSettings()) -> MonitoringEngine {
+    private func makeEngine(camera: FakeCamera = FakeCamera(), settings: AppSettings = AppSettings(alarm: true)) -> MonitoringEngine {
         TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
                                              camera: camera, entitlements: ProEntitlements(resolvedAs: .trial),
                                              timing: EngineCharacterizationTests.fastTiming))
@@ -113,7 +113,7 @@ final class Item144ArmPINCheckTests: XCTestCase {
 
     /// The pad the gate opens shows the arm prompt.
     func testThePadShowsTheArmPrompt() throws {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.biometricUnlock = true   // the owner's Face ID unlock on: the arm gate still never offers it
         let pad = PINEntryView(title: HomeView.Gate.arm.prompt, allowBiometrics: HomeView.Gate.arm.allowsBiometrics,
                                onSuccess: {}, onCancel: {}, onFailure: {})
@@ -210,7 +210,7 @@ final class Item144ArmPINCheckTests: XCTestCase {
         try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
         let camera = FakeCamera()
         camera.videoPermission = .notDetermined
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.enabledSensors.subtract([.camera, .vision])
         let engine = makeEngine(camera: camera, settings: settings)
         engine.armTapped()
@@ -226,7 +226,7 @@ final class Item144ArmPINCheckTests: XCTestCase {
         KeychainService.removeLastEntryForTesting()
         UserDefaults.standard.set(true, forKey: "com.malinois.recovery.pendingReArm")
         let entitlements = ProEntitlements.unresolvedForTesting()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),

@@ -40,6 +40,9 @@ enum KeychainService {
     private static let confirmedLengthAccount = "com.malinois.pin.confirmedLength"
     private static let attemptsAccount = "com.malinois.pin.attempts"
     private static let lockoutAccount = "com.malinois.pin.lockout"
+    /// The stored wait again, and how long the iPhone had slept since its start when that wait was set (full-200). An item of its
+    /// own, so that 1.16, should it come back through TestFlight, finds the wait in the form it reads.
+    private static let lockoutSleepAccount = "com.malinois.pin.lockout.asleep"
     /// When the PIN was last entered correctly or set (ADR 0054): seconds since 1970, as text.
     private static let lastEntryAccount = "com.malinois.pin.lastEntry"
     /// The enrolled-biometrics state Face ID or Touch ID unlock was bound to when the owner turned it on (ADR 0056).
@@ -207,7 +210,9 @@ enum KeychainService {
                     includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
                 // EventStore creates these bookkeeping markers even on a genuinely new
                 // install, before RootView appears. They are not recorded evidence.
-                if ["seen.json", "restore-owed.json"].contains(child.lastPathComponent) { continue }
+                // Nor are the two files of the Event Log's header, whose opening or full log the records themselves show.
+                if ["seen.json", "restore-owed.json", LogOpenings.fileName, LogOpenings.droppedFileName]
+                    .contains(child.lastPathComponent) { continue }
                 // The signer writes its file at launch too, before any PIN: its key lines are not records
                 // (item 242's A1 and A2); a line it cannot rule out still counts.
                 if child.lastPathComponent == EvidenceSignatureFile.name,
@@ -261,7 +266,7 @@ enum KeychainService {
         delete(account: lengthAccount)
         delete(account: confirmedLengthAccount)
         delete(account: attemptsAccount)
-        delete(account: lockoutAccount)
+        forgetStoredLockout()
         delete(account: lastEntryAccount)
         delete(account: biometricStateAccount)
         UserDefaults.standard.removeObject(forKey: setupCompletedKey)
@@ -444,7 +449,7 @@ enum KeychainService {
     /// locked). Persists across app restarts (stored in the Keychain) so killing the app
     /// can't reset it. The deadline is stored against the monotonic **uptime** clock, not
     /// the wall clock, so an attacker can't skip the wait by moving the device's date
-    /// forward (F-09). A reboot resets uptime and thus clears the current wait — but that
+    /// forward (F-09). A reboot resets uptime and thus clears the current wait (`lockoutIsOver`) — but that
     /// buys an attacker no guesses: after a restart iOS requires the *device passcode* before
     /// first unlock (biometrics don't apply, and `WhenUnlockedThisDeviceOnly` keeps this
     /// item unreadable until then), so someone without that passcode never reaches the pad,
@@ -460,12 +465,66 @@ enum KeychainService {
         setFailedAttempts(failures)
         let delay = lockoutDelay(forFailures: failures)
         guard delay > 0 else { return 0 }
-        let uptime = ProcessInfo.processInfo.systemUptime
-        let deadline = "\(uptime + delay)|\(uptime)"
-        mirroredLockout = deadline   // held in-process whatever the Keychain accepts (item 73, R10)
-        _ = write(Data(deadline.utf8), account: lockoutAccount)
+        mirroredLockout = storeLockout(of: delay)   // held in-process whatever the Keychain accepts (item 73, R10)
         return delay
     }
+
+    /// The iPhone's two clocks since its start, which nobody can set: the time awake, and the time asleep. The time awake is
+    /// what a wait runs on; the time asleep is the difference from the clock that runs on through sleep, read just before it
+    /// or just after.
+    ///
+    /// `storing`: should iOS stop Malinois between the two readings, the sleep comes out too short where it is stored, and too
+    /// long where it is compared with the stored one. Either way a wait goes on; it never ends early.
+    @MainActor private static func clocksSinceTheStart(storing: Bool) -> (awake: TimeInterval, asleep: TimeInterval) {
+        #if DEBUG
+        if let clocks = clocksForTesting { return clocks }
+        #endif
+        func throughSleep() -> TimeInterval { TimeInterval(clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW)) / 1_000_000_000 }
+        if storing {
+            let all = throughSleep(), awake = ProcessInfo.processInfo.systemUptime
+            return (awake, all - awake)
+        }
+        let awake = ProcessInfo.processInfo.systemUptime, all = throughSleep()
+        return (awake, all - awake)
+    }
+
+    /// Stores a wait of `delay` from now, and beside it the sleep that tells which start of the iPhone it is of. Returns it.
+    @MainActor private static func storeLockout(of delay: TimeInterval) -> String {
+        let now = clocksSinceTheStart(storing: true)
+        let deadline = "\(now.awake + delay)|\(now.awake)"
+        _ = write(Data(deadline.utf8), account: lockoutAccount)
+        _ = write(Data("\(deadline)|\(now.asleep)".utf8), account: lockoutSleepAccount)
+        return deadline
+    }
+
+    /// Deletes the stored wait. The count of failures stays: the next wrong PIN earns the wait it would have earned.
+    private static func forgetStoredLockout() {
+        delete(account: lockoutAccount)
+        delete(account: lockoutSleepAccount)
+    }
+
+    /// Pure (unit-tested through the live path; full-200). Whether a stored wait can never apply again: it ran out, or it is of an
+    /// earlier start of the iPhone. It is then deleted, since after a restart the time awake climbs past the wait's own time once
+    /// more. Two things prove a restart, and both are clocks that only a restart takes back: less time awake than when the wait
+    /// was set, or less time asleep (`sleepRecord`, which counts only for the wait it names).
+    ///
+    /// The iPhone's boot time, by which an interruption's record tells a restart (`BootStamp`), proves nothing here: it moves with
+    /// the iPhone's clock, which anybody can set forward in iOS Settings, and the wait would then be skipped (F-09). So where
+    /// neither clock proves it, the wait goes on as before: nobody opened Malinois between the restart and the wait's own time,
+    /// and the iPhone has slept longer than it had then. A second is allowed for on each clock.
+    private static func lockoutIsOver(_ stored: String, sleepRecord: String?,
+                                      now: (awake: TimeInterval, asleep: TimeInterval)) -> Bool {
+        let parts = stored.split(separator: "|").compactMap { Double($0) }
+        guard parts.count == 2 else { return false }   // the oldest form, by the iPhone's clock: left as it is
+        if now.awake >= parts[0] || now.awake < parts[1] - 1 { return true }
+        guard let sleepRecord, sleepRecord.hasPrefix(stored + "|"),
+              let asleepThen = Double(sleepRecord.dropFirst(stored.count + 1)), asleepThen.isFinite else { return false }
+        return now.asleep < asleepThen - 1
+    }
+
+    /// A start or a return of Malinois that shows no PIN pad looks at the stored wait too, so that one that is over goes while
+    /// that can be told (full-200).
+    @MainActor static func deleteAFinishedLockout() { _ = lockoutRemaining() }
 
     /// In-process mirror of the brute-force state (item 73, review 1 R10). A Keychain write
     /// that fails leaves the stored count and deadline where they were, so a run of failed
@@ -507,24 +566,29 @@ enum KeychainService {
         mirroredFailures = 0
         mirroredLockout = nil
         delete(account: attemptsAccount)
-        delete(account: lockoutAccount)
+        forgetStoredLockout()
     }
 
     /// Seconds until PIN entry is allowed again (0 if not locked out). Pure decision
-    /// extracted for testing; measured against the monotonic uptime clock (F-09).
+    /// extracted for testing; measured against the monotonic uptime clock (F-09). A stored wait that is over is deleted here.
     @MainActor
     static func lockoutRemaining() -> TimeInterval {
         var stored = read(account: lockoutAccount).flatMap { String(data: $0, encoding: .utf8) }
-        let uptime = ProcessInfo.processInfo.systemUptime
         let wallNow = Date().timeIntervalSince1970
         if let value = stored, !lockoutValueIsWellFormed(value, wallNow: wallNow) {
             // Damage (item 144's F3): a fresh deadline from the failure count, so the pad is locked for
             // the right time, neither not at all (garbage read as 0) nor for good (an absurd deadline).
-            stored = repairLockout(uptime: uptime)
+            stored = repairLockout()
+        }
+        let now = clocksSinceTheStart(storing: false)   // after the stored wait, which may have been set just above
+        if let value = stored, lockoutIsOver(value, sleepRecord: read(account: lockoutSleepAccount)
+            .flatMap { String(data: $0, encoding: .utf8) }, now: now) {
+            forgetStoredLockout()
+            stored = nil
         }
         // The stricter of the durable copy and the in-process mirror (item 73, R10).
         return [stored, mirroredLockout].compactMap { $0 }
-            .map { lockoutRemaining(stored: $0, uptime: uptime, wallNow: wallNow) }
+            .map { lockoutRemaining(stored: $0, uptime: now.awake, wallNow: wallNow) }
             .max() ?? 0
     }
 
@@ -532,21 +596,21 @@ enum KeychainService {
     /// `recordFailure` writes one and mirrored when nothing is mirrored yet; below the threshold there is
     /// nothing to lock, so the damaged value is removed. Returns the new stored value, or nil.
     @MainActor
-    private static func repairLockout(uptime: Double) -> String? {
+    private static func repairLockout() -> String? {
         let delay = lockoutDelay(forFailures: failedAttempts)
         guard delay > 0 else {
-            delete(account: lockoutAccount)
+            forgetStoredLockout()
             return nil
         }
-        let deadline = "\(uptime + delay)|\(uptime)"
+        let deadline = storeLockout(of: delay)
         if mirroredLockout == nil { mirroredLockout = deadline }
-        _ = write(Data(deadline.utf8), account: lockoutAccount)
         return deadline
     }
 
     /// Pure (unit-tested; item 144's F3). Whether a stored lockout value is one this app could have written: two
-    /// finite numbers `deadline|setAt` with the deadline at or after its set time and at most `maxLockoutDelay`
-    /// ahead, or one finite legacy wall-clock epoch, zero or more and at most `maxLockoutDelay` past `wallNow` (a legacy
+    /// finite numbers `deadline|setAt` with the deadline at or after its set time and less than `maxLockoutDelay` and a second
+    /// ahead (the end of an hour is rounded up by a hair at some set times: BACKLOG 290),
+    /// or one finite legacy wall-clock epoch, zero or more and at most `maxLockoutDelay` past `wallNow` (a legacy
     /// deadline far ahead read as the longest wait on every read, for good: item 155's A4). Anything else is damage, and `lockoutRemaining()`
     /// replaces it with a fresh deadline from the failure count rather than reading it as "not locked" (garbage
     /// fell through to the legacy branch and gave 0) or as locked for good (an absurd deadline).
@@ -555,7 +619,7 @@ enum KeychainService {
         switch parts.count {
         case 2:
             guard let deadline = parts[0], let setAt = parts[1], deadline.isFinite, setAt.isFinite else { return false }
-            return deadline >= setAt && deadline - setAt <= maxLockoutDelay
+            return deadline >= setAt && deadline - setAt < maxLockoutDelay + 1
         case 1:
             guard let epoch = parts[0], epoch.isFinite else { return false }
             return epoch >= 0 && epoch - wallNow <= maxLockoutDelay   // a deadline past the longest wait is damage (item 155's A4)
@@ -566,8 +630,8 @@ enum KeychainService {
 
     /// Pure (unit-tested). New format is `deadlineUptime|setUptime`; if the current uptime
     /// is below the set-uptime the device rebooted (uptime is monotonic and only resets on
-    /// boot), so the stored deadline is stale → not locked. Falls back to the legacy
-    /// single wall-clock epoch for a value written by an older build. Bounded by
+    /// boot), so the stored deadline is stale → not locked, and the live read deletes it (`lockoutIsOver`).
+    /// Falls back to the legacy single wall-clock epoch for a value written by an older build. Bounded by
     /// `maxLockoutDelay` (item 144's F3): the live read repairs a damaged value first, and
     /// this bound holds for whatever reaches it, the in-process mirror included.
     static func lockoutRemaining(stored: String, uptime: Double, wallNow: Double) -> TimeInterval {
@@ -703,6 +767,8 @@ enum KeychainService {
     }
     /// Test-only: forgets the in-process copy of the deadline, so a test sees what the stored value alone says.
     @MainActor static func clearMirroredLockoutForTesting() { mirroredLockout = nil }
+    /// Test-only (full-200): the iPhone's clocks since its start, in place of its own.
+    @MainActor static var clocksForTesting: (awake: TimeInterval, asleep: TimeInterval)?
     /// Test-only: every Keychain write reports failure, constructing the partial-failure state
     /// of item 73's R10 (reads fine, writes refused) against a live Keychain.
     nonisolated(unsafe) static var failWritesForTesting = false

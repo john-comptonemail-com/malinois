@@ -128,6 +128,22 @@ final class Item243RoundSTests: XCTestCase {
         XCTAssertFalse(app.contains("EvidenceExporter.removeLeftovers()"), "no sweep of whatever is there by then")
     }
 
+    /// Each launch asks iOS to register this device for pushes, not only the one on which the owner answers about notifications: the
+    /// registration can be lost, as when a device is set up from a backup, and the owner's other devices' alerts then stop coming
+    /// here with nothing said (BACKLOG 290, the audit's 148). And the app's screens are handed what makes a signed evidence ZIP:
+    /// without it every share goes without one, and nothing on the screen says so (347). Read from the scene's part of the
+    /// source, as above.
+    func testEachLaunchAsksIOSToRegisterForPushes() throws {
+        let app = try source("Malinois/MalinoisApp.swift")
+        let start = try XCTUnwrap(app.range(of: "var body: some Scene {"), "the app's scene - a control")
+        let rest = app[start.upperBound...]
+        let end = try XCTUnwrap(rest.range(of: "/// Debug builds' entry point"), "the scene's end - a control")
+        XCTAssertTrue(rest[..<end.lowerBound].contains("UIApplication.shared.registerForRemoteNotifications()"),
+                      "the launch does not register for pushes")
+        XCTAssertTrue(rest[..<end.lowerBound].contains(".environment(\\.evidenceExporter, evidenceExporter)"),
+                      "the screens are not handed the evidence exporter")
+    }
+
     // MARK: - The watch, coming to the front (gpt6-astra-4)
 
     /// Once its permission refresh says notifications are allowed, the watch hands over the alerts it owes (read from
@@ -288,7 +304,7 @@ final class Item243RoundSTests: XCTestCase {
 
     /// An engine on `store`, on the free tier, as the screens' rigs make one.
     private func engine(on store: EventStore) -> MonitoringEngine {
-        TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
+        TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
                                              camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
                                              timing: EngineCharacterizationTests.fastTiming))
     }

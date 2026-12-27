@@ -51,7 +51,7 @@ final class Item265FaceIDReadTests: XCTestCase {
 
     /// A settings object with the unlock on, its binding read answering `status` (and `data` on a success).
     private func optedIn(_ status: OSStatus, data: Data? = nil) -> AppSettings {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.biometricUnlock = true
         BiometricBinding.bindingReadForTesting = { (status, data) }
         return settings
@@ -189,7 +189,7 @@ final class Item265FaceIDReadTests: XCTestCase {
     /// not available): no lockout, the binding's reads counted from here.
     private func sealedGate(_ count: ReadCount) async throws -> Screen {
         KeychainService.resetAttempts()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.biometricUnlock = true
         BiometricBinding.protectedDataAvailableForTesting = false
         BiometricBinding.bindingReadForTesting = { count.reads += 1; return (errSecSuccess, Self.enrolled) }

@@ -126,9 +126,11 @@ final class Item113ClockChangeTests: XCTestCase {
     // MARK: - The engine
 
     /// The watch runs from go-live to the disarm, and a jump during it is logged as a quiet
-    /// status entry; none is logged while disarmed.
+    /// status entry; none is logged while disarmed. The jump is one that iOS tells of while Malinois stays on the screen, as false
+    /// network time makes one: were the clock looked at only on a return, or the watch's report to reach nobody, the log would never
+    /// say that its times no longer mean what they say (BACKLOG 290, the audit's 232 and 302).
     func testTheEngineLogsAJumpOnlyWhileArmed() {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
@@ -149,9 +151,12 @@ final class Item113ClockChangeTests: XCTestCase {
         XCTAssertEqual(engine.state, .armed)
         XCTAssertTrue(engine.clockWatch.isRunning, "timed from go-live")
 
-        engine.recordClockChange(7_200)
-        let records = store.events.compactMap(\.stateChange).filter { $0.hasPrefix("clockChanged.") }
-        XCTAssertEqual(records, ["clockChanged.7200"])
+        engine.clockWatch.clockMovedForTesting(by: 7_200)
+        NotificationCenter.default.post(name: .NSSystemClockDidChange, object: nil)
+        func records() -> [String] { store.events.compactMap(\.stateChange).filter { $0.hasPrefix("clockChanged.") } }
+        let heard = Date().addingTimeInterval(2)
+        while records().isEmpty && Date() < heard { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        XCTAssertEqual(records(), ["clockChanged.7200"])
         let entry = store.events.first { $0.stateChange == "clockChanged.7200" }
         XCTAssertEqual(entry?.isStateChange, true, "a status entry, not an incident")
         XCTAssertTrue(entry?.triggeredSensors.isEmpty == true, "no tripwire")

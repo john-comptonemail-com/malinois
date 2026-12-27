@@ -11,6 +11,10 @@
   lockout-only" and the 2026-10-27 amendment's last sentence ("Wrong PINs there stay lockout-only"): a wrong PIN
   on any pad but the armed screen's, the re-arm's stop pad among them, is a status entry naming the pad, at once,
   with no photo and no alert. Decision 5's reason stands: the camera is for armed sessions.
+- **Superseded in part, 2026-12-24** (1.17, BACKLOG 290; approved by the developer, 2026-12-21; ADR 0126): decision 4's attribution. The right PIN marks
+  nothing recorded up to the last wrong PIN on its pad, nor a record that holds one, since nothing tells the owner's typo from somebody else's try.
+- **Corrected 2026-12-23** (1.17, BACKLOG 290; the developer, that day): decision 4 says "normally" now of the right PIN
+  after a wrong one.
 
 ## Context
 
@@ -26,7 +30,7 @@ fires a static "Tamper detected" on the creation of **every** tamper record (pre
 the fields are encrypted, so no predicate can tell records apart). And the lockout (five quick
 failures, then 30 s doubling to an hour) already caps how fast anyone can type.
 
-The owner's rulings (2026-09-26, both on the recommendation): "No, wrong PINs only" and
+The developer's rulings (2026-09-26): "No, wrong PINs only" and
 "Alert every time".
 
 ## Decision
@@ -46,7 +50,7 @@ The owner's rulings (2026-09-26, both on the recommendation): "No, wrong PINs on
    say when and where.
 4. **Unchanged:** the lockout (the engine never touches it); the presentation rule, so no fresh
    alarm or flash starts over the owner's typing (A-02); attribution, so an attempt followed by
-   the right PIN in the same pad session is flagged owner-attributed and kept (R-02).
+   the right PIN in the same pad session is normally flagged owner-attributed and kept (R-02).
 5. **Armed sessions only.** The Home gate, the change-PIN gate and the other pads stay
    lockout-only: a camera capture while disarmed would widen the camera's purpose beyond
    armed evidence.

@@ -90,7 +90,7 @@ final class Item128ReviewTests: XCTestCase {
     /// with no thumbnail. It uploads; the storage limit later removes the photo from the phone. The event detail
     /// still offers the download, as the copy is in iCloud.
     func testABothCaptureWhoseFrontFailedStillOffersItsDownloadAfterTheStorageLimit() async throws {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.enabledSensors = [.touch, .camera]
         settings.captureMode = .photo
         settings.cameraPosition = .both
@@ -158,7 +158,7 @@ final class Item128ReviewTests: XCTestCase {
     /// pass its event's birth ran: the limit's pass runs again once the capture is attached, and the oldest synced
     /// photo goes. Before, the 12 bytes stayed until the next event.
     func testACapturesMediaIsHeldToTheByteLimitOnceItLands() async throws {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.enabledSensors = [.touch, .camera]
         settings.captureMode = .photo
         settings.cameraPosition = .front

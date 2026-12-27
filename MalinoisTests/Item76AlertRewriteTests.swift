@@ -56,7 +56,7 @@ final class Item76AlertRewriteTests: XCTestCase {
     /// An interruption and a wrong PIN read as the Event Log reads them, as full alerts.
     func testAnInterruptionAndAWrongPINReadAsTheLogReadsThem() {
         let interrupted = AlertRewrite.forTamper(event([], interrupted: true, cause: "rebooted"), deviceName: "iPhone Air")
-        XCTAssertEqual(interrupted.body, "Monitoring interrupted: the device restarted while armed.")
+        XCTAssertEqual(interrupted.body, "Monitoring interrupted: the device restarted.")
         XCTAssertTrue(interrupted.playsSound)
         XCTAssertTrue(interrupted.timeSensitive)
         let wrongPIN = AlertRewrite.forTamper(event([.touch], wrongPINs: 2), deviceName: "iPhone Air")

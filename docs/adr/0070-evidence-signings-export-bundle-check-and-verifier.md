@@ -1,8 +1,8 @@
 # ADR 0070: Evidence signing's export bundle, its check and the Mac verifier, as they stand
 
 - **Status:** accepted: states the design that ADR 0067 (the export bundle, with five amendments) and ADR 0068 (the Mac
-  verifier, with three) built, as it stands after the full review of 1.10 (BACKLOG item 187; the owner, 2026-11-01:
-  "codex-1 a, codex-2 a, deepseek-1 a, deepseek-3 a, deepseek-2 b, go on the fixes, wording approved"). Under AGENTS.md's
+  verifier, with three) built, as it stands after the full review of 1.10 (BACKLOG item 187; the developer, 2026-11-01).
+  Under AGENTS.md's
   rule for ADRs, a decision that would amend either again is stated here: ADRs 0067 and 0068 keep their decisions,
   each marked as superseded by this record, their amendments with them. Built on `claude/1.10`, 2026-11-01. Amended
   twice (item 187's round B; item 190's round 190A, below), the sections corrected in place to say the design as it
@@ -63,7 +63,7 @@ is gone), in the order things happened on this phone, the log's own (ADR 0069, s
 times, which the phone's clock sets (codex-2); every retention and absence statement; and the export statement. Every
 other signature only as the hash of what it signed. The export statement names every statement the bundle shows, by
 key and counter (`EvidenceSigner.shownCounters`, from the exporter's own watch), so whether a statement is shown is
-signed (the owner's "B", 2026-10-31).
+signed (the developer's ruling, 2026-10-31).
 
 ### 3. The export statement
 
@@ -188,7 +188,7 @@ attachment name, never through a link, within size limits, an attachment a megab
 ## Amendment (2026-11-01, item 187's round B): plain files only, every name, and a ZIP's files against its listing
 
 Codex's change review of `07b7134`, and Claude's checks while fixing it, found four ways a file could still pass a
-check unseen (BACKLOG item 187; the owner, 2026-11-01: "go on the round, wording approved"):
+check unseen (BACKLOG item 187; the developer, 2026-11-01):
 
 - **A name on the layout counts only as a plain file** (codex-1 on `07b7134`). Section 5's inventory passed a name the
   layout lists whatever it was, and the README is read by no check, so a folder named `README.txt` with a photo in it
@@ -217,7 +217,7 @@ reader builds and runs it.
 
 ## Second amendment (2026-11-02, item 190's round 190A): every key the export's own, and a new key at the export
 
-The full review of `aa71756` (BACKLOG item 190; the owner, 2026-11-02: "go on the fixes, A3 a, A4 a, A5 a, A6 a"):
+The full review of `aa71756` (BACKLOG item 190; the developer, 2026-11-02):
 
 - **Every key the export's own** (Codex's codex-1). The check certified each key the unsigned index lists on its own,
   so another phone's key, certified by Apple as every phone's is, could put its statements beside this phone's, and the
@@ -235,13 +235,13 @@ order their keys and counters prove, each line naming its key when there are mor
 when the last revision signed an attachment under a name an earlier revision signed with other bytes (codex-3). The
 keys this install certified, kept where an edited backup cannot change them, are ADR 0071's.
 
-Corrected in place for round 190B (BACKLOG item 190, the change reviews of `29d6501`; the owner's "codex-4 b" and
-"deepseek-1 b"), each meeting a decision this record states: section 4's export checks the copies it wrote against the
+Corrected in place for round 190B (BACKLOG item 190, the change reviews of `29d6501`; the developer's rulings on codex-4 and
+deepseek-1), each meeting a decision this record states: section 4's export checks the copies it wrote against the
 bytes the latest revision signed, and makes no bundle when a photo or clip changed or went between its check and its
 copy (Codex's codex-4); section 5's check says where the export's chain stops at a key the bundle does not hold, and
 section 6's verifier names a key the chain cannot reach as cut off from the export's key by it, not as another phone's,
 its SIGNATURES heading saying when the keys outside the export's chain come after it (DeepSeek's deepseek-1 and
-deepseek-6). And for round 190C (the change reviews of `b7702f5`; the owner's "deepseek-2 a"): section 6's words for
+deepseek-6). And for round 190C (the change reviews of `b7702f5`; the developer's ruling on deepseek-2): section 6's words for
 such a key are true of any key the chain cannot reach, a stranger's among them, and of a stop at a key the bundle holds
 uncertified: "cannot be tied to the export's key; the export's chain stops at key …, which this bundle does not hold
 certified". And for round 190D (DeepSeek's note on `424d8ce`): section 5 says where the export's chain stops at a key

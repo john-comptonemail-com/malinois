@@ -609,6 +609,29 @@ final class Item247RoundCTests: XCTestCase {
         try FileManager.default.createSymbolicLink(at: nowhere, withDestinationURL: missing)
         XCTAssertEqual(ProtectedFile.read(nowhere, protectedDataAvailable: { true }), .notAPlainFile, "not nothing")
         XCTAssertEqual(ProtectedFile.read(missing, protectedDataAvailable: { false }), .nothing)
+        // One that can't even be looked at, its folder being closed: not nothing (BACKLOG 290, the audit's 23).
+        let closed = try scratch().appendingPathComponent("closed", isDirectory: true)
+        try FileManager.default.createDirectory(at: closed, withIntermediateDirectories: true)
+        let inside = closed.appendingPathComponent("inside")
+        try Data("x".utf8).write(to: inside)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: closed.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: closed.path) }
+        XCTAssertEqual(ProtectedFile.read(inside, protectedDataAvailable: { false }), .sealed, "locked: it waits")
+        XCTAssertEqual(ProtectedFile.read(inside, protectedDataAvailable: { true }), .unreadable, "unlocked: broken, not absent")
+    }
+
+    /// A storage fault keeps Malinois from even looking at its log: that is not a first launch. While the phone is locked it waits;
+    /// unlocked, it says that the log can't be read and writes no new one over it (BACKLOG 290, the audit's 23).
+    func testALogThatCannotBeLookedAtIsNotTakenForNoLog() throws {
+        try plantLog([motionEvent(secondsAgo: 60)])
+        let folder = try root()
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: folder.path)   // open again in tearDown
+        let locked = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
+        XCTAssertFalse(locked.acceptsWrites, "locked: it waits for the unlock")
+        XCTAssertFalse(locked.loadFailed, "and says nothing of it yet")
+        let unlocked = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
+        XCTAssertTrue(unlocked.loadFailed, "unlocked: Home says that the log can't be read")
+        XCTAssertFalse(unlocked.acceptsWrites, "and nothing is written over it")
     }
 
     // MARK: - Helpers
@@ -713,14 +736,14 @@ final class Item247RoundCTests: XCTestCase {
 
     /// An engine on `store`, on the free tier, as the screens' rigs make one.
     private func engine(on store: EventStore) -> MonitoringEngine {
-        TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
+        TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
                                              camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
                                              timing: EngineCharacterizationTests.fastTiming))
     }
 
     /// What the real Home shows over `store`.
     private func home(_ store: EventStore) throws -> [String] {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         let entitlements = ProEntitlements(resolvedAs: .free)
         let cloud = CloudExfiltrator()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,

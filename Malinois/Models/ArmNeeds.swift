@@ -53,7 +53,7 @@ struct ArmNeeds: Equatable, Sendable {
         let clips = MonitoringEngine.micPermissionMatters(
             audioSensorOn: false,
             cameraOn: cameraOn && cameraAllowed,
-            captureIsClip: settings.responseMode != .siren && settings.effectiveCaptureMode(pro: pro).isClip,
+            captureIsClip: ResponseTable.takesClips(in: settings.responseMode) && settings.effectiveCaptureMode(pro: pro).isClip,
             multiCam: settings.effectiveCameraPosition(pro: pro) == .both && multiCam,
             clipAudioOn: settings.clipAudio)
         return ArmNeeds(camera: cameraOn, sound: sensors.contains(.audio), clips: clips)

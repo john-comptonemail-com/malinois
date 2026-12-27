@@ -67,21 +67,27 @@ enum CaptureGuard {
         var jpegAvailable = true
         var maximumQuality: AVCapturePhotoOutput.QualityPrioritization = .quality
         var supportedFlashModes: Set<AVCaptureDevice.FlashMode> = [.off, .on, .auto]
+        /// Whether a photo may ask this output to leave iOS's shutter sound out: not in the countries where iOS always plays it.
+        var shutterSoundSuppressible = false
     }
 
     /// What a photo request asks of its output.
     struct PhotoRequest: Equatable, Sendable {
         let quality: AVCapturePhotoOutput.QualityPrioritization
         let flash: AVCaptureDevice.FlashMode
+        /// Asks iOS to leave its shutter sound out of this photo.
+        var withoutShutterSound = false
     }
 
     /// The request for a photo from an output with `facts`: balanced quality where the output's maximum allows it, else
     /// that maximum (speed, by default, on the two-camera setup: `AVCapturePhotoOutput.h`); the LED when `wantFlash`
-    /// asks for it and the output supports it, else off.
+    /// asks for it and the output supports it, else off; without iOS's shutter sound wherever the output can leave it out (full-32;
+    /// the owner, 2026-12-22): on one that can't, Apple's photo call raises on such a request.
     static func photoRequest(wantFlash: Bool, facts: Facts) -> PhotoRequest {
         let quality = min(AVCapturePhotoOutput.QualityPrioritization.balanced.rawValue, facts.maximumQuality.rawValue)
         return PhotoRequest(quality: AVCapturePhotoOutput.QualityPrioritization(rawValue: quality) ?? .speed,
-                            flash: wantFlash && facts.supportedFlashModes.contains(.on) ? .on : .off)
+                            flash: wantFlash && facts.supportedFlashModes.contains(.on) ? .on : .off,
+                            withoutShutterSound: facts.shutterSoundSuppressible)
     }
 
     /// Why an output with `facts` is refused for a clip's start (`photo` nil) or for the photo request `photo`, or nil:
@@ -892,7 +898,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     /// moving in front of the lens — and the next trigger cold-starts the camera.
     ///
     /// Dropping just the audio input leaves the video pipeline running, so the tripwire keeps
-    /// watching through the alarm. Nothing is lost on the capture side: `captureModeForNow`
+    /// watching through the alarm. Nothing is lost on the capture side: `ResponseTable`
     /// already collapses clips to stills whenever an alarm is sounding or about to (F4), so
     /// the movie output is idle during an alarm regardless.
     ///
@@ -1567,7 +1573,8 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
     private func submit(_ settings: AVCapturePhotoSettings, slot: Slot) {
         #if DEBUG
         if let standIn = testHooks.withLock({ $0.submitPhoto }) {
-            standIn(slot, CaptureGuard.PhotoRequest(quality: settings.photoQualityPrioritization, flash: settings.flashMode),
+            standIn(slot, CaptureGuard.PhotoRequest(quality: settings.photoQualityPrioritization, flash: settings.flashMode,
+                                                    withoutShutterSound: settings.isShutterSoundSuppressionEnabled),
                     settings.uniqueID)
             return
         }
@@ -1599,6 +1606,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
             facts.jpegAvailable = photoOutput.availablePhotoCodecTypes.contains(.jpeg)
             facts.maximumQuality = photoOutput.maxPhotoQualityPrioritization
             facts.supportedFlashModes = Set(photoOutput.supportedFlashModes)
+            facts.shutterSoundSuppressible = photoOutput.isShutterSoundSuppressionSupported
         }
         #if DEBUG
         if let rewrite = testHooks.withLock({ $0.facts }) { facts = rewrite(slot, facts) }
@@ -1656,6 +1664,7 @@ final class CameraController: NSObject, ObservableObject, @unchecked Sendable {
                 let settings = AVCapturePhotoSettings(format: [AVVideoCodecKey: AVVideoCodecType.jpeg])
                 settings.photoQualityPrioritization = request.quality
                 settings.flashMode = request.flash
+                if request.withoutShutterSound { settings.isShutterSoundSuppressionEnabled = true }
                 // The lens is bound to the request here, as it is submitted (BACKLOG 265's group 2).
                 self.photoConts[settings.uniqueID] = PhotoWaiter(cont: cont, lens: self.lens(of: slot))
                 self.submit(settings, slot: slot)
@@ -2066,6 +2075,7 @@ extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
     nonisolated private func processVisionFrame(_ pb: CVPixelBuffer) {
         visionFrameCounter &+= 1
         guard visionFrameCounter % Self.visionDecimation == 0 else { return }
+        let handedOver = ProcessInfo.processInfo.systemUptime   // the clock Vision's outages are timed on (full-191)
         CVPixelBufferLockBaseAddress(pb, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(pb, .readOnly) }
         guard let base = CVPixelBufferGetBaseAddressOfPlane(pb, 0) else { return }
@@ -2073,8 +2083,9 @@ extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
         let h = CVPixelBufferGetHeightOfPlane(pb, 0)
         let bpr = CVPixelBufferGetBytesPerRowOfPlane(pb, 0)
         let ptr = base.assumingMemoryBound(to: UInt8.self)
-        let frame = VisionDetector.downsample(plane: UnsafeBufferPointer(start: ptr, count: bpr * h),
+        var frame = VisionDetector.downsample(plane: UnsafeBufferPointer(start: ptr, count: bpr * h),
                                               width: w, height: h, bytesPerRow: bpr)
+        frame.takenAt = handedOver
         let now = Date()
         if visionFirstFrameAt == nil {
             visionFirstFrameAt = now
@@ -2101,6 +2112,6 @@ extension CameraController: AVCaptureVideoDataOutputSampleBufferDelegate {
             }
         }
         if wanted != nil, still == nil { Log.camera.error("Vision tap: the still of the reference could not be made") }
-        Task { @MainActor in self.onVisionFrame?(frame, still) }
+        Task { @MainActor [frame] in self.onVisionFrame?(frame, still) }
     }
 }

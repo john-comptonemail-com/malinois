@@ -1,8 +1,8 @@
 # ADR 0066: Evidence signing's signer
 
-- **Status:** accepted: Claude's choices within the plan the owner ruled (2026-10-30, (b)) and the owner's ruling on
-  where the signatures are kept (2026-10-31, (a)). One choice departs from the plan, RULED (the owner, 2026-10-31:
-  "certify at launch, yes"): the key is certified at launch. Built on `claude/1.10`, 2026-10-31. Its decision on records
+- **Status:** accepted: Claude's choices within the plan the developer ruled (2026-10-30, (b)) and the developer's ruling on
+  where the signatures are kept (2026-10-31, (a)). One choice departs from the plan, RULED (the developer, 2026-10-31):
+  the key is certified at launch. Built on `claude/1.10`, 2026-10-31. Its decision on records
   leaving the log is superseded by ADR 0069, which states the design its thirteen amendments (2026-10-31 to 2026-11-01)
   built, as it stands; the amendments are listed at the end. Corrected 2026-11-01 (BACKLOG item 187): App Attest's keys
   survive no restore from a backup, onto the same iPhone or another (Apple's documentation); a signature made and not
@@ -48,7 +48,7 @@ verifier reads a counter with no signature in the file as a signature removed, u
 
 - The app contacts Apple's App Attest service once per install (and again after a restore from a backup or a move to a
   new iPhone): a new network destination for the privacy policy, the support page and the review notes, in wording the
-  owner approved (2026-10-31). Apple receives the key's public half and a hash of the key's statement, never a record.
+  developer approved (2026-10-31). Apple receives the key's public half and a hash of the key's statement, never a record.
   App Store Connect's App Privacy answers stay as they are (Apple's service; nothing reaches the developer).
 - A record written while the phone is locked is signed at the first write of the log after it unlocks, usually the
   disarm, and its signature carries that time. While locked, Data Protection keeps the record from being changed.
@@ -62,7 +62,7 @@ verifier reads a counter with no signature in the file as a signature removed, u
 - Departs from the plan: the plan certified "at setup or the first arm (lazy certification)". At the first arm, a
   record made in the second or so before Apple answers would be in the log at certification and so never signed; at
   launch the key is ready before the first arm. The cost: an install that is never armed still contacts Apple once.
-  Ruled at launch (the owner, 2026-10-31: "certify at launch, yes").
+  Ruled at launch (the developer, 2026-10-31).
 - Not taken: signatures inside the records (ruled (a): signing never rewrites a record); a less protected signature
   file that could be appended to while locked (its statements carry the records' facts, which the log protects).
 
@@ -71,7 +71,7 @@ verifier reads a counter with no signature in the file as a signature removed, u
 From 2026-10-31 to 2026-11-01 this record took thirteen amendments: the first for the fix of records leaving the log
 (BACKLOG item 182), then one for each of Codex's twelve change reviews of it. ADR 0069 states the design they built, as
 it stands; BACKLOG item 182 and `docs/verification/1.10-development.md` hold each defect, the review that found it and
-the owner's ruling. The amendments, for what cites them (the code cites the fifth):
+the developer's ruling. The amendments, for what cites them (the code cites the fifth):
 
 1. 2026-10-31: what leaves the log: retention only for the limit's removals, absence statements, the event log's line
    (ADR 0069, sections 3 to 5).

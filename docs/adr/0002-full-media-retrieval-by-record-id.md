@@ -40,7 +40,7 @@ bulk: a restore must stay small enough to run on a push wake-up, and clips can b
 A download asked for all four slot names, in both generations, whenever the record carried no list of its media, and
 this iPhone's own records never carry one. So a photo record that any writer of the owner's private database saved
 under an event's ID could join this iPhone's own record of that event: in a slot its capture never filled, under a
-camera it never used, whose label the record then took (BACKLOG 152's lead 10, from the security audit's first run).
+camera it never used, whose label the record then took (BACKLOG 152's lead 10, from the first run of an AI model's security audit).
 Since the first build every capture this app stores names its camera, and the upload names each photo record after it
 (`photo-front`, `photo-rear`). A download into this iPhone's own record now asks only for the cameras the record names
 (`Event.downloadManifest`), and for none when it names none: such a record stored no capture, so none went up. Copies
@@ -72,7 +72,7 @@ A record's list of its media (the payload's `media`, `Event.mediaManifest`) name
 uploaded. After the storage limit removed a capture's files and a download brought part of it back, the record pushed
 next listed only that part, and another device, or this iPhone reinstalled, which asks iCloud only for listed names,
 could never download a file that had landed and was still there (DeepSeek's deepseek-1 on `ce4c949`; codex-7's state
-came from it). The owner's ruling (2026-10-27, option 1): the list names the files held and those this phone knows
+came from it). The developer's ruling (2026-10-27, option 1): the list names the files held and those this phone knows
 reached iCloud (`Event.uploadedMedia`, kept through the storage limit), each name once. Not taken: a separate list of
 the files that landed, a new field the receiving side would have to learn; and documenting the limit instead. What
 remains (DeepSeek's look at the fix, `ce4c949..c00b178`, READY, with these recorded):

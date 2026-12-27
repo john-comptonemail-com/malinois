@@ -1,10 +1,11 @@
 # ADR 0115: The microphone asked at the ARM tap, Motion's bar recorded, and the other arming, Share and Settings rules of 1.15
 
-- **Status:** accepted (the owner's rulings on BACKLOG item 265's group 6, 2026-12-05: "all as you recommend, wording
-  approved", every question A; "a", "A, with a look" and "A" on gpt6.2-astra's three design looks, part 5 moved to 1.16
-  by the last; each revision's words approved, "wording approved"; the design `docs/design/arming-share-settings.md`);
+- **Status:** accepted (the developer's rulings on BACKLOG item 265's group 6, 2026-12-05:
+  every question A; and on gpt6.2-astra's three design looks, part 5 moved to 1.16
+  by the last; each revision's words approved; the design `docs/design/arming-share-settings.md`);
   decision 6's light amended 2026-12-14 (1.16), and decision 7's countdown lapses 2026-12-15 (1.16; the amendments
   below)
+- **Corrected 2026-12-24** (1.17, BACKLOG 290): what our privacy file says of free storage (the amendment of 2026-12-22).
 - **Date:** 2026-12-05
 - **Summary:** the ARM tap asks for the microphone when the armed session needs it, as for the camera, never under
   Guided Access, and the screens say when either is unanswered; Motion's noise starts from the default at each
@@ -120,3 +121,38 @@ during one, which the next launch records. A run ends when an armed session goes
 more after its last, or one dated before it; it is saved, so a relaunch goes on with it. An armed session's own count
 of five is unchanged. The limit: a clock moved so that the iPhone dates a lapse earlier than the run's last, or ten
 minutes or more after it, starts a new run, as it does for cancels. Tests: `Item276CountdownLapseCapTests`.
+
+## Amendment (2026-12-22, 1.17): the first five countdowns cancelled in a row
+
+BACKLOG item 290's second round, full-77 of the full review (the developer's ruling). Cancelling a countdown needs no PIN.
+Since 1.8.2 a run of cancels counted on one record, and since 1.14 only one a minute was told to the owner's other devices (item
+258's mythos-6). So someone else's Cancel within a minute of the owner's own left the phone unarmed, and no device said so. Now a
+run's first five cancels each have a record and an alert of their own, by this decision's own number. From the sixth on, today's
+rule: a cancel within a minute of the last one told counts on its record, a later one has its own. A run ends as before: when an
+armed session goes live, ten minutes after its last cancel, or at one dated before it. The number is saved with the run; a run that
+1.16 kept counts as one. The cost: up to five alerts within a minute from someone who plays with the button. Tests:
+`Item290SecondRoundTests.testTheFirstFiveCancelsInARowEachHaveTheirOwnEntry`, and those of items 169 to 171 and 258.
+
+## Amendment (2026-12-22, 1.17): storage running out while armed
+
+BACKLOG item 290's number 33 (the developer, 2026-12-22). Free storage was read once, at the ARM tap,
+and Malinois's own clips can use up what was there. A fourth entry beside decision 8's: at the five-minute check, free storage under 1 GB
+in an armed session that began with more, or whose look at the ARM tap failed: "Less than 1 GB of storage left while armed: if it fills up,
+new events, photos and clips can't be saved", once an armed session. **It stays on this iPhone,** whatever iCloud backup is: our privacy file
+says of free storage that Malinois itself sends nothing derived from it, which Apple's reason for reading it asks. So it is bound to no account,
+counts nowhere as waiting for iCloud, and reads "Local only" in grey with no reason beside it. Its own screen offers no Share, and the
+ZIP of another event of its armed session shows its signature as a hash alone, as it shows any record outside that session. Not taken: a warning level above 1 GB in the
+arming list, which would show at every arm of many phones. Test: `Item290AfterSettingsTests`.
+
+Amended 2026-12-23 (1.17, BACKLOG 290): once the entry that stands for the later departures of a run has been read, the next departure writes one again,
+and a cancelled countdown is no longer counted on an entry that has been read. Without it a phone that stayed disarmed after its owner had
+looked at the log had no entry, and Home could say nothing of it (ADR 0125). Tests: `Item290HomeLinesTests`.
+
+## Amendment (2026-12-23, 1.17): an arming that did not complete, many times in a row
+
+A close of Malinois during a countdown its owner began leaves "Arming did not complete" at the next start. None of that needs the PIN, and each start
+wrote an entry, so that many of them could take the place of other entries in a full log. Since 1.17 they make a run of their own, as cancelled countdowns
+do and with the same rules: the first five each have an entry, and a later one counts on the last of those ("Arming did not complete, 3 times in a row"),
+until that entry has been read or the run is over: when an armed session goes live, ten minutes after its last, or at one dated before it. No other
+device is alerted of any, so none has an entry of its own again after a minute. The run is saved, so that it goes on across the starts it counts. Tests:
+`Item290StagesCuresTests`.

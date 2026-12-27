@@ -26,7 +26,7 @@ enum SensorType: String, Codable, CaseIterable, Identifiable {
         case .motion:    return "Device motion"
         case .power:     return "Power / Cable"
         case .proximity: return "Proximity"
-        // "Sound", not "Audio": the paywall, onboarding, the listing and the support page all
+        // "Sound", not "Audio": onboarding, the listing and the support page all
         // said Sound already — only Settings and Test Sensors disagreed, so this is the odd one
         // out being brought into line rather than a new name. The raw value stays `audio`, as
         // `motion`'s did when it became "Device motion" — renaming a raw value would orphan
@@ -46,8 +46,8 @@ enum SensorType: String, Codable, CaseIterable, Identifiable {
         case .motion:    return "The phone itself is moved, tilted or bumped."
         case .power:     return "The charging cable is pulled or plugged in."
         case .proximity: return ""   // no switch offers it (ADR 0121)
-        case .audio:     return "A sudden sound nearby, louder than the room's usual level."
-        case .vision:    return "Movement seen by the camera - with Camera on, and only while the camera is warm (plugged in on Auto, or Instant)."
+        case .audio:     return "A sudden sound nearby, or a noise that goes on, louder than the room's usual level."
+        case .vision:    return "Movement seen by the camera - with Camera on, and only while the camera is warm (Battery mode on Instant, or on Auto while plugged in)."
         case .camera:    return "Capture photo or video evidence when a tripwire fires."
         case .touch:     return "The screen is tapped or swiped."
         }
@@ -120,6 +120,9 @@ enum Sensitivity: String, Codable, CaseIterable, Identifiable {
     case medium
     case high
 
+    /// What a tripwire runs on that has none of its own saved.
+    static let whenNoneIsSaved = Sensitivity.medium
+
     var id: String { rawValue }
 
     var displayName: String {
@@ -179,8 +182,9 @@ enum MonitoringState: Equatable {
 
 /// Which part of an armed session the app is in (ADR 0089): `MonitoringState`'s cases, with `.calibrating` split where
 /// the sensors start (go-live, as calibration ends), from when the "Calibrated" card shows until the screen goes covert.
-/// Derived from the state and whether the sensors have started (the engine's `armedSince`), never stored. The three
-/// questions the code asks of it are named below; a place that means the plain armed state asks for `.watching`.
+/// Read from the armed session's one value (`ArmedSession.phase`; ADR 0122), never stored beside it. The three
+/// questions the code asks of it are named below; a place that means the plain armed state asks for `.watching`. Whether it
+/// is armed at all has three names of its own, in ArmedSession.swift (BACKLOG 290).
 enum SessionPhase: Equatable, Sendable {
     case disarmed
     case guidedAccessCheck
@@ -190,6 +194,7 @@ enum SessionPhase: Equatable, Sendable {
     case watching      // running, covert, no trip being answered (`.armed`)
     case responding    // running, covert, a trip being answered (`.triggered`)
 
+    /// The phase of a place that has only the state, and whether the sensors have started.
     init(state: MonitoringState, sensorsStarted: Bool) {
         switch state {
         case .disarmed:          self = .disarmed
@@ -201,7 +206,7 @@ enum SessionPhase: Equatable, Sendable {
         }
     }
 
-    /// The sensors run: from the end of calibration, the card included, to the disarm.
+    /// The sensors run: from the end of calibration, the card included, to the disarm. Asked under the name `isLive`.
     var sensorsRunning: Bool { self == .card || self == .watching || self == .responding }
 
     /// The screen is covert: the sensors run and the card has gone. Whether the sensors have started never makes a
@@ -220,6 +225,14 @@ extension TimeInterval {
         return h > 0
             ? String(format: "%d:%02d:%02d", h, m, s)
             : String(format: "%d:%02d", m, s)
+    }
+}
+
+extension Date {
+    /// "11:42 PM", or with its day, "Tue 11:42 PM", when that is not `now`'s: how the screens name a time a person looks back at.
+    func clockWithItsDay(asOf now: Date, calendar: Calendar = .current) -> String {
+        let time = formatted(.dateTime.hour().minute())
+        return calendar.isDate(self, inSameDayAs: now) ? time : formatted(.dateTime.weekday(.abbreviated)) + " " + time
     }
 }
 
@@ -242,9 +255,8 @@ enum CloudSyncState: String, Codable {
     /// synced", which reads as checked now.
     static let syncedWhenSetAside = "Synced when set aside"
 
-    /// The badge of a record past its armed session's allowance once its record is in iCloud: its record went up, with a
-    /// thumbnail when the capture made one, and its photo or clip never does (ADR 0117; the owner's approved words,
-    /// 2026-12-14).
+    /// The badge once only the record is known to be in iCloud (`Event.onlyItsRecordIsKnownSynced`): with a thumbnail when
+    /// the capture made one, and nothing said of its photo or clip (ADR 0117; the owner's approved words, 2026-12-14).
     static let recordSynced = "Record synced"
 
     /// The badge's colour, one decision for the Event Log's row and the event's screen.
@@ -254,9 +266,9 @@ enum CloudSyncState: String, Codable {
 
     /// The words of a record's iCloud badge, in the Event Log and on its screen: `displayName`, or "Local only" while its
     /// upload is held. A record of a set-aside log never uploads and no hold applies to it (item 213): "Synced when set
-    /// aside" if it was backed up before the log was set aside, "Local only" otherwise, never "Syncing…". `recordOnly`: a
-    /// record past its armed session's allowance (`Event.filesStayOnThisPhone`), on this iPhone or another device's copy:
-    /// "Record synced" once in iCloud, never "iCloud synced" (ADR 0117).
+    /// aside" if it was backed up before the log was set aside, "Local only" otherwise, never "Syncing…". `recordOnly`: only
+    /// the record is known to be in iCloud (`Event.onlyItsRecordIsKnownSynced`): "Record synced" once it is, never "iCloud
+    /// synced" (ADR 0117).
     func badge(held: Bool, setAside: Bool, recordOnly: Bool = false) -> String {
         if setAside { return self == .synced ? Self.syncedWhenSetAside : CloudSyncState.localOnly.displayName }
         if held { return CloudSyncState.localOnly.displayName }

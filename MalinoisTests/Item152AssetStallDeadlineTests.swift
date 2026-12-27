@@ -30,6 +30,7 @@ final class Item152AssetStallDeadlineTests: XCTestCase {
 
     override func tearDown() {
         try? FileManager.default.removeItem(at: directory)
+        CloudExfiltrator.deadlineScaleForTesting = 1
         TestIsolation.tearDown()
         super.tearDown()
     }
@@ -142,10 +143,12 @@ final class Item152AssetStallDeadlineTests: XCTestCase {
 
     // MARK: - The stall deadline
 
-    /// Progress keeps an asset's save alive past the stall: a clip that keeps moving lands.
+    /// Progress keeps an asset's save alive past the stall: a clip that keeps moving lands. By the shipped times, a hundredth of each: the
+    /// 20 s are 0.2 s and the ten minutes 6 s. With one of them in the other's place, a clip that needs more than 20 seconds would never
+    /// reach iCloud (BACKLOG 290, the audit's 195).
     func testProgressKeepsAnAssetSaveAlive() async throws {
         let rig = try await rig()
-        rig.cloud.saveDeadlinesForTesting = (stall: 0.2, assetCap: 5)
+        CloudExfiltrator.deadlineScaleForTesting = 0.01
         let runner = Runner(every: 0.05, silentAfter: nil, finishAfter: 0.6)   // three stalls' worth of progress
         rig.cloud.submitForTesting = runner.run
         let outcome = await rig.cloud.exfiltrate(rig.event, fullMediaURL: rig.media)
@@ -155,7 +158,8 @@ final class Item152AssetStallDeadlineTests: XCTestCase {
     }
 
     /// Silence past the stall still cancels the attempt as a network-class failure, as the fixed deadline did: the
-    /// attempt is retried, and the sweep hears a transient failure.
+    /// attempt is retried, and the sweep hears a transient failure. Half a second passes before the second try and a second before the
+    /// third: at once, a network that is gone for a moment would use up all three (BACKLOG 290, the audit's 198).
     func testSilencePastTheStallCancelsTheAttemptAsTransient() async throws {
         let rig = try await rig()
         rig.cloud.saveDeadlinesForTesting = (stall: 0.2, assetCap: 5)
@@ -169,6 +173,10 @@ final class Item152AssetStallDeadlineTests: XCTestCase {
         let first = try XCTUnwrap(runner.cancelledAt.first)
         XCTAssertGreaterThan(first.timeIntervalSince(began), 0.15, "after the stall, not before")
         XCTAssertLessThan(first.timeIntervalSince(began), 1.0, "and not long after")
+        // A try is cut off about 0.3 s after it began.
+        let between = zip(runner.cancelledAt.dropFirst(), runner.cancelledAt).map { $0.timeIntervalSince($1) }
+        XCTAssertGreaterThan(between.first ?? 0, 0.6, "half a second's wait before the second: \(between)")
+        XCTAssertGreaterThan(between.last ?? 0, 1.1, "a second's before the third: \(between)")
         XCTAssertEqual(rig.cloud.lastTransientFailure, .init(retryAfter: nil), "network-class, for the sweep")
     }
 
@@ -203,5 +211,71 @@ final class Item152AssetStallDeadlineTests: XCTestCase {
         XCTAssertTrue(threeCancels, "each attempt cancelled at the fixed deadline: \(runner.cancelledAt.count)")
         let first = try XCTUnwrap(runner.cancelledAt.first)
         XCTAssertLessThan(first.timeIntervalSince(began), 0.45, "the fixed deadline: progress did not extend it")
+    }
+
+    // MARK: - What comes back slowly (BACKLOG 290, the audit's 191 and 193)
+
+    /// On a slow connection the owner opens the Event Log and downloads a clip. Each entry and each part of the clip comes before the time
+    /// limit is up, and all of it takes longer than that: nothing is cut off. A limit on the whole would cut off the same page and the
+    /// same clip at every try, and what is in iCloud could not be had there.
+    func testWhatStillArrivesFromICloudIsNotCutOff() async throws {
+        let rig = try await rig()
+        let cloud = rig.cloud, event = rig.event.id
+        cloud.readDeadlineForTesting = 0.4
+        let entries = (0..<7).map { _ in CloudExfiltrator.makeStateRecord(statusEvent(), kind: "armed", deviceName: "Kitchen iPhone") }
+        let clip = CloudExfiltrator.makePhotoRecord(rig.event, mediaURL: rig.media, suffix: "photo-front")
+        cloud.readSubmitForTesting = { operation in
+            if let page = operation as? CKQueryOperation {
+                let slow = page.query?.recordType == CloudExfiltrator.stateRecordTypeV2
+                Task {
+                    for entry in slow ? entries : [] {
+                        try? await Task.sleep(for: .milliseconds(100))
+                        page.recordMatchedBlock?(entry.recordID, .success(entry))
+                    }
+                    page.queryResultBlock?(.success(nil))
+                }
+            }
+            if let download = operation as? CKFetchRecordsOperation {
+                Task {
+                    for part in 1...7 {
+                        try? await Task.sleep(for: .milliseconds(100))
+                        download.perRecordProgressBlock?(clip.recordID, Double(part) / 8)
+                    }
+                    download.perRecordResultBlock?(clip.recordID, .success(clip))
+                    download.fetchRecordsResultBlock?(.success(()))
+                }
+            }
+        }
+        let download = Task { @MainActor in await cloud.fetchFullMedia(for: event)?.media.map(\.camera) }
+        let read = await cloud.fetchRecentEventsReporting()
+        XCTAssertEqual(read.events.count, 7, "every entry of the page")
+        XCTAssertTrue(read.complete, "read to the end")
+        let cameras = await download.value
+        XCTAssertEqual(cameras, ["front"], "the clip")
+    }
+
+    // MARK: - A save that ends without a word (BACKLOG 290, the audit's 10)
+
+    /// iCloud ends an upload as a success and says nothing of what was in it, as on 2026-08-28 on an iPhone in Airplane Mode: neither the
+    /// record nor, the second time, the photo has arrived. Read as arrived, it would say "synced" in the log and never be sent again,
+    /// and the owner's other devices would hear nothing of it (BACKLOG 290, the audit's 10).
+    func testASaveThatEndsWithoutAWordOnItsRecordHasNotLanded() async throws {
+        let rig = try await rig()
+        let icloud = ICloudStandIn()
+        icloud.serve(rig.cloud)
+        icloud.answer = { _ in .endsWithoutAWord }
+        let nothing = await rig.cloud.exfiltrate(rig.event, fullMediaURL: nil)
+        XCTAssertEqual(nothing.syncState, .localOnly, "its record has not arrived")
+        XCTAssertEqual(nothing.metaFailureWasInterference, false, "which is no sign of a blocked connection either")
+
+        let second = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch])
+        rig.policy.registerLocalEvent(second)
+        icloud.answer = { operation in
+            let records = (operation as? CKModifyRecordsOperation)?.recordsToSave ?? []
+            return CloudExfiltrator.carriesAsset(records) ? .endsWithoutAWord : .does
+        }
+        let half = await rig.cloud.exfiltrate(second, fullMediaURL: rig.media)
+        XCTAssertEqual(icloud.records.map(\.recordType), [CloudExfiltrator.metaRecordTypeV2], "a control: its record is there, its photo isn't")
+        XCTAssertEqual(half.syncState, .pending, "its photo is still to be sent")
     }
 }

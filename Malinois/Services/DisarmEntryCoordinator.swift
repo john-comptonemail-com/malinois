@@ -56,9 +56,8 @@ final class DisarmEntryCoordinator {
     /// than merely holding the pad open (A-02).
     /// On the uptime clock (BACKLOG 265's group 6, part 6 (c)).
     private var lastKeyAt: ContinuousClock.Instant?
-    /// Events captured while the pad was open (or during the hold that opened it). If a correct
-    /// PIN then lands they were the owner's own handling → the engine marks them
-    /// owner-attributed; otherwise they stand as evidence.
+    /// Events captured while the pad was open (or during the hold that opened it), since the last wrong PIN on it (BACKLOG 290).
+    /// If a correct PIN then lands the engine marks them owner-attributed; otherwise they stand as evidence.
     private var candidateEventIDs: Set<UUID> = []
 
     init(timing: EngineTiming) { self.timing = timing }
@@ -212,8 +211,13 @@ final class DisarmEntryCoordinator {
         if inFlow { candidateEventIDs.insert(id) }
     }
 
+    /// A wrong PIN on the pad: nothing recorded up to it is marked by a correct one after it, since nothing tells who typed it (BACKLOG 290, the response
+    /// page's change 9). Its own record is not noted at all, so a record that holds a wrong PIN is never marked. A trip's record is noted in the
+    /// step that takes the trip in (ADR 0122), so none from before the wrong PIN can come after it.
+    func noteWrongPIN() { candidateEventIDs.removeAll() }
+
     /// A correct PIN: the owner. Tear the entry state down and hand back the events captured
-    /// while the pad was open, for the engine to mark owner-attributed. Does NOT
+    /// while the pad was open, since the last wrong PIN on it, for the engine to mark owner-attributed. Does NOT
     /// repaint: the session is transitioning to `.disarmed`, which the engine
     /// handles. Returns an empty set when there is nothing to attribute.
     func takeOwnerEventsOnDisarm() -> Set<UUID> {
@@ -229,9 +233,7 @@ final class DisarmEntryCoordinator {
 
     private func scheduleTimeout() {
         timer?.invalidate()
-        timer = Timer.commonMode(interval: timing.disarmEntryTimeout, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.end() }
-        }
+        timer = Timer.commonMode(interval: timing.disarmEntryTimeout, repeats: false) { [weak self] in self?.end() }
     }
 
     /// The warning's deadline, the sooner of `disarmActivityGrace` after the last key (or the opening) and
@@ -245,9 +247,7 @@ final class DisarmEntryCoordinator {
         let remaining = min(timing.disarmActivityGrace - sinceKey, timing.disarmWarningCap - sinceOpening)
         guard remaining > 0 else { host?.disarmPresentationChanged(); return }
         let pad = padNumber
-        quietTimer = Timer.commonMode(interval: remaining, repeats: false) { [weak self] _ in
-            Task { @MainActor in self?.quietWindowEnded(pad: pad) }
-        }
+        quietTimer = Timer.commonMode(interval: remaining, repeats: false) { [weak self] in self?.quietWindowEnded(pad: pad) }
     }
 
     /// The warning's timer fired for the pad numbered `pad`. An earlier pad's is refused; the deadlines are read again,

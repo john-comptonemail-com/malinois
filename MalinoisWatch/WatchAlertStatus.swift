@@ -105,27 +105,30 @@ struct WatchAlertStatus: Equatable {
     let detail: String
     let lines: [String]
 
-    /// Pure (unit-tested): a failed sign-up first, then a missing iCloud account, notifications off,
-    /// and a missing or unreadable subscription; ready once all are known good; otherwise
-    /// "Checking…", with the lines saying what is still pending.
+    /// Pure (unit-tested): notifications off first, whatever else is wrong, since no alert shows on this watch then, by either way, the
+    /// iPhone's own over the link among them (1.17, BACKLOG 290); then a failed sign-up, an iCloud account that needs attention or is
+    /// missing, and a missing or unreadable subscription; ready once all are known good; otherwise "Checking…". The lines say how each
+    /// check stands, whatever the headline names.
     static func describe(_ checks: Checks) -> WatchAlertStatus {
         let lines = lineTexts(checks)
         func status(_ headline: String, _ detail: String) -> WatchAlertStatus {
             WatchAlertStatus(headline: headline, detail: detail, lines: lines)
         }
         switch (checks.registration, checks.account, checks.notifications, checks.subscriptions) {
+        case (_, _, .denied, _):
+            return status("Notifications are off", "Turn on notifications for Malinois in the Watch app on your iPhone.")
         case (.failed, _, _, _):
-            return status("Can't receive alerts", "This watch couldn't sign up for alerts. Open Malinois on the watch again later.")
+            // Only iCloud's: the iPhone's own come over the link (A19, full-269; the owner's words, 2026-12-22).
+            return status("Can't get iCloud alerts", "The iPhone can still send its own. Open Malinois on the watch again later.")
         case (_, .needsAttention, _, _):
             // The owner's approved words (1.16's feature 1, Q2), in the screen's headline and detail.
             return status("iCloud needs attention", "Check iCloud in iOS Settings.")
         case (_, .unavailable, _, _):
-            // W31 (BACKLOG 265's group 6, part 10): iCloud carries the other devices' alerts; the link, the iPhone's own.
+            // W31 (BACKLOG 265's group 6, part 10): iCloud carries the other devices' alerts; the link, the iPhone's own. What to do names
+            // iOS's switch for Malinois too, for which iOS gives the same answer (the developer's words, 2026-12-23).
             return status("iCloud unavailable", "Alerts from your other devices come through iCloud; this watch's iPhone can "
-                          + "also send its own over the link between them. Sign in to iCloud on the iPhone this watch is "
-                          + "paired with.")
-        case (_, _, .denied, _):
-            return status("Notifications are off", "Turn on notifications for Malinois in the Watch app on your iPhone.")
+                          + "also send its own over the link between them. "
+                          + "On the iPhone this watch is paired with, sign in to iCloud or switch it on for Malinois.")
         case (_, _, _, .missing):
             return status("Alerts are off for this account", "Turn on Cross-device alerts in Malinois on your iPhone (Settings → iCloud).")
         case (_, _, _, .unreadable(let reason)):
@@ -151,7 +154,7 @@ struct WatchAlertStatus: Equatable {
         let account = switch checks.account {
         case .unknown: "checking"
         case .available: "signed in"
-        case .unavailable: "not signed in"
+        case .unavailable: "off or signed out"   // iOS answers the same for both (the developer's words, 2026-12-23)
         case .needsAttention: "needs attention"
         }
         let notifications = switch checks.notifications {
@@ -171,7 +174,8 @@ struct WatchAlertStatus: Equatable {
         case .ready: "ready"
         case .unavailable: "unavailable"
         }
-        let lastAlert = checks.lastAlert.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "none yet"
+        // Not "none yet": an alert this watch showed is this app's only once the app has seen it (full-147, W7).
+        let lastAlert = checks.lastAlert.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "none seen by this app yet"
         var lines = ["Sign-up: \(signUp)", "iCloud: \(account)", "Notifications: \(notifications)",
                      "Alert subscription: \(subscription)", "iPhone link: \(link)", "Last alert: \(lastAlert)"]
         if checks.lastAlert != nil, let source = checks.lastAlertSource {

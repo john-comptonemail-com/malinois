@@ -41,6 +41,7 @@ final class Item153SideButtonBriefingTests: XCTestCase {
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem153Side")
+        emergencyCallsPart()   // acknowledged: its tests are in Item290SecondRoundTests
         for key in Self.keys { saved[key] = UserDefaults.standard.object(forKey: key) }
         OnboardingState.acknowledgedNoDeleteBriefing = true   // part 5 (item 240) has tests of its own
     }
@@ -64,7 +65,7 @@ final class Item153SideButtonBriefingTests: XCTestCase {
     private var sideButtonAcknowledged: Bool { UserDefaults.standard.bool(forKey: Self.sideButtonKey) }
 
     private func engine() -> MonitoringEngine {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         return TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
@@ -191,7 +192,7 @@ final class Item153SideButtonBriefingTests: XCTestCase {
         acknowledgments(disarm: true, guidedAccess: true, voiceControl: true, sideButton: false)
         UserDefaults.standard.set(true, forKey: Self.pendingReArmKey)
         let entitlements = ProEntitlements.unresolvedForTesting()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),

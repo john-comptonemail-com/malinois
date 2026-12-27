@@ -321,7 +321,7 @@ final class Item276HostileValuesFuzzTests: XCTestCase {
         var misses = Misses(seed: seed)
         let key = "com.malinois.settings"
         let defaults = UserDefaults.standard
-        let valid = try JSONEncoder().encode(AppSettings())
+        let valid = try JSONEncoder().encode(AppSettings(alarm: true))
         defer {
             defaults.removeObject(forKey: key)
             for stash in defaults.dictionaryRepresentation().keys where stash.hasPrefix(key + ".corrupt-") {
@@ -369,10 +369,10 @@ final class Item276HostileValuesFuzzTests: XCTestCase {
         var rng = SeededGenerator(seed: seed)
         let key = "com.malinois.protection.recorded"
         defer { UserDefaults.standard.removeObject(forKey: key) }
-        let valid = try JSONEncoder().encode(ProtectionSettings(AppSettings()))
+        let valid = try JSONEncoder().encode(ProtectionSettings(AppSettings(alarm: true)))
         for _ in 0..<1_000 {
             UserDefaults.standard.set(HostileJSON.change(valid, &rng), forKey: key)
-            _ = MonitoringEngine.recordedProtection()?.fillingMissing(from: ProtectionSettings(AppSettings()))
+            _ = MonitoringEngine.recordedProtection()?.fillingMissing(from: ProtectionSettings(AppSettings(alarm: true)))
         }
     }
 

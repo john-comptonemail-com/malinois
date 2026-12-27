@@ -48,7 +48,7 @@ final class Item92GuidedAccessScreenTests: XCTestCase {
     private func makeEngine(hold: TimeInterval = 600) -> MonitoringEngine {
         var timing = EngineCharacterizationTests.fastTiming
         timing.guidedAccessScreenHold = hold
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
@@ -152,9 +152,14 @@ final class Item92GuidedAccessScreenTests: XCTestCase {
         XCTAssertTrue(screenHeldOn)
     }
 
-    /// Without Guided Access a disarm lets the phone sleep at once, as it always has.
+    /// Without Guided Access a disarm lets the phone sleep at once, as it always has. So does a cancel: a phone put down after one
+    /// would lie there lit and unlocked until the next armed session (BACKLOG 290, the audit's 363).
     func testADisarmWithoutGuidedAccessReleasesTheScreen() {
         let engine = makeEngine()
+        engine.beginArming()
+        XCTAssertTrue(screenHeldOn, "on the first arming screen - a control")
+        engine.cancelArming()
+        XCTAssertFalse(screenHeldOn, "after a cancel")
         arm(engine)
         XCTAssertTrue(screenHeldOn, "armed")
         engine.disarm()

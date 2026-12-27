@@ -1,18 +1,18 @@
 # ADR 0097: A record written while the backup switch cannot be read stays on this iPhone
 
-- **Status:** accepted (the owner, 2026-11-18: "ADR 0097 approved, wording approved"; proposed the same day on the
-  owner's "b" to gpt6.2-astra's look at round g, "go on your recommendation of b", after a second path inventory;
+- **Status:** accepted (the developer, 2026-11-18; proposed the same day on the
+  developer's ruling on gpt6.2-astra's look at round g, after a second path inventory;
   BACKLOG item 252, round h). It takes ADR 0094's place, which it supersedes whole, and amends ADR 0055's decision 2
   and ADR 0076's section 4 where ADR 0094 had amended them; the sentences of ADRs 0006, 0047, 0049 and 0075 that named
-  the mark or the switch's refusals went with it. Corrected as its code was written (Claude, told to the owner):
+  the mark or the switch's refusals went with it. Corrected as its code was written (Claude, told to the developer):
   decision 6 named the discard check and the flag that owes it; the event's screen offers no download for such a
   record either, the offer's fetch naming the record as the check's would.
-- **Amended** (round i; the owner, 2026-11-18: "ADR amendments approved, wording approved, N2 limit"): decision 7 is
+- **Amended** (round i; the developer, 2026-11-18): decision 7 is
   new, decision 6 names every place a record is named to iCloud, three sentences are corrected, and two limits are
-  stated (N2 and D1: the owner, "N2 limit", "D1 A") (gpt6.2-astra's look at round h, BACKLOG item 252; the owner's
-  "a": its fixes whole).
-- **Decision 7 superseded by ADR 0098** (round j; the owner, 2026-11-19: "b, Mythos now", then "a", then "ADR 0098 and
-  0099 approved, wording approved"): a record written again goes only where its first writing went, and the bindings'
+  stated (N2 and D1, as the developer ruled) (gpt6.2-astra's look at round h, BACKLOG item 252; the developer's
+  ruling: its fixes whole).
+- **Decision 7 superseded by ADR 0098** (round j; the developer, 2026-11-19):
+  a record written again goes only where its first writing went, and the bindings'
   pruning waits for the evidence signer, so the limit D1 goes and N2 narrows (both below). Four limits are stated for
   rows only a 1.14 development build wrote (gpt6.2-astra's look at round i, BACKLOG item 252), and the consequence on
   a record written again whose first writing was held for the account's sake is corrected (i.15).
@@ -158,7 +158,7 @@ backup is off, and what is recorded until the owner turns it on stays on the pho
   lines it owed. The pruning waits for the signer, at a launch and when the app comes forward after an unlock (ADR
   0098's decision 5).
 - Left (round j), for rows only a 1.14 development build wrote (gpt6.2-astra's look at round i, BACKLOG item 252; the
-  owner's "b"). An arm that a round f or g build bound to the account, which round h wrote back marked to stay without
+  developer's ruling). An arm that a round f or g build bound to the account, which round h wrote back marked to stay without
   the old mark, stays on the list of armed sessions whose heartbeat trails retention trims, so its beats are asked of
   iCloud by name (i.5). An arm read with the old mark from a journal line that a later decision made stale leaves that
   list although the log has it decided and eligible, so its beats are not trimmed (i.6). Two of this phone's rows

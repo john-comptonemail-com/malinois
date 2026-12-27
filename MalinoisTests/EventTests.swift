@@ -453,6 +453,9 @@ final class EventTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
     }
 
+    /// A photo's note that nothing came of goes after 30 days, and not before: without it the photo it names is deleted at a start
+    /// once it is a day old (BACKLOG 290, the audit's 219). One that can't be read now stays, whatever its age: what it names is
+    /// not known (220).
     @MainActor
     func testRecoveryAgesOutAbandonedIntentAndStagingWithBoundedCleanup() async throws {
         let (store, _, media, manifest) = try await pendingRecovery()
@@ -463,11 +466,31 @@ final class EventTests: XCTestCase {
         for url in [manifest, staged] {
             try FileManager.default.setAttributes([.modificationDate: old], ofItemAtPath: url.path)
         }
+        let young = try noteOfAnUnknownEvent(like: manifest, daysOld: 29)
+        let unreadable = try noteOfAnUnknownEvent(like: manifest, daysOld: 31)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: unreadable.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: unreadable.path) }
         let reloaded = EventStore(switchesForTesting: switches)
         _ = await reloaded.store(.still(Data([1])), ext: "jpg")
         XCTAssertNil(reloaded.events.first?.mediaFilename)
         XCTAssertFalse(FileManager.default.fileExists(atPath: manifest.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: young.path), "29 days old: its event may still come back")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unreadable.path), "past 30 days, but what it names can't be read now")
+    }
+
+    /// A note as `manifest`, in its folder, for an event the log does not have, `daysOld` days old.
+    @MainActor
+    private func noteOfAnUnknownEvent(like manifest: URL, daysOld: Double) throws -> URL {
+        var note = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: manifest)) as? [String: Any])
+        let stem = UUID().uuidString
+        note["eventID"] = UUID().uuidString
+        note["filename"] = stem + ".jpg"
+        let url = manifest.deletingLastPathComponent().appendingPathComponent(stem + ".json")
+        try JSONSerialization.data(withJSONObject: note).write(to: url)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: -daysOld * 86_400)],
+                                              ofItemAtPath: url.path)
+        return url
     }
 
     @MainActor
@@ -916,7 +939,9 @@ final class EventTests: XCTestCase {
         XCTAssertEqual(summary(nil), "Monitoring interrupted: the app closed before a clean disarm")
         XCTAssertEqual(summary("something-newer"), summary(nil), "an unknown cause reads as unclassified")
         for cause in InterruptionCause.allCases {
-            XCTAssertTrue(summary(cause.rawValue).hasPrefix("Monitoring interrupted"), cause.rawValue)
+            // Before it was armed there was no monitoring to interrupt (BACKLOG 290, stage 7).
+            let start = cause == .backgroundedDuringCountdown ? "Malinois left the screen before it was armed." : "Monitoring interrupted"
+            XCTAssertTrue(summary(cause.rawValue).hasPrefix(start), cause.rawValue)
             XCTAssertNotEqual(summary(cause.rawValue), summary(nil), "\(cause.rawValue) must say more than the bare record")
         }
     }
@@ -958,14 +983,14 @@ final class EventTests: XCTestCase {
         unknown.captureFailure = "lensCapOn"
         XCTAssertNil(unknown.captureFailureSummary, "an unknown reason is not rendered")
         XCTAssertEqual(Event(startDate: Date(), endDate: Date(), triggeredSensors: [], stateChange: "cameraError").sensorSummary,
-                       "Camera session failed while armed")
+                       "Camera session failed", "during the countdown too, since 1.17")
     }
 
     func testDurationSummaryLabelsFrontAndBack() {
         var e = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion])
         e.primaryCamera = "front"; e.primaryDuration = 5
         e.secondaryCamera = "rear"; e.secondaryDuration = 5
-        XCTAssertEqual(e.durationSummary, "F 5.0s · B 5.0s")
+        XCTAssertEqual(e.durationSummary, "Front 5.0 s · Rear 5.0 s")   // A11 (BACKLOG 290; the owner, 2026-12-22: "3 - 7 approved")
     }
 
     func testDurationSummaryEmptyForStills() {

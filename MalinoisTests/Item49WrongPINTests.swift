@@ -49,7 +49,7 @@ final class Item49WrongPINTests: XCTestCase {
     /// in a default argument, which Swift evaluates outside it).
     private func makeRig(timing: EngineTiming? = nil,
                          _ configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
@@ -93,7 +93,8 @@ final class Item49WrongPINTests: XCTestCase {
     /// The attempt mints its own record while the camera is free: a Touch row carrying one
     /// attempt, photographed from the FRONT as a single STILL whatever the capture settings say
     /// (the typist faces the screen; a still lands while they are still there). The control
-    /// trip after it shows those settings really would have filmed both lenses.
+    /// trip after it shows those settings really would have filmed both lenses. A disarm in the middle of its clips cuts both
+    /// short, and the event must say so of each camera, or one clip reads as a whole one (BACKLOG 290, the audit's 340).
     func testAWrongPINWhileArmedMintsItsOwnRecordWithAFrontStill() {
         let rig = makeRig { $0.captureMode = .clip3; $0.cameraPosition = .both }
         rig.camera.supportsMultiCam = true
@@ -119,6 +120,10 @@ final class Item49WrongPINTests: XCTestCase {
         XCTAssertTrue(pump(until: { rig.camera.bothClips == 1 }, timeout: 3),
                       "an ordinary trip still follows the configured capture")
         rig.engine.disarm()
+        func filmed() -> Event? { rig.store.events.first { $0.secondaryMediaFilename != nil } }
+        XCTAssertTrue(pump(until: { filmed() != nil }, timeout: 5), "the clips cut short are on the event")
+        XCTAssertEqual(filmed()?.captureFailuresByCamera, ["front": "clipUnverified", "rear": "clipUnverified"],
+                       "the event says of each camera's clip that it can't be relied on as a whole one")
     }
 
     /// Attempts that land while a capture is running join THAT record, like any trip during a
@@ -210,10 +215,9 @@ final class Item49WrongPINTests: XCTestCase {
         XCTAssertEqual(rig.engine.state, .disarmed)
     }
 
-    /// The owner's own typo: an attempt followed by the right PIN in the same pad session is
-    /// attributed to the owner like everything else captured while the pad was open (R-02) —
-    /// flagged, never removed.
-    func testTheOwnersTypoIsAttributedByTheRightPINInTheSamePadSession() {
+    /// An attempt followed by the right PIN in the same pad session stays unmarked, since nothing tells the owner's own typo from somebody else's try
+    /// (BACKLOG 290, the response page's change 9). Until 1.17 the right PIN marked it the owner's. Red: marked.
+    func testTheRightPINDoesNotMarkAnAttemptBeforeItOnTheSamePad() {
         let rig = makeRig(timing: Self.padTiming)
         arm(rig)
         rig.engine.noteDisarmCandidate()
@@ -226,8 +230,8 @@ final class Item49WrongPINTests: XCTestCase {
         }, timeout: 3), "the typo is recorded like any attempt")
 
         rig.engine.disarm()
-        XCTAssertEqual(attemptRecords(rig).first?.ownerAttributed, true,
-                       "the right PIN in the same pad session attributes it to the owner")
+        XCTAssertEqual(attemptRecords(rig).count, 1, "kept - a control")
+        XCTAssertNil(attemptRecords(rig).first?.ownerAttributed, "whoever typed it")
     }
 
     /// An attempt on a pad that is then abandoned stands as evidence, and a later disarm in
@@ -381,7 +385,7 @@ final class Item49WrongPINTests: XCTestCase {
         arm(rig)
         rig.camera.holdStills = true
         rig.engine.noteWrongDisarmPIN()          // session 1 mints a record; its still is held
-        XCTAssertTrue(pump(until: { rig.engine.state == .triggered }, timeout: 3))
+        XCTAssertTrue(pump(until: { rig.camera.stills.count == 1 }, timeout: 3), "held, not only asked for - a control")
         rig.engine.noteWrongDisarmPIN()          // typed during session 1's capture
         rig.engine.disarm()                      // the right PIN; session 1's capture is still in flight
         arm(rig)

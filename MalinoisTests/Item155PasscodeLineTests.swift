@@ -26,7 +26,7 @@ final class Item155PasscodeLineTests: XCTestCase {
     }
 
     private func engine() -> (MonitoringEngine, AppSettings, ProEntitlements) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         let entitlements = ProEntitlements(resolvedAs: .free)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),

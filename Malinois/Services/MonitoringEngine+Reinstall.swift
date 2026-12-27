@@ -18,6 +18,9 @@ extension MonitoringEngine {
     /// at most one.
     nonisolated static let reinstallRecordOwedKey = "com.malinois.recovery.reinstallRecordOwed"
 
+    /// Whether this install still owes its reinstall record, read anew each time: the empty Event Log says it meanwhile (BACKLOG 290).
+    var owesReinstallRecord: Bool { UserDefaults.standard.bool(forKey: Self.reinstallRecordOwedKey) }
+
     /// Pure (unit-tested): whether a finished launch recovery owes the record. Only a recognised reinstall: a PIN
     /// survived in the Keychain while the setup flag did not (`.lostSetupFlag`), and no earlier log survived either,
     /// or the record's words would be false. A damaged credential (`.lostHash`) is not a reinstall, and a fresh install
@@ -70,12 +73,7 @@ extension MonitoringEngine {
         if Self.reinstallRecordOwed(recovery: recovery, priorLocalEvidence: priorLocalEvidence) {
             defaults.set(true, forKey: Self.reinstallRecordOwedKey)
         }
-        // The owed automatic re-arm waited for this (item 152's lead 18): run it now, as the entitlement's resolution
-        // and the foreground pass do, with the same guards (a launch recovery still waiting runs it itself).
-        if state == .disarmed, !launchRecoveryWaiting, UserDefaults.standard.bool(forKey: Self.pendingReArmKey),
-           UIApplication.shared.applicationState != .background {
-            performRecoveryReArm()
-        }
+        tryTheOwedReArm()   // it waited for this (item 152's lead 18)
     }
 
     /// Writes the owed record, once: at a successful Verify iCloud access, where it binds to the verified account and,
@@ -90,33 +88,26 @@ extension MonitoringEngine {
         defaults.removeObject(forKey: Self.reinstallRecordOwedKey)
     }
 
-    /// The watch's first records: an owed reinstall record, then the explicit "armed" audit entry, once per
-    /// continuous watch. The session is live from that entry (ADR 0095), its name published the moment before so that
+    /// The watch's first records, `session` the live one's ID: an owed reinstall record, then the explicit "armed" audit
+    /// entry, once per continuous watch. The log knows the session from that entry (ADR 0095), its name published the moment before so that
     /// the entry names itself: it is written under the session's name, its own ID, which is saved beside the armed
     /// marker, planted a step before, for the next launch's record of an interruption; the reinstall record, written
     /// first, names none.
-    func logWatchStart() -> Event {
+    func logWatchStart(_ session: UUID) {
         writeOwedReinstallRecord()
-        let session = UUID()
         liveArmedSession = session
-        UserDefaults.standard.set(session.uuidString, forKey: Self.armedSessionKey)
-        return logStateChange("armed", id: session, motionBar: armedMotionBar)
+        saved.named(session)
+        logStateChange("armed", id: session, motionBar: armedMotionBar)
     }
 
     /// What a record written now says of its armed session: the live one's name, or none (ADR 0095).
     var armedSessionName: String { liveSession.name }
 
-    /// The live armed session's name: the ID of its "armed" entry, from that entry to the "disarmed" one (ADR 0095).
+    /// The live armed session's name: the ID of its "armed" entry, from that entry to the "disarmed" one (ADR 0095). A copy of
+    /// `armedSession`'s own, for the log and the camera's queue, and compared with it after each move (`moveCompleted`).
     var liveArmedSession: UUID? {
         get { liveSession.id }
         set { liveSession.id = newValue }
-    }
-
-    /// The name of the session a kill or a restart ended, as its arm saved it beside the armed marker; none when
-    /// nothing readable was saved, as for a session armed under a version before 1.14.
-    func savedArmedSession() -> String {
-        UserDefaults.standard.string(forKey: Self.armedSessionKey).flatMap(UUID.init(uuidString:))?.uuidString
-            ?? Event.noArmedSession
     }
 }
 

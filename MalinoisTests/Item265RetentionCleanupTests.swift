@@ -77,7 +77,7 @@ final class Item265RetentionCleanupTests: XCTestCase {
 
     /// Controls: a value this version cannot read, and damaged settings reset, read Keep forever.
     func testAResetAndAValueThisVersionCannotReadReadKeepForever() throws {
-        var stored = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(AppSettings())) as? [String: Any])
+        var stored = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(AppSettings(alarm: true))) as? [String: Any])
         stored["cloudRetention"] = "months24"
         UserDefaults.standard.set(try JSONSerialization.data(withJSONObject: stored), forKey: Self.settingsKey)
         XCTAssertEqual(AppSettings.load().cloudRetention, .forever, "a later version's choice")
@@ -140,7 +140,7 @@ final class Item265RetentionCleanupTests: XCTestCase {
     /// today's code, red against part (a) alone.
     func testABaselineWithNoPeriodReads12Months() async throws {
         try writeReadableCanary()
-        var baseline = ProtectionSettings(AppSettings())
+        var baseline = ProtectionSettings(AppSettings(alarm: true))
         baseline.cloudRetention = nil
         UserDefaults.standard.set(try JSONEncoder().encode(baseline), forKey: Self.baselineKey)
         let settings = AppSettings.load()
@@ -498,7 +498,7 @@ final class Item265RetentionCleanupTests: XCTestCase {
 
     /// Settings at `retention`, as the owner left them: the launch records them as its baseline.
     private func settings(_ retention: CloudRetention) -> AppSettings {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudRetention = retention
         return settings
     }
@@ -539,7 +539,7 @@ final class Item265RetentionCleanupTests: XCTestCase {
     /// Settings stored as an earlier version stored them, at `retention`. The object is let go: its autosave must not
     /// write over what the test stores later.
     private func storeSettings(retention: CloudRetention) throws {
-        let earlier = AppSettings()
+        let earlier = AppSettings(alarm: true)
         earlier.cloudRetention = retention
         UserDefaults.standard.set(try JSONEncoder().encode(earlier), forKey: Self.settingsKey)
     }
@@ -550,7 +550,7 @@ final class Item265RetentionCleanupTests: XCTestCase {
 
     /// The protection baseline an earlier version's launch recorded from its settings, its period `retention`.
     private func storeBaseline(_ retention: CloudRetention) throws {
-        let earlier = AppSettings()
+        let earlier = AppSettings(alarm: true)
         earlier.cloudRetention = retention
         UserDefaults.standard.set(try JSONEncoder().encode(ProtectionSettings(earlier)), forKey: Self.baselineKey)
     }

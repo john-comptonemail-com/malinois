@@ -70,7 +70,7 @@ final class Item187ReviewTests: XCTestCase {
         cloud.accountIdentityForTesting = { nil }   // offline: no account answers
         cloud.saveAttemptForTesting = { _ in throw CKError(.networkUnavailable) }
         let store = EventStore()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: cloud,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))

@@ -11,7 +11,7 @@
 //  the whole pixel rows either side of it, the window's first and last rows included; a row an edge falls inside is
 //  left out. The checks below the bottom safe area's line run where the phone has one; the rest run on any phone.
 //  Written before the fix, red at that commit; the guards pass on both sides. Then the round after GPT-6.3 Astra's look
-//  (the owner, 2026-12-19: "Send the round"; astra-r1, r2, r4, r5).
+//  (the owner, 2026-12-19: "Send the round"; astra-r1, r2, r4, r5). The purchase screen is gone, and its test with it (ADR 0128).
 //
 
 import SwiftUI
@@ -109,45 +109,6 @@ final class Item276RECRowEdgesTests: XCTestCase {
 
     // MARK: - The screens feature 7 photographs
 
-    /// The purchase screen's bar, behind "Support Malinois", runs on under the home indicator to the window's last row,
-    /// in the light and the dark appearance, the row down and then up in one window: nothing of the host shows there, and
-    /// at its left margin the bar's own colour, measured just above the safe area's line, goes on to the bottom edge,
-    /// nearer to it than to the screen behind the bar. Each appearance where the bar and the screen behind it differ
-    /// enough to be told apart is checked so (astra-r1: in the light, the bar is 9 from the white behind it), and at least
-    /// one must be. Red: cut at the line, the host's magenta below it.
-    func testThePurchaseScreensBarRunsToTheBottomEdge() async throws {
-        var toldApart: [String] = []
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let camera = FakeCamera()
-            let entitlements = ProEntitlements(resolvedAs: .earlyAccess)
-            let screen = try layOut(PaywallView().environmentObject(entitlements)
-                .environment(\.recordingSignal, camera.isRecordingActivePublisher), style: style)
-            defer { screen.close() }   // at the end of each turn
-            for rowUp in [false, true] {
-                camera.setRecordingActive(rowUp)
-                let what = "the purchase screen, \(style == .dark ? "dark" : "light"), the row \(rowUp ? "up" : "down")"
-                let shown = await settles {
-                    screen.recorder.shown.contains("Support Malinois")
-                        && screen.recorder.shown.contains("REC: " + PaywallView.badgePlace) == rowUp
-                }
-                XCTAssertTrue(shown, "\(what): \(screen.recorder.shown)")
-                let picture = try await draw(screen)
-                let columns = picture.columns(Self.margin)
-                let bar = picture.meanColour(rows: picture.rowBelow(picture.line - 6)...picture.rowAbove(picture.line),
-                                             columns: columns)
-                let middle = picture.height / 2
-                let behind = picture.meanColour(rows: picture.rowBelow(middle - 2)...picture.rowAbove(middle + 2),
-                                                columns: columns)
-                let contrast = Self.distance(bar, behind)
-                let tellsApart = contrast >= 5
-                if tellsApart { toldApart.append(what) }
-                assertRunsOn(picture, reference: bar, within: tellsApart ? (contrast - 1) / 2 : nil,
-                             "\(what) (the bar \(bar), the screen behind it \(behind))")
-            }
-        }
-        XCTAssertFalse(toldApart.isEmpty, "in no appearance could the bar be told apart from the screen behind it")
-    }
-
     /// Settings' form runs on under the home indicator to the window's last row, with the row down and up: nothing of the
     /// host shows there, and at its left margin the form's background, measured just above the safe area's line, goes on
     /// to the bottom edge. Red: cut at the line, the host's magenta below it.
@@ -176,11 +137,10 @@ final class Item276RECRowEdgesTests: XCTestCase {
     func testSettingsKeepsItsListAndItsPlaceWhileTheRowComesAndGoes() async throws {
         let (screen, camera) = try settingsScreen()
         defer { screen.close() }
-        let up = await settles { screen.recorder.actions[SettingsView.doneAction] != nil }
-        XCTAssertTrue(up, "Settings laid out: \(screen.recorder.actions.keys.sorted())")
+        try await openSettingsPage(.iCloud, in: screen.recorder)   // the longest: the overview does not scroll
         try await Task.sleep(for: .milliseconds(500))
         let list = try XCTUnwrap(Self.largestScrollView(in: screen.window), "Settings' list")
-        XCTAssertGreaterThan(list.contentSize.height, list.bounds.height + 420, "Settings scrolls 420 points")
+        XCTAssertGreaterThan(list.contentSize.height, list.bounds.height + 420, "the iCloud page scrolls 420 points")
         list.setContentOffset(CGPoint(x: list.contentOffset.x, y: 420), animated: false)
         screen.host.view.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(100))
@@ -359,7 +319,7 @@ final class Item276RECRowEdgesTests: XCTestCase {
 
     /// Settings in a window, with an engine whose fake camera drives its row.
     private func settingsScreen() throws -> (Screen, FakeCamera) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         let camera = FakeCamera()
         let store = EventStore()

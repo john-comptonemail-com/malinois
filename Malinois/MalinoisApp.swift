@@ -284,8 +284,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // serve too; the handler form is kept so nothing changes in how iOS calls the app.
         nonisolated(unsafe) let completionHandler = completionHandler
         Task { @MainActor in
-            completionHandler(Self.foregroundPresentation(covert: PrivacyCover.shared.isCovert))
+            completionHandler(Self.presentationNow())
         }
+    }
+
+    /// How an alert that arrives now, while Malinois is open, is shown: `foregroundPresentation`, by the black cover's own answer.
+    static func presentationNow() -> UNNotificationPresentationOptions {
+        foregroundPresentation(covert: PrivacyCover.shared.isCovert)
     }
 
     /// Pure (unit-tested; BACKLOG 276's mythos-15): how an alert that arrives while Malinois is open is shown. Arming or
@@ -384,6 +389,12 @@ final class PrivacyCover {
     /// the opposite of what covert mode is for. So the cover stays plain black then.
     var isCovert = false
 
+    /// While the armed screen is black and no PIN pad is up, a touch goes through the cover to the Touch tripwire under it
+    /// (BACKLOG 290); at every other time the cover takes it, so nothing under it can be pressed unseen.
+    var letsTouchesThrough = false {
+        didSet { cover?.isUserInteractionEnabled = !letsTouchesThrough }
+    }
+
     private var cover: UIView?
     private var observers: [NSObjectProtocol] = []
 
@@ -404,6 +415,15 @@ final class PrivacyCover {
         ]
     }
 
+    #if DEBUG
+    /// Test-only: the test runner's app has no app delegate, so a test starts this itself, and stops it after.
+    func stopForTesting() {
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers = []
+        remove()
+    }
+    #endif
+
     private var keyWindow: UIWindow? {
         UIApplication.shared.connectedScenes
             .compactMap { $0 as? UIWindowScene }
@@ -416,6 +436,7 @@ final class PrivacyCover {
         let view = UIView(frame: window.bounds)
         view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.backgroundColor = isCovert ? .black : UIColor(Brand.emblemGround)
+        view.isUserInteractionEnabled = !letsTouchesThrough
 
         // The emblem artwork sits on `emblemGround` already, so against that fill it reads as
         // one piece rather than a logo pasted onto a panel.

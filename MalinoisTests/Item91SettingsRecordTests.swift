@@ -39,7 +39,7 @@ final class Item91SettingsRecordTests: XCTestCase {
     }
 
     private func makeRig(configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         configure(settings)
@@ -91,7 +91,7 @@ final class Item91SettingsRecordTests: XCTestCase {
         XCTAssertEqual(words("settingOff.requireGuidedAccess"), "Guided Access no longer required, in Settings")
         XCTAssertEqual(words("settingOn.requireGuidedAccess"), "Guided Access required again, in Settings")
         XCTAssertEqual(words("settingOff.otherDeviceAlerts"), "Alerts to your other devices switched off in Settings")
-        XCTAssertEqual(words("settingOff.jammingResponse"), "Jamming response switched off in Settings")
+        XCTAssertEqual(words("settingOff.jammingResponse"), "Alarm on suspected attack switched off in Settings")
         for kind in ["settingOff.camera", "settingOn.requireGuidedAccess", "settingOff.otherDeviceAlerts"] {
             XCTAssertFalse(words(kind).contains("—"), "no em-dash on screen")
         }

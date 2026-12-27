@@ -84,6 +84,9 @@ final class Item90EventEvidenceTests: XCTestCase {
         var armed = status
         armed.motionJoltBarMicroG = 94_243
         armed.motionSensitivity = "medium"
+        armed.motionReadings = 1   // of one that learned no bar (BACKLOG 290)
+        armed.coverCount = 7   // of the entry that counts the shorter covered screens, by the same rule (BACKLOG 290)
+        armed.persistentNoise = true   // of Sound's event of a noise that persists, by the same rule (ADR 0127)
         let captureFacts = capture.evidenceFacts.map(\.key), armedFacts = armed.evidenceFacts.map(\.key)
         let facts = Set(captureFacts).union(armedFacts)
         let notEvidence = Set(Event.notEvidenceFields.keys)

@@ -101,6 +101,36 @@ final class Item265RefusedFileTests: XCTestCase {
         }
     }
 
+    /// Someone resets iCloud's protected data, which deletes every copy there. Whatever is sent next meets it first: an incident's record,
+    /// its photo, a status entry or the alert behind a disarm. Each notes it, so that the deleted copies are sent again; one that
+    /// didn't would leave them "synced" on this iPhone alone until something else is sent (BACKLOG 290, the audit's 180).
+    func testEverySaveThatMeetsAResetNotesIt() async throws {
+        let enrollment = try await Rig.verifiedEnrollment()
+        let saves = Item265Saves()
+        let cloud = Rig.cloud(enrollment: enrollment, saves: saves, checks: Item265Checks())
+        let photo = FileManager.default.temporaryDirectory.appendingPathComponent("item290-\(UUID().uuidString).jpg")
+        try Data(repeating: 0xD8, count: 16).write(to: photo)
+        addTeardownBlock { try? FileManager.default.removeItem(at: photo) }
+        let sends: [(what: String, refused: String, kind: String?)] = [
+            ("an incident's record", "meta-", nil), ("its photo", "photo-", nil),
+            ("a status entry", "state-", "armed"), ("a disarm's alert", "disarm-", "disarmed")
+        ]
+        for (what, refused, kind) in sends {
+            let event = Event(startDate: Date(), endDate: Date(), triggeredSensors: kind == nil ? [.touch] : [], stateChange: kind)
+            enrollment.registerLocalEvent(event)
+            saves.answer = { $0.recordID.recordName.hasPrefix(refused) ? CKError(.zoneNotFound) : nil }
+            if kind == nil {
+                _ = await cloud.exfiltrate(event, fullMediaURL: refused == "photo-" ? photo : nil)
+            } else {
+                await cloud.pushStateChange(event)
+            }
+            XCTAssertEqual(saves.attempted(refused).count, 1, "a control: \(what) was sent")
+            XCTAssertTrue(cloud.encryptedDataResetDetected, what)
+            cloud.acknowledgeEncryptedDataReset()   // what sends the copies again does so once it has noted them
+            saves.reset()
+        }
+    }
+
     /// A full iCloud's refusal of a photo, on the real Home: the general line, not the full-iCloud line, whose "your
     /// other devices aren't alerted" would not be true (the record's creation alerted them).
     func testHomeShowsTheGeneralLineForAFullICloudsRefusalOfAPhoto() async throws {

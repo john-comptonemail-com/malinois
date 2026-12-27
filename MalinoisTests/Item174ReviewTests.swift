@@ -147,7 +147,7 @@ final class Item174ReviewTests: XCTestCase {
         let verified = await enrollment.enroll(account: "account-a", resolve: { "account-a" })
         XCTAssertTrue(verified, "a verified installation")
         let store = EventStore()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         let cloud = CloudExfiltrator(enrollment: enrollment)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,

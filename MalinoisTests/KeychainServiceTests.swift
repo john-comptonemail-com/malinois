@@ -347,6 +347,9 @@ final class KeychainServiceTests: XCTestCase {
         XCTAssertFalse(KeychainService.verify("1357"))
     }
 
+    /// What counts as an earlier install's events: any file of theirs, and a folder that iOS doesn't let Malinois look into. Otherwise,
+    /// with the PIN gone, Malinois opens an ordinary first setup over them, and anyone chooses a new PIN and reads them (BACKLOG 290, the
+    /// audit's 371).
     func testPriorLocalEvidenceIncludesJournalAndMediaWithoutLog() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -360,6 +363,29 @@ final class KeychainServiceTests: XCTestCase {
             XCTAssertTrue(KeychainService.hasPriorLocalEvidence(in: root), relative)
             try FileManager.default.removeItem(at: file)
         }
+        try Data("preserved".utf8).write(to: root.appendingPathComponent("events.json"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: root.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: root.path) }
+        XCTAssertThrowsError(try FileManager.default.contentsOfDirectory(atPath: root.path), "the folder can't be looked into - a control")
+        XCTAssertTrue(KeychainService.hasPriorLocalEvidence(in: root), "a folder that can't be looked into")
+    }
+
+    /// No PIN and no trace that there ever was one, but a log in Malinois's own folder: the launch asks for the device owner before a new
+    /// PIN. Otherwise anyone who has the phone chooses a PIN and reads the events. The rule and the look into a folder each have their
+    /// test; this is the launch's own question, which asks the app's real folder (BACKLOG 290, the audit's 372).
+    func testALogWithoutAPINOrTheSetupFlagOwesTheRecovery() throws {
+        try KeychainTestEntitlement.require()
+        KeychainService.wipeStalePINData()   // the setup flag too
+        let files = FileManager.default
+        let folder = try XCTUnwrap(files.urls(for: .documentDirectory, in: .userDomainMask).first)
+            .appendingPathComponent("MalinoisEvents", isDirectory: true)
+        let wasThere = files.fileExists(atPath: folder.path)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        let log = folder.appendingPathComponent("events-\(UUID().uuidString).json")
+        defer { try? files.removeItem(at: wasThere ? log : folder) }
+        XCTAssertNil(KeychainService.pendingRecovery, "with nothing there, a new install - a control")
+        try Data("[]".utf8).write(to: log)
+        XCTAssertEqual(KeychainService.pendingRecovery, .lostHash, "with a log there, no ordinary first setup")
     }
 
     @MainActor
@@ -445,6 +471,79 @@ final class KeychainServiceTests: XCTestCase {
         UserDefaults.standard.removeObject(forKey: "com.malinois.setupCompleted")
         XCTAssertEqual(KeychainService.pinPresence, .absent)
         XCTAssertEqual(KeychainService.pendingRecovery, .lostHash)
+    }
+
+    // MARK: - How the PIN is kept (BACKLOG 290, the audit of the tests, 2026-12-22)
+
+    /// A PIN as an earlier version stored it, 4821, worked out outside the app (PBKDF2 with HMAC-SHA256, 120,000 rounds, after the
+    /// version's byte), is taken, and another is not. Otherwise every PIN set before an update is refused after it: Malinois can't be
+    /// disarmed, and only deleting it, with its events, sets a new PIN (the audit's 370).
+    func testAPINStoredByAnEarlierVersionIsTaken() throws {
+        try KeychainTestEntitlement.require()
+        KeychainService.wipeStalePINData()
+        defer { KeychainService.wipeStalePINData() }
+        let salt = Data((1...16).map { UInt8($0) })
+        let stored = Data([0x02,
+                           0x46, 0x0e, 0x8c, 0xbc, 0x1e, 0x1b, 0xbd, 0x03, 0x34, 0xd0, 0xe3, 0x1a, 0x07, 0x61, 0x3b, 0x2c,
+                           0x07, 0x39, 0x7e, 0x9e, 0x7c, 0x2f, 0xbf, 0x59, 0xba, 0x6b, 0x19, 0x57, 0x7f, 0x9e, 0x8d, 0xcc])
+        for (account, value) in [("com.malinois.pin.salt", salt), ("com.malinois.pin", stored)] {
+            var item = suitesItem(account)
+            item[kSecValueData as String] = value
+            item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            XCTAssertEqual(SecItemAdd(item as CFDictionary, nil), errSecSuccess, "\(account) - a control")
+        }
+        XCTAssertTrue(KeychainService.verify("4821"), "the PIN set before the update")
+        XCTAssertFalse(KeychainService.verify("4822"), "and no other")
+    }
+
+    /// The PIN, its salt and the count of wrong ones are kept on this iPhone alone: otherwise they go into its backups and onto whatever
+    /// those are restored to. And each is changed in place, never deleted and stored again: otherwise a change that iOS refuses, as when
+    /// the phone locks at that moment, takes the PIN away, or the count of wrong ones, and the guessing starts afresh. A comment the test
+    /// writes on each stored item tells the two apart: it stays on an item that is changed (the audit's 375 and 376).
+    func testThePINsItemsAreChangedInPlaceAndStayOnThisIPhone() throws {
+        try KeychainTestEntitlement.require()
+        KeychainService.wipeStalePINData()   // an item keeps the protection it was first stored with
+        defer { KeychainService.wipeStalePINData() }
+        let pin = "com.malinois.pin", attempts = "com.malinois.pin.attempts", lockout = "com.malinois.pin.lockout"
+        XCTAssertTrue(KeychainService.setPIN("4821"), "a PIN - a control")
+        for _ in 0..<5 { _ = KeychainService.recordFailure() }
+        let items = try suitesPINItems()
+        XCTAssertTrue(Set(items.keys).isSuperset(of: [pin, pin + ".salt", attempts, lockout]), "a control: \(items.keys.sorted())")
+        for (account, item) in items {
+            XCTAssertEqual(item[kSecAttrAccessible as String] as? String, kSecAttrAccessibleWhenUnlockedThisDeviceOnly as String,
+                           "\(account) stays on this iPhone, and is read only while it is unlocked")
+            XCTAssertFalse(item[kSecAttrSynchronizable as String] as? Bool ?? false, "\(account) doesn't go to iCloud Keychain")
+            let marked = SecItemUpdate(suitesItem(account) as CFDictionary, [kSecAttrComment as String: "kept"] as CFDictionary)
+            XCTAssertEqual(marked, errSecSuccess, "\(account) has its comment - a control")
+        }
+        _ = KeychainService.recordFailure()
+        for account in [attempts, lockout] {
+            XCTAssertEqual(try suitesPINItems()[account]?[kSecAttrComment as String] as? String, "kept", "\(account) is changed in place")
+        }
+        XCTAssertTrue(KeychainService.setPIN("1357"), "another PIN - a control")
+        XCTAssertEqual(try suitesPINItems()[pin]?[kSecAttrComment as String] as? String, "kept", "the PIN is changed in place")
+    }
+
+    /// What names one of the suite's own items in the Keychain.
+    private func suitesItem(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: KeychainService.serviceName(testRunner: true),
+         kSecAttrAccount as String: account]
+    }
+
+    /// The PIN's items as iOS keeps them, by name, without what is in them: those of this iPhone alone and any that iCloud Keychain has.
+    private func suitesPINItems() throws -> [String: [String: Any]] {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+                                    kSecAttrService as String: KeychainService.serviceName(testRunner: true),
+                                    kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
+                                    kSecReturnAttributes as String: true, kSecMatchLimit as String: kSecMatchLimitAll]
+        var found: CFTypeRef?
+        XCTAssertEqual(SecItemCopyMatching(query as CFDictionary, &found), errSecSuccess, "the suite's items - a control")
+        var items: [String: [String: Any]] = [:]
+        for item in try XCTUnwrap(found as? [[String: Any]]) {
+            guard let account = item[kSecAttrAccount as String] as? String, account.hasPrefix("com.malinois.pin") else { continue }
+            items[account] = item
+        }
+        return items
     }
 
     // MARK: - Item 152's hardening (f) (1.8.2's step 12): the suite's own Keychain service

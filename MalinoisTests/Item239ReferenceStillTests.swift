@@ -10,6 +10,7 @@
 //  Written before the code, red at that commit (against stubs that keep the old behaviour).
 //
 
+import AVFoundation
 import CoreVideo
 import SwiftUI
 import UIKit
@@ -130,16 +131,23 @@ final class Item239ReferenceStillTests: XCTestCase {
 
     // MARK: - The camera makes a still only when asked, with the frame it is of
 
+    /// The still comes with its picture, once for each time it is asked for, and with the time it was taken, which its event shows and signs.
+    /// Given the time of the camera's first picture instead, an event would say that the view is hours older than it is (BACKLOG 290, the
+    /// audit's 284).
     func testTheCameraMakesAStillOnlyWhenAskedAndHandsItOverWithItsFrame() async throws {
         let camera = CameraController()
         let delivered = Delivered()
         camera.onVisionFrame = { frame, still in delivered.items.append((frame, still)) }
         let red = try pixelBuffer(y: 81, cb: 90, cr: 240)   // red, as the camera's video range writes it
+        let before = ProcessInfo.processInfo.systemUptime
         for _ in 0..<CameraController.visionDecimation { camera.processVisionFrameForTesting(red) }
         let first = await eventually { delivered.items.count == 1 }
         XCTAssertTrue(first, "a frame handed over")
         XCTAssertNil(delivered.items.last?.1, "no still asked for: none made")
+        let takenAt = try XCTUnwrap(delivered.items.last?.0.takenAt, "with its time (full-191; BACKLOG 290)")
+        XCTAssertTrue((before...ProcessInfo.processInfo.systemUptime).contains(takenAt), "on the clock outages are timed on")
 
+        let asked = Date()   // later than the camera's first picture, above
         camera.requestVisionStill(generation: 7)
         camera.requestVisionStill(generation: 8)   // a newer reference before the next frame: its still alone
         for _ in 0..<CameraController.visionDecimation { camera.processVisionFrameForTesting(red) }
@@ -147,6 +155,7 @@ final class Item239ReferenceStillTests: XCTestCase {
         XCTAssertTrue(second)
         let still = try XCTUnwrap(delivered.items.last?.1, "the still asked for, in the same hand-over as its frame")
         XCTAssertEqual(still.generation, 8)
+        XCTAssertGreaterThanOrEqual(still.takenAt, asked, "taken now")
         let made = try decoded(still.jpeg)
         XCTAssertLessThanOrEqual(max(made.width, made.height), 640, "at most 640 pixels on its long side")
         XCTAssertGreaterThanOrEqual(max(made.width, made.height), 600, "not smaller than it needs to be")
@@ -157,6 +166,33 @@ final class Item239ReferenceStillTests: XCTestCase {
         let third = await eventually { delivered.items.count == 3 }
         XCTAssertTrue(third)
         XCTAssertNil(delivered.items.last?.1, "one still for each time one is asked for")
+    }
+
+    /// The camera hands its pictures to Malinois one by one, and from there they go to Vision. Were that one step missing, Vision would
+    /// see nothing while the arming screen and the log say that all is well. The delegate's own method is called here as iOS calls it,
+    /// by its name; the connection a picture came over, which Malinois doesn't look at, can't be made without a camera, so another
+    /// object stands in its place (BACKLOG 290, the audit's 67).
+    func testAPictureTheCameraDeliversReachesVision() async throws {
+        let camera = CameraController()
+        let delivered = Delivered()
+        camera.onVisionFrame = { frame, still in delivered.items.append((frame, still)) }
+        let picture = try pixelBuffer(y: 81, cb: 90, cr: 240)
+        var made: CMVideoFormatDescription?
+        CMVideoFormatDescriptionCreateForImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: picture, formatDescriptionOut: &made)
+        let format = try XCTUnwrap(made, "the picture's description - a control")
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        var wrapped: CMSampleBuffer?
+        CMSampleBufferCreateReadyWithImageBuffer(allocator: kCFAllocatorDefault, imageBuffer: picture, formatDescription: format,
+                                                 sampleTiming: &timing, sampleBufferOut: &wrapped)
+        let sample = try XCTUnwrap(wrapped, "the picture as the camera hands it over - a control")
+        typealias Deliver = @convention(c) (AnyObject, Selector, AVCaptureOutput, CMSampleBuffer, AnyObject) -> Void
+        let name = #selector(AVCaptureVideoDataOutputSampleBufferDelegate.captureOutput(_:didOutput:from:))
+        let method = try XCTUnwrap(class_getInstanceMethod(CameraController.self, name), "the camera's delegate has its method - a control")
+        let deliver = unsafeBitCast(method_getImplementation(method), to: Deliver.self)
+        let output = AVCaptureVideoDataOutput(), connection = NSObject()
+        for _ in 0..<CameraController.visionDecimation { deliver(camera, name, output, sample, connection) }
+        let came = await eventually { delivered.items.count == 1 }
+        XCTAssertTrue(came, "one of \(CameraController.visionDecimation) pictures: \(delivered.items.count)")
     }
 
     /// The still shows the view as the camera's photos do: turned by the photo connection's turn, less the tap's own.
@@ -338,7 +374,7 @@ final class Item239ReferenceStillTests: XCTestCase {
     /// An engine with Vision on and the camera kept warm, on Pro's trial, capturing a photo as the other engine tests do
     /// (a new install's three-second clip would outlast the tests' waits: chain d's green run, 2026-11-12).
     private func makeRig() -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.captureMode = .photo
@@ -403,7 +439,7 @@ final class Item239ReferenceStillTests: XCTestCase {
     private func makeScreenRig() -> ScreenRig {
         let store = EventStore()
         let entitlements = ProEntitlements(resolvedAs: .free)
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
         return ScreenRig(store: store, engine: engine, entitlements: entitlements)

@@ -1,7 +1,7 @@
 # ADR 0046: A late iCloud alert names its event's time
 
-- **Status:** rejected after the device test (2026-10-13). Built in 1.6 (66) (the owner's ruling, option 1);
-  with it, iCloud sent no alert pushes on the owner's devices, so 1.6 (67) removed it (the owner: "go").
+- **Status:** rejected after the device test (2026-10-13). Built in 1.6 (66) (the developer's ruling, option 1);
+  with it, iCloud sent no alert pushes on the developer's devices, so 1.6 (67) removed it (the developer's ruling).
   Kept as the record of the attempt (see "Outcome"); the rule that every custom field is encrypted, and
   ADR 0039's generic delivery, stand as before.
 - **Date:** 2026-10-13
@@ -12,14 +12,14 @@ The owner's other devices learn of a tamper or a disarm from a CloudKit subscrip
 words are fixed when the subscription is made ("Tamper detected on your device.", "Malinois was
 disarmed on one of your devices."). When the armed phone uploads late (offline, or iCloud switched
 off for Malinois), the alert arrives late and iOS shows its arrival time, so it reads as live. The
-owner found this in the iCloud check of 2026-10-13 and asked for the time. The watch's alerts from
+developer found this in the iCloud check of 2026-10-13 and asked for the time. The watch's alerts from
 its own iPhone already name it when more than a minute late (ADR 0043, build 61).
 
 Nothing in the push can say when: every custom field is encrypted, an encrypted field cannot ride a
 push, and the extension reads no record (ADR 0039: it cannot check the installation's enrollment).
 The record's server creation time is no help either: for a late upload it is the upload's time.
 
-Options put to the owner: (1) a time field in the clear that the push carries, used by the extension
+Options put to the developer: (1) a time field in the clear that the push carries, used by the extension
 only when the alert is late; (2) the time written into every alert's text by CloudKit, which would
 also reach the watch's iCloud alerts but in the sender's time zone, and which older app versions may
 show badly; (3) no change, the Event Log showing the time. Ruled: (1), in 1.6.
@@ -58,7 +58,7 @@ show badly; (3) no change, the Event Log showing the time. Ruled: (1), in 1.6.
   happened"), and SECURITY.md's encryption section names the exception.
 - Both receiving and sending devices need 1.6 (66) or later: an older sender writes no time, and an
   older receiver's extension ignores it. The first arm on 66 updates the account's subscriptions.
-- A one-time schema step for the owner in the CloudKit Console: create the field on both types in
+- A one-time schema step for the developer in the CloudKit Console: create the field on both types in
   Development, deploy to Production, before TestFlight.
 - Paths not taken: option 2 (above); a second "late" subscription keyed on a plaintext flag (one bit
   per event, and still no time); reading the record in the extension (ADR 0039's boundary).
@@ -75,7 +75,7 @@ stopped the push, the field on the records or the request in the subscriptions, 
 1.6 (67) removes the field, the request and the extension's wording, and keeps only the Pro welcome's
 correction (without the time clause). Tests now pin that the tamper and disarm records hold nothing in
 the clear but the thumbnail and that the subscriptions ask for no field. The Production schema keeps
-`occurredAt` on both types, unused (a deployed field stays); records 66 wrote in the owner's account
+`occurredAt` on both types, unused (a deployed field stays); records 66 wrote in the developer's account
 carry it.
 
 Before any second attempt: prove on two devices in the Development environment that the push still

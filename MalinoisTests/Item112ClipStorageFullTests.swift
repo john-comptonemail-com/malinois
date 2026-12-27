@@ -45,30 +45,28 @@ final class Item112ClipStorageFullTests: XCTestCase {
         return (pipeline, camera, host)
     }
 
-    /// A full store fails a clip before the camera starts: no warm-up, no clip, no flash, no
-    /// microphone taken from Sound, no wait for the clip's length, and its own reason and notice.
-    func testAFullClipStoreFailsAClipBeforeTheCameraStarts() async {
+    /// A full store is found before the camera starts: no clip, no microphone taken from Sound and no wait for the clip's length. Since BACKLOG 290 a photo is taken in
+    /// its place, with the reason beside it (Item290NoRoomPhotoTests). Red: nothing was taken.
+    func testAFullClipStoreTakesAPhotoInPlaceOfAClip() async {
         let rig = makeRig { $0.clipStorageFull = true; $0.lowLight = true }
         let started = Date()
         let outcome = await rig.pipeline.capture(from: .front, mode: .clip5, illumination: .auto)
-        XCTAssertEqual(outcome.failure, .storageFull)
-        XCTAssertNil(outcome.capture)
-        XCTAssertTrue(rig.camera.warmUps.isEmpty, "the camera never started")
+        XCTAssertEqual(outcome.capture?.ext, "jpg", "a photo")
+        XCTAssertEqual(outcome.capture?.issue, .storageFull, "why it is no clip")
+        XCTAssertEqual(rig.camera.stills.count, 1)
         XCTAssertTrue(rig.camera.clips.isEmpty, "no clip was begun")
-        XCTAssertFalse(rig.host.flashStates.contains(true), "the screen flash never lit")
+        XCTAssertTrue(rig.host.flashStates.contains(true), "lit as any photo in the dark")
         XCTAssertEqual(rig.host.audioPauses, 0, "Sound kept its microphone")
         XCTAssertLessThan(Date().timeIntervalSince(started), 1.0, "it did not wait out the 5-second clip")
         XCTAssertEqual(rig.host.notices.last, EvidenceCapturePipeline.clipStorageFullNotice)
     }
 
-    /// Both cameras need two clips' room; without it they fail the same way, multi-cam untouched.
-    func testAFullClipStoreFailsBothCameraClipsTheSameWay() async {
+    /// Both cameras need two clips' room; without it each takes a photo. Red: nothing was taken.
+    func testAFullClipStoreTakesTwoPhotosWithBothCameras() async {
         let rig = makeRig { $0.clipStorageFull = true; $0.supportsMultiCam = true }
         let outcome = await rig.pipeline.captureBoth(mode: .clip5, illumination: .off)
-        XCTAssertEqual(outcome.failure, .storageFull)
-        XCTAssertNil(outcome.front)
-        XCTAssertNil(outcome.rear)
-        XCTAssertEqual(rig.camera.multiCamWarmUps, 0, "the multi-cam session never started")
+        XCTAssertEqual([outcome.front?.ext, outcome.rear?.ext], ["jpg", "jpg"])
+        XCTAssertEqual([outcome.front?.issue, outcome.rear?.issue], [.storageFull, .storageFull], "why they are no clips")
         XCTAssertEqual(rig.camera.bothClips, 0)
         XCTAssertEqual(rig.host.notices.last, EvidenceCapturePipeline.clipStorageFullNotice)
     }

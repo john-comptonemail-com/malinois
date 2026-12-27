@@ -77,7 +77,7 @@ final class Item250RoundDTests: XCTestCase {
         cloud.accountIdentityForTesting = { "account-A" }
         let enrolled = await cloud.enrollCloudAccess().granted
         try XCTSkipUnless(enrolled, "the enrollment could not be written")
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: EventStore(switchesForTesting: switches), cloud: cloud,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(switchesForTesting: switches), cloud: cloud,
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.requiresCloudLeaseForTesting = true
@@ -240,7 +240,7 @@ final class Item250RoundDTests: XCTestCase {
     /// The reset's notice counts what the store re-queued once its reading had read the log, in its own words.
     func testTheResetsNoticeCountsWhatTheStoreRequeuedOnceItReadTheLog() {
         let store = EventStore(switchesForTesting: switches)
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
                                                           timing: EngineCharacterizationTests.fastTiming))
         store.onRequeuedAfterTheReading?(2)

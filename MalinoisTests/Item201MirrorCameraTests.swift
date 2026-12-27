@@ -167,7 +167,7 @@ final class Item201MirrorCameraTests: XCTestCase {
     /// lands in the front slot, the rear stays in the rear slot, and no second copy is added.
     func testARearDownloadThenTheLaterRecordThenTheFront() async throws {
         let store = EventStore()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))

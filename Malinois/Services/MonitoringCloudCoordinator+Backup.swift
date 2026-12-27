@@ -49,7 +49,7 @@ extension MonitoringCloudCoordinator {
     /// already running has ended (item 116, R4).
     @discardableResult
     func setCloudBackup(_ on: Bool) -> Bool {
-        guard state == .disarmed, !settings.awaitingUnlock else { return false }   // the screen's rule, kept here too (item 116)
+        guard !sessionPhase.isUnderWay, !settings.awaitingUnlock else { return false }   // the screen's rule, kept here too (item 116)
         guard on != settings.cloudBackup else { return true }
         if !on { logStateChange(Event.backupOffKind) }
         settings.cloudBackup = on
@@ -72,5 +72,6 @@ extension MonitoringCloudCoordinator {
         cloud.enrollment.holdsNewEventsLocal = { [weak self] in self?.settings.cloudBackupKnownOn != true }
         cloud.backupPermits = { [weak self] event in self?.backupAllows(event) ?? false }
         cloud.backupOn = { [weak self] in self?.settings.cloudBackupKnownOn ?? false }
+        cloud.proActive = { [weak self] in self?.entitlements.proActive ?? false }
     }
 }

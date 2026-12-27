@@ -253,7 +253,9 @@ final class Item227RestoreNoticeTests: XCTestCase {
     }
 
     /// A push's answer to iOS comes from its own pull: "failed" when the pull cannot start, though the fetch before it ran
-    /// to the end; and "failed" when one of its own fetch's queries fails.
+    /// to the end; and "failed" when one of its own fetch's queries fails. The first push comes in as iOS hands it over, to the
+    /// app's delegate: were that not joined to the pull, another device's tamper alert would leave no copy here until Malinois is
+    /// next opened, and iOS would be told that there was nothing new (BACKLOG 290, the audit's 227).
     func testAPushAnswersWithItsOwnPullsResult() async throws {
         let (cloud, queries) = try await verifiedCloud()
         let rig = makeRig(cloud: cloud)
@@ -262,7 +264,10 @@ final class Item227RestoreNoticeTests: XCTestCase {
         try await waitUntil("the launch's pull") { rig.engine.lastCloudPull != nil && !rig.engine.cloudRestoreInProgress }
         XCTAssertFalse(cloud.lastFetchFailed, "precondition: the launch's fetch ran to the end")
         cloud.accountIdentityForTesting = { throw CKError(.networkFailure) }
-        let couldNotStart = await rig.engine.handleRemotePush()
+        let couldNotStart: UIBackgroundFetchResult = await withCheckedContinuation { answer in
+            AppDelegate().application(UIApplication.shared, didReceiveRemoteNotification: [:],
+                                      fetchCompletionHandler: { answer.resume(returning: $0) })
+        }
         XCTAssertEqual(couldNotStart, .failed, "a pull that could not start")
         cloud.accountIdentityForTesting = { "account-a" }
         let push = Task { await rig.engine.handleRemotePush() }
@@ -283,7 +288,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
         let store = EventStore(protectedDataAvailable: { true })
         XCTAssertTrue(store.loadFailed, "precondition: neither read nor set aside")
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         let entitlements = ProEntitlements(resolvedAs: .free)
         let cloud = CloudExfiltrator()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
@@ -297,6 +302,25 @@ final class Item227RestoreNoticeTests: XCTestCase {
             + "this iPhone."
         XCTAssertEqual(HomeView.logUnreadableNotice, words, "the owner's approved words")
         XCTAssertTrue(shown.contains(words), "on Home: \(shown)")
+        // And where the owner goes for the truth (full-194; BACKLOG 290, the second round). Red: "No tamper events have been
+        // recorded.", a false all-clear of a log nobody could read.
+        let log = try shownOnScreen(NavigationStack { EventLogView() }
+            .environmentObject(engine).environmentObject(cloud).environmentObject(store).environmentObject(entitlements)).shown
+        XCTAssertTrue(log.contains(words), "in the Event Log: \(log)")
+        XCTAssertFalse(log.contains("No tamper events have been recorded."), "\(log)")
+        // And before an arm, whose records would not be kept: first on the arming list (BACKLOG 290, the audit's 102).
+        settings.requireGuidedAccess = false
+        engine.beginArming()
+        defer { engine.cancelArming() }
+        XCTAssertEqual(ArmCheck.lines(engine.armCheckInput).first?.text, words, "first on the list")
+        let arming = try shownOnScreen(ArmingView()
+            .environmentObject(engine).environmentObject(settings).environmentObject(entitlements)).shown
+        XCTAssertTrue(arming.contains(words), "on the arming screen: \(arming)")
+        // And Start countdown asks once more, instead of starting an armed session that leaves no record (the audit's 237).
+        XCTAssertFalse(store.persistDegraded, "no save was tried, so only the reading can ask - a control")
+        engine.startCountdownTapped()
+        XCTAssertTrue(engine.armAnywayAsked, "\"Arm anyway\" is asked")
+        XCTAssertEqual(engine.state, .guidedAccessCheck, "and no countdown runs before its answer")
     }
 
     // MARK: - The words
@@ -325,7 +349,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
     /// A new install (an empty log, so a restore is owed), the Pro check not yet answered.
     private func makeRig(cloud: CloudExfiltrator = CloudExfiltrator()) -> Rig {
         let store = EventStore()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         let entitlements = ProEntitlements.unresolvedForTesting()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(), entitlements: entitlements,

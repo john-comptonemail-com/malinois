@@ -10,7 +10,7 @@ The Both-camera pipeline reported a failure only when neither lens returned evid
 file-save failure was also unreported. Owners could therefore receive one capture without knowing
 why the other was missing. A primary save failure with a surviving rear capture used the global
 failure field, whose UI language could incorrectly imply that original rear footage was a retry.
-The owner approved fixing these gaps and the shared clip-audio setting race before 1.4 ships.
+The developer approved fixing these gaps and the shared clip-audio setting race before 1.4 ships.
 
 ## Decision
 

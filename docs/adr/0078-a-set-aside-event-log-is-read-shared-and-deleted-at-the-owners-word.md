@@ -1,15 +1,15 @@
 # ADR 0078: A set-aside event log is read, shared and deleted at the owner's word
 
-- **Status:** accepted (the owner, 2026-11-07: "as you recommend, wording approved": decisions 1 (a), 2 (a), 3 (a) and 4 (a) of
+- **Status:** accepted (the developer, 2026-11-07: decisions 1 (a), 2 (a), 3 (a) and 4 (a) of
   `docs/design/set-aside-log.md`, BACKLOG item 122). Extends ADR 0048, whose three decisions stand. Decision 3 as ruled the same day
-  (the owner: "as you recommend, wording approved", Claude's (a)): the photos and clips only the log names go with it, at once.
-  Decision 5 added 2026-11-09 and decision 6 on 2026-11-10 (the owner: "2", BACKLOG item 227), both before this record's
-  first release. Decision 3 says which names a set-aside log names since 2026-11-11 (the owner: "a, wording approved",
+  (the developer, Claude's (a)): the photos and clips only the log names go with it, at once.
+  Decision 5 added 2026-11-09 and decision 6 on 2026-11-10 (the developer, BACKLOG item 227), both before this record's
+  first release. Decision 3 says which names a set-aside log names since 2026-11-11 (the developer,
   BACKLOG item 231; it takes the place of item 230's clause of the same day, which claimed more than held), also before it.
   Decision 3 puts the Malinois PIN in front of Delete, and decision 2's README says which photos and clips the ZIP has,
-  since the same day (the owner: "as you recommend, wording approved", BACKLOG item 232, the second full review), also
-  before it. Decision 7, the status entry a Delete leaves, added the same day (the owner: "1", "wording approved
-  also", BACKLOG item 234, the third full review), also before it. Decision 7's first limit (the moment between the
+  since the same day (the developer, BACKLOG item 232, the second full review), also
+  before it. Decision 7, the status entry a Delete leaves, added the same day (the developer,
+  BACKLOG item 234, the third full review), also before it. Decision 7's first limit (the moment between the
   delete and its entry) superseded in 1.13 by ADR 0083: the Delete writes a note first, and the entry is never lost.
   Decision 5's "and has no notice", for an event log that is a folder or a link, superseded in 1.13 by ADR 0085: Home says
   so at that launch. Decision 2's photos and clips, and its README's first sentence, superseded in 1.13 by ADR 0087: Share
@@ -78,7 +78,7 @@ of a set-aside log are such records: that statement stays true only if they stay
    media sweep and the removals behind the limits, so that nothing is deleted on its account. Bytes after the list's end
    count as one unreadable part.
 6. **Its screens say what the file recorded of iCloud, never what iCloud has now, and Delete tells the owner what it did** (added
-   2026-11-10, before this record's first release: BACKLOG item 227, the full review of 1.12 by other agents; the owner: "2"). A
+   2026-11-10, before this record's first release: BACKLOG item 227, the full review of 1.12 by other agents; the developer's ruling). A
    record backed up before its log was set aside reads "Synced when set aside", in grey, where it read "iCloud synced", in green,
    and the screen's explanation ends "A badge shows whether a record was backed up to iCloud when the log was set aside; Malinois
    doesn't check again." It said that the records backed up "are still there": nothing checks that, and the retention setting
@@ -92,14 +92,14 @@ of a set-aside log are such records: that statement stays true only if they stay
    item 234's DVF-6): not by leaving the Event Log, and a later whole delete takes nothing away. A Delete
    of a log already gone answers that it is gone. Asking iCloud about a set-aside record is still not done.
 7. **A Delete leaves a status entry in the Event Log** (added 2026-11-11, before this record's first release: BACKLOG item
-   234, the third full review's Claude-1; the owner: "1", "wording approved also"). A Delete removes records and photos
+   234, the third full review's Claude-1; the developer's ruling). A Delete removes records and photos
    from the phone, behind the PIN, and it left no record of itself, where a disarm, a settings change and a PIN change
    each leave a status entry that someone who has learned the PIN cannot remove. The app's Delete is the engine's
    (`MonitoringEngine.deleteSetAsideLog`): the store's delete and the entry are one step, as a PIN change and its
    record are, and no screen deletes through the store. The entry is written when that call removed the log's file:
    none where nothing was deleted, and none for a log already gone. It reads "A set-aside log from Nov 7, 1:25 PM was
    deleted: 37 records, 4 photos and clips", or, where its photos and clips were left, "... was deleted: 37 records;
-   its photos and clips were left on this iPhone" (the owner's approved words): the time in the log's name, which its
+   its photos and clips were left on this iPhone" (the developer's approved words): the time in the log's name, which its
    row showed; the records its screen could read; and the photos and clips that went with it. For what those two do
    not cover the words are Claude's, approved too: "..., 2 photos and clips; others were left on this iPhone"
    where a removal failed part of the way; no count of records for a log whose bytes could not be read; "A set-aside
@@ -112,7 +112,7 @@ of a set-aside log are such records: that statement stays true only if they stay
    store's delete has returned: if Malinois is stopped between the file's removal and the entry's write, the time
    the store takes to find and remove the log's photos (well under a second for an ordinary log, longer for a very
    large one), the log is gone and no entry is written; closing that takes a note kept before the delete and an
-   entry owed at the next launch, which is BACKLOG item 234's A11, for the owner's ruling (done in 1.13: ADR 0083).
+   entry owed at the next launch, which is BACKLOG item 234's A11, for the developer's ruling (done in 1.13: ADR 0083).
    And photos a Delete left
    that no record names are cleared by the launch's sweep once no set-aside log is kept, as the confirmation says,
    with no entry of their own.

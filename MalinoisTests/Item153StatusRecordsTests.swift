@@ -49,7 +49,7 @@ final class Item153StatusRecordsTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "account-A" }
         cloud.saveAttemptForTesting = { _ in }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = grace
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
@@ -123,17 +123,35 @@ final class Item153StatusRecordsTests: XCTestCase {
     // MARK: - Guided Access ending during a watch
 
     /// Guided Access going from on to off while the watch is live leaves one "guidedAccessEnded" status entry, pushed
-    /// to iCloud like the other audit records, and the watch keeps running.
+    /// to iCloud like the other audit records, and the watch keeps running. Told by iOS's own notice: a Malinois that no longer
+    /// listened for it wrote nothing while it stayed on the screen (BACKLOG 290, the audit's 25).
     func testGuidedAccessEndingDuringAWatchWritesOneRecordAndPushesIt() async {
         let rig = await makeRig()
         rig.engine.simulateGuidedAccessForTesting(on: true)
         await arm(rig)
-        rig.engine.simulateGuidedAccessForTesting(on: false)
+        IOSNotice.guidedAccess(false, rig.engine)
+        let heard = await waitFor({ !self.records(rig, "guidedAccessEnded").isEmpty }, timeout: 5)
+        XCTAssertTrue(heard, "iOS's notice is heard")
         XCTAssertEqual(records(rig, "guidedAccessEnded").count, 1, "one record")
         XCTAssertEqual(rig.engine.state, .armed, "the watch keeps running")
         let synced = await waitFor({ self.records(rig, "guidedAccessEnded").first?.cloudSyncState == .synced }, timeout: 5)
         XCTAssertTrue(synced, "pushed: \(String(describing: records(rig, "guidedAccessEnded").first?.cloudSyncState))")
         rig.engine.disarm()
+    }
+
+    /// Guided Access ended while Malinois was asleep, when iOS sends it no notice: the return asks, writes the entry, and Home no
+    /// longer says that Guided Access is on (BACKLOG 290, the audit's 45).
+    func testGuidedAccessEndedWhileMalinoisWasAwayIsRecordedAtTheReturn() async {
+        let rig = await makeRig()
+        defer { rig.engine.disarm() }
+        rig.engine.simulateGuidedAccessForTesting(on: true)
+        await arm(rig)
+        rig.engine.handleEnteredBackground()
+        rig.engine.setGuidedAccessAnswerForTesting(on: false)
+        XCTAssertTrue(records(rig, "guidedAccessEnded").isEmpty, "not told while away - a control")
+        rig.engine.handleScenePhase(true)
+        XCTAssertEqual(records(rig, "guidedAccessEnded").count, 1, "the entry, at the return")
+        XCTAssertFalse(rig.engine.guidedAccessEnabled, "and what Home and the arming screen say")
     }
 
     /// No record while disarmed, and none during the countdown: those are the owner's.

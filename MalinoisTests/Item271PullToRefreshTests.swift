@@ -483,7 +483,7 @@ final class Item271PullToRefreshTests: XCTestCase {
 
     /// A Pro phone with a fresh store, as Home's round p tests build it: the pulls through the test seam need no lease.
     private func makeRig() -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         let entitlements = ProEntitlements(resolvedAs: .trial)
         let cloud = CloudExfiltrator()
         let store = EventStore()

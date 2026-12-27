@@ -1,21 +1,21 @@
 # ADR 0099: Nothing saved is retired, and no report runs, on the strength of what is only in memory
 
-- **Status:** accepted (the owner, 2026-11-19: "ADR 0098 and 0099 approved, wording approved"; proposed the same day
-  on the owner's "b, Mythos now" to gpt6.2-astra's look at round i, then "a"; BACKLOG item 252). It supersedes in part
+- **Status:** accepted (the developer, 2026-11-19; proposed the same day
+  on the developer's rulings on gpt6.2-astra's look at round i; BACKLOG item 252). It supersedes in part
   ADR 0091 (its decision 1's last clause, that the removals' reports wait while the reading waits, and where its round
   i correction had the restore owed decided) and ADR 0083 (decision 3's "one whose entry is in the log was done, and
   goes", read now as a saved log; and a Delete refused while its note cannot be saved). ADR 0091 and ADR 0083
   otherwise stand.
-- **Corrected** (round j2, 2026-11-19; the owner: "a, a, wording approved" on round j's documents sweep, BACKLOG item
+- **Corrected** (round j2, 2026-11-19; the developer's rulings on round j's documents sweep, BACKLOG item
   252): decision 1 is so for a report owed too, where round j retired it as soon as its report ran (the sweep's J3),
-  and, after a second sweep (the owner: "a, a, wording approved" again), the entry's allowance is spent only once the
+  and, after a second sweep (the developer's rulings again), the entry's allowance is spent only once the
   entry is saved and the pruning keeps the records a report still owed names (K2), a report owed being retired once its
   report has run while its file is frozen (K3); decision 3 is decided only on a reading that has read the log, where
   round j decided it at any launch whose reading waited, on what that launch had (J2); decision 1 says which entry is
-  handed over again; the consequence on a set-aside log's Delete is in the owner's words as reworded (W-j4); this status
+  handed over again; the consequence on a set-aside log's Delete is in the developer's words as reworded (W-j4); this status
   line named ADR 0091's decision 3 for its decision 1.
-- **Corrected** (round j4, 2026-11-19; the owner: "a" on the look at rounds j to j3, and "wording approved", BACKLOG
-  item 252): the consequences state the limits the owner's rule of 2026-11-19 leaves (gpt6.2-astra-j.1, j.3, j.6, j.7
+- **Corrected** (round j4, 2026-11-19; the developer's ruling on the look at rounds j to j3, BACKLOG
+  item 252): the consequences state the limits the developer's rule of 2026-11-19 leaves (gpt6.2-astra-j.1, j.3, j.6, j.7
   and j.10; gemini-4-neon-j.3).
 - **Date:** 2026-11-19
 
@@ -55,7 +55,7 @@ the next one added has to remember.
    read in the run, at the launch or at the unlock's reload, never while the reading waits (round j2), on the log as
    read and the journal's lines, before any merge or trim, and stands for the run, a second wait included.
 4. **No Delete without its note.** A set-aside log's Delete is refused while its note cannot be saved (the event log
-   takes no writes, or its reading waits): the Delete button is not offered, and the screen says why (the owner's
+   takes no writes, or its reading waits): the Delete button is not offered, and the screen says why (the developer's
    words). On storage too full for the note's own write, as before (ADR 0083's consequence).
 
 ## Consequences
@@ -70,10 +70,10 @@ the next one added has to remember.
   saved row, and its time is its first writing's (ADR 0098's decision 6; i.10).
 - A set-aside log cannot be deleted while Home says the event log couldn't be read and new events aren't being saved,
   or while Malinois waits for the iPhone's unlock to read its event log (any launch while the iPhone is locked, the
-  store's files being "complete unless open"); it can once Malinois is saving new events again (the owner's words,
+  store's files being "complete unless open"); it can once Malinois is saving new events again (the developer's words,
   W-j4 as reworded in round j2). On a full disk Home says new events are not being saved too, and the Delete goes ahead
   (decision 4).
-- Stated limits (round j4, under the owner's rule of 2026-11-19: rare compound states, and one everyday cost too small
+- Stated limits (round j4, under the developer's rule of 2026-11-19: rare compound states, and one everyday cost too small
   to matter):
   - Malinois's list of which records are on disk grows with every save in a run, rows the limit has since removed
     included, until the log is next read: roughly 160 KB of memory per 10,000 records saved in one run
@@ -103,5 +103,5 @@ the next one added has to remember.
   the records a report owed names, and with the reports' file frozen a report owed is retired once it has run.
 - Not chosen: each callback checking the wait when it runs (three did not, and the next one added would have to
   remember); refusing a Delete on a full disk too (the note's write is the file queue's, after the Delete has begun;
-  the owner's ruling on ADR 0083's case stands); deciding the restore owed later, on the merged log (the count limit
+  the developer's ruling on ADR 0083's case stands); deciding the restore owed later, on the merged log (the count limit
   can take every older row first).

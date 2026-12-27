@@ -1,12 +1,12 @@
 # ADR 0101: The arming screens list what will not work, and only an event log that cannot be saved asks for a second tap
 
-- **Status:** accepted (the owner, 2026-11-20: "a, a, a, wording approved"; the arm check as ruled on 2026-11-17, "go,
-  and a for the arm check and test alert", with its second tap only when the log cannot be saved; BACKLOG item 248's
+- **Status:** accepted (the developer, 2026-11-20; the arm check as ruled on 2026-11-17,
+  with its second tap only when the log cannot be saved; BACKLOG item 248's
   first everyday item, round l of the plan in ADR 0100's rounds); amended 2026-11-23 by item 258's round t: Vision's
   line in the list
 - **Date:** 2026-11-20
-- **Amended:** 2026-11-20, round m2 (the owner: "a, wording approved" on BACKLOG item 252's look by gpt-6.2-astra):
-  decisions 2 to 6. Again by round m3 (the owner: "a, wording approved" on the look at round m2): decisions 2, 3, 4 and
+- **Amended:** 2026-11-20, round m2 (the developer's ruling on BACKLOG item 252's look by gpt-6.2-astra):
+  decisions 2 to 6. Again by round m3 (the developer's ruling on the look at round m2): decisions 2, 3, 4 and
   6. What clears a refusal, and when, which decision 4 began, is stated as it stands in ADR 0105 (round m10), which
   replaced ADR 0104 (round m7), which replaced ADR 0103 (round m4).
 - **Corrected 2026-11-23** (round s; GPT-6-c.1 and c.2 of the look at all of 1.14 by gpt6.2-astra, BACKLOG item 248):
@@ -16,19 +16,25 @@
   day: calibration and the Calibrated card follow it; GPT-6-s.5 of the short look at round s). The decisions are
   unchanged.
 - **Corrected 2026-12-15** (1.16's feature 5; BACKLOG 273 (3) and 276's mythos-15 and -17, and f5e1 and f5e12 of the
-  end look at `fb2b26f` by gpt6.3-astra): the list's heading is "Check before you arm" (the owner, 2026-12-11: "wording
-  approved"); the line for Guided Access off for this arm is given to every arm that goes ahead with Guided Access off,
+  end look at `fb2b26f` by gpt6.3-astra): the list's heading is "Check before you arm" (the developer, 2026-12-11);
+  the line for Guided Access off for this arm is given to every arm that goes ahead with Guided Access off,
   one with Require Guided Access switched off included, where the list said "Nothing to fix.", and the countdown gives
   it whenever Guided Access is off, one turned off during the countdown included; and decision 6's reason says what the
   phone shows while armed since 1.16. The decisions are unchanged.
-- **Superseded in part 2026-12-16** by ADR 0118 (1.16's feature 5, task 1's build; the owner: "a, and yes to the three
-  choices"): decision 1's "Calibration and the Calibrated card keep item 120's notices" no longer holds alone. The line
+- **Superseded in part 2026-12-16** by ADR 0118 (1.16's feature 5, task 1's build; the developer's
+  ruling): decision 1's "Calibration and the Calibrated card keep item 120's notices" no longer holds alone. The line
   for Guided Access off for this arm follows one rule on the countdown, "Calibrating sensors…", the Calibrated card and
   the stop PIN pad of an automatic re-arm, Guided Access read again as calibration starts and just before the sensors
   start. The sensors start before the card appears, the pad over it or not; a change in the last moment before one of
   those screens ends may never be drawn. Decision 6's reason is qualified: with Malinois on screen.
-- **Corrected again 2026-12-15** (feature 5's task 2; BACKLOG 276's mythos-16, -18 and -19; the owner: "words
-  approved"): two orange lines join decision 2's, a battery at 20% or less and not charging, and Proximity on a device
+- **Corrected 2026-12-22** (1.17, BACKLOG 290's second round; field-6 and field-25 of the field review, full-12 and full-85 of the
+  full one; the developer's ruling): four lines join decision 2's. Orange: Device motion off, the tripwire that notices a
+  pick-up; a choice, but so are backup and alerts off. VoiceOver on, which keeps a finger's touches from the armed screen.
+  AssistiveTouch on, whose button locks the phone: iOS answers for it only under Guided Access, so the line comes as Guided Access
+  starts, on the same screen. Grey, before the alarm's: Camera off, unless Vision is on, whose own line says it. Before, the
+  list said "Nothing to fix." of all four. The decisions are unchanged.
+- **Corrected again 2026-12-15** (feature 5's task 2; BACKLOG 276's mythos-16, -18 and -19; approved by
+  the developer): two orange lines join decision 2's, a battery at 20% or less and not charging, and Proximity on a device
   without the sensor; and while the owner's ARM tap's iCloud checks are out, on Pro with backup on, the first screen
   says "Checking iCloud…" in place of "Nothing to fix.", and the countdown's list ends with it in grey. The decisions
   are unchanged.
@@ -37,6 +43,17 @@
   earlier ARM tap's test save is out or may still be made, that arm cancelled or not: from that tap's account lookup's
   start until the lookup ends with no save made or the save answers. The save's answer can still be a full iCloud,
   which shows at once, so no arm says "Nothing to fix." before it. The decisions are unchanged.
+- **Amended 2026-12-23** (1.17, BACKLOG 290's full-15; the developer, that day): decision 3. The owner's ARM tap tries one save of
+  the event log, so that Start countdown can ask on an iPhone that was full before.
+- **Corrected 2026-12-23** (1.17, BACKLOG 290; the developer, 2026-12-23): a grey line joins decision 2's, before the alarm's: with
+  Vision on, which camera it watches through. On a phone lying face down the front camera, the default, sees only the table, and
+  nothing said so before the arm. It is there only while Vision will watch and no line says that the camera fails. It takes the
+  place of the countdown's sentence on Both. The decisions are unchanged.
+- **Corrected 2026-12-24** (1.17, BACKLOG 290; approved by the developer, 2026-12-21): the orange line on "Alarm on suspected attack" switched off is gone from
+  decision 2's list, since the switch starts off on a new install (ADR 0126). The decisions are unchanged.
+- **Corrected 2026-12-24** (1.17, BACKLOG 290; the developer, 2026-12-24): another grey line joins decision 2's, before the alarm's: with Sound on
+  and Vision off, that Sound can't hear quieter noises during a persistent one, and that with Vision on the camera still watches (ADR 0127). It is
+  there only where Vision would watch if it were on. The decisions are unchanged.
 - **Superseded in part 2026-12-23** by ADR 0121 (1.16.2): the line for Proximity on a device without the sensor is
   gone from the list, with the tripwire. The other lines are unchanged.
 
@@ -73,7 +90,7 @@ not Time Sensitive, the Scheduled Summary or sounds, which decide whether a show
      upload, a full iCloud named plainly; Cross-device alerts off; an alert setup not yet done, only when no other line
      says why the other devices are not alerted; no network, for uploads (on Pro with backup on, where an upload can
      follow: not with no account, nor where what is recorded stays on this iPhone, nor beside a full iCloud; with
-     Cross-device alerts off, in the owner's line for uploads alone) and for the alarm on signal loss (with it on);
+     Cross-device alerts off, in the developer's line for uploads alone) and for the alarm on signal loss (with it on);
      Alarm on suspected attack off; a low volume; the camera permission under Guided Access, in place of the camera's
      notice; Vision that will not monitor (Camera off, the camera not allowed, Battery saver, Auto on battery, or its
      frames not come up; since BACKLOG item 258's rounds t and u); the microphone; Guided Access off for this arm; no
@@ -85,6 +102,13 @@ not Time Sensitive, the Scheduled Summary or sounds, which decide whether a show
    holds for that arm. Every other line only warns. The automatic re-arm never comes to Start countdown, so it never
    waits for a tap. The one-time screen's "I understand" asks it too, once the screen has gone, when the log's failure
    began while the screen was up.
+   **The ARM tap tries a save** (1.17). Only a save that has failed says that the log can't be saved. On an iPhone that was
+   full before, none had: Malinois armed without the question, and the first save failed when the owner had gone. The
+   owner's tap on ARM now saves the log once, by the ordinary way of saving, and does not wait for it: the list says it as
+   the save fails. Start countdown, and "I understand", ask the file queue how the last save ended. Where it has not ended,
+   they wait a second at most; a clip still being stored can hold the queue longer, and the countdown then starts, its list
+   saying so once the save has failed. A save already waiting is that try, and a failed save's second try (ADR 0100's
+   decision 6) asked for at the same moment gives way to it. The automatic re-arm tries nothing.
 4. **An iCloud refusal outlasts the arm.** The ARM tap no longer clears it; an upload that goes through does. A refusal
    for a full iCloud is read from the meta record's failure (a partial failure's too) and named plainly, on Home and in
    the list. Since it now outlasts the arm, Home shows it only on Pro with backup on, when an upload can still go
@@ -101,7 +125,7 @@ not Time Sensitive, the Scheduled Summary or sounds, which decide whether a show
    own notification settings off its list: while armed, with Malinois on screen, it shows no banner and plays no sound
    for another device's alert, which since 1.16 goes to its Notification Center alone, from the countdown on (BACKLOG 276's mythos-15;
    until 1.16 it showed none). Its Time Sensitive line says alerts
-   won't break through a Focus that doesn't allow Malinois (the owner's words, 2026-11-20), and the line, and Home's
+   won't break through a Focus that doesn't allow Malinois (the developer's words, 2026-11-20), and the line, and Home's
    invitation to allow notifications, follow the switch and the plan as they are now; Settings reads the notifications
    again after an answer, and Home when Settings closes.
 
@@ -113,10 +137,10 @@ not Time Sensitive, the Scheduled Summary or sounds, which decide whether a show
 - The cost: a list on every arm, usually "Nothing to fix." and, in Alert and Stealth, the grey line; one storage
   reading at the ARM tap. Home's refusal line now stays across arms until an upload goes through, and is left out with
   backup off or on the free tier.
-- Words: the owner's N1 to N13 (the development record's round l section), and Home's for the lines it shows too.
+- Words: the developer's N1 to N13 (the development record's round l section), and Home's for the lines it shows too.
   README.md's arming step, SECURITY.md's notification health, low volume and refusal passages, and the App Review notes
-  say so; their wording waits for the TestFlight candidate (the owner's rule of 2026-11-20).
-- A stated limit (a rare compound state, under the owner's rule of 2026-11-19): Start countdown asks about a log that
+  say so; their wording waits for the TestFlight candidate (the developer's rule of 2026-11-20).
+- A stated limit (a rare compound state, under the developer's rule of 2026-11-19): Start countdown asks about a log that
   cannot be read at all through the same rule as one whose writes fail, a state no test here makes.
 - Device checks for 1.14's TestFlight: the free storage as iOS reports it; Home's line with Time Sensitive off, the
   Scheduled Summary on and sounds off; and a first arm on a new install whose log cannot be saved, where "Arm anyway"
@@ -128,3 +152,11 @@ not Time Sensitive, the Scheduled Summary or sounds, which decide whether a show
 - Not chosen: (b) a full summary of what will happen at every arm (alerts, backup, siren, camera, Guided Access), since
   the ordinary arm then shows a long list; (b) no storage check; (b) this phone's own notification settings on its
   arming list, which do not change what it sends while armed.
+
+## Amendment (2026-12-22, 1.17): notifications that iOS shows nowhere
+
+BACKLOG item 290's number 30 (the developer, 2026-12-22). Decision 6's line on what keeps a shown alert
+back has a case before it: notifications allowed, and Lock Screen, Notification Center and Banners all off, so that iOS shows no alert of
+another device here, where Settings read "Allowed". Home and Settings' iCloud page say that alone. It rests on what iOS
+answers for the three switches (`UNNotificationSettings`); **a look on a phone is owed:** with all three off, the three answers read in a test
+build. If they are not "disabled", the banner's style is asked instead. Test: `Item290AfterSettingsTests`.

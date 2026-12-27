@@ -1,8 +1,9 @@
 # ADR 0112: What the owner is told when something fails while armed, and what is sent again
 
-- **Status:** accepted (the owner's rulings on BACKLOG item 265's group 3, 2026-12-03: "all as you recommend, wording
-  approved", and "A, as you recommend" on gpt6.2-astra's design look and its follow-up look, with the picks 2 A, 7 C,
-  11 A, 17 a, 28 C, 32 a and 36 a; the design `docs/design/owner-told.md`)
+- **Status:** accepted (the developer's rulings on BACKLOG item 265's group 3, 2026-12-03,
+  and on gpt6.2-astra's design look and its follow-up look, with the picks 2 A, 7 C,
+  11 A, 17 a, 28 C, 32 a and 36 a; the design `docs/design/owner-told.md`); decision 4 amended in 1.17 (BACKLOG 290;
+  the developer, 2026-12-21): a camera that did not start is Vision's outage too
 - **Date:** 2026-12-03
 - **Summary:** a refused photo or clip is reported; a disarm alert that failed is owed and sent again; the ARM tap
   checks that iCloud takes a save; Motion's, Vision's and iCloud's outages are written with their ends; an upload's
@@ -61,6 +62,32 @@ reach between trips (mythos-7). A network that came and went wrote a Signal loss
    30 s after it stopped, once it had run in that armed session: stood down on battery under Battery mode Auto, or iOS
    interrupting the camera while Malinois is in front; it ends at the first frame Vision evaluates with the camera
    warm and its tap up. Sound's 30 s threshold pauses across a suspension and starts again on the return.
+   **Amended in 1.17:** a third cause, the camera that did not start. Each time the engine asks for the camera with Vision
+   to watch, whether Vision has run in that armed session or not, a stop begins, and ends with nothing written when the
+   camera runs; so however a start fails, it is Vision's outage after 30 s: "Vision tripwire unavailable while armed: the
+   camera didn't start". An interruption by iOS is named as one; a stand-down on battery, or a photo or clip that has the
+   camera as the 30 s end, ends the wait; a camera iOS refused writes nothing, the arming screen having said it. The cap
+   counts all causes together. Not Vision's outage: a
+   camera that runs without giving Vision a frame. A camera session that fails again within the minute in which it is not
+   restarted counts from that failure (corrected 2026-12-22 with ADR 0008's decision 3; it was left out before). Versions before 1.17 cannot read the new kind on another device.
+   **Amended 2026-12-22 (1.17, full-9):** a cable that slips out during the countdown is Vision's outage too. When the
+   countdown begins the engine notes whether Vision was to watch; if so, and Battery mode Auto has the camera off at
+   go-live, the stand-down counts from go-live though Vision never ran; and so does one that comes later, before
+   Vision's first picture, from when it comes, a tap that gives no frame included (36 a stands for the missing frames
+   themselves). A phone on battery as its countdown began writes nothing: its arming list said that Vision would be
+   off. **Amended 2026-12-23 (the developer):** the same holds where iOS takes the camera before Vision's
+   first picture, with Malinois in front: that outage too is named as iOS's interruption, and one that ends within the
+   30 s writes nothing. **And of Motion (full-181):** once its open outage is 30 s old, the app's time away left out, the log says
+   once: "Motion tripwire unavailable while armed: its readings stopped, and restarting it didn't bring them back", for
+   the first entry ends in "was restarted". Past the cap of three it says so once more in the armed session, of a stall
+   that grows as old, so that the log's last word is never "restarted" (an independent look, the same evening). **And
+   of a capture that does not finish (full-193):** a photo or clip whose time ran out and that still has the camera is
+   Vision's outage 30 s later, also where the next arm or the charger finds it still held, where Vision was to watch:
+   "Vision tripwire unavailable while armed: a photo or clip that didn't finish still has the camera"; the first frame
+   after the camera is free ends it. A camera let go within the 30 s writes nothing, and what follows has its own
+   cause. Where the clip has the microphone, Sound's 30 s run too, its recorder left alone, and its existing entries
+   say it. A frame that the camera handed over before a stop ends no outage (full-191). Versions before 1.17 cannot
+   read Motion's and Vision's new kinds on another device.
 5. **A network that swallows requests** (question 5, A; 2 A; 32 a). (a) The full upload's record failing on the
    network is judged at once, before its photos, by today's rule, against the copy the upload was handed and while its
    lease holds; it goes loud once, and the upload's end never judges that failure again. The photos are still tried.
@@ -110,7 +137,7 @@ reach between trips (mythos-7). A network that came and went wrote a Signal loss
   - -11: a stand-in's success is not counted as a pass's progress.
   - -12: storage pressure can remove a Both capture's refused file, and a later upload of the record alone then marks
     the row synced and clears the line.
-- Pointers, not amendments (the owner's rule of 2026-11-01): ADR 0001 (decisions on the escalation: parts 5(a) and 6),
+- Pointers, not amendments (the developer's rule of 2026-11-01): ADR 0001 (decisions on the escalation: parts 5(a) and 6),
   ADR 0020 (the heartbeat: part 5(b), and part 3's beat refusals), ADR 0105 (decisions 3 and 5 and its consequences:
   the test's saved refusal removed, "at another account" staying for the line in memory), ADR 0101 (decision 4: a
   test's refusal no longer outlasts a launch, and a file's refusal never names a full iCloud), ADR 0075 (sections 2, 5

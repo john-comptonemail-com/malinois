@@ -341,7 +341,7 @@ final class Item276FileCopiesTests: XCTestCase {
         let result = await rig.engine.freeUpICloudSpace(monthsOld: 6)
         XCTAssertEqual(result.eventsDeleted, 0, "nothing deleted now")
         XCTAssertEqual(purgeEntries(rig.store), [], "no entry")
-        XCTAssertEqual(SettingsView.purgeNote(result), "Deleted full media from 0 event(s).")
+        XCTAssertEqual(SettingsChanges.purgeNote(result), "Deleted full media from 0 event(s).")
     }
 
     /// Two events looked at, two files of one deleted and the other's already gone: the entry and Settings count 1.
@@ -358,7 +358,7 @@ final class Item276FileCopiesTests: XCTestCase {
         let entry = try XCTUnwrap(purgeEntries(rig.store).first, "an entry")
         XCTAssertEqual(entry.stateChange.flatMap(Event.iCloudMediaPurged(kind:)),
                        Event.ICloudMediaPurged(months: 6, events: 1, failed: false))
-        XCTAssertEqual(SettingsView.purgeNote(result), "Deleted full media from 1 event(s).")
+        XCTAssertEqual(SettingsChanges.purgeNote(result), "Deleted full media from 1 event(s).")
     }
 
     /// f2d12 (wording approved): part of the purge failed after iCloud deleted the files of 1 event: Settings says so
@@ -375,7 +375,7 @@ final class Item276FileCopiesTests: XCTestCase {
         let entry = try XCTUnwrap(purgeEntries(rig.store).first, "an entry")
         XCTAssertEqual(entry.stateChange.flatMap(Event.iCloudMediaPurged(kind:)),
                        Event.ICloudMediaPurged(months: 6, events: 1, failed: true))
-        XCTAssertEqual(SettingsView.purgeNote(result), Self.partialPurge)
+        XCTAssertEqual(SettingsChanges.purgeNote(result), Self.partialPurge)
     }
 
     /// A guard: a purge that failed and confirmed no deletion writes no entry, and Settings says today's words.
@@ -384,7 +384,7 @@ final class Item276FileCopiesTests: XCTestCase {
         let result = await rig.engine.freeUpICloudSpace(monthsOld: 6)
         XCTAssertTrue(result.failed)
         XCTAssertEqual(purgeEntries(rig.store), [], "no entry")
-        XCTAssertEqual(SettingsView.purgeNote(result), Self.failedPurge)
+        XCTAssertEqual(SettingsChanges.purgeNote(result), Self.failedPurge)
     }
 
     // MARK: - gpt6.3-astra's f2e1: a batch whose time ran out
@@ -425,7 +425,7 @@ final class Item276FileCopiesTests: XCTestCase {
         let entry = try XCTUnwrap(purgeEntries(rig.store).first, "an entry")
         XCTAssertEqual(entry.stateChange.flatMap(Event.iCloudMediaPurged(kind:)),
                        Event.ICloudMediaPurged(months: 6, events: 1, failed: true))
-        XCTAssertEqual(SettingsView.purgeNote(result), Self.partialPurge)
+        XCTAssertEqual(SettingsChanges.purgeNote(result), Self.partialPurge)
     }
 
     /// A guard (gpt6.3-astra's f2g3 on 348c9d4): a mixed answer when the time ran out. Of the first event's names iCloud
@@ -454,7 +454,7 @@ final class Item276FileCopiesTests: XCTestCase {
         let entry = try XCTUnwrap(purgeEntries(rig.store).first, "an entry")
         XCTAssertEqual(entry.stateChange.flatMap(Event.iCloudMediaPurged(kind:)),
                        Event.ICloudMediaPurged(months: 6, events: 1, failed: true))
-        XCTAssertEqual(SettingsView.purgeNote(result), Self.partialPurge)
+        XCTAssertEqual(SettingsChanges.purgeNote(result), Self.partialPurge)
     }
 
     /// A guard (f2g3): the task was cancelled just after iCloud answered the batch in full. Under the same account what
@@ -784,7 +784,7 @@ final class Item276FileCopiesTests: XCTestCase {
         XCTAssertEqual(CloudSyncState.recordSynced, Self.recordSynced)
         XCTAssertEqual(EventDetailView.copyNotKnownLine, Self.copyNotKnown)
         let partial = CloudExfiltrator.CloudPurgeResult(eventsExamined: 2, recordsDeleted: 8, failed: true, eventsDeleted: 1)
-        XCTAssertEqual(SettingsView.purgeNote(partial), Self.partialPurge)
+        XCTAssertEqual(SettingsChanges.purgeNote(partial), Self.partialPurge)
     }
 
     // MARK: - Helpers
@@ -799,7 +799,7 @@ final class Item276FileCopiesTests: XCTestCase {
     private func screenRig(status: ProEntitlements.Status = .trial) -> Rig {
         let store = EventStore()
         let entitlements = ProEntitlements(resolvedAs: status)
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
                                                           entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
@@ -817,7 +817,7 @@ final class Item276FileCopiesTests: XCTestCase {
     private func purgeRig(ids: [UUID], cloud: CloudExfiltrator = CloudExfiltrator(),
                           answer: @escaping @MainActor @Sendable ([CKRecord.ID]) async
                               -> CloudExfiltrator.RetentionAccess.DeleteAnswer) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudRetention = .manual
         let store = EventStore()
         cloud.retentionAccessForTesting = CloudExfiltrator.RetentionAccess(

@@ -1,6 +1,6 @@
 # ADR 0040: Preserve a surviving PIN across reinstall
 
-- **Status:** accepted (owner's Option B ruling); shipped in 1.5.1 (58), released 2026-10-12. Reinstall and PIN-recovery phone
+- **Status:** accepted (the developer's Option B ruling); shipped in 1.5.1 (58), released 2026-10-12. Reinstall and PIN-recovery phone
   checks passed on build 56. Amended for 1.8.1 (BACKLOG 148's 5): a recognised reinstall leaves one status entry in
   the new log (Consequences).
 - **Date:** 2026-10-11
@@ -47,12 +47,19 @@ Simulator tests cannot establish the OS's uninstall or biometric behavior.
 
 Amended for 1.8.1: a recognised reinstall (a surviving PIN, no setup marker, no earlier
 local evidence) leaves one status entry in the new log, "Malinois was reinstalled: its
-earlier event log was deleted with the app" (the owner's words since 1.13; until then
+earlier event log was deleted with the app" (the developer's words since 1.13; until then
 "Malinois was reinstalled on this iPhone: the log it kept before is gone"). It is written
 at the first successful iCloud verification, tied to that account so that with Pro and
 iCloud backup on it uploads, or at
 the first watch if that comes first, when it is tied to no account and stays on the phone.
 A damaged credential leaves none. It raises no alert, and the recovery screens are unchanged.
+
+Amended 2026-12-23 (1.17, BACKLOG 290; the developer): until that entry is written the new log is
+empty, and an empty Event Log said "No tamper events have been recorded." While the entry is owed it
+now says the entry's own words first, then what it says of iCloud, where it says something of it. A
+log that other entries have filled by then (a wrong PIN on the resume screen, backup turned off) has
+the same sentence under its header, above its notices; it goes by itself once the entry is written.
+When the entry is written has not changed.
 
 Amended 2026-10-22 (1.8.1, BACKLOG 152's lead 18): while a recovery is pending (a usable PIN
 has to be entered or set first), the automatic re-arm after a crash does not run. A backup

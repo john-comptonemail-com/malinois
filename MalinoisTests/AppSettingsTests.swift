@@ -17,7 +17,7 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(s.captureMode, .clip3, "video is the default capture")
         XCTAssertEqual(s.cameraPosition, .front,
                        "the lens facing whoever handles the phone (ADR 0012); Rear/Auto serve the Vision setup")
-        XCTAssertTrue(s.jammingResponse, "go-loud-if-jammed is on by default")
+        XCTAssertFalse(s.jammingResponse, "Alarm on suspected attack starts off on a new install (BACKLOG 290; it was on before 1.17)")
         XCTAssertEqual(s.responseMode, .alert, "alert message is the default response")
         XCTAssertEqual(s.alertMessage, AppSettings.defaultAlertMessage)
         XCTAssertFalse(s.isEnabled(.audio), "audio is off by default")
@@ -128,6 +128,61 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(d.enabledSensors, [.motion, .audio, .touch], "a blob saved without Touch loads with it (item 83)")
     }
 
+    /// The settings as 1.16 stored them, as text: each is read under the name and the value it was stored with, and stored under
+    /// the same name again. A changed one would put the owner's choice back to its default at the update, with nothing said: the
+    /// camera from Both or Rear to Front, for one. The other tests write and read with the same build, so both sides move together
+    /// (BACKLOG 290, the audit's 99). Every value here is away from its default.
+    func testEverySettingIsReadUnderTheNameItWasStoredUnder() throws {
+        let stored = Data("""
+        {"enabledSensors":["motion","audio","touch"],"sensitivities":["motion","high","audio","low"],"triggerMode":"any",\
+        "gracePeriodSeconds":42,"captureMode":"clip5","cameraPosition":"both","cameraReadiness":"battery",\
+        "deviceLabel":"Study iPhone","illumination":"off","notifyOtherDevices":false,"cloudRetention":"months1",\
+        "jammingResponse":false,"clipAudio":true,"cloudBackup":false,"responseMode":"siren","alertMessage":"Hands off",\
+        "scramblePINPad":true,"requireGuidedAccess":false,"sirenRampUp":false,"biometricUnlock":true,\
+        "guidedAccessDefaultMigration":1}
+        """.utf8)
+        let read = try JSONDecoder().decode(AppSettings.self, from: stored)
+        XCTAssertEqual(read.enabledSensors, [.motion, .audio, .touch])
+        XCTAssertEqual(read.sensitivity(for: .motion), .high)
+        XCTAssertEqual(read.sensitivity(for: .audio), .low)
+        XCTAssertEqual(read.gracePeriodSeconds, 42)
+        XCTAssertEqual(read.captureMode, .clip5)
+        XCTAssertEqual(read.cameraPosition, .both)
+        XCTAssertEqual(read.cameraReadiness, .batterySaver)
+        XCTAssertEqual(read.deviceLabel, "Study iPhone")
+        XCTAssertEqual(read.illumination, .off)
+        XCTAssertFalse(read.notifyOtherDevices)
+        XCTAssertEqual(read.cloudRetention, .months1)
+        XCTAssertFalse(read.jammingResponse)
+        XCTAssertTrue(read.clipAudio)
+        XCTAssertFalse(read.cloudBackup)
+        XCTAssertEqual(read.responseMode, .siren)
+        XCTAssertEqual(read.alertMessage, "Hands off")
+        XCTAssertTrue(read.scramblePINPad)
+        XCTAssertFalse(read.requireGuidedAccess)
+        XCTAssertFalse(read.sirenRampUp)
+        XCTAssertTrue(read.biometricUnlock)
+        func names(_ data: Data) throws -> Set<String> {
+            Set(try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any]).keys)
+        }
+        XCTAssertEqual(try names(JSONEncoder().encode(read)), try names(stored), "and stored under the same names")
+    }
+
+    /// The owner chose Rear or Auto for Vision, for a phone that lies face down: the choice is still there the next time Malinois
+    /// starts. Front would look at the table (BACKLOG 290, the audit's 100). Without Vision neither serves anything, and a start
+    /// goes back to Front, as before.
+    func testRearAndAutoAreKeptAtAStartWhileVisionIsOn() throws {
+        for camera in [CameraChoice.rear, .auto] {
+            for vision in [true, false] {
+                let settings = AppSettings()
+                settings.enabledSensors = vision ? [.motion, .camera, .vision] : [.motion, .camera]
+                settings.cameraPosition = camera
+                let started = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+                XCTAssertEqual(started.cameraPosition, vision ? camera : .front, "\(camera), Vision \(vision ? "on" : "off")")
+            }
+        }
+    }
+
     func testLegacyCaptureModeRawValue() {
         XCTAssertEqual(CaptureMode(rawValue: "clip"), .clip3, "old '3-second clip' raw value migrates")
     }
@@ -232,14 +287,15 @@ final class AppSettingsTests: XCTestCase {
     /// landing during a rear capture gets no front photo, so their captions point at Both. The
     /// Vision tripwire's hint sent a phone lying face down to Both until 1.16, where Vision
     /// watches through the front camera, at the table: since 1.16.1 it names Rear and says so
-    /// (1.17's full review, full-1; BACKLOG 290). No em-dashes on screens.
+    /// (1.17's full review, full-1; BACKLOG 290), and since 1.17 it calls the row "Which camera".
+    /// No em-dashes on screens.
     func testRearAndAutoCaptionsPointAtBothAndTheVisionHintAtRear() {
         for choice in [CameraChoice.rear, .auto] {
             XCTAssertTrue(choice.pickerCaption?.contains("Both uses the front and rear cameras at once") == true, "\(choice)")
         }
         XCTAssertNil(CameraChoice.front.pickerCaption)
         XCTAssertNil(CameraChoice.both.pickerCaption, "Both's caption depends on the device and stays in the view")
-        XCTAssertTrue(CameraChoice.faceDownVisionHint.contains("Camera to Rear, so that Vision watches the room."))
+        XCTAssertTrue(CameraChoice.faceDownVisionHint.contains("Which camera to Rear, so that Vision watches the room."))
         XCTAssertTrue(CameraChoice.faceDownVisionHint.contains("With Both, Vision watches through the front camera"))
         XCTAssertFalse(CameraChoice.faceDownVisionHint.contains("or to Both"))
         for text in [CameraChoice.rear.pickerCaption, CameraChoice.auto.pickerCaption, CameraChoice.faceDownVisionHint] {
@@ -315,36 +371,6 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertTrue(ProEntitlements.earlyAccessProgramOpen, "1.3 ships with Early-Access open")
         XCTAssertTrue(ProEntitlements(resolvedAs: .earlyAccess).proActive, "Early-Access is Pro for every gate")
         XCTAssertNil(ProEntitlements(resolvedAs: .earlyAccess).trialDaysRemaining, "and it has no clock")
-    }
-
-    /// Render the actual Home badge: buying Pro must not remove the existing branding.
-    @MainActor
-    func testPurchasedProKeepsTheEarlyAccessBadge() throws {
-        let purchased = try renderedProBadge(.pro)
-        let earlyAccess = try renderedProBadge(.earlyAccess)
-        let free = try renderedProBadge(.free)
-        XCTAssertEqual(purchased, earlyAccess, "paid and Early-Access Pro have identical visible branding")
-        XCTAssertNotEqual(purchased, free, "the paid badge must not be empty")
-    }
-
-    /// Trial/free messaging is separate; neither gets the permanent-Pro badge.
-    @MainActor
-    func testPermanentProBadgeDoesNotReplaceTrialOrFreeMessaging() throws {
-        let free = try renderedProBadge(.free)
-        XCTAssertEqual(try renderedProBadge(.trial), free)
-        XCTAssertNotEqual(try renderedProBadge(.earlyAccess), free)
-    }
-
-    @MainActor
-    private func renderedProBadge(_ status: ProEntitlements.Status) throws -> Data {
-        let view = HomeProBadge(status: status, showSupport: {})
-            .frame(width: 160, height: 44)
-            .background(Color.black)
-            .environment(\.colorScheme, .dark)
-            .environment(\.dynamicTypeSize, .large)
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 1
-        return try XCTUnwrap(renderer.uiImage?.pngData())
     }
 
     // MARK: - Onboarding

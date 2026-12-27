@@ -48,7 +48,7 @@ final class Item87CloudWipeTests: XCTestCase {
 
     private func makeEngine(store: EventStore, enrollment: CloudEnrollment? = nil) -> MonitoringEngine {
         let cloud = enrollment.map { CloudExfiltrator(enrollment: $0) } ?? CloudExfiltrator()
-        return TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: cloud,
+        return TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
                                                     camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                     timing: EngineCharacterizationTests.fastTiming))
     }

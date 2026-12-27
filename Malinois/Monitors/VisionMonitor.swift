@@ -85,8 +85,8 @@ final class VisionMonitor: SensorMonitor {
     /// a tripwire the owner enabled and is not getting.
     var tapActive: Bool?
     /// Called on the main actor for each frame evaluated, as it reaches `noteReading` (BACKLOG 265's group 3, part 4): what
-    /// says Vision runs, and what ends its outage.
-    var onEvaluatedFrame: (() -> Void)?
+    /// says Vision runs, and what ends its outage. With the time the camera handed the frame over (full-191).
+    var onEvaluatedFrame: ((TimeInterval?) -> Void)?
 
     #if DEBUG
     /// The steady clock a test drives in place of `steadyNow()` (item 190's A7).
@@ -155,9 +155,9 @@ final class VisionMonitor: SensorMonitor {
         case .calibrating:
             break
         case .ok(let changed):
-            noteReading(changed)
+            noteReading(changed, takenAt: frame.takenAt)
         case .trip(let changed, _):
-            noteReading(changed)
+            noteReading(changed, takenAt: frame.takenAt)
             guard !hasTripped else { return }
             hasTripped = true
             // A slow trip, the quick check under its limit, keeps the still of the reference it compared against for its
@@ -236,10 +236,10 @@ final class VisionMonitor: SensorMonitor {
     /// A frame read: the row's reading, the first once the warm-up the engine asked for has finished ending "No frames"; a
     /// frame that only re-anchors (around a capture, or after a long cold spell) reads nothing (codex-3 on 424d8ce,
     /// codex-2 on 63e77b0).
-    private func noteReading(_ changed: Double) {
+    private func noteReading(_ changed: Double, takenAt: TimeInterval?) {
         lastChanged = changed
         if warmedUp { stoodDown = false }
-        onEvaluatedFrame?()
+        onEvaluatedFrame?(takenAt)
     }
 
     /// After a real trigger the scene may legitimately be different (someone is now standing
@@ -258,6 +258,15 @@ final class VisionMonitor: SensorMonitor {
     func suppress(for interval: TimeInterval) {
         suppressedUntil = steadyNow() + interval
         warmedUp = true
+    }
+
+    /// How long Vision waits once a light of Malinois's own has gone off, before it takes what it sees as the new normal.
+    static let waitAfterALight: TimeInterval = 1
+
+    /// A light of Malinois's own went off, the screen's or the lamp's (BACKLOG 290's full-66), or the network's alarm with its bright screen ended:
+    /// the room it lit is dark again, which is no movement. Frames are ignored for a moment and then re-anchor, as after a capture's start. A pause that ends later stands.
+    func lightWentOff() {
+        suppressedUntil = max(suppressedUntil ?? 0, steadyNow() + Self.waitAfterALight)
     }
 
     func recentTrace() -> [Double] { detector.trace }

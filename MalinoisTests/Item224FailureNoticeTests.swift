@@ -42,6 +42,15 @@ final class Item224FailureNoticeTests: XCTestCase {
         XCTAssertTrue(store.setAsideNotListed)
         let shown = try home(store)
         XCTAssertTrue(shown.contains(HomeView.setAsideNotListedNotice), "\(shown)")
+        // The Event Log says it too, in place of its all-clear (full-194; BACKLOG 290, the second round). Red: not a word.
+        let cloud = CloudExfiltrator()
+        let entitlements = ProEntitlements(resolvedAs: .free)
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud, camera: FakeCamera(),
+                                                          entitlements: entitlements, timing: EngineCharacterizationTests.fastTiming))
+        let log = try shownOnScreen(NavigationStack { EventLogView() }
+            .environmentObject(engine).environmentObject(cloud).environmentObject(store).environmentObject(entitlements)).shown
+        XCTAssertTrue(log.contains(HomeView.setAsideNotListedNotice), "\(log)")
+        XCTAssertFalse(log.contains("No tamper events have been recorded."), "\(log)")
     }
 
     /// A guard, green before the fix and after: a plain log that cannot be decoded is set aside and listed, and Home says
@@ -68,7 +77,7 @@ final class Item224FailureNoticeTests: XCTestCase {
 
     /// A retention choice this build does not know (a later build's) becomes Keep forever; nothing else is reset.
     func testARetentionSettingThatCannotBeReadBecomesKeepForever() throws {
-        let saved = AppSettings()
+        let saved = AppSettings(alarm: true)
         saved.cloudRetention = .months3
         saved.gracePeriodSeconds = 42
         var dict = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any])
@@ -80,7 +89,7 @@ final class Item224FailureNoticeTests: XCTestCase {
 
     /// A guard, green before the fix and after: settings saved before the retention setting existed keep its default.
     func testSettingsFromBeforeTheRetentionSettingKeepItsDefault() throws {
-        var dict = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(AppSettings())) as? [String: Any])
+        var dict = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(AppSettings(alarm: true))) as? [String: Any])
         dict.removeValue(forKey: "cloudRetention")
         let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONSerialization.data(withJSONObject: dict))
         XCTAssertEqual(decoded.cloudRetention, .months12)
@@ -90,7 +99,7 @@ final class Item224FailureNoticeTests: XCTestCase {
 
     /// What the real Home shows over `store`.
     private func home(_ store: EventStore) throws -> [String] {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         let entitlements = ProEntitlements(resolvedAs: .free)
         let cloud = CloudExfiltrator()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,

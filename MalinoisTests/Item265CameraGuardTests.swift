@@ -27,7 +27,15 @@ final class Item265CameraGuardTests: XCTestCase {
     /// Files a test made, removed at its end.
     private var files: [URL] = []
 
+    override func setUp() {
+        super.setUp()
+        // Where a clip waits until the log takes it: there for each test, whatever ran before, so that only the test of a new install
+        // depends on Malinois to make it (BACKLOG 290, the audit's 280).
+        try? FileManager.default.createDirectory(at: CameraController.pendingClipsFolder, withIntermediateDirectories: true)
+    }
+
     override func tearDown() {
+        MainActor.assumeIsolated { IOSMethods.putBack() }
         for camera in cameras { camera.testHooks.withLock { $0 = CameraController.TestHooks() } }
         cameras = []
         for file in files { try? FileManager.default.removeItem(at: file) }
@@ -151,6 +159,44 @@ final class Item265CameraGuardTests: XCTestCase {
         XCTAssertEqual(CaptureGuard.photoRequest(wantFlash: false, facts: facts).quality, .speed, "made within it")
     }
 
+    /// Each photo asks iOS to leave its shutter sound out where its own output can, one camera's and each of Both's; where the
+    /// output can't, as in the countries where iOS always plays the sound, the photo is asked for as before, since Apple's call
+    /// raises on such a request, ending the app (full-32; BACKLOG 290; the owner, 2026-12-22). Red: no photo asked, so each
+    /// clicked with the ringer on, in Stealth too.
+    func testEachPhotoLeavesTheShutterSoundOutWhereItsOutputCan() async throws {
+        let camera = makeCamera()
+        let asked = Asked()
+        standIn(camera, asked) { slot, _ in
+            var facts = Self.valid
+            facts.shutterSoundSuppressible = slot != .rear
+            return facts
+        }
+        _ = try await camera.captureStill(hardwareFlash: false)
+        _ = await camera.captureBothStills(rearHardwareFlash: false) { _, _ in }
+        let quiet = Dictionary(asked.photos.map { ($0.slot, $0.request.withoutShutterSound) }, uniquingKeysWith: { first, _ in first })
+        XCTAssertEqual(quiet[.single], true, "one camera")
+        XCTAssertEqual(quiet[.front], true, "Both's front")
+        XCTAssertEqual(quiet[.rear], false, "a control: Both's rear, whose output can't")
+
+        let elsewhere = makeCamera()
+        let askedThere = Asked()
+        standIn(elsewhere, askedThere)   // `valid` says nothing of it: not supported
+        _ = try await elsewhere.captureStill(hardwareFlash: true)
+        XCTAssertEqual(askedThere.photos.map(\.request.withoutShutterSound), [false], "a control: never asked where it isn't supported")
+    }
+
+    /// The REC badge is no part of it (the owner, 2026-12-22; Apple's guideline 2.5.14): it shows on the armed screen whenever a
+    /// camera session runs, on no other condition than the PIN pad's own badge, and what it follows is set in one place, from
+    /// the sessions' own notices. A guard, on both sides of the change.
+    func testTheRECBadgeFollowsTheCameraSessionAlone() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let armed = try String(contentsOf: root.appendingPathComponent("Malinois/Views/ArmedView.swift"), encoding: .utf8)
+        XCTAssertTrue(armed.contains("if camera.isRecordingActive && !engine.disarmEntryActive {\n                RecordingIndicator()"))
+        let controller = try String(contentsOf: root.appendingPathComponent("Malinois/Services/CameraController.swift"), encoding: .utf8)
+        XCTAssertTrue(controller.contains("let running = self.session.isRunning || self.mcSession.isRunning"))
+        XCTAssertEqual(controller.components(separatedBy: "self.isRecordingActive = ").count - 1, 1, "set in one place")
+    }
+
     /// The flash mode submitted is always one the output supports: on when asked and supported, else off. Red at its red
     /// commit: the mode came from the output's own list, read apart from the facts the guard checks.
     func testTheFlashModeSubmittedIsOneTheOutputSupports() async throws {
@@ -169,6 +215,37 @@ final class Item265CameraGuardTests: XCTestCase {
         }
         _ = try await camera.captureStill(hardwareFlash: true)
         XCTAssertEqual(asked.photos.map(\.request.flash), [.on, .off], "on where supported; off where only off is")
+        // With both cameras the light is the rear's: without it the rear photo of a dark room shows nothing (BACKLOG 290, the audit's 275).
+        let ofBoth = Asked()
+        standIn(camera, ofBoth)
+        _ = await camera.captureBothStills(rearHardwareFlash: true) { _, _ in }
+        let light = Dictionary(ofBoth.photos.map { ($0.slot, $0.request.flash) }, uniquingKeysWith: { first, _ in first })
+        XCTAssertEqual(light, [.front: .off, .rear: .on], "both cameras: the rear's")
+    }
+
+    /// An iPad whose rear camera has no flash, armed with the capture light on: a photo that asks its output for the light there ends
+    /// Malinois, and nothing watches the iPad any more. So what the guard goes by is the output's own word on its flash modes, not the
+    /// three a phone has. Asked here of an output in no camera setup, which the guard then refuses, so Apple's photo call is not reached
+    /// (BACKLOG 290, the audit's 66). The same goes for the quality: with both cameras an output allows less than with one, and a photo that
+    /// asks for more ends Malinois too (the audit's 279).
+    func testTheFlashModesAPhotoGoesByAreItsOutputsOwn() async throws {
+        let camera = makeCamera()
+        let gathered = Gathered()
+        camera.testHooks.withLock {
+            $0.cameraRuns = true
+            $0.facts = { _, facts in
+                gathered.note(facts)
+                return facts
+            }
+        }
+        _ = try? await camera.captureStill(hardwareFlash: true)
+        let facts = try XCTUnwrap(gathered.facts, "the guard gathered none - a control")
+        let own = Set(AVCapturePhotoOutput().supportedFlashModes)
+        XCTAssertNotEqual(own, [.off, .on, .auto], "an output in no setup says it has all three here, so this can't tell - a control")
+        XCTAssertEqual(facts.supportedFlashModes, own, "as such an output answers")
+        let most = AVCapturePhotoOutput().maxPhotoQualityPrioritization
+        XCTAssertNotEqual(most, .quality, "an output in no setup allows the highest quality here, so this can't tell - a control")
+        XCTAssertEqual(facts.maximumQuality, most, "and the quality it allows")
     }
 
     // MARK: - The guard at the call: clips
@@ -293,10 +370,91 @@ final class Item265CameraGuardTests: XCTestCase {
         XCTAssertEqual(collected, started.url, "the clip's own file is collected")
     }
 
+    /// iOS says that a clip is finished by calling Malinois's own method for it, and says so even while the camera hangs. The file goes to
+    /// its event there and then, with the camera it is from, and to whoever waits for the clip's end, also when iOS ended it with an error
+    /// and left a file that plays, as on a full iPhone. Otherwise the clip stays in its waiting place, is deleted after a month, and the
+    /// event says that the capture failed; with both cameras, one clip could take the other's place. One camera, then both (BACKLOG 290,
+    /// the audit's 273, 276, 277 and 283).
+    func testAFinishedClipIsHandedOverAsIOSReportsIt() async throws {
+        let camera = makeCamera()
+        let asked = Asked()
+        standIn(camera, asked)
+        let handed = HandedOver()
+        camera.setFinalizedClipHandler { file, lens in handed.add(file, lens) }
+        _ = await camera.beginClip(torch: false)
+        let clip = try recordedClip(asked, slot: .single)
+        let end = Task { try await camera.endClip() }
+        let waits = await eventually { camera.waitersForTesting().stops == [.single] }
+        XCTAssertTrue(waits, "the clip's end waits for iOS - a control")
+        let output: AVCaptureMovieFileOutput = try own("movieOutput", of: camera)
+        camera.fileOutput(output, didFinishRecordingTo: clip, from: [],
+                          error: NSError(domain: AVFoundationErrorDomain, code: AVError.Code.diskFull.rawValue,
+                                         userInfo: [AVErrorRecordingSuccessfullyFinishedKey: true]))
+        XCTAssertEqual(handed.all, [clip: .front], "handed over at once, not when the camera's queue gets to it")
+        await finishStops(of: camera, [.single: clip])
+        let ended = try? await end.value
+        XCTAssertEqual(ended, clip, "the file, not the error")
+
+        let ofBoth = HandedOver()
+        camera.setFinalizedClipHandler { file, lens in ofBoth.add(file, lens) }
+        _ = await camera.beginBothClips(rearTorch: false)
+        let front = try recordedClip(asked, slot: .front), rear = try recordedClip(asked, slot: .rear)
+        let collected = HandedOver()
+        let endOfBoth = Task { await camera.endBothClips { file, lens in collected.add(file, lens) } }
+        let bothWait = await eventually { camera.waitersForTesting().stops == [.front, .rear] }
+        XCTAssertTrue(bothWait, "both clips' ends wait for iOS - a control")
+        let frontOutput: AVCaptureMovieFileOutput = try own("frontMovieOutput", of: camera)
+        let rearOutput: AVCaptureMovieFileOutput = try own("rearMovieOutput", of: camera)
+        camera.fileOutput(frontOutput, didFinishRecordingTo: front, from: [], error: nil)
+        camera.fileOutput(rearOutput, didFinishRecordingTo: rear, from: [], error: nil)
+        XCTAssertEqual(ofBoth.all, [front: .front, rear: .rear], "both handed over at once, each as its own camera's")
+        await finishStops(of: camera, [.front: front, .rear: rear])
+        _ = await endOfBoth.value
+        XCTAssertEqual(collected.all, [front: .front, rear: .rear], "and at the clips' end")
+    }
+
+    /// The first clip of a Malinois just installed: the place where clips wait isn't there yet, and Malinois makes it. Were it not made, no
+    /// clip would ever be recorded on that iPhone, and Home would say that clip storage is full; an iPhone that had an earlier version
+    /// has the place, so the developer's own would not show it (BACKLOG 290, the audit's 280).
+    func testANewInstallHasRoomForItsFirstClip() async throws {
+        let folder = CameraController.pendingClipsFolder, manager = FileManager.default
+        let aside = manager.temporaryDirectory.appendingPathComponent("item290-" + UUID().uuidString)
+        try manager.moveItem(at: folder, to: aside)   // with what an earlier run may have left in it
+        defer {
+            try? manager.removeItem(at: folder)
+            try? manager.moveItem(at: aside, to: folder)
+        }
+        let room = await makeCamera().hasRoomForClips(outputs: 1)
+        XCTAssertTrue(room, "the first clip has somewhere to go")
+    }
+
+    // MARK: - After a capture that was given up
+
+    /// A capture that ran out of time, or that the disarm cut short, is given up, and until the camera has stopped it takes nothing new. Then
+    /// it takes photos and clips again. Were that forgotten, there would be no photo and no clip in this armed session or any later one,
+    /// until Malinois is closed and opened again (BACKLOG 290, the audit's 266).
+    func testAfterACaptureIsGivenUpTheCameraTakesTheNext() async throws {
+        let camera = makeCamera()
+        let asked = Asked()
+        standIn(camera, asked)
+        camera.quarantineCapture()
+        do {
+            _ = try await camera.captureStill(hardwareFlash: false)
+            XCTFail("a photo was taken before the camera had stopped - a control")
+        } catch {
+            XCTAssertEqual(error as? CameraController.CameraError, .timedOut, "nothing new until the camera has stopped - a control")
+        }
+        await camera.finishCaptureQuarantine()
+        let next = try? await camera.captureStill(hardwareFlash: false)
+        XCTAssertEqual(next?.data, Self.photoBytes, "the next photo")
+    }
+
     // MARK: - The backstop (glm-5.3-1)
 
     /// Apple's last callback for a photo, alone, ends that photo's wait as a failed capture. Red at its red commit: the
-    /// photo waited on (released by the test afterwards).
+    /// photo waited on (released by the test afterwards). The callback comes in at Malinois's own method for it, as iOS calls it: a photo
+    /// that iOS ends without a picture and without an error would otherwise be waited for for ever, and the camera would be busy for every
+    /// later photo and clip until Malinois is closed (BACKLOG 290, the audit's 281).
     func testThePhotosLastCallbackAloneEndsItsWait() async throws {
         let camera = makeCamera()
         let asked = Asked()
@@ -304,7 +462,8 @@ final class Item265CameraGuardTests: XCTestCase {
         let answer = Answer()
         let task = Task { await answer.take { try await camera.captureStill(hardwareFlash: false).data } }
         let id = try await askedPhoto(asked, slot: .single)
-        camera.photoCaptureFinished(id: id, error: nil)
+        let itsSettings = try await settings(ofPhoto: id)
+        camera.photoOutput(AVCapturePhotoOutput(), didFinishCaptureFor: itsSettings, error: nil)
         let ended = await eventually { answer.count > 0 }
         camera.photoProcessed(id: id, data: nil, error: CameraController.CameraError.timedOut)   // releases a photo still waiting
         await task.value
@@ -436,7 +595,154 @@ final class Item265CameraGuardTests: XCTestCase {
                      "the tap off: nothing")
     }
 
+    // MARK: - iOS's own notices about the camera (BACKLOG 290, the gaps of the tests' audit)
+
+    /// A call, another app or iOS itself takes the camera from an armed phone, gives it back, or ends its session with an error, with
+    /// one camera in use or with both: the engine hears each. Unheard, Vision would be blind from then on with no entry in the log and
+    /// no line on Home, the camera would not be started again, and a photo lost meanwhile not taken again. Each notice is posted as iOS
+    /// posts it, on the session it is about (the audit's 62, 63 and 64). And while the camera is away, a photo that fails is known to have
+    /// failed for that, or it would not be taken again once the camera is back (the audit's 267).
+    func testIOSsNoticesOfEitherCameraSessionReachTheEngine() async throws {
+        let camera = makeCamera()
+        let heard = Heard()
+        camera.onSessionEvent = { event in
+            switch event {
+            case .interrupted(let reason): heard.add(reason.rawValue)
+            case .interruptionEnded: heard.add("ended")
+            case .runtimeError(let words): heard.add(words)   // the Simulator reports errors of its own for each camera: ours has our words
+            }
+        }
+        for name in ["session", "mcSession"] {   // the one camera's, and the two cameras'
+            let session = try captureSession(name, of: camera)
+            let center = NotificationCenter.default
+            let ours = "an error the test reports of \(name) \(UUID().uuidString)"
+            heard.forget()
+            center.post(name: AVCaptureSession.wasInterruptedNotification, object: session, userInfo: [
+                AVCaptureSessionInterruptionReasonKey: AVCaptureSession.InterruptionReason.videoDeviceInUseByAnotherClient.rawValue])
+            let taken = await eventually { heard.all.contains(CaptureInterruptionReason.anotherApp.rawValue) }
+            XCTAssertTrue(taken, "\(name) taken by another app: \(heard.all)")
+            camera.beginCaptureAttempt()   // a photo asked for meanwhile
+            let why = await camera.interruptionReason()
+            XCTAssertEqual(why, .anotherApp, "\(name): why that photo fails")
+            center.post(name: AVCaptureSession.interruptionEndedNotification, object: session)
+            let back = await eventually { heard.all.contains("ended") }
+            XCTAssertTrue(back, "\(name) given back: \(heard.all)")
+            let over = await camera.interruptionReason()
+            XCTAssertNil(over, "\(name): and a later photo's failure is its own - a control")
+            center.post(name: AVCaptureSession.runtimeErrorNotification, object: session, userInfo: [
+                AVCaptureSessionErrorKey: NSError(domain: "Item265CameraGuardTests", code: 1, userInfo: [NSLocalizedDescriptionKey: ours])])
+            let failed = await eventually { heard.all.contains(ours) }
+            XCTAssertTrue(failed, "\(name) ended with an error: \(heard.all)")
+        }
+    }
+
+    // MARK: - The camera's setups, with iOS's camera and microphone stood in (BACKLOG 290, the gaps of the tests' audit)
+
+    /// iOS reports a camera that didn't come up in the same quiet way as one that a call holds for a while, and Malinois tells them apart. With
+    /// both cameras in use, one that didn't come up is replaced by the front camera alone; taken for the other, Malinois would wait for
+    /// the end of a call that never was, and no event of that armed session would have a photo or a clip (the audit's 269).
+    func testAStartThatFailsIsToldFromOneThatIOSInterrupted() async throws {
+        let phone = try await CameraStandIn()
+        for left in [CameraWarmState.running, .interrupted, .notRunning] {
+            let camera = makeCamera()
+            camera.testHooks.withLock {
+                $0.multiCamSupported = true
+                $0.multiCamRebuilt = true
+            }
+            phone.leave(left)
+            let both = try await camera.warmUpMultiCam(forClips: false)
+            XCTAssertEqual(both.state, left, "both cameras")
+            let front = try await camera.warmUpForEngine(forClips: false, camera: .front, admission: camera.moveAdmissionCount())
+            XCTAssertEqual(front, left, "one camera")
+        }
+    }
+
+    /// One camera's setup for clips with sound, on the rear camera. What it takes is recorded as the rear camera's, in the log, in iCloud and
+    /// in the signed record (the audit's 278). A camera that was kept ready is started again once Sound has given the microphone up, or
+    /// the clip is silent (270). And after the siren of an attack alarm, which takes the microphone out of the setup, the next clip's
+    /// setup has it again; otherwise every later clip is silent, and nothing says so (271). That iOS then records sound, only a phone shows.
+    func testTheOneCamerasSetupKeepsItsMicrophoneAndItsLens() async throws {
+        let phone = try await CameraStandIn()
+        let camera = makeCamera()
+        let asked = Asked()
+        standIn(camera, asked)
+        camera.clipAudio = true
+        _ = try await camera.warmUp(forClips: true, camera: .rear)
+        XCTAssertEqual(phone.attached, [.camera, .microphone], "CameraStandIn: the setup didn't take in what it gives out - a control")
+        let clip = await camera.beginClip(torch: false)
+        XCTAssertEqual(clip, .rear, "a clip")
+        finishRecordings(camera, asked)
+        let photo = try await camera.captureStill(hardwareFlash: false)
+        XCTAssertEqual(photo.lens, .rear, "a photo")
+
+        phone.forgetCalls()
+        _ = try await camera.warmUpForAudioHandoff(camera: .rear, deadline: Date().addingTimeInterval(60))
+        XCTAssertEqual(phone.calls, ["stop", "start"], "started again with the microphone")
+
+        await camera.dropMicAndWait()
+        XCTAssertEqual(phone.attached, [.camera], "the siren has the microphone - a control")
+        _ = try await camera.warmUp(forClips: true, camera: .rear)
+        XCTAssertEqual(phone.attached, [.camera, .microphone], "the microphone is back for the next clip")
+    }
+
     // MARK: - Helpers
+
+    /// One of the controller's two capture sessions, by its field's name.
+    private func captureSession(_ name: String, of camera: CameraController) throws -> AVCaptureSession { try own(name, of: camera) }
+
+    /// One of the controller's own objects, by its field's name. Read as Objective-C reads a field: a Mirror would have to copy `testHooks`
+    /// on its way there, a lock, which can't be copied.
+    private func own<Thing>(_ name: String, of camera: CameraController) throws -> Thing {
+        let field = try XCTUnwrap(class_getInstanceVariable(CameraController.self, name), "the controller has no field \(name)")
+        return try XCTUnwrap(object_getIvar(camera, field) as? Thing, "\(name) is no \(Thing.self)")
+    }
+
+    /// The file of the last clip started on `slot`, written as iOS leaves one.
+    private func recordedClip(_ asked: Asked, slot: Slot) throws -> URL {
+        let url = try XCTUnwrap(asked.recordings.last { $0.slot == slot }?.url, "no clip was started on \(slot)")
+        try Data("item-290-\(slot)".utf8).write(to: url)
+        files.append(url)
+        return url
+    }
+
+    /// Waits until the clips' ends have had their answer from iOS. One still waiting is let go, so that the test ends.
+    private func finishStops(of camera: CameraController, _ clips: [Slot: URL]) async {
+        let answered = await eventually { camera.waitersForTesting().stops.isEmpty }
+        XCTAssertTrue(answered, "iOS's report reached the clip it is about - a control")
+        for (slot, url) in clips { camera.recordingDidFinish(slot: slot, at: url, error: nil) }
+    }
+
+    /// What iOS names a photo by when it reports on it, which only iOS makes: an object of that class that answers with the photo's number.
+    private func settings(ofPhoto id: Int64) async throws -> AVCaptureResolvedPhotoSettings {
+        let number: @convention(block) @Sendable (AVCaptureResolvedPhotoSettings) -> Int64 = { _ in id }
+        try await MainActor.run {
+            try IOSMethods.exchange("uniqueID", of: AVCaptureResolvedPhotoSettings.self, for: imp_implementationWithBlock(number),
+                                    by: "a photo's settings")
+        }
+        return try IOSMethods.made(AVCaptureResolvedPhotoSettings.self)
+    }
+
+    /// The clips handed over, each with the camera it was said to be from last.
+    final class HandedOver: Sendable {
+        private let state = Mutex<[URL: CameraChoice]>([:])
+        func add(_ clip: URL, _ lens: CameraChoice) { state.withLock { $0[clip] = lens } }
+        var all: [URL: CameraChoice] { state.withLock { $0 } }
+    }
+
+    /// The facts the guard gathered last, as the camera had them.
+    final class Gathered: Sendable {
+        private let state = Mutex<Facts?>(nil)
+        func note(_ facts: Facts) { state.withLock { $0 = facts } }
+        var facts: Facts? { state.withLock { $0 } }
+    }
+
+    /// What the engine would have heard of the camera, in order.
+    final class Heard: Sendable {
+        private let state = Mutex<[String]>([])
+        func add(_ words: String) { state.withLock { $0.append(words) } }
+        func forget() { state.withLock { $0 = [] } }
+        var all: [String] { state.withLock { $0 } }
+    }
 
     /// A fact made wrong, with the refusal it brings.
     struct Fault: Sendable {

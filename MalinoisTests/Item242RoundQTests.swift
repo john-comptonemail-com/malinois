@@ -174,7 +174,7 @@ final class Item242RoundQTests: XCTestCase {
 
     /// Settings' Security footer, as shown, without repeating the Require Guided Access caption.
     func testSettingsSecurityFooterSaysAForcedRestartStillEndsTheArmedSession() throws {
-        let shown = try settingsShownOnScreen()
+        let shown = try settingsShownOnScreen(.security)
         let footer = try XCTUnwrap(shown.first { $0.hasPrefix("A forced restart still ends the armed session") },
                                    "the footer is not among the \(shown.count) texts Settings shows")
         XCTAssertEqual(footer, "A forced restart still ends the armed session, even under Guided Access. Malinois coaches "

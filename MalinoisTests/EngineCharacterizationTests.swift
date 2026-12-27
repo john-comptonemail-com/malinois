@@ -62,7 +62,7 @@ final class EngineCharacterizationTests: XCTestCase {
 
     private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
                          _ configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         configure(settings)
@@ -1044,6 +1044,67 @@ final class EngineCharacterizationTests: XCTestCase {
         rig.engine.disarm()
     }
 
+    /// Somebody touches the armed screen and keeps the finger there: the touch may be the start of the owner's hold, and it is warned
+    /// of all the same. Put off for as long as the finger is down, the warning would never come if it is lifted before the PIN pad
+    /// opens (BACKLOG 290, the audit's 51).
+    func testAFingerKeptOnTheArmedScreenHoldsNoWarningBack() {
+        var timing = Self.fastTiming
+        timing.disarmCandidateWindow = 30   // the finger stays down through the test
+        timing.alertDuration = 5
+        let rig = makeRig(timing: timing) { $0.enabledSensors = [.touch]; $0.responseMode = .alert }
+        arm(rig)
+        defer { rig.engine.disarm() }
+        rig.engine.noteDisarmCandidate()
+        rig.engine.reportTouch()
+        XCTAssertTrue(pump(until: { rig.engine.alertActive }, timeout: 3), "the warning, with the finger still there")
+        XCTAssertFalse(rig.engine.disarmEntryActive, "and no PIN pad - a control")
+    }
+
+    /// Somebody taps the armed screen, or holds it until the PIN pad opens and taps Cancel, and picks the phone up at once. The owner's
+    /// right PIN, later, does not mark that as the owner's own handling: the tap's end, and Cancel, end what may be the owner's
+    /// (BACKLOG 290, the audit's 52 and 53). With the pad left open it is marked, so the mark could have come.
+    func testWhatFollowsATapOrACancelledPadIsNotTheOwners() {
+        var timing = Self.fastTiming
+        timing.disarmCandidateWindow = 30   // open to the end of the test, unless something closes it
+        timing.disarmEntryTimeout = 30
+        timing.disarmEntryCeiling = 60
+        /// A finger comes down on the armed screen, and that touch has been answered.
+        func pressDown(_ rig: Rig) {
+            rig.engine.noteDisarmCandidate()
+            rig.engine.reportTouch()
+            XCTAssertTrue(pump(until: { rig.engine.state == .armed }, timeout: 3), "the touch is answered - a control")
+        }
+        /// Whether the right PIN marks as the owner's a movement that comes just after `handling`.
+        func isMarkedAsTheOwners(after handling: (Rig) -> Void) -> Bool {
+            let rig = makeRig(timing: timing) { $0.enabledSensors = [.motion]; $0.responseMode = .stealth }
+            arm(rig)
+            handling(rig)
+            let earlier = Set(rig.store.events.map(\.id))
+            func movement() -> Event? { rig.store.events.first { !earlier.contains($0.id) && $0.triggeredSensors == [.motion] } }
+            rig.engine.handleTrip(.motion)
+            XCTAssertTrue(pump(until: { movement() != nil && rig.engine.state == .armed }, timeout: 3), "picked up - a control")
+            if !rig.engine.disarmEntryActive {   // the owner's own hold, later
+                pressDown(rig)
+                rig.engine.beginDisarmEntry()
+            }
+            rig.engine.disarm()   // the right PIN
+            return movement()?.ownerAttributed == true
+        }
+        XCTAssertFalse(isMarkedAsTheOwners { rig in
+            pressDown(rig)
+            rig.engine.cancelDisarmCandidate()
+        }, "after a tap")
+        XCTAssertFalse(isMarkedAsTheOwners { rig in
+            pressDown(rig)
+            rig.engine.beginDisarmEntry()
+            rig.engine.endDisarmEntry()
+        }, "after Cancel")
+        XCTAssertTrue(isMarkedAsTheOwners { rig in
+            pressDown(rig)
+            rig.engine.beginDisarmEntry()
+        }, "with the pad still open - a control")
+    }
+
     /// The pad closes on its own after the inactivity timeout (compressed here), and the engine
     /// returns to covert, still armed.
     func testThePadTimesOutOnInactivityAndTheWatchContinues() {
@@ -1688,10 +1749,16 @@ final class EngineCharacterizationTests: XCTestCase {
     }
 
     /// A failed push registration matters only while Cross-device alerts are on: with them off,
-    /// Home says nothing (notificationNotice's `notifyOtherDevices`; ME99).
+    /// Home says nothing (notificationNotice's `notifyOtherDevices`; ME99). iOS's own refusal is given, through the app's
+    /// delegate: were it only written to the system log, Home would never say that this device can't receive the alerts of the
+    /// owner's other devices (BACKLOG 290, the audit's 150).
     func testThePushRegistrationNoticeFollowsTheCrossDeviceSwitch() async {
-        RemotePushCoordinator.shared.registrationFailed = true
+        let delegate = AppDelegate()
         defer { RemotePushCoordinator.shared.registrationFailed = false }
+        delegate.application(UIApplication.shared,
+                             didFailToRegisterForRemoteNotificationsWithError: CocoaError(.featureUnsupported))
+        let told = await Item265Rig.waitUntil(timeout: 3) { RemotePushCoordinator.shared.registrationFailed }
+        XCTAssertTrue(told, "iOS's refusal is passed on")
         let rig = makeRig { $0.notifyOtherDevices = false }
         await rig.engine.refreshNotificationHealth()
         XCTAssertNil(rig.engine.notificationNotice, "alerts off: a failed registration is not worth a notice")
@@ -1706,7 +1773,7 @@ final class EngineCharacterizationTests: XCTestCase {
         let cloud = CloudExfiltrator()
         _ = await cloud.fetchRecentEvents()   // no account here: the fetch fails
         XCTAssertTrue(cloud.lastFetchFailed)
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: EventStore(), cloud: cloud,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(), cloud: cloud,
                                                           camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .free),
                                                           timing: Self.fastTiming))
@@ -1717,17 +1784,27 @@ final class EngineCharacterizationTests: XCTestCase {
     /// Sixteen triggers inside the flood window, from three tripwires that are on taking turns so none
     /// passes its own bar, are a flood: an attacker alternating sources cannot stay under the
     /// per-tripwire count (isAggregateFlood; ME97). The seventeenth is counted into the flood's record, which names its
-    /// tripwire too.
+    /// tripwire too, and ends with it: twenty minutes of tampering are not logged as a few seconds. Incidents of longer ago
+    /// don't count towards a flood, or from an armed session's sixteenth on, every visit would be taken for noise. And a flood takes
+    /// one photo every twenty seconds, not one for each trip, or it would fill the log and use up iCloud's 1 GB (BACKLOG 290, the
+    /// audit's 243 to 245).
     func testSixteenTriggersFromAlternatingTripwiresAreAFlood() {
-        let rig = makeRig { $0.captureMode = .photo; $0.cameraPosition = .front }
+        var timing = Self.fastTiming
+        timing.floodCaptureInterval = 20   // the app's own; the test moves the last photo's time instead of waiting
+        timing.sustainedIdleClear = 10     // the flood outlasts the test
+        let rig = makeRig(timing: timing) { $0.captureMode = .photo; $0.cameraPosition = .front }
         rig.engine.evidencePushForTesting = { _ in .init(syncState: .synced, metaFailureWasInterference: nil) }
         arm(rig)
+        // Fifteen incidents earlier in this armed session, the last of them 61 seconds ago.
+        rig.engine.tripResponder.recentTriggerTimes = Array(repeating: Date().addingTimeInterval(-61),
+                                                            count: MonitoringEngine.aggregateFloodThreshold)
         let sensors: [SensorType] = [.motion, .power, .touch]   // on, as a new install has them
         XCTAssertTrue(rig.settings.enabledSensors.isSuperset(of: sensors), "a control: the phone can make this sequence")
         for index in 0..<MonitoringEngine.aggregateFloodThreshold {   // fifteen ordinary triggers
             rig.engine.handleTrip(sensors[index % sensors.count])
-            XCTAssertTrue(pump(until: { rig.engine.state == .armed && rig.camera.stills.count == index + 1 }, timeout: 3),
-                          "trigger \(index + 1) is handled on its own")
+            guard pump(until: { rig.engine.state == .armed && rig.camera.stills.count == index + 1 }, timeout: 3) else {
+                return XCTFail("trigger \(index + 1) is handled on its own")
+            }
         }
         XCTAssertNil(rig.engine.escalation, "fifteen is not yet a flood")
         rig.engine.handleTrip(.motion)   // the sixteenth
@@ -1736,12 +1813,24 @@ final class EngineCharacterizationTests: XCTestCase {
         func incidents() -> [Event] { rig.store.events.filter { !$0.isStateChange && !$0.triggeredSensors.isEmpty } }
         let before = Set(incidents().map(\.id))
         XCTAssertEqual(before.count, 16)
+        let ended = incidents().first { $0.sustainedCount != nil }?.endDate
         rig.engine.handleTrip(.power)   // the seventeenth joins it
         settle(0.2)
         XCTAssertEqual(Set(incidents().map(\.id)), before, "the seventeenth makes no record of its own")
         let flood = incidents().filter { $0.sustainedCount != nil }
         XCTAssertEqual(flood.map(\.sustainedCount), [2], "it is counted into the flood's record, one of the sixteen")
         XCTAssertEqual(flood.first?.triggeredSensors, [.motion, .power], "which names its tripwire beside the sixteenth's")
+        XCTAssertGreaterThan(flood.first?.endDate ?? .distantPast, ended ?? .distantFuture, "and ends with it")
+
+        let stills = rig.camera.stills.count
+        rig.engine.tripResponder.lastFloodCapture = Date().addingTimeInterval(-21)
+        rig.engine.handleTrip(.touch)
+        XCTAssertTrue(pump(until: { rig.camera.stills.count == stills + 1 && !rig.engine.tripResponder.cadenceCaptureBusy }, timeout: 3),
+                      "after twenty seconds the flood's next photo - a control")
+        rig.engine.handleTrip(.motion)
+        rig.engine.handleTrip(.power)
+        settle(0.2)   // the photo before was asked of the camera within a few hundredths of a second
+        XCTAssertEqual(rig.camera.stills.count, stills + 1, "and none for the trips just after it")
         rig.engine.disarm()
     }
 

@@ -1,10 +1,10 @@
 # ADR 0087: A set-aside log's Share leaves out the photos and clips the current log names
 
-- **Status:** accepted. BACKLOG item 241's A4 (DeepSeek-4) and gpt6-astra-r1, in 1.13 (the owner, 2026-11-13: "as you
-  recommend, wording approved", on the full review and again on the change review of its fix). Supersedes in part ADR
+- **Status:** accepted. BACKLOG item 241's A4 (DeepSeek-4) and gpt6-astra-r1, in 1.13 (the developer, 2026-11-13,
+  on the full review and again on the change review of its fix). Supersedes in part ADR
   0078 (decision 2: which photos and clips the ZIP has, and its README's first sentence), which has had its three
-  amendments. Decision 1's captures still being saved added the same day (the owner: "as you recommend", item 241's
-  gpt6-astra-m1), and how Share reads them (gpt6-astra-n1, the same words), before this record's first release.
+  amendments. Decision 1's captures still being saved added the same day (the developer's ruling, item 241's
+  gpt6-astra-m1), and how Share reads them (gpt6-astra-n1, ruled by the developer too), before this record's first release.
 - **Date:** 2026-11-13
 
 ## Context
@@ -48,7 +48,7 @@ intent gives its name, so an edited backup can make a set-aside file name it.
   a restore leaves nothing out.
 - An edited set-aside log can still name a photo or clip that only another set-aside log names, and Share then carries
   it: a capture of a log set aside too, which no other Share sends.
-- Not taken (the owner's ruling): keeping the exception for the same event and saying its limit; trusting a set-aside
+- Not taken (the developer's ruling): keeping the exception for the same event and saying its limit; trusting a set-aside
   log's records only when something the phone signed binds its bytes (a change to what the phone signs). Nor Delete's
   whole rule: a photo two set-aside logs name, and the current log does not, would then go with neither log's Share, and
   nothing else could share it.

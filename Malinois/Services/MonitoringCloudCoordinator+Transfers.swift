@@ -100,11 +100,9 @@ extension MonitoringCloudCoordinator {
         cloud.enrollment.registerSession(session)
         if armedPro { registerBeatSession(BeatSession(id: session, start: armedSince ?? Date())) }
         beat()
-        heartbeatTimer = Timer.commonMode(interval: timing.heartbeatInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.beat()
-                self?.host?.cloudHostArmedCheck()   // the five-minute check, on every tier (ADR 0100)
-            }
+        heartbeatTimer = Timer.commonMode(interval: timing.heartbeatInterval, repeats: true) { [weak self] in
+            self?.beat()
+            self?.host?.cloudHostArmedCheck()   // the five-minute check, on every tier (ADR 0100)
         }
     }
 
@@ -117,9 +115,10 @@ extension MonitoringCloudCoordinator {
     }
 
     /// One beat. Numbered whether or not it goes out, so a beat dropped offline is a gap in the
-    /// trail, not a backlog sent late (the owner's choice 3a).
+    /// trail, not a backlog sent late (the owner's choice 3a). None off the screen, where nothing is monitored: a push can wake
+    /// Malinois there, and the timer then comes due (full-166, BACKLOG 290). Not numbered either, as while iOS has it suspended.
     private func beat() {
-        guard let session = heartbeatSession, sessionPhase.sensorsRunning, settings.cloudBackup else { return }   // item 115
+        guard let session = heartbeatSession, sessionPhase.isLive, settings.cloudBackup, !beatOutageAppAway else { return }   // item 115
         heartbeatSequence += 1
         guard Heartbeat.beatAllowed(sessionPro: armedPro, online: connectivity.observedOnline) else { return }
         let beat = HeartbeatBeat(session: session, sequence: heartbeatSequence, deviceName: DeviceInfo.name,
@@ -166,26 +165,29 @@ extension MonitoringCloudCoordinator {
     /// receives the completion's sync state and failure UI; newer evidence keeps its own state. Answers whether the
     /// upload's record reached iCloud, whether or not its copy could mark the row (item 170's codex-3).
     @discardableResult
-    func exfiltrate(_ event: Event, cloudAllowedOverride: Bool? = nil, disarmSignal: Bool = true) async -> Bool {
-        await exfiltrateReportingAlert(event, cloudAllowedOverride: cloudAllowedOverride, disarmSignal: disarmSignal).uploaded
+    func exfiltrate(_ event: Event, as whose: FullSend, cloudAllowedOverride: Bool? = nil, disarmSignal: Bool = true) async -> Bool {
+        await exfiltrateReportingAlert(event, as: whose, cloudAllowedOverride: cloudAllowedOverride, disarmSignal: disarmSignal).uploaded
     }
 
     /// `exfiltrate`, answering also whether a state change's "disarmed" alert went out behind its record (item 187's
     /// deepseek-5), which the pending sweep's stand-in rule reads: false for evidence, and for a state change that sent
-    /// none.
-    func exfiltrateReportingAlert(_ event: Event, cloudAllowedOverride: Bool? = nil,
-                                  disarmSignal: Bool = true) async -> (uploaded: Bool, alerted: Bool) {
+    /// none; and whether a save was `tried` and did not go through, a file still owed included, which the sweep's order
+    /// reads (`UploadRules`): false for one that landed in full, and for one never sent; and whether iCloud `refused` what
+    /// did not go through, an answer, which the sweep's count of failures in a row leaves out.
+    func exfiltrateReportingAlert(_ event: Event, as whose: FullSend, cloudAllowedOverride: Bool? = nil,
+                                  disarmSignal: Bool = true) async
+        -> (uploaded: Bool, alerted: Bool, tried: Bool, refused: Bool) {
         let refusalsBefore = refusalsNoted   // a success clears only a refusal noted before it began (GPT-6-m3.6)
         let allowed = cloudAllowedOverride ?? cloudAllowed
         guard backupAllows(event) else {   // item 115: backup is off, or was when this was recorded
             eventStore.setSyncState(.localOnly, for: event.id)
-            return (false, false)
+            return (false, false, false, false)
         }
         // State changes use their own record type: a routine arm must not raise a tamper alert.
         if event.isStateChange {
             guard allowed else {
                 eventStore.setSyncState(.localOnly, for: event.id)
-                return (false, false)
+                return (false, false, false, false)
             }
             eventStore.beginUpload(event.id)   // the log limit leaves an uploading status entry alone too (item 116, R5)
             defer { eventStore.endUpload(event.id) }
@@ -205,13 +207,13 @@ extension MonitoringCloudCoordinator {
             // this branch used to return before the handler, so an arm/disarm-only session
             // detected the reset and then ignored it: no requeue, cloud silently empty.
             handleEncryptedDataResetIfNeeded()
-            return (push.landed, push.alerted)
+            return (push.landed, push.alerted, push.recordFailure != nil, push.recordFailure?.answered ?? false)
         }
         // Free-tier evidence stays local. Creation-time permission preserves an armed Pro
         // session's upload after disarm; retries use current entitlement rather than armedPro.
         guard allowed else {
             eventStore.setSyncState(.localOnly, for: event.id)
-            return (false, false)
+            return (false, false, false, false)
         }
         // Retention leaves this event and its media alone until the upload ends (item 114, F5).
         eventStore.beginUpload(event.id)
@@ -226,7 +228,7 @@ extension MonitoringCloudCoordinator {
         let outcome: CloudExfiltrator.ExfilOutcome
         // The record's network-class failure is judged as it happens, before the photos, against this copy, the one the
         // upload is handed (BACKLOG 265's group 3, part 5(a)).
-        let earlyDecision: @MainActor (Error) -> Bool = { [weak self] _ in self?.goesLoudEarly(snapshot: event) ?? false }
+        let earlyDecision: @MainActor (Error) -> Bool = { [weak self] _ in self?.goesLoudEarly(snapshot: event, as: whose) ?? false }
         #if DEBUG
         if let push = evidencePushForTesting {
             outcome = await push(event)
@@ -248,10 +250,11 @@ extension MonitoringCloudCoordinator {
         let current = applyUploadCompletion(rowState, snapshot: event)
         handleEncryptedDataResetIfNeeded()
         let uploaded = outcome.syncState == .synced
+        let tried = !uploaded && !outcome.lookupFailed
         // A file of this upload refused after its record landed: the event joins the list of refused files, whatever was
         // noted while the upload ran, and the slot is left as it is (BACKLOG 265's group 3, part 1; RULED 28 C).
         if outcome.fileRefused && current { refusedFileEvents.insert(event.id) }
-        guard current else { return (uploaded, false) } // A stale verdict must not alter the newer response's failure UI.
+        guard current else { return (uploaded, false, tried, outcome.refused) } // A stale verdict must not alter the newer response's failure UI.
         // An upload went through: the refusal and its reason go (ADR 0101), unless one was noted since this upload began
         // (ADR 0103; GPT-6-m3.6).
         if outcome.syncState == .synced, refusalsNoted == refusalsBefore {
@@ -259,29 +262,15 @@ extension MonitoringCloudCoordinator {
             cloudPushRefused = false
         }
         // The early decision went loud on the record's failure: the end never decides that failure again (part 5(a); -4).
-        guard !outcome.wentLoudEarly else { return (uploaded, false) }
+        guard !outcome.wentLoudEarly else { return (uploaded, false, tried, outcome.refused) }
         // Only a network-class failure can suggest interference. Server refusals (quota,
         // authentication, schema or key reset) surface on Home without a siren. See ADR 0001.
-        switch Self.pushFailureResponse(syncState: outcome.syncState,
-                                        isStateChange: event.isStateChange,
-                                        interference: outcome.metaFailureWasInterference,
-                                        jammingResponse: settings.jammingResponse,
-                                        connectionSeenWhileArmed: connectionSeenWhileArmed,
-                                        online: connectivity.isOnline,
-                                        watching: sessionPhase.covert,
-                                        ofTheLiveSession: isOfTheLiveSession(event)) {
-        case .goLoud where event.isSignalLoss:
-            // The diagnostic records an alarm already raised, not a new tamper. Its
-            // completion can arrive after reconnect or in a later watch; never let its
-            // failed upload create another diagnostic/alarm. Sync/refusal handling stays.
-            break
-        case .goLoud where rowIsSynced(event.id):
-            // A duplicate upload of a row already synced: the store kept the row synced, and the alarm never fires off a
-            // duplicate's loss (BACKLOG 265's group 3, P-1; EventStore's rule).
-            break
-        case .goLoud:
-            Log.engine.error("Evidence push failed while the network path looks up — going loud")
-            host?.cloudUploadInterferenceDetected()
+        switch Self.pushFailureResponse(syncState: outcome.syncState, isStateChange: event.isStateChange,
+                                        interference: outcome.metaFailureWasInterference) {
+        case .failedOnTheNetwork:
+            // The table says whether it starts the alarm: only a trip's own first full send does, and not a duplicate's, its row already synced
+            // (BACKLOG 265's group 3, P-1; EventStore's rule).
+            _ = showsTheNetworksAlarm(event, as: whose, saying: "Evidence push failed while the network path looks up — going loud")
         case .surfaceRefusal:
             Log.engine.error("Evidence push was REFUSED by iCloud — keeping covert, surfacing it")
             // A lookup that failed tried no save: Home says an upload was refused, but it is no refusal of iCloud's, so
@@ -297,24 +286,25 @@ extension MonitoringCloudCoordinator {
         case .stayQuiet:
             break
         }
-        return (uploaded, false)
+        return (uploaded, false, tried, outcome.refused)
     }
 
     /// The full upload's record failed on the network: whether to go loud now, before the photos (BACKLOG 265's group 3,
-    /// part 5(a); RULED A). Today's rule (`pushFailureResponse`) and guards: the log's copy still the one the upload was
-    /// handed, not the newer copy the uploader read at its turn (-3); a Signal loss record's own failure never; and no
-    /// alarm for a row already synced (P-1). It sets no sync state and notes no refusal: the upload's end does. Answers
+    /// part 5(a); RULED A), by the rule of the upload's end, for the log's copy still the one the upload was
+    /// handed, not the newer copy the uploader read at its turn (-3).
+    /// It sets no sync state and notes no refusal: the upload's end does. Answers
     /// whether it went loud, an alarm already up included, with a line of its own in the phone's log (-45).
-    func goesLoudEarly(snapshot: Event) -> Bool {
-        guard matchesUploadSnapshot(snapshot), !snapshot.isSignalLoss, !rowIsSynced(snapshot.id) else { return false }
-        let response = Self.pushFailureResponse(syncState: .localOnly, isStateChange: snapshot.isStateChange,
-                                                interference: true, jammingResponse: settings.jammingResponse,
-                                                connectionSeenWhileArmed: connectionSeenWhileArmed,
-                                                online: connectivity.isOnline, watching: sessionPhase.covert,
-                                                ofTheLiveSession: isOfTheLiveSession(snapshot))
-        guard response == .goLoud else { return false }
-        Log.engine.error("Evidence record failed on the network while the path looks up — going loud before its photos")
-        host?.cloudUploadInterferenceDetected()
+    func goesLoudEarly(snapshot: Event, as whose: FullSend) -> Bool {
+        matchesUploadSnapshot(snapshot) && showsTheNetworksAlarm(
+            snapshot, as: whose, saying: "Evidence record failed on the network while the path looks up — going loud before its photos")
+    }
+
+    /// A full send of `event` failed on the network: whether the alarm is up for it now. If it is, the phone's log has `line` before it.
+    private func showsTheNetworksAlarm(_ event: Event, as whose: FullSend, saying line: String) -> Bool {
+        let send = FailedSend(whose: whose, isSentByNow: rowIsSynced(event.id), isOfThisArmedSession: isOfTheLiveSession(event))
+        guard let host, case let shown = host.cloudShown(send), shown.change != .nothing else { return false }
+        Log.engine.error("\(line, privacy: .public)")
+        host.cloudCarryOut(shown)
         return true
     }
 
@@ -324,7 +314,7 @@ extension MonitoringCloudCoordinator {
     }
 
     /// What an observed push failure means (pure, unit-tested; 32.R1 / ADR 0001).
-    enum PushFailureResponse: Equatable { case goLoud, surfaceRefusal, stayQuiet }
+    enum PushFailureResponse: Equatable { case failedOnTheNetwork, surfaceRefusal, stayQuiet }
 
     /// Whether `event` may be of the armed session live now, by the name the log's copy carries (ADR 0095): a record that
     /// names another session, or none live, is not, and its failure stays quiet; a sweep's retry of an earlier session's
@@ -335,21 +325,13 @@ extension MonitoringCloudCoordinator {
         return named == host?.cloudHostLiveArmedSessionName
     }
 
-    /// Go loud only on evidence of interference — a terminal network-class failure, under
-    /// the same canary conditions as before. A refusal is surfaced whatever the state (a
+    /// What an upload's end says, a pushed copy that failed on the network apart from one that iCloud refused. Only the first can suggest
+    /// interference, which is `ResponseTable`'s to judge; a refusal is surfaced whatever the state (a
     /// disarmed retry that discovers a full iCloud is still worth telling the owner about).
-    /// An unclassified failure stays quiet: only evidence may escalate, and only a record of the armed session live now:
-    /// a sweep's retry of an earlier session's stays quiet (item 258's mythos-7).
-    nonisolated static func pushFailureResponse(syncState: CloudSyncState, isStateChange: Bool,
-                                                interference: Bool?, jammingResponse: Bool,
-                                                connectionSeenWhileArmed: Bool, online: Bool,
-                                                watching: Bool, ofTheLiveSession: Bool = true) -> PushFailureResponse {
-        guard syncState == .localOnly, !isStateChange else { return .stayQuiet }
-        if interference == false { return .surfaceRefusal }
-        guard interference == true, jammingResponse, connectionSeenWhileArmed, online, watching, ofTheLiveSession else {
-            return .stayQuiet
-        }
-        return .goLoud
+    /// An unclassified failure stays quiet: only evidence may escalate.
+    nonisolated static func pushFailureResponse(syncState: CloudSyncState, isStateChange: Bool, interference: Bool?) -> PushFailureResponse {
+        guard syncState == .localOnly, !isStateChange, let interference else { return .stayQuiet }
+        return interference ? .failedOnTheNetwork : .surfaceRefusal
     }
 
     /// Pure (unit-tested; BACKLOG 37): the sync state an arm/disarm audit record lands in
@@ -449,20 +431,24 @@ extension MonitoringCloudCoordinator {
     }
 
     /// The Event Log's opening read (1.16's feature 1, cut back): its own screen task, cancelled when the Event Log
-    /// closes, which makes its pull a stop.
-    func eventLogOpened() async { await eventLogRead() }
+    /// closes, which makes its pull a stop; the upload run it asks for goes on (1.17).
+    func eventLogOpened() async { _ = await eventLogRead() }
 
     /// The Event Log's pull-down and Retry: their own read, beside an opening read under way (s1). The screen's busy flag
     /// covers these two only.
-    func eventLogPullDown() async { await eventLogRead() }
+    func eventLogPullDown() async { _ = await eventLogRead() }
+
+    /// Either of the two, for the screen: whether it ran to its end, so that the empty log can say when iCloud's has not been
+    /// read in this visit (full-22; ADR 0116's decision 5, as amended).
+    func readForTheOpenEventLog() async -> Bool { await eventLogRead() }
 
     /// The pending sweep, its rules unchanged, then the read as far as the log can hold, only on an observed connection
     /// (NWPath's first report, online), checked after the sweep, just before the read: offline nothing is read or said
     /// (s7).
-    private func eventLogRead() async {
+    private func eventLogRead() async -> Bool {
         await retryPendingSync()
-        guard connectivity.observedOnline, !Task.isCancelled else { return }
-        _ = await syncFromCloud(limit: EventStore.maxEvents)
+        guard connectivity.observedOnline, !Task.isCancelled else { return false }
+        return await pullFromCloud(limit: EventStore.maxEvents, asker: .eventLog).end == .finished
     }
 
     /// Pure (unit-tested): the pending sweep's last line, each part of what is left named (astra-d31): rows it may still
@@ -501,8 +487,6 @@ extension MonitoringCloudCoordinator {
         }
         let end: PullEnd = fetch.complete ? .finished : fetch.stopped ? .stopped : .unfinished
         noteOutcome(asker, limit: limit, end: end, unreadable: fetch.unreadable, sequence: sequence)
-        // Q7: a read of iCloud completed this launch, for the account this installation is verified for (c1).
-        if end == .finished, let account = cloud.enrollment.enrolledAccount, logReadFor != account { logReadFor = account }
         // A stop merges nothing (1.16's feature 1, task 2's end look, v1): its batch is partial, and a partial batch can
         // list a device whose interruption it did not read, with no line to say the read was incomplete. A stop's
         // records come again with the next pull.
@@ -648,6 +632,9 @@ extension MonitoringCloudCoordinator {
         /// A capture came back that does not fit within the size limit with the photos and clips this phone has, and was
         /// not added: a download never removes others to make room (BACKLOG 233 (b)). The event's screen says so.
         var noRoom = false
+        /// A capture came back and could not be kept here: it failed to stage or to store, or what this phone signed, or the
+        /// room there is, could not be told. The event's screen says so (1.17's S3); `complete` is then false too.
+        var notKept = false
     }
 
     /// iCloud's full-media fetch for one event, or the test's stand-in.
@@ -696,6 +683,7 @@ extension MonitoringCloudCoordinator {
     /// all of them is the one the end of the wait asks next (`theReadingsWaitEnded`; GPT-6-d.2, GPT-6-d2.1).
     func requeuedAfterTheReading(_ more: Int) {
         guard more > 0 else { return }
+        if reuploadingAfterTheReset == 0 { logStateChange(Event.LogNews.dataReset.kind) }   // the first of them (number 25)
         reuploadingAfterTheReset += more
         cloudReuploadCount = nil
         cloudResetNotice = Self.resetNotice(reuploadingAfterTheReset)
@@ -718,6 +706,7 @@ extension MonitoringCloudCoordinator {
         reuploadingAfterTheReset = requeued
         cloudReuploadCount = nil   // this notice is not the launch check's, and stays as it is
         cloudResetNotice = Self.resetNotice(requeued)
+        if requeued > 0 { logStateChange(Event.LogNews.dataReset.kind) }   // for Home's line goes at the next ARM (number 25)
         Log.engine.warning("Encrypted-data reset detected; requeued \(requeued, privacy: .public) event(s) for re-upload")
         sweepAfterTheRunningOne()   // found during a sweep, which chose its records before the re-queue (GPT-6-d.2)
     }
@@ -744,14 +733,22 @@ extension MonitoringCloudCoordinator {
     }
 
     /// Receipts may grow during an upload and sync state may advance; the session's name is the store's own, and a
-    /// writer's copy may lack it (ADR 0095). Full-upload completions compare every other field. Failed facts
+    /// writer's copy may lack it (ADR 0095); a status entry's end is in no record (BACKLOG 290). Full-upload completions compare
+    /// every other field. Failed facts
     /// additionally ignore cache references and the local discard-check obligation: pruning, downloading and a presence
     /// answer can change them during a save, without a newer successful write winning.
     /// This only reopens the current row; its next queued upload reads the current paths, manifest and revision.
     /// Capture identity/content, durable loss, attribution, receipt generation and all other fields but those remain
     /// compared.
     private func matchesUploadSnapshot(_ snapshot: Event, forFailedFact: Bool = false) -> Bool {
-        guard var current = eventStore.events.first(where: { $0.id == snapshot.id }) else { return false }
+        guard let row = eventStore.events.first(where: { $0.id == snapshot.id }) else { return false }
+        return Self.isAsSent(row, snapshot, forFailedFact: forFailedFact)
+    }
+
+    /// Pure: whether `row`, the log's record, is still the one that was sent as `snapshot` (`matchesUploadSnapshot`'s
+    /// comparison, which the marks of what failed go by too).
+    nonisolated static func isAsSent(_ row: Event, _ snapshot: Event, forFailedFact: Bool = false) -> Bool {
+        var current = row
         var submitted = snapshot
         current.cloudSyncState = .pending
         submitted.cloudSyncState = .pending
@@ -761,6 +758,9 @@ extension MonitoringCloudCoordinator {
         // record's content, and no iCloud record carries it (ADR 0095).
         current.armedSession = nil
         submitted.armedSession = nil
+        // A status entry's record carries no end (`CloudExfiltrator.makeStateRecord`), so one that gets its end while it goes up,
+        // the length of what it tells, is the one that was sent. Once its record carries an end, it is compared again.
+        if submitted.isStateChange { current.endDate = submitted.endDate }
         if forFailedFact {
             current.mediaFilename = nil
             submitted.mediaFilename = nil
@@ -817,7 +817,7 @@ extension MonitoringCloudCoordinator {
             return EvidenceDownload(landed: false, complete: fetch.complete)
         }
         var landed = false
-        var keptAll = true   // every capture that came back is on the record, or one in its place was already (A2)
+        var notKept = false   // a capture that came back is not on the record, nor one in its place already (A2)
         var refused = false   // a capture came back that is not the one this phone signed (item 190's A4)
         var noRoom = false    // a capture came back that does not fit within the size limit (BACKLOG 233 (b))
         captures: for item in fetch.media {
@@ -825,24 +825,26 @@ extension MonitoringCloudCoordinator {
             // a cloud merge or another download may fill or name a slot while storage runs.
             guard let before = eventStore.events.first(where: { $0.id == id }) else { break }
             guard Self.placement(camera: item.camera, slot: item.slot, in: before) != .skip else { continue }
-            guard let staged = await Self.stageDownloadedAsset(at: item.fileURL) else { keptAll = false; continue }
+            guard let staged = await Self.stageDownloadedAsset(at: item.fileURL) else { notKept = true; continue }
             // The private copy a clip was staged into goes with this capture's every way out: the store takes it when it
             // keeps the capture, and otherwise it is removed (item 194's codex-1 on bdf51301, the owner's "a").
             defer { Self.discardStaged(staged.media) }
             if let lease, !cloud.enrollment.isCurrent(lease) {
-                return EvidenceDownload(landed: landed, complete: false, refused: refused, noRoom: noRoom)
+                return EvidenceDownload(landed: landed, complete: false, refused: refused, noRoom: noRoom, notKept: notKept)
             }
             switch await join(staged, camera: item.camera, slot: item.slot, to: id, lease: lease) {
             case .landed: landed = true
             case .refused: refused = true
             case .noRoom: noRoom = true   // its slot was checked: not "try again for the rest"
-            case .notKept: keptAll = false
+            case .notKept: notKept = true
             case .skipped: continue
             case .gone: break captures
-            case .stale: return EvidenceDownload(landed: landed, complete: false, refused: refused, noRoom: noRoom)
+            case .stale:
+                return EvidenceDownload(landed: landed, complete: false, refused: refused, noRoom: noRoom, notKept: notKept)
             }
         }
-        return EvidenceDownload(landed: landed, complete: fetch.complete && keptAll, refused: refused, noRoom: noRoom)
+        return EvidenceDownload(landed: landed, complete: fetch.complete && !notKept, refused: refused, noRoom: noRoom,
+                                notKept: notKept)
     }
 
     /// Removes the private copy a clip was staged into (`stageDownloadedAsset`) when the store did not take it: a photo is

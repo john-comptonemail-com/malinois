@@ -57,7 +57,7 @@ final class Item81NewSinceLastLookTests: XCTestCase {
     private func launch(iCloud records: [Event], reached: Bool) async -> (store: EventStore, asked: Int?) {
         let store = EventStore()
         let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
                                                           entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
@@ -139,6 +139,18 @@ final class Item81NewSinceLastLookTests: XCTestCase {
         XCTAssertEqual(updated.newRecordCount, 1, "the first one after the update is")
     }
 
+    /// Someone handles a new phone while its clock is set back, before the first full pull from iCloud: what that pull brings
+    /// from before the install is history, and this phone's own incident stays new (BACKLOG 290, the audit's 20).
+    func testARestoreLeavesThisPhonesOwnIncidentNewThoughItsClockWasSetBack() {
+        let store = EventStore()
+        XCTAssertNotNil(store.restoreOwedSince, "a new install owes a restore - a control")
+        store.add(tamper(3600))
+        XCTAssertEqual(store.newRecordCount, 1, "new, though dated before the install - a control")
+        store.mergeFromCloud([mirror(7200)])
+        XCTAssertEqual(store.events.count, 2, "the older record came in - a control")
+        XCTAssertEqual(store.newRecordCount, 1, "this phone's own incident is still new; the restored one is history")
+    }
+
     /// The mark is kept with the log, so a relaunch does not forget what the owner saw.
     func testTheMarkSurvivesARelaunch() {
         let first = EventStore()
@@ -148,6 +160,41 @@ final class Item81NewSinceLastLookTests: XCTestCase {
         first.add(tamper())
         let relaunched = EventStore()
         XCTAssertEqual(relaunched.newRecordCount, 1, "two seen before the relaunch, one new")
+    }
+
+    /// "(1 new)" on Home goes as the log opens, so the log's own rows say which they are, for that visit: the records Home counted,
+    /// and those that come while the log is open; not an arm, which Home never counts; and none at the next visit (BACKLOG 290's
+    /// number 19; the owner's word, 2026-12-22). Red: no row said it.
+    func testTheEventLogsRowsSayWhichAreNewForThatVisit() throws {
+        let store = EventStore()
+        store.completeRestore()
+        store.add(tamper(300))
+        store.markAllSeen()
+        store.add(tamper(200))
+        store.add(armed())
+        store.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [], cloudSyncState: .localOnly,
+                        stateChange: Event.unlockEnrollmentChangedKind))
+        XCTAssertEqual(store.newRecordCount, 2, "a control: a tamper, and the one status entry of its kind that Home counts")
+        let entitlements = ProEntitlements(resolvedAs: .free)
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
+                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          timing: EngineCharacterizationTests.fastTiming))
+        func marks() throws -> Int {
+            try shownOnScreen(NavigationStack { EventLogView() }.environmentObject(store).environmentObject(engine)
+                .environmentObject(engine.cloud).environmentObject(engine.settings).environmentObject(entitlements))
+                .shown.filter { $0 == "New" }.count
+        }
+        var presented = false
+        let route = HomeView.eventLogPresentation(Binding(get: { presented }, set: { presented = $0 }), store: store)
+        route.wrappedValue = true
+        XCTAssertEqual(store.newRecordCount, 0, "a control: Home's count has gone")
+        XCTAssertEqual(try marks(), 2, "what was new as the log opened")
+        store.mergeFromCloud([mirror(100)])
+        XCTAssertEqual(try marks(), 3, "and what came during the visit")
+        route.wrappedValue = false
+        route.wrappedValue = true
+        XCTAssertEqual(try marks(), 0, "the next visit")
+        route.wrappedValue = false
     }
 
     /// The authenticated route must clear the badge before publishing the new screen,
@@ -250,5 +297,113 @@ final class Item81NewSinceLastLookTests: XCTestCase {
             try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
         XCTAssertNil(EventStore().restoreOwedSince)
+    }
+
+    // MARK: - A copy that changed after it was read (1.17's full review, astra-117-1)
+
+    /// What another device's reader makes of `event` as it is now, through the app's own writer and reader.
+    private func copy(of event: Event) throws -> Event {
+        try XCTUnwrap(CloudExfiltrator.event(from: CloudExfiltrator.makeMetaRecord(event, deviceName: "iPhone Air", thumbnailURL: nil)), "a control: read")
+    }
+
+    /// A store that has the copy of `event`, read with the Event Log and closed again.
+    private func readerOf(_ event: Event) throws -> EventStore {
+        let store = EventStore()
+        store.completeRestore()
+        store.mergeFromCloud([try copy(of: event)])
+        XCTAssertEqual(store.newRecordCount, 1, "a control: the first copy is news")
+        store.markAllSeen(opening: true)
+        store.markAllSeen()
+        XCTAssertEqual(store.newRecordCount, 0, "a control: read")
+        return store
+    }
+
+    /// The armed iPhone records a noise that persists; the other device's owner reads its copy. Then Device motion joins it, under the same ID. The fuller copy
+    /// counts again, on Home, in the header and by "New" on its row, also after a new start. Read once more, and merged again as it is, it does not. The armed
+    /// iPhone's own record is never concerned. Red: the change showed nowhere.
+    func testACopyThatATripwireJoinedAfterItWasReadIsNewAgain() throws {
+        let folder = try XCTUnwrap(EventStore.rootOverrideForTesting)
+        EventStore.rootOverrideForTesting = folder.appendingPathComponent("armed")
+        let armedPhone = EventStore()
+        armedPhone.completeRestore()
+        var event = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.audio], cloudSyncState: .pending)
+        event.persistentNoise = true
+        armedPhone.add(event)
+        armedPhone.markAllSeen()
+        EventStore.rootOverrideForTesting = folder.appendingPathComponent("other")
+        let other = try readerOf(event)
+        event.triggeredSensors = [.motion, .audio]
+        event.mediaFilename = "still.jpg"
+        armedPhone.update(event)
+        let fuller = try copy(of: XCTUnwrap(armedPhone.events.first))
+
+        XCTAssertEqual(other.mergeFromCloud([fuller]), 1, "a control: it takes the place of the first")
+        XCTAssertEqual(other.newRecordCount, 1, "Home counts it")
+        let held = try XCTUnwrap(other.events.first)
+        XCTAssertEqual(held.triggeredSensors, [.audio, .motion].sorted { $0.rawValue < $1.rawValue }, "a control")
+        XCTAssertTrue(other.isNew(held), "its row says New")
+        other.drainIOForTesting()
+        XCTAssertEqual(EventStore().newRecordCount, 1, "after a new start")
+        other.markAllSeen(opening: true)
+        let words = try XCTUnwrap(EventLogHeader.Words(visit: other.openings.visit, events: other.events, seen: other.seenIDs))
+        XCTAssertEqual(words.since?.value, "1 event", "the header")
+        XCTAssertTrue(other.isNew(held), "New for this visit")
+        other.markAllSeen()
+        XCTAssertEqual(other.mergeFromCloud([fuller]), 0, "the same copy again")
+        XCTAssertEqual(other.newRecordCount, 0)
+
+        XCTAssertEqual(armedPhone.mergeFromCloud([fuller]), 0, "the armed iPhone keeps its own")
+        XCTAssertEqual(armedPhone.newRecordCount, 0)
+        armedPhone.drainIOForTesting()
+        other.drainIOForTesting()
+    }
+
+    /// Each change that is news to who has read the record, and each that is not: an upload's progress, a late photo, a flood's count, a wrong PIN after the
+    /// first, and "You (disarm)", alone or with a tripwire or a wrong PIN beside it. Red: none was.
+    func testOnlyATripwireMoreOrTheFirstWrongPINIsNewAgain() throws {
+        func incident(_ sensors: [SensorType] = [.touch], _ change: (inout Event) -> Void = { _ in }) -> Event {
+            var event = Event(startDate: Date(), endDate: Date(), triggeredSensors: sensors, cloudSyncState: .pending)
+            change(&event)
+            return event
+        }
+        func photo(_ event: inout Event) { (event.mediaFilename, event.primaryCamera) = ("still.jpg", "front") }
+        let cases: [(what: String, first: Event, change: (inout Event) -> Void, isNew: Bool)] = [
+            ("a tripwire more", incident(), { photo(&$0); $0.triggeredSensors = [.touch, .motion] }, true),
+            ("a tripwire more in a flood", incident { $0.sustainedCount = 2 }, { $0.sustainedCount = 30; $0.triggeredSensors = [.touch, .motion] }, true),
+            ("its first wrong PIN", incident(), { $0.wrongPINCount = 1 }, true),
+            ("Sound itself trips in a noise", incident([.audio]) { $0.persistentNoise = true }, { photo(&$0); $0.persistentNoise = nil }, true),
+            ("a late photo", incident(), { photo(&$0) }, false),
+            ("why there is no photo", incident(), { $0.captureFailure = CaptureFailureReason.cameraBusy.rawValue }, false),
+            ("its upload's progress", incident(), { photo(&$0); $0.cloudSyncState = .synced; $0.uploadedMedia = ["front"] }, false),
+            ("a flood's count", incident { $0.sustainedCount = 2 }, { $0.sustainedCount = 30 }, false),
+            ("another wrong PIN", incident { $0.wrongPINCount = 1 }, { $0.wrongPINCount = 2 }, false),
+            ("You (disarm)", incident(), { $0.ownerAttributed = true }, false),
+            ("You (disarm) with a tripwire more", incident(), { $0.ownerAttributed = true; $0.triggeredSensors = [.touch, .motion] }, false),
+            ("You (disarm) with a wrong PIN", incident(), { $0.ownerAttributed = true; $0.wrongPINCount = 1 }, false)
+        ]
+        let folder = try XCTUnwrap(EventStore.rootOverrideForTesting)
+        for (index, one) in cases.enumerated() {
+            EventStore.rootOverrideForTesting = folder.appendingPathComponent("case\(index)")
+            let store = try readerOf(one.first)
+            var later = one.first
+            one.change(&later)
+            XCTAssertEqual(store.mergeFromCloud([try copy(of: later)]), 1, "a control, \(one.what): it is taken in")
+            XCTAssertEqual(store.newRecordCount, one.isNew ? 1 : 0, one.what)
+            store.drainIOForTesting()
+        }
+    }
+
+    /// While a restore is owed, what is dated before the install is history, a copy that changes meanwhile too. A guard.
+    func testARestoresCopyThatChangesIsStillHistory() throws {
+        let store = EventStore()
+        XCTAssertNotNil(store.restoreOwedSince, "a control: a new install")
+        let at = Date().addingTimeInterval(-600)
+        var event = Event(startDate: at, endDate: at, triggeredSensors: [.touch], cloudSyncState: .pending)
+        store.mergeFromCloud([try copy(of: event)])
+        XCTAssertEqual(store.newRecordCount, 0, "a control: history")
+        event.triggeredSensors = [.touch, .motion]
+        event.mediaFilename = "still.jpg"
+        XCTAssertEqual(store.mergeFromCloud([try copy(of: event)]), 1, "a control: it is taken in")
+        XCTAssertEqual(store.newRecordCount, 0)
     }
 }

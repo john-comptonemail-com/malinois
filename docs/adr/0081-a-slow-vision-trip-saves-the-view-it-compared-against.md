@@ -1,7 +1,7 @@
 # ADR 0081: A slow Vision trip saves the view it compared against, on the phone and in the evidence ZIP only
 
-- **Status:** accepted. The design `docs/design/vision-reference-still.md`, APPROVED 2026-11-12 (the owner: "D1-D3 and
-  V1-V3 (a), wording approved"; BACKLOG items 239 and 240, ruled that day: slow-check trips only, the still on the
+- **Status:** accepted. The design `docs/design/vision-reference-still.md`, APPROVED 2026-11-12 (the developer;
+  BACKLOG items 239 and 240, ruled that day: slow-check trips only, the still on the
   phone and in the ZIP only, in 1.13). Written before the build, with its path inventory (docs/self-review-checklist.md).
   Amended 2026-11-14 (BACKLOG item 242's round q; below): in clip mode the still is turned as the clip is. Decision 6's
   size limit changed in 1.16 (ADR 0117, decision 5): the still counts toward it and is never removed by it; it goes
@@ -32,7 +32,7 @@ grid of each frame's brightness, and nothing was ever saved while armed.
    the tap's own), so that it shows the view as the event's photo does.
 2. **Which trips.** A slow trip: the slow check over its limit while the quick check is not. A trip where both are over
    is a quick trip: its photo or clip shows the sudden change, and it gets no still, as now. (Claude's reading of
-   "slow-check trips only", for the owner's note; the screen's words, "Vision tripped on a slow change", say this.)
+   "slow-check trips only", for the developer's note; the screen's words, "Vision tripped on a slow change", say this.)
 3. **How it is saved (V1 (a)).** At a slow trip, before the event is added to the log, the engine names the still's
    file with a name of the store's form (a UUID and ".jpg", `EventStore.isStoredMediaName`), puts the name and the time
    the still was taken into the event (`visionReferenceFilename`, `visionReferenceTakenAt`), and the store writes the
@@ -88,7 +88,7 @@ grid of each frame's brightness, and nothing was ever saved while armed.
 - **Every way to the screen:** the event's screen, from the Event Log (the PIN, or a face or finger where the owner
   turned that on): a read surface, which shows and shares; nothing there deletes.
 - **What it leaves behind, and what is published about it:** the file, with its record, removed with the record's
-  media. Sentences made untrue, each with words for the owner: the privacy policy's "Those frames are never written to
+  media. Sentences made untrue, each with words for the developer: the privacy policy's "Those frames are never written to
   storage" (both copies), SECURITY.md's "nothing is stored while watching", the README's Vision row ("Nothing is stored
   while watching"), the comments of `VisionMonitor` and of the camera's tap; a line in the App Review notes; What's
   New. Still true as written: the description's "nothing is stored while it's just watching", the review notes' field

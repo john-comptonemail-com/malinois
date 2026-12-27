@@ -1,3 +1,4 @@
+import LocalAuthentication
 import XCTest
 @testable import Malinois
 
@@ -30,6 +31,24 @@ final class CloudEnrollmentTests: XCTestCase {
         let enrolled = await gate.enroll(account: "account-a", resolve: { "account-a" })
         XCTAssertFalse(enrolled)
         XCTAssertNil(gate.authorize(account: "account-a"))
+    }
+    /// Somebody holds the unlocked iPhone, asks for Verify iCloud access and cancels the sheet for Face ID or the passcode. That is no yes:
+    /// taken for one, it would tie this iPhone to the iCloud account of whoever cancelled, and the same question guards turning iCloud
+    /// backup off. iOS's answer is given at iOS's own methods, since the Simulator has no owner to ask (BACKLOG 290, the audit's 369).
+    func testACancelledSheetIsNoConfirmation() async throws {
+        defer { IOSMethods.putBack() }
+        for confirmed in [false, true] {
+            typealias CanAsk = @convention(block) @Sendable (AnyObject, Int, UnsafeMutableRawPointer?) -> Bool
+            typealias Ask = @convention(block) @Sendable (AnyObject, Int, NSString, @escaping @Sendable (Bool, (any Error)?) -> Void) -> Void
+            let canAsk: CanAsk = { _, _, _ in true }
+            let ask: Ask = { _, _, _, reply in reply(confirmed, confirmed ? nil : LAError(.userCancel)) }
+            try IOSMethods.exchange("canEvaluatePolicy:error:", of: LAContext.self, for: imp_implementationWithBlock(canAsk), by: "the sheet")
+            try IOSMethods.exchange("evaluatePolicy:localizedReason:reply:", of: LAContext.self, for: imp_implementationWithBlock(ask),
+                                    by: "the sheet")
+            let gate = CloudEnrollment(file: file())
+            let enrolled = await gate.enroll(account: "account-a", resolve: { "account-a" })
+            XCTAssertEqual(enrolled, confirmed, confirmed ? "a control: a yes is one" : "a cancelled sheet is no yes")
+        }
     }
     func testEnrollmentSurvivesRestartButNotNewInstallation() async throws {
         let path = file()
@@ -236,7 +255,7 @@ final class CloudEnrollmentTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: gate)
         cloud.accountIdentityForTesting = { "account-a" }
         let store = EventStore()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
             cloud: cloud, camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
             timing: EngineCharacterizationTests.fastTiming))
         engine.requiresCloudLeaseForTesting = true
@@ -279,8 +298,10 @@ final class CloudEnrollmentTests: XCTestCase {
         var uploads = 0
         engine.sweepUploadForTesting = { _ in uploads += 1; return (.synced, nil) }
         await engine.retryPendingSync()
+        // The launch asks for a sweep too: asked for during this one, it may have begun by now (1.17), and it ends as well.
+        let over = await Item265Rig.waitUntil(timeout: 5) { !engine.pendingSweepActive }
+        XCTAssertTrue(over, "the sweep ends")
         XCTAssertEqual(uploads, 0)
-        XCTAssertFalse(engine.pendingSweepActive)
     }
     func testHeldOldSessionsDoNotCrowdOutEligibleHeartbeatCleanup() async throws {
         let (gate, engine, _) = await engineRig()

@@ -299,7 +299,7 @@ final class Item141SirenRouteTests: XCTestCase {
     // MARK: - Helpers
 
     private func makeRig(mode: ResponseMode, grace: Int = 60) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = grace
         settings.requireGuidedAccess = false
         settings.responseMode = mode

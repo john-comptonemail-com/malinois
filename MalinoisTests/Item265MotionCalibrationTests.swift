@@ -124,8 +124,9 @@ final class Item265MotionCalibrationTests: XCTestCase {
         XCTAssertEqual(shared, "Malinois log entry on Dec 5, 2026 at 2:15 PM: " + Self.raisedWords + ".", "Share's sentence")
     }
 
-    /// 0 or 1 reading after an arm that learned a high noise: no facts, and W27 on the card. Red: the earlier value
-    /// carried, and the card's words of today.
+    /// 0 or 1 reading after an arm that learned a high noise: no bar, W27 on the card, and since 1.17 the sensitivity
+    /// alone, by which the entry says that the calibration got none, or too few (BACKLOG 290). Red: the earlier value
+    /// carried, and the card's words of today; before 1.17, nothing recorded and "Monitoring armed"; one told as none.
     func testZeroOrOneReadingRecordNothingAndTheCardSaysSo() throws {
         for count in [0, 1] {
             let phone = Rig.phone { $0.enabledSensors = [.touch, .motion] }
@@ -136,12 +137,23 @@ final class Item265MotionCalibrationTests: XCTestCase {
             motion.calibrationReadingsForTesting = Array(repeating: 0.004, count: count)
             Rig.arm(phone)
             let record = try XCTUnwrap(armedRecord(phone))
-            XCTAssertNil(record.motionJoltBarMicroG, "\(count): nothing recorded")
-            XCTAssertNil(record.motionSensitivity)
+            XCTAssertNil(record.motionJoltBarMicroG, "\(count): no bar")
+            XCTAssertEqual(record.motionSensitivity, "medium", "\(count): Motion was on")
+            XCTAssertEqual(record.sensorSummary, count == 0 ? Item290MotionReadingsTests.armedWords : Item290MotionReadingsTests.tooFewWords, "\(count)")
+            XCTAssertNil(EventRow.summaryLineLimit(for: record), "\(count): the row whole")
             XCTAssertEqual(phone.engine.lastCalibration?.motionQuality, Self.notCalibrated, "\(count): W27")
             XCTAssertEqual(motion.joltBar, 0.10, accuracy: 1e-9, "\(count): the default's bar")
             phone.engine.disarm()
         }
+    }
+
+    /// Two readings are enough: a bar, and the words without them (a guard: green before the change).
+    func testTwoReadingsAreEnough() throws {
+        let phone = armed(readings: [0.004, 0.004])
+        defer { phone.engine.disarm() }
+        let record = try XCTUnwrap(armedRecord(phone))
+        XCTAssertNotNil(record.motionJoltBarMicroG, "a bar")
+        XCTAssertEqual(record.sensorSummary, "Monitoring armed")
     }
 
     /// The facts are on the record when the store first writes it, so its first signed revision has them. Red: none.
@@ -163,6 +175,23 @@ final class Item265MotionCalibrationTests: XCTestCase {
         let phone = armed(readings: Array(repeating: 0, count: 30) + Array(repeating: 0.03, count: 30))   // noise ≈ 0.0151
         defer { phone.engine.disarm() }
         XCTAssertEqual(phone.engine.lastCalibration?.motionQuality, Self.raisedCard)
+    }
+
+    /// The owner armed once with the phone in the hand or on a shaking table. The next arm, on a quiet table, starts afresh: were the
+    /// readings of the first still there, Motion would take a harder knock in every later armed session until Malinois is closed, and a
+    /// light touch on the phone would go unnoticed. The second calibration gets no readings here, so whatever it learned it had from the
+    /// first (BACKLOG 290, the audit's 81).
+    func testACalibrationKeepsNoReadingOfAnEarlierOne() throws {
+        let phone = armed(readings: Self.table[2].readings)   // two knocks: the highest bar
+        XCTAssertEqual(armedRecord(phone)?.motionJoltBarMicroG, 250_000, "the first arm's bar - a control")
+        phone.engine.disarm()
+        let motion = try XCTUnwrap(phone.engine.motionMonitorForTesting)
+        motion.calibrationReadingsForTesting = nil   // what the monitor itself holds, and the Simulator gives it none
+        Rig.arm(phone)
+        defer { phone.engine.disarm() }
+        let record = try XCTUnwrap(armedRecord(phone))
+        XCTAssertNil(record.motionJoltBarMicroG, "nothing learned from the first arm")
+        XCTAssertEqual(motion.joltBar, 0.10, accuracy: 1e-9, "the bar without a calibration")
     }
 
     /// An arm that learned a raised bar, then an arm with Motion off: the new "armed" record has neither fact and reads

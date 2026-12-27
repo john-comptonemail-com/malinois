@@ -69,7 +69,7 @@ final class Item52BeatTrimTests: XCTestCase {
     private func makeEngine(store: EventStore? = nil, retention: CloudRetention = .months12,
                             entitlement: ProEntitlements.Status = .trial) -> MonitoringEngine {
         let store = store ?? EventStore()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudRetention = retention
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false

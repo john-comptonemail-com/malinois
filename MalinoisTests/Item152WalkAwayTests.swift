@@ -53,7 +53,7 @@ final class Item152WalkAwayTests: XCTestCase {
     private func makeRig(timeout: TimeInterval = 60) -> Rig {
         var timing = EngineCharacterizationTests.fastTiming
         timing.firstArmBriefingTimeout = timeout
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let store = EventStore()

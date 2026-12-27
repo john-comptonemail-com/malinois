@@ -87,6 +87,9 @@ final class Item90VerifierTests: XCTestCase {
         XCTAssertEqual(MalinoisVerifier.run([folder.path, "--root", root.path], appIDHash: testAppHash).status, 3)
     }
 
+    /// What a bundle lacks or got wrong is a problem, never a pass. The signed photo left out, whether the index still lists it or
+    /// not, and a photo that was never signed, added and listed in the index, which anyone can edit, are among them (BACKLOG 290,
+    /// the audit's 338 and 339).
     func testWhatABundleLacksOrGotWrongEndsInItsProblems() throws {
         // No export statement: where the bundle ends is not accounted for.
         let unexported = try TestPhone()
@@ -101,6 +104,26 @@ final class Item90VerifierTests: XCTestCase {
         outcome = MalinoisVerifier.run([changed.path, "--root", try rootFile(changedPhone).path], appIDHash: testAppHash)
         XCTAssertEqual(outcome.status, 1, outcome.text)
         XCTAssertTrue(outcome.text.contains("primary: DIFFERENT from what was signed"), outcome.text)
+        // The signed photo left out: first with the index as it was, then taken out of the index too.
+        let lackingPhone = try TestPhone()
+        let lacking = try bundle(lackingPhone)
+        let listed = #"{"name":"primary","file":"primary.jpg"}"#
+        try FileManager.default.removeItem(at: lacking.appendingPathComponent("attachments/primary.jpg"))
+        outcome = MalinoisVerifier.run([lacking.path, "--root", try rootFile(lackingPhone).path], appIDHash: testAppHash)
+        XCTAssertEqual(outcome.status, 1, outcome.text)
+        XCTAssertTrue(outcome.text.contains("attachment primary: attachments/primary.jpg is not in the bundle"), outcome.text)
+        try rewriteIndex(of: lacking, listed, as: "")
+        outcome = MalinoisVerifier.run([lacking.path, "--root", try rootFile(lackingPhone).path], appIDHash: testAppHash)
+        XCTAssertEqual(outcome.status, 1, outcome.text)
+        XCTAssertTrue(outcome.text.contains("attachment primary: signed, but not in the bundle"), outcome.text)
+        // A photo no revision signed, added to the bundle and to its index.
+        let addedPhone = try TestPhone()
+        let added = try bundle(addedPhone)
+        try Data("another photo".utf8).write(to: added.appendingPathComponent("attachments/secondary.jpg"))
+        try rewriteIndex(of: added, listed, as: listed + #",{"name":"secondary","file":"secondary.jpg"}"#)
+        outcome = MalinoisVerifier.run([added.path, "--root", try rootFile(addedPhone).path], appIDHash: testAppHash)
+        XCTAssertEqual(outcome.status, 1, outcome.text)
+        XCTAssertTrue(outcome.text.contains("attachment secondary: in the bundle, but not signed"), outcome.text)
         // A signature that is not the key's: the first line's assertion swapped for the second's.
         let swappedPhone = try TestPhone()
         let swapped = try bundle(swappedPhone)
@@ -599,7 +622,8 @@ final class Item90VerifierTests: XCTestCase {
 
     /// Codex's codex-1 on 09d997f: a file the bundle's layout does not name, in the bundle or beside its folder, given as a
     /// folder or as a ZIP, is one of the report's problems, named; Finder's own `.DS_Store` files are named and not judged
-    /// (the owner's "codex-1 a").
+    /// (the owner's "codex-1 a"). Beside the folder too, and only as a file: a folder of that name, with photos in it, is a problem
+    /// (BACKLOG 290, the audit's 337).
     func testAFileTheBundleDoesNotAccountForEndsInProblemsInsideOrBesideIt() throws {
         let phone = try TestPhone()
         let folder = try bundle(phone)
@@ -614,6 +638,17 @@ final class Item90VerifierTests: XCTestCase {
         var outcome = run(holder)
         XCTAssertEqual(outcome.status, 3, outcome.text)
         XCTAssertTrue(outcome.text.contains("  .DS_Store: "), outcome.text)
+        XCTAssertTrue(outcome.text.contains("  .DS_Store, beside its folder: "), outcome.text)
+        // A folder of that name beside it, a photo in it: a problem. Then Finder's file again.
+        let finders = holder.appendingPathComponent(".DS_Store")
+        try FileManager.default.removeItem(at: finders)
+        try FileManager.default.createDirectory(at: finders, withIntermediateDirectories: false)
+        try Data("another photo".utf8).write(to: finders.appendingPathComponent("photo.jpg"))
+        outcome = run(holder)
+        XCTAssertEqual(outcome.status, 1, outcome.text)
+        XCTAssertTrue(outcome.text.contains("not part of the bundle: .DS_Store, beside its folder"), outcome.text)
+        try FileManager.default.removeItem(at: finders)
+        try Data().write(to: finders)
         // A photo added in the bundle: a problem, given as its folder and as the ZIP of it.
         try Data("another photo".utf8).write(to: folder.appendingPathComponent("attachments/added.jpg"))
         for target in [folder, try zipped(folder)] {
@@ -1612,6 +1647,14 @@ final class Item90VerifierTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder.deletingLastPathComponent(), withIntermediateDirectories: true)
         try EvidenceBundle.write(contents, to: folder)
         return folder
+    }
+
+    /// Writes `new` for `old` in the index of the bundle in `folder`, as anyone passing it on can: the index is not signed.
+    private func rewriteIndex(of folder: URL, _ old: String, as new: String) throws {
+        let index = folder.appendingPathComponent(EvidenceBundle.indexName)
+        let text = try String(contentsOf: index, encoding: .utf8)
+        XCTAssertTrue(text.contains(old), "the index: \(text) - a control")
+        try Data(text.replacingOccurrences(of: old, with: new).utf8).write(to: index)
     }
 
     /// The shared record's revision `number`, its photo attached.

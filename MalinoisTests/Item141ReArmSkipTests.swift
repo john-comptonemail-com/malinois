@@ -66,10 +66,10 @@ final class Item141ReArmSkipTests: XCTestCase {
         rig.engine.cancelArming()
     }
 
-    /// It gives the rule and what to do.
-    func testTheNoticeGivesTheRule() {
-        XCTAssertTrue(HomeView.reArmSkippedNotice.contains("90 seconds"), HomeView.reArmSkippedNotice)
-        XCTAssertTrue(HomeView.reArmSkippedNotice.contains("Arm it again"), HomeView.reArmSkippedNotice)
+    /// It says why and what to do. No number of seconds since 1.17: with a long arming delay it was more than 90, and Malinois need not have re-armed itself
+    /// between the two closes. Red: "within 90 seconds of re-arming itself".
+    func testTheNoticeSaysWhyAndWhatToDo() {
+        XCTAssertEqual(HomeView.reArmSkippedNotice, "Not re-armed automatically: Malinois was closed again too soon. Arm it again when you're ready.")
     }
 
     // MARK: - The Event Log's record (item 132's remainder; item 153's MAL-10)
@@ -82,7 +82,7 @@ final class Item141ReArmSkipTests: XCTestCase {
         let record = rig.store.events.first { $0.stateChange == "reArmSkipped" }
         XCTAssertNotNil(record, "the skip is in the log")
         XCTAssertEqual(record?.sensorSummary,
-                       "Not re-armed automatically: Malinois was closed again within 90 seconds of re-arming itself")
+                       "Not re-armed automatically: Malinois was closed again too soon")
     }
 
     /// A re-arm that runs leaves no such record.
@@ -116,7 +116,7 @@ final class Item141ReArmSkipTests: XCTestCase {
     /// A launch with a re-arm owed: the recovery runs once the Pro check has resolved, as on the phone.
     private func launch() -> Rig {
         let entitlements = ProEntitlements.unresolvedForTesting()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
@@ -186,7 +186,7 @@ final class Item175RecoveryMarkerTests: XCTestCase {
     }
 
     private func launch(settings: AppSettings? = nil, store: EventStore? = nil) -> Rig {
-        let settings = settings ?? AppSettings()
+        let settings = settings ?? AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let store = store ?? EventStore()
         storesForTeardown.append(store)

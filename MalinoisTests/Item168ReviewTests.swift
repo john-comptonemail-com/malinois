@@ -78,7 +78,7 @@ final class Item168ReviewTests: XCTestCase {
 
     /// Settings' Require Guided Access caption: it stops the app being swiped away and the power-off slider.
     func testRequireGuidedAccessNamesThePowerOffSlider() throws {
-        let shown = try settingsShownOnScreen()
+        let shown = try settingsShownOnScreen(.security)
         let caption = try XCTUnwrap(shown.first { $0.hasPrefix("Refuse to arm unless Guided Access is on") }, "\(shown)")
         XCTAssertTrue(caption.contains("stops a snoop swiping the app away or using the power-off slider"), caption)
     }
@@ -209,7 +209,7 @@ final class Item168ReviewTests: XCTestCase {
 
     /// Settings' backup caption: what is recorded while backup is off is never uploaded, even once it is back on.
     func testTheBackupCaptionSaysEventsRecordedWhileOffAreNeverUploaded() throws {
-        let shown = try settingsShownOnScreen()
+        let shown = try settingsShownOnScreen(.iCloud)
         let caption = try XCTUnwrap(shown.first { $0.hasPrefix("Uploads this iPhone's events") }, "\(shown)")
         XCTAssertTrue(caption.contains("Off: nothing new uploads (a file already being sent finishes), and events "
                                        + "recorded while it is off are never uploaded, even after you turn it back on."),
@@ -238,7 +238,7 @@ final class Item168ReviewTests: XCTestCase {
 
     /// A disarmed install with its settings resolved; Guided Access not required.
     private func makeRig(tier: ProEntitlements.Status = .trial) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let store = EventStore()
@@ -263,7 +263,7 @@ final class Item168ReviewTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "account-A" }
         cloud.saveAttemptForTesting = { _ in }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = grace
         settings.responseMode = .alert
         let store = EventStore()
@@ -295,7 +295,7 @@ final class Item168ReviewTests: XCTestCase {
             enrollment.registerLocalEvent(event)
             store.add(event)
         }
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment), camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))

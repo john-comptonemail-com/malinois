@@ -84,10 +84,13 @@ private final class Rig {
         list.removeAll { ids.contains($0.identifier) }
     }
 
-    /// iCloud's push as the watch's alert extension hands it to watchOS, given the list at that moment.
+    /// iCloud's push as the watch's alert extension hands it to watchOS, given the list at that moment, with the record of
+    /// arrivals in this rig's own defaults (BACKLOG 290).
     @discardableResult
     func deliverICloud(_ push: UNNotificationRequest) -> UNNotificationContent {
-        let content = WatchAlertPairing.iCloudContent(push.content, deliveredIdentifiers: Set(list.map(\.identifier)))
+        let arrival = now
+        let content = WatchNotificationService.deliver(push.content, deliveredIdentifiers: Set(list.map(\.identifier)), now: arrival,
+                                                       defaults: defaults, key: "burst")
         list.append(WatchAlertPairing.Delivered(identifier: push.identifier, content: content))
         shown.append(content)
         return content
@@ -222,12 +225,16 @@ final class Item140WatchPairingTests: XCTestCase {
         XCTAssertNil(after.sound)
     }
 
-    /// Another event's relayed copy changes nothing; another push is shown as sent.
+    /// Another event's relayed copy changes nothing; another push is shown as sent. The first is asked of the extension itself, which
+    /// has a rule of its own for tamper alerts since ADR 0113: with any relayed copy counting there, a tamper alert from the owner's
+    /// other iPhone or iPad would come without a tap while an earlier alert is still in the watch's list (BACKLOG 290, the audit's 123).
     func testTheExtensionLeavesOtherAlertsAsSent() {
-        let request = tamperPush(UUID())
-        let other = WatchAlertPairing.iCloudContent(request.content,
-                                                    deliveredIdentifiers: [relayed(.tamper, UUID()).notificationIdentifier])
+        let arrival = rig.now
+        let other = WatchNotificationService.deliver(tamperPush(UUID()).content,
+                                                     deliveredIdentifiers: [relayed(.tamper, UUID()).notificationIdentifier],
+                                                     now: arrival, defaults: rig.defaults, key: "burst")
         XCTAssertEqual(other.interruptionLevel, .timeSensitive, "another event's copy: this one still breaks through")
+        XCTAssertNotNil(other.sound, "and it sounds")
         let foreign = push(subscriptionID: "someone-else", recordName: "x", body: "Hello")
         XCTAssertEqual(WatchAlertPairing.iCloudContent(foreign.content, deliveredIdentifiers: []), foreign.content)
     }

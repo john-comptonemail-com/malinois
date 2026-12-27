@@ -7,7 +7,8 @@ extension MonitoringArmingFlow {
 
     /// The Guided Access step's Start countdown (item 131). Before a new install's first arm, before its first arm
     /// under Guided Access, before any install's first arm on 1.8.1 or later (the Voice Control part, item 144 (e)),
-    /// before any install's first arm under Guided Access on 1.11 or later (the Side Button part, item 153), and before
+    /// before any install's first arm under Guided Access on 1.11 or later (the Side Button part, item 153) and on 1.17 or
+    /// later (the "Emergency calls and alarms" part, BACKLOG 290's W1), and before
     /// a new install's first arm on 1.13 or later (the "No one can delete an entry" part, item 240), the
     /// one-time screen comes first (`firstArmBriefing`) and its button starts the countdown; otherwise the
     /// countdown starts at once, as before. The automatic re-arm after a crash calls the
@@ -16,8 +17,7 @@ extension MonitoringArmingFlow {
         guard state == .guidedAccessCheck else { return }
         // ADR 0101 (the owner, 2026-11-17): while the event log can't be saved, Start countdown asks once more, "Arm
         // anyway"; the answer comes back through `armAnyway`. The automatic re-arm never comes here.
-        if ArmCheck.asksArmAnyway(logUnreadable: eventStore.loadFailed, logNotSaving: eventStore.persistDegraded),
-           !logRiskAcceptedThisArm {
+        if asksArmAnyway() {
             armAnywayAsked = true
             return
         }
@@ -27,9 +27,18 @@ extension MonitoringArmingFlow {
                                               guidedAccessAcknowledged: OnboardingState.acknowledgedGuidedAccessBriefing,
                                               voiceControlAcknowledged: OnboardingState.acknowledgedVoiceControlBriefing,
                                               sideButtonAcknowledged: OnboardingState.acknowledgedSideButtonBriefing,
-                                              noDeleteAcknowledged: OnboardingState.acknowledgedNoDeleteBriefing)
+                                              noDeleteAcknowledged: OnboardingState.acknowledgedNoDeleteBriefing,
+                                              emergencyCallsAcknowledged: OnboardingState.acknowledgedEmergencyCallsBriefing)
         guard !parts.isEmpty else { confirmGuidedAccessAndStartGrace(); return }
         firstArmBriefing = parts
+    }
+
+    /// Whether this arm asks "Arm anyway" now: the event log can't be read, or its last save failed, the ARM tap's own try
+    /// (full-15) or a later one, waited for a moment where it has not ended yet; never again once answered in this arm.
+    private func asksArmAnyway() -> Bool {
+        guard !logRiskAcceptedThisArm else { return false }
+        return ArmCheck.asksArmAnyway(logUnreadable: eventStore.loadFailed,
+                                      logNotSaving: eventStore.lastSaveFailed(waitingAtMost: Self.armSaveWait))
     }
 
     /// The second tap, "Arm anyway" (ADR 0101; the owner, 2026-11-17): the owner arms knowing the event log can't be
@@ -51,13 +60,13 @@ extension MonitoringArmingFlow {
         if parts.voiceControl { OnboardingState.acknowledgedVoiceControlBriefing = true }
         if parts.sideButton { OnboardingState.acknowledgedSideButtonBriefing = true }
         if parts.noDelete { OnboardingState.acknowledgedNoDeleteBriefing = true }
+        if parts.emergencyCalls { OnboardingState.acknowledgedEmergencyCallsBriefing = true }
         firstArmBriefing = nil
         guard state == .guidedAccessCheck else { return }
         // A log failure that began while the screen was up asks "Arm anyway" first, as Start countdown does
         // (gpt-6.2-astra-m.8), once the screen has gone (`firstArmBriefingDismissed`: gemini-4-neon-m2.7); its answer
         // comes back through `armAnyway`, which finds the screen acknowledged.
-        if ArmCheck.asksArmAnyway(logUnreadable: eventStore.loadFailed, logNotSaving: eventStore.persistDegraded),
-           !logRiskAcceptedThisArm {
+        if asksArmAnyway() {
             armAnywayOwedAfterBriefing = true
             return
         }
@@ -92,13 +101,11 @@ extension MonitoringArmingFlow {
     /// Waits `interval`, then cancels the arm if the minute has passed without a touch, or waits what is left of it.
     /// A phone asleep meanwhile fires it late, and the idle time still counts from the last touch.
     private func waitForFirstArmBriefingTouch(_ interval: TimeInterval) {
-        firstArmBriefingTimer = Timer.commonMode(interval: max(interval, 0.05), repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, let host = self.host else { return }
-                let lifetime = FiniteWorkLifetime(owner: host)
-                defer { lifetime.keepAlive() }
-                self.firstArmBriefingWaitEnded()
-            }
+        firstArmBriefingTimer = Timer.commonMode(interval: max(interval, 0.05), repeats: false) { [weak self] in
+            guard let self, let host = self.host else { return }
+            let lifetime = FiniteWorkLifetime(owner: host)
+            defer { lifetime.keepAlive() }
+            self.firstArmBriefingWaitEnded()
         }
     }
 

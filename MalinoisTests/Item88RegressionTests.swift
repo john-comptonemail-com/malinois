@@ -47,7 +47,7 @@ final class Item88RegressionTests: XCTestCase {
     /// construction, so its hook runs on the next turn of the run loop. A grace period keeps the
     /// recovery's countdown open.
     private func makeRig() -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 5
         settings.requireGuidedAccess = false
         let store = EventStore()

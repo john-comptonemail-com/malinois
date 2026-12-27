@@ -67,6 +67,10 @@ final class SirenPlayer {
     /// the alarm when the interruption ends iff this is still set.
     private var shouldBeSounding = false
 
+    /// Whether the alarm that asked for the siren is over, asked before each start: the first, and those the siren makes by itself (a start tried again, a
+    /// call's end, the check every five seconds, a warning that goes on). The engine ends one that is, which stops the siren (BACKLOG 290).
+    var isOver: (() -> Bool)?
+
     /// Whether the siren activated the shared audio session and has not released it since (codex-6 on 0920241): a start
     /// the player refuses, or a player that fails to load, leaves it active with no player kept, and `stop()` releases
     /// it all the same.
@@ -98,7 +102,7 @@ final class SirenPlayer {
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
                 // Read the type here: a `Notification` does not cross into the main actor (item 97).
                 let type = Self.interruptionType(fromUserInfo: note.userInfo)
-                Task { @MainActor in self?.handleInterruption(type) }
+                MainActor.assumeIsolated { self?.handleInterruption(type) }   // on the main queue: no step in between (BACKLOG 290)
             }
         routeObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -187,7 +191,7 @@ final class SirenPlayer {
     var uptimeForTesting: (() -> TimeInterval)?
     /// Test-only (BACKLOG 276's f5f5, f5d27): a fade the siren was given, to `level` over `seconds`.
     struct Fade: Equatable { let level: Float; let seconds: TimeInterval }
-    /// Test-only (f5f5): every fade the siren was given since it was made.
+    /// Test-only (f5f5): every fade the siren was given since it was made; one over 0 seconds is `goFullVolume`'s, on a siren that plays.
     private(set) var fadesForTesting: [Fade] = []
     /// Test-only (f5d24): the quiet hold a ramp's timer was last set for.
     private(set) var rampHoldForTesting: TimeInterval?
@@ -243,7 +247,9 @@ final class SirenPlayer {
     /// (the quiet start and the rise) it comes back where the ramp is, so a restart neither
     /// cuts the owner's quiet window short nor starts it again (item 162's A1: the late
     /// microphone release); past the ramp, or with none, at full volume, as before.
+    /// First it asks whether the alarm is over, which ends it, a siren that still plays with it: its end's timer can come late (117e; BACKLOG 290).
     func ensureSounding() {
+        if shouldBeSounding, isOver?() == true { return }
         guard Self.reattemptNeeded(shouldBeSounding: shouldBeSounding, isPlaying: isPlaying) else { return }
         noteSoundRequest()
         beginPlayback(rampUp: false, rampFrom: rampStartedAt)
@@ -265,9 +271,7 @@ final class SirenPlayer {
         #if DEBUG
         if let override = Self.recheckIntervalForTesting { interval = override }
         #endif
-        recheckTimer = Timer.commonMode(interval: interval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.ensureSounding() }
-        }
+        recheckTimer = Timer.commonMode(interval: interval, repeats: true) { [weak self] in self?.ensureSounding() }
     }
 
     /// Counts a request to sound, for the tests; nothing in Release.
@@ -352,7 +356,7 @@ final class SirenPlayer {
         rampStartedAt = nil   // loud now: a later restart is loud too
         playbackRequest &+= 1   // and no waiting retry of an earlier request starts it otherwise (codex-4)
         if let p = player, p.isPlaying {
-            p.setVolume(Self.audible(1.0), fadeDuration: 0)
+            fade(0)
         } else {
             beginPlayback(rampUp: false)   // not started, or interrupted → (re)start loud
         }
@@ -371,6 +375,7 @@ final class SirenPlayer {
     /// retry belongs to; a first attempt takes the next one (codex-4).
     private func beginPlayback(rampUp: Bool, rampFrom anchor: TimeInterval? = nil, attempt: Int = 1,
                                request: Int? = nil) {
+        if isOver?() == true { return }
         let request = request ?? nextPlaybackRequest()
         rampTimer?.invalidate(); rampTimer = nil
         player?.stop(); player = nil
@@ -471,16 +476,14 @@ final class SirenPlayer {
         #if DEBUG
         rampHoldForTesting = hold
         #endif
-        rampTimer = Timer.commonMode(interval: hold, repeats: false) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.player != nil else { return }
-                self.fade(Self.rampFadeSeconds)
-                self.rampTimer = nil
-            }
+        rampTimer = Timer.commonMode(interval: hold, repeats: false) { [weak self] in
+            guard let self, self.player != nil else { return }
+            self.fade(Self.rampFadeSeconds)
+            self.rampTimer = nil
         }
     }
 
-    /// The rise to full volume over `seconds`, from the level the player is at.
+    /// The rise to full volume over `seconds`, from the level the player is at; at once with none (`goFullVolume`).
     private func fade(_ seconds: TimeInterval) {
         guard let player else { return }
         #if DEBUG

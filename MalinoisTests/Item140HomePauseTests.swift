@@ -76,7 +76,8 @@ final class Item140HomePauseTests: XCTestCase {
         let shown = try await home(rig, expecting: Self.needed)
         XCTAssertTrue(shown.contains(Self.needed), "\(shown)")
         XCTAssertFalse(shown.contains(Self.waiting), "\(shown)")
-        XCTAssertEqual(line(rig), HomeView.iCloudPausedNotice)
+        // Since 1.17 in words of its own: "Verify" would send everything to the other account (BACKLOG 290's number 24).
+        XCTAssertEqual(line(rig)?.hasPrefix("iCloud is paused: this iPhone is signed in to another iCloud account"), true, line(rig) ?? "none")
         let relaunched = CloudEnrollment(file: path, authenticate: { _ in false })
         XCTAssertFalse(relaunched.newEventsBindToVerifiedAccount, "the other account is remembered")
     }
@@ -190,7 +191,7 @@ final class Item140HomePauseTests: XCTestCase {
     private func makeRig(file: URL, prompts: Prompts) async -> Rig {
         let gate = CloudEnrollment(file: file, authenticate: { _ in prompts.count += 1; return true })
         CloudEnrollment.sharedForTesting = gate   // the one Home observes
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let store = EventStore()
@@ -221,7 +222,7 @@ final class Item140HomePauseTests: XCTestCase {
     private func line(_ rig: Rig) -> String? {
         HomeView.iCloudPauseLine(proActive: rig.entitlements.proActive, backupOn: rig.settings.cloudBackup,
                                  verified: rig.gate.verified, newEventsBound: rig.gate.newEventsBindToVerifiedAccount,
-                                 cloudUnavailable: false)
+                                 cloudUnavailable: false, anotherAccount: rig.engine.anotherAccountSignedIn)
     }
 
     private static func file() -> URL {

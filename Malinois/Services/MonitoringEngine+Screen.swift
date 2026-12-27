@@ -17,7 +17,7 @@ import UserNotifications
 extension MonitoringEngine {
     /// The most lapses an armed session records, each with its alert and its "resumed" entry; the next writes one
     /// entry saying later ones are not (BACKLOG 265's group 6, part 7; RULED A).
-    nonisolated static let maxLapseRecords = 5
+    nonisolated static let maxLapseRecords = ResponseTable.departures   // of a run of countdowns; an armed session's are the table's to count
 
     /// Where the countdown's lapses are counted across countdowns (BACKLOG 276's neon-6): the run's count and when its last
     /// lapse came, saved as a cancelled countdown's run is (`cancelRunKey`), so a relaunch goes on with it; an armed
@@ -29,7 +29,8 @@ extension MonitoringEngine {
     /// five are recorded, each with its alert, as before; the sixth writes one quiet entry saying later ones are not; later
     /// ones write and send nothing. The run goes on across countdowns, through a Cancel and an ARM tap and a relaunch, until
     /// an armed session goes live or a lapse comes ten minutes or more after the run's last, as a cancelled countdown's run
-    /// does (`cancelRunGap`). The lapse's number is saved before its record is written; the flag a relaunch reads is set
+    /// does (`cancelRunGap`). Once that quiet entry has been read, the next lapse writes one again, so that Home and the log don't say nothing of
+    /// a phone that stayed disarmed after its owner looked (ADR 0125). The lapse's number is saved before its record is written; the flag a relaunch reads is set
     /// only for a written record, so a kill during a lapse past the cap is recorded at the next launch
     /// ("armingInterrupted").
     func recordCountdownLapse(now: Date = Date()) {
@@ -39,10 +40,27 @@ extension MonitoringEngine {
         if number <= Self.maxLapseRecords {
             logInterruptedSession(cause: Self.backgroundInterruptionCause(guidedAccessOn: guidedAccessEnabled,
                                                                           duringCountdown: true))
-            defaults.set(true, forKey: Self.backgroundLapseLoggedKey)   // after the record (item 144's L)
-        } else if number == Self.maxLapseRecords + 1 {
+            markTheDepartureRecorded()
+        } else if number == Self.maxLapseRecords + 1 || lastCountdownCapWasSeen {
             logStateChange(Event.countdownLapsesCappedKind)
         }
+    }
+
+    /// The departure's record speaks for a stop during it: marked so only where the record is on the storage. On a full iPhone it may not be, and the next
+    /// start then says that monitoring stopped (BACKLOG 290).
+    func markTheDepartureRecorded() {
+        if !eventStore.journalDegraded { saved.departureRecorded() }
+    }
+
+    private var lastCountdownCapWasSeen: Bool {
+        eventStore.events.first { $0.stateChange == Event.countdownLapsesCappedKind && !$0.isMirrored }.map { eventStore.hasBeenSeen($0.id) } ?? false
+    }
+
+    /// Malinois is back on the screen after such a lapse, and the arm it had begun goes no further (BACKLOG 290, stage 7): a quiet entry says that,
+    /// and when. Where the lapse has no record, past the fifth of a run, its return has none either.
+    func recordThatItStaysDisarmed() {
+        let number = UserDefaults.standard.dictionary(forKey: Self.countdownLapseRunKey)?["count"] as? Int
+        if (number ?? 1) <= Self.maxLapseRecords { logStateChange(Event.stayedDisarmedKind) }
     }
 
     /// Pure: a countdown lapse's number in its run, from the run saved before it: one more than the run's count when this
@@ -55,6 +73,24 @@ extension MonitoringEngine {
         return min(max(count, 0), maxLapseRecords + 1) + 1
     }
 
+    /// The display's brightness, as the engine reads and sets it: the
+    /// phone's, or in a Debug build a test's stand-in, since the Simulator's is inert (setting it does nothing, and it always
+    /// reads 0.5).
+    var displayBrightness: CGFloat {
+        get {
+            #if DEBUG
+            if let displayForTesting { return displayForTesting.brightness }
+            #endif
+            return UIScreen.main.brightness
+        }
+        set {
+            #if DEBUG
+            if let displayForTesting { displayForTesting.brightness = newValue; return }
+            #endif
+            UIScreen.main.brightness = newValue
+        }
+    }
+
     /// Sets the display brightness from the current state — highest priority first:
     /// capture flash → disarm PIN entry → tamper alert → recording → covert black.
     func refreshBrightness() {
@@ -65,12 +101,15 @@ extension MonitoringEngine {
         // appeared at cold launch: this used to gate on `state.isActive`, which includes
         // `.arming`, so the scene-activation refresh landed mid-countdown and applied the
         // ladder's black to the one screen the owner is supposed to read and cancel.
-        guard Self.enforcesCovertBrightness(state) else { return }
-        UIScreen.main.brightness = Self.brightnessLevel(captureFlash: captureFlash,
-                                                        padOpen: disarmEntryActive,
-                                                        alertActive: alertActive,
-                                                        recording: camera.isRecordingActive,
-                                                        previous: previousBrightness)
+        guard Self.enforcesCovertBrightness(state), let previousBrightness else { return }
+        let level = Self.brightnessLevel(captureFlash: captureFlash,
+                                         padOpen: disarmEntryActive,
+                                         alertActive: alertActive,
+                                         recording: camera.isRecordingActive,
+                                         previous: previousBrightness)
+        // Another screen over Malinois, a call's too, is not turned dark: it has the owner's own level, as when it came (`handleScenePhase`), or an
+        // alarm's where that is brighter. In front again Malinois's own is set.
+        displayBrightness = isInFront ? level : max(level, Self.restoredBrightness(previous: previousBrightness))
     }
 
     /// Pure (unit-tested): which states the covert brightness ladder applies to — exactly the
@@ -99,7 +138,13 @@ extension MonitoringEngine {
     /// backgrounded-while-armed device isn't left globally dimmed (or, on return,
     /// bright). Called from RootView on scene-phase changes.
     func handleScenePhase(_ active: Bool) {
+        sceneIsActive = active
+        if !active { screenCovered() }   // unless it goes on to the background (BACKLOG 290)
         if active {
+            // A failed save of the event log is tried again, armed or not, before any entry of this return's own (ADR 0100's
+            // decision 6).
+            eventStore.tryAFailedSaveAgain()
+            KeychainService.deleteAFinishedLockout()   // an old wait for wrong PINs, before the clock comes to it again (full-200)
             seedCloudOwnershipIfReadable()
             // A launch recovery still waiting runs first (item 88): the passes below act on the
             // flags it reads (the owed re-arm, the lapse-logged flag), and were written when it
@@ -110,11 +155,9 @@ extension MonitoringEngine {
             // Run an owed crash-recovery re-arm now that the owner is actually looking, so
             // the grace countdown's cancel window is visible (V-04). Reads the persisted flag
             // so a re-arm deferred on a background launch — even across a terminate — is
-            // honored on the first foreground (M4). `performRecoveryReArm` re-checks and
-            // clears the flag, so this is idempotent if the phase fires more than once.
-            if state == .disarmed, UserDefaults.standard.bool(forKey: Self.pendingReArmKey) {
-                performRecoveryReArm()
-            }
+            // honored on the first foreground (M4). It is asked again each time, so this is idempotent if the phase fires
+            // more than once.
+            tryTheOwedReArm(onScreen: true)
             // Flush anything still pending. A background-task expiration mid-upload leaves an
             // event `.pending`, and the other retry paths are reconnect, crash recovery, and
             // opening the Event Log — so a benign expiration on the owner's own device sat
@@ -138,20 +181,29 @@ extension MonitoringEngine {
             if state == .guidedAccessCheck { refreshDevicePasscode() }
             // Back on screen disarmed under Guided Access (woken after a sleep, or launched into a
             // session): the screen hold starts afresh (item 92).
-            if state == .disarmed, guidedAccessEnabled { resetGuidedAccessScreenHold() }
+            if !isUnderWay, guidedAccessEnabled { resetGuidedAccessScreenHold() }
             // Whether this return ends a recorded lapse: the app sent to the background with the sensors running. Control
             // Centre, the notification shade and a call banner make the app inactive, never background: no lapse (the
             // end look's -5).
             let endsALapse = backgroundLapseStartedAt != nil
+            screenUncovered()   // another screen over a live watch: its entry's length (BACKLOG 290)
             // A live watch back from a lapse says how long nothing was watched (item 153's MAL-06), before the
             // tripwires' own checks below, so the log reads in order: interrupted, resumed, and any trip.
             if let started = backgroundLapseStartedAt {
                 backgroundLapseStartedAt = nil
+                // The departure's record speaks for stops during it, and it is over: its mark goes before the entry that says so, so
+                // that a stop just after either is recorded, at worst twice (full-190, BACKLOG 290).
+                saved.backOnScreen()
                 // Past the fifth lapse the return writes nothing; the tripwires below still hear of it (part 7).
-                if sessionPhase.sensorsRunning, lapsesThisSession <= Self.maxLapseRecords {
+                if isLive, ResponseTable.kept(.malinoisIsBack(departures: tally.lapses), situation()).entry == .howLongItWasAway {
                     logStateChange(Event.resumedKind(seconds: Int((lapseNow - started) / .seconds(1))))
                 }
+                // Whoever opened the PIN pad before the departure need not be who comes back: it is closed, and what it had noted with it, so that the right PIN on the next
+                // one marks nothing from before. Before the charger's and the tripwires' looks, which find what was done to the phone meanwhile. A message that waited for
+                // the typing shows now, and not off the screen (BACKLOG 290).
+                if disarmEntryActive { disarmEntry.end() }
             }
+            endAnAlarmThatIsOver()   // a network's alarm whose two minutes passed while the app was away (BACKLOG 290)
             // How the phone lies is read afresh (BACKLOG 290), before the charger is read below, which may choose Auto's lens:
             // by iOS's orientation then, no reading having come yet, and again three seconds after the first.
             phonePosition.restart()
@@ -164,13 +216,14 @@ extension MonitoringEngine {
             // an armed session does (item 190's codex-2). Battery monitoring is switched on first, as the arm and Test
             // Sensors read it: a Test Sensors recalibration stops every monitor, and the Power tripwire's stop switches
             // it off, which would read as "not charging".
-            if sessionPhase.sensorsRunning || dryRunActive {
+            if isLive || dryRunActive {
                 UIDevice.current.isBatteryMonitoringEnabled = true
                 handleBatteryStateChange(charging: chargingNow)
             }
-            if sessionPhase.sensorsRunning {   // the volume and the battery at each return (BACKLOG 265's group 6, part 8)
+            if isLive {   // the volume and the battery at each return (BACKLOG 265's group 6, part 8), and storage
                 noteVolumeWhileArmed()
                 noteBatteryWhileArmed()
+                noteStorageWhileArmed()
             }
             // The tripwires missed whatever happened while the process was suspended — a
             // Guided Access lock, an answered call — and iOS replays none of it. Let each
@@ -179,7 +232,7 @@ extension MonitoringEngine {
             // next sample is compared with its calibrated pose, and its stall clock restarts. Sound's only step, the 30 s
             // of an outage not yet reported starting again, follows a recorded lapse alone (-37; the end look's -5): after
             // Control Centre it would put an unreported outage off by up to 30 s at every look.
-            if state.isActive {
+            if countdownHasBegun {
                 for (type, m) in monitors where m.isEnabled && (type != .audio || endsALapse) { m.resumeAfterSuspension() }
             }
             // Enforce the automatic cloud-retention policy, at most daily (32.R2).
@@ -188,15 +241,16 @@ extension MonitoringEngine {
             Task { await checkCloudCopiesAtAReturn() }
             // Notification permission may have changed in iOS Settings while suspended (34.H7).
             Task { await refreshNotificationHealth() }
-            // Back in the foreground: any logged lapse has ended, so a kill from here is a
-            // separate interruption and must be recorded as one.
-            UserDefaults.standard.removeObject(forKey: Self.backgroundLapseLoggedKey)
-            // A deadline of the open disarm pad's that passed while the app was away is acted on once now, before a key
-            // can move it: a warning owed shows (BACKLOG 265's group 6, part 6 (c)). It repaints the screen as below.
+            // Back in the foreground: a countdown's logged lapse has ended too (a live session's went above), so a kill from here
+            // is a separate interruption and must be recorded as one.
+            saved.backOnScreen()
+            armingFlow.comeBackToTheScreen()   // an arm that waited for this goes on or stops
+            // A deadline of the open disarm pad's that passed while another screen was over Malinois is acted on once now, before a key
+            // can move it: a warning owed shows (BACKLOG 265's group 6, part 6 (c)). It repaints the screen as below. A time away has closed the pad, above.
             if disarmEntryActive { disarmPresentationChanged() }
             refreshBrightness()                       // re-apply covert/alert
-        } else if state.isActive {
-            UIScreen.main.brightness = Self.restoredBrightness(previous: previousBrightness)   // don't leave system dimmed
+        } else if countdownHasBegun, let previousBrightness {
+            displayBrightness = Self.restoredBrightness(previous: previousBrightness)   // don't leave system dimmed
         }
     }
 
@@ -241,13 +295,11 @@ extension MonitoringEngine {
     func resetGuidedAccessScreenHold() {
         guidedAccessScreenHoldTimer?.invalidate()
         guidedAccessScreenHoldTimer = nil
-        if state == .disarmed, guidedAccessEnabled {
+        if !isUnderWay, guidedAccessEnabled {
             guidedAccessScreenHoldNumber += 1
             let number = guidedAccessScreenHoldNumber
             guidedAccessScreenHoldTimer = Timer.commonMode(interval: timing.guidedAccessScreenHold,
-                                                           repeats: false) { [weak self] _ in
-                Task { @MainActor in self?.endGuidedAccessScreenHold(number) }
-            }
+                                                           repeats: false) { [weak self] in self?.endGuidedAccessScreenHold(number) }
         }
         refreshIdleTimer()
     }
@@ -267,17 +319,9 @@ extension MonitoringEngine {
     /// screen goes black six seconds later: the sensors are live and "armed" is on the record
     /// from the earlier moment, and a kill inside that window used to leave nothing behind.
     /// `previousBrightness` was captured at `beginArming` — deliberately not re-sampled here,
-    /// where the display may already have been dimmed by the ambient sensor.
+    /// where the display may already have been dimmed by the ambient sensor. (An armed session always has one.)
     func markWatchLive() {
-        // A departure recorded before the sensors ran is the countdown's and covers no stop of this armed session: its
-        // flag goes before the marker is planted, so a close before Malinois returns is recorded at the next launch
-        // (BACKLOG 276's f4e1). A departure under the card comes after this, and its flag stands.
-        UserDefaults.standard.removeObject(forKey: Self.backgroundLapseLoggedKey)
-        UserDefaults.standard.set(Double(previousBrightness), forKey: Self.armedMarkerKey)
-        plantBootStamp()   // beside the marker: lets the next launch tell a restart from a kill (53)
-        // The recovered watch is now protected; the armed marker covers it from here (F1).
-        retireRecoveryMarker(Self.recoveryInProgressKey)
-        retireRecoveryMarker(Self.armingInProgressKey)   // the armed marker takes over (R3.2)
+        saved.wentLive(brightness: Double(previousBrightness ?? displayBrightness), startUp: BootStamp.current())
     }
 
     /// The display side of going covert: keep the device awake and take the screen to black.
@@ -288,40 +332,15 @@ extension MonitoringEngine {
     }
 
     /// The display side of the disarm. Auto-lock is not touched here: the disarm hands it back
-    /// once the state is `.disarmed`, or holds it a while under Guided Access (item 92).
+    /// once the state is `.disarmed`, or holds it a while under Guided Access (item 92). With nothing armed there is no
+    /// level to give back, and the display is left alone.
     func releaseCovertScreen() {
-        UIScreen.main.brightness = Self.restoredBrightness(previous: previousBrightness)   // the user's level, floored
-        retireRecoveryMarker(Self.armedMarkerKey)   // clean exit
+        if let previousBrightness {
+            displayBrightness = Self.restoredBrightness(previous: previousBrightness)   // the user's level, floored
+        }
+        // The PIN alone ends a live session, and an automatic re-arm from its first step on; anything else that ends here is a cancel.
+        saved.ended(withThePIN: armedSession.watch != nil || armedSession.terms?.origin == .automaticReArm)
         liveArmedSession = nil   // the session ended with its "disarmed" entry, written before this (ADR 0095)
-        UserDefaults.standard.removeObject(forKey: Self.armedSessionKey)
-        retireRecoveryMarker(Self.recoveryInProgressKey)   // and no owed recovery (F1)
-        retireRecoveryMarker(Self.armingInProgressKey)   // and no countdown in flight (R3.2)
-        clearBootStamp()
-        clearMonitoringRan()   // the time the five-minute check saved goes with the marker (ADR 0100)
-    }
-
-    /// Stores the current boot stamp beside whichever persistent session marker is being set
-    /// (BACKLOG 53). A kernel that will not answer leaves no stamp, so the next launch
-    /// classifies nothing rather than guessing.
-    func plantBootStamp() {
-        guard let stamp = BootStamp.current() else { clearBootStamp(); return }
-        UserDefaults.standard.set(stamp.bootTime, forKey: Self.armedBootTimeKey)
-        UserDefaults.standard.set(stamp.takenAt, forKey: Self.armedBootStampAtKey)
-    }
-
-    private func clearBootStamp() {
-        UserDefaults.standard.removeObject(forKey: Self.armedBootTimeKey)
-        UserDefaults.standard.removeObject(forKey: Self.armedBootStampAtKey)
-    }
-
-    /// Reads and clears the planted stamp; `nil` when none was planted (a marker from a build
-    /// before BACKLOG 53, or a kernel that would not answer at arm).
-    func consumeBootStamp() -> BootStamp? {
-        defer { clearBootStamp() }
-        let defaults = UserDefaults.standard
-        guard let bootTime = defaults.object(forKey: Self.armedBootTimeKey) as? Double,
-              let takenAt = defaults.object(forKey: Self.armedBootStampAtKey) as? Double else { return nil }
-        return BootStamp(bootTime: bootTime, takenAt: takenAt)
     }
 
     /// Raise the screen so the hidden disarm PIN pad is actually visible.
@@ -348,3 +367,13 @@ extension MonitoringEngine {
     func endDisarmEntry() { disarmEntry.end() }
 
 }
+
+#if DEBUG
+/// A test's stand-in for the phone's display (`displayBrightness`).
+@MainActor
+final class DisplayForTesting {
+    var brightness: CGFloat
+
+    init(brightness: CGFloat) { self.brightness = brightness }
+}
+#endif

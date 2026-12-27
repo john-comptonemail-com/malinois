@@ -72,6 +72,40 @@ final class Item119And126LargeTextTests: XCTestCase {
         }
     }
 
+    /// At the large text sizes, where the buttons end the part that scrolls, how many events are new stands under DISARMED too, in
+    /// the button's words, on the screen without a scroll; nothing stands there with none new, or at the ordinary sizes, where the
+    /// button is on the screen (full-14; BACKLOG 290, the second round). Red: the number was below the edge, and nothing above it
+    /// said that anything had been recorded. A tap on it asks for the PIN, as the button does: otherwise anyone who has the phone reads the
+    /// log and marks its events as seen (BACKLOG 290, beside the audit's 391).
+    func testAtLargeTextSizesTheNumberOfNewEventsIsOnHomesFirstScreen() throws {
+        let rig = makeRig()
+        rig.store.markAllSeen()
+        let quiet = try layout(of: home(rig).environment(\.dynamicTypeSize, Self.largest), in: Self.shortScreens[0])
+        XCTAssertNil(quiet.frames[HomeView.newEventsLine], "a control: none new")
+        rig.store.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion], cloudSyncState: .pending))
+        for size in Self.shortScreens {
+            for text in [DynamicTypeSize.accessibility1, .accessibility3, Self.largest] {
+                let screen = try layout(of: home(rig).environment(\.dynamicTypeSize, text), in: size)
+                let line = try XCTUnwrap(screen.frames[HomeView.newEventsLine], "\(text) at \(size)")
+                XCTAssertGreaterThanOrEqual(line.minY, 0, "\(text) at \(size)")
+                XCTAssertLessThanOrEqual(line.maxY, size.height, "\(text) at \(size): without a scroll")
+                assertWholeText("Event Log (1 new)", laidOutIn: line, style: .headline, size: text, at: size)
+            }
+            let ordinary = try layout(of: home(rig), in: size)
+            XCTAssertNil(ordinary.frames[HomeView.newEventsLine], "a control: the button is on the screen there")
+        }
+        let asks = HomeView.Gate.log.prompt
+        var asked = false
+        _ = try shownOnScreen(home(rig).environment(\.dynamicTypeSize, Self.largest), in: Self.shortScreens[0], then: { recorder in
+            recorder.actions[HomeView.newEventsLine]?()
+            asked = pump(until: { recorder.shown.contains(asks) }, timeout: 5)
+            recorder.actions["Cancel: " + asks]?()   // the pad goes before Home does
+            pump(until: { !recorder.shown.contains(asks) }, timeout: 2)
+            return false
+        })
+        XCTAssertTrue(asked, "a tap asks for the PIN")
+    }
+
     /// Guard: at the standard text size the buttons stay side by side, names whole.
     func testHomesButtonsStaySideBySideAtTheStandardTextSize() throws {
         let rig = makeRig()
@@ -93,7 +127,7 @@ final class Item119And126LargeTextTests: XCTestCase {
         let title = "Enter PIN for Settings"
         for size in Self.shortScreens {
             let pad = PINEntryView(title: title, onSuccess: {}, onCancel: {}, onFailure: {})
-                .environmentObject(AppSettings())
+                .environmentObject(AppSettings(alarm: true))
                 .environment(\.dynamicTypeSize, Self.largest)
             let screen = try layout(of: pad, in: size)
             try assertWholePIN(title: title, on: screen, at: size)
@@ -289,7 +323,7 @@ final class Item119And126LargeTextTests: XCTestCase {
     }()
 
     private func makeRig() -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let camera = FakeCamera()

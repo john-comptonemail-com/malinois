@@ -106,7 +106,7 @@ final class Item118DownloadOfferTests: XCTestCase {
     }
 
     private func makeRig() -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         let store = EventStore()
         let entitlements = ProEntitlements(resolvedAs: .trial)
         XCTAssertTrue(entitlements.proActive, "the offer is a Pro feature")

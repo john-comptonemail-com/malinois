@@ -22,6 +22,9 @@ final class Item276CutBackTests: XCTestCase {
     private static let attention = "iCloud needs attention - check iCloud in iOS Settings"
     private static let unreadWords = "Your event log in iCloud hasn't been read yet. Pull down to try again."
     private static let todaysEmptyWords = "No tamper events have been recorded."
+    private static let checkingWords = "Checking iCloud for new events…"
+    /// Where iCloud can't be read at all (1.17's full review, astra-117-2; the developer, 2026-12-24).
+    private static let outOfReachWords = "Malinois can't read your event log in iCloud right now. Check iCloud in Settings."
 
     override func setUp() {
         super.setUp()
@@ -29,6 +32,7 @@ final class Item276CutBackTests: XCTestCase {
     }
 
     override func tearDown() {
+        CloudExfiltrator.deadlineScaleForTesting = 1
         TestIsolation.tearDown()
         super.tearDown()
     }
@@ -189,7 +193,7 @@ final class Item276CutBackTests: XCTestCase {
 
     /// The Event Log's banner asks the owner to sign in only with no account. Red: whenever iCloud was not ready.
     func testTheEventLogAsksToSignInOnlyWithNoAccount() {
-        XCTAssertEqual(EventLogView.bannerCaption(account: .noAccount, sweepWaiting: false)?.hasPrefix("Sign in to iCloud"),
+        XCTAssertEqual(EventLogView.bannerCaption(account: .noAccount, sweepWaiting: false)?.contains("sign in to iCloud"),
                        true, "no account: a control")
         for state in [CloudExfiltrator.AccountState.restricted, .temporarilyUnavailable, .unknown, .error("x")] {
             XCTAssertNil(EventLogView.bannerCaption(account: state, sweepWaiting: false), "\(state)")
@@ -421,12 +425,15 @@ final class Item276CutBackTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(100))
         let shown = try eventLog(rig)
         XCTAssertFalse(shown.contains(Self.unreadWords), "\(shown)")
+        XCTAssertTrue(shown.contains(Self.todaysEmptyWords), "\(shown)")
     }
 
-    /// On Pro but unverified, today's words: a pull-down cannot read without a verification (s2). The stand-in fetch asks
+    /// On Pro and never verified, how to see iCloud's events here, in the owner's words (1.17's S1, 2026-12-21: "approve all
+    /// ten"): a pull-down cannot read without a verification (s2), and such a device can show another's alert. Red: "No
+    /// tamper events have been recorded.", a false all-clear after that alert (1.16's mythos-3). The stand-in fetch asks
     /// for the lease as a real one does, so the launch's pull cannot read to the end (chain 1.16a's `undo_276split.py`
-    /// 34: without it, the pull read to the end and hid Q7 either way). Coverage.
-    func testTheEmptyEventLogUnverifiedSaysTodaysWords() async throws {
+    /// 34: without it, the pull read to the end and hid Q7 either way).
+    func testTheEmptyEventLogNeverVerifiedSaysToVerify() async throws {
         let rig = makeRig()
         rig.engine.cloudFetchForTesting = { _ in ([], false) }
         rig.engine.requiresCloudLeaseForTesting = true
@@ -436,8 +443,11 @@ final class Item276CutBackTests: XCTestCase {
         XCTAssertFalse(rig.cloud.enrollment.verified)
         XCTAssertNotNil(rig.store.restoreOwedSince, "a control: a restore owed")
         let shown = try eventLog(rig)
+        XCTAssertTrue(shown.contains("No events on this device yet"), "\(shown)")
+        XCTAssertTrue(shown.contains("To see events from your iCloud here, including your other devices', verify iCloud "
+                                     + "access in Settings."), "\(shown)")
         XCTAssertFalse(shown.contains(Self.unreadWords), "\(shown)")
-        XCTAssertTrue(shown.contains(Self.todaysEmptyWords), "\(shown)")
+        XCTAssertFalse(shown.contains(Self.todaysEmptyWords), "\(shown)")
     }
 
     /// After a read that ran to the end and found nothing, today's words. Coverage.
@@ -446,7 +456,84 @@ final class Item276CutBackTests: XCTestCase {
         p.cloud.readSubmitForTesting = { ($0 as? CKQueryOperation)?.queryResultBlock?(.success(nil)) }
         await p.engine.eventLogPullDown()
         XCTAssertEqual(p.engine.lastCloudPull?.complete, true)
-        XCTAssertFalse(try eventLog(p).contains(Self.unreadWords))
+        _ = try await eventLog(p) { $0.contains(Self.todaysEmptyWords) && !$0.contains(Self.unreadWords) }
+    }
+
+    /// While this visit's read of iCloud runs, the Event Log says so at its top, over a filled list too, and an empty one says
+    /// that iCloud's log hasn't been read yet, whatever a read before this visit found, until this one has run to its end
+    /// (full-22, field-26; BACKLOG 290, the second round; the owner, 2026-12-22). Red: "No tamper events have been recorded."
+    /// while it looked, and over a filled list not a word.
+    func testTheEventLogSaysItIsCheckingICloudWhileItReads() async throws {
+        let p = try await settledPhone()
+        p.engine.cloudFetchForTesting = { _ in ([], true) }
+        await p.engine.eventLogPullDown()
+        XCTAssertEqual(p.engine.lastCloudPull?.complete, true, "a control: read to the end before this visit")
+        for filled in [false, true] {
+            if filled { try Item265Rig.evidence(p, cameras: []) }
+            let gate = PullGate()
+            defer { gate.letGo() }
+            p.engine.cloudFetchForTesting = { _ in
+                await gate.wait()
+                return ([], true)
+            }
+            let screen = try layOut(p)
+            defer { screen.close() }
+            try await waitUntil("the read runs, filled \(filled)") { gate.waiting }
+            let reading = screen.recorder.shown
+            XCTAssertTrue(reading.contains(Self.checkingWords), "filled \(filled): \(reading)")
+            XCTAssertEqual(reading.contains(Self.unreadWords), !filled, "filled \(filled): \(reading)")
+            XCTAssertFalse(reading.contains(Self.todaysEmptyWords), "filled \(filled): \(reading)")
+            gate.letGo()
+            try await waitUntil("its end, filled \(filled)") { !screen.recorder.shown.contains(Self.checkingWords) }
+            XCTAssertFalse(screen.recorder.shown.contains(Self.unreadWords), "filled \(filled): \(screen.recorder.shown)")
+            XCTAssertEqual(screen.recorder.shown.contains(Self.todaysEmptyWords), !filled, "\(screen.recorder.shown)")
+        }
+    }
+
+    /// Offline no read runs, so an empty log goes on saying that iCloud's hasn't been read, and says nothing of checking. On free,
+    /// and before any verification, nothing is read and nothing is said of it (`...OnFreeSaysTodaysWords`,
+    /// `...NeverVerifiedSaysToVerify`). Red: "No tamper events have been recorded." for as long as there was no network.
+    func testAnEmptyEventLogOfflineIsNoAllClear() async throws {
+        let p = try await settledPhone()
+        p.engine.cloudFetchForTesting = { _ in ([], true) }
+        await p.engine.eventLogPullDown()
+        p.engine.simulateConnectivityForTesting(online: false)
+        let shown = try await eventLog(p) { $0.contains(Self.unreadWords) && !$0.contains(Self.checkingWords) }
+        XCTAssertFalse(shown.contains(Self.todaysEmptyWords), "\(shown)")
+        // Well past the end of the read that opening the log begins: offline it ends at once, and counts as no read.
+        let offline = try layOut(p)
+        defer { offline.close() }
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(offline.recorder.shown.contains(Self.unreadWords), "\(offline.recorder.shown)")
+        XCTAssertFalse(offline.recorder.shown.contains(Self.todaysEmptyWords), "\(offline.recorder.shown)")
+        offline.close()
+        // Nor is a read that iCloud broke off: the orange line says so, in the place of the empty log's words.
+        let gate = PullGate()
+        defer { gate.letGo() }
+        p.engine.cloudFetchForTesting = { _ in
+            await gate.wait()
+            return ([], false)
+        }
+        p.engine.simulateConnectivityForTesting(online: true)
+        let broken = try layOut(p)
+        defer { broken.close() }
+        try await waitUntil("a read runs") { gate.waiting }
+        gate.letGo()
+        try await waitUntil("the line on a read broken off") { broken.recorder.shown.contains(CloudPullOutcome.logIncomplete) }
+        XCTAssertFalse(broken.recorder.shown.contains(Self.checkingWords), "a control: its end: \(broken.recorder.shown)")
+        XCTAssertFalse(broken.recorder.shown.contains(Self.todaysEmptyWords), "\(broken.recorder.shown)")
+    }
+
+    /// The empty log's picture claims nothing: a shield with a tick stood over "Your event log in iCloud hasn't been read yet"
+    /// (the test audit's lead 25). The symbol is the one of Home's Event Log button. The title and the sentence drawn are the ones
+    /// the other tests here read: with "No tamper events have been recorded." written there instead, they would still pass, over an
+    /// all-clear nobody confirmed (BACKLOG 290, the audit's 167).
+    func testTheEmptyEventLogsPictureIsNoAllClear() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        let log = try String(contentsOf: root.appendingPathComponent("Malinois/Views/EventLogView.swift"), encoding: .utf8)
+        XCTAssertFalse(log.contains("checkmark.shield"))
+        XCTAssertTrue(log.contains("ContentUnavailableView(empty.title, systemImage: \"list.bullet.rectangle\", "
+                                   + "description: Text(empty.detail))"))
     }
 
     /// A read run to the end, then a notice for the same account: still read (s14; the follow-up's f13). Coverage.
@@ -457,7 +544,7 @@ final class Item276CutBackTests: XCTestCase {
         p.cloud.noteAccountChanged()
         _ = await p.cloud.acquireCloudLease()
         try await waitUntil("verified again") { p.enrollment.verified }
-        XCTAssertFalse(try eventLog(p).contains(Self.unreadWords))
+        _ = try await eventLog(p) { $0.contains(Self.todaysEmptyWords) && !$0.contains(Self.unreadWords) }
     }
 
     // MARK: - Part 5: the sweep's last line
@@ -483,7 +570,7 @@ final class Item276CutBackTests: XCTestCase {
     /// A new install (an empty log, so a restore is owed), the Pro check not yet answered.
     private func makeRig(cloud: CloudExfiltrator = CloudExfiltrator()) -> Rig {
         let store = EventStore()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         let entitlements = ProEntitlements.unresolvedForTesting()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(), entitlements: entitlements,
@@ -556,6 +643,35 @@ final class Item276CutBackTests: XCTestCase {
             .environmentObject(phone.engine).environmentObject(phone.cloud).environmentObject(phone.entitlements)).shown
     }
 
+    /// The same, once `settled` says of what it shows.
+    private func eventLog(_ phone: Item265Phone, until settled: ([String]) -> Bool) async throws -> [String] {
+        try await shownOnScreen(NavigationStack { EventLogView() }.environmentObject(phone.store)
+            .environmentObject(phone.engine).environmentObject(phone.cloud).environmentObject(phone.entitlements), until: settled).shown
+    }
+
+    /// The Event Log in a window that stays up until `close()`.
+    private struct LogScreen {
+        let recorder: OnScreenRecorder
+        let window: UIWindow
+
+        @MainActor func close() {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+    }
+
+    private func layOut(_ phone: Item265Phone) throws -> LogScreen {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let recorder = OnScreenRecorder()
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        window.rootViewController = UIHostingController(rootView: NavigationStack { EventLogView() }
+            .environmentObject(phone.store).environmentObject(phone.engine).environmentObject(phone.cloud)
+            .environmentObject(phone.entitlements).environment(\.onScreenRecorder, recorder))
+        window.isHidden = false
+        return LogScreen(recorder: recorder, window: window)
+    }
+
     /// Lets the main run loop turn until `condition` is true; after ten seconds, fails, naming what it waited for.
     private func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
         let clock = ContinuousClock()
@@ -610,8 +726,9 @@ extension Item276CutBackTests {
         XCTAssertFalse(try eventLog(p).contains(Self.unreadWords), "account-b cannot read under account-a's grant")
     }
 
-    /// A read run to the end for the verified account, even Home's shallow one, stays read after another account is
-    /// named and the first one comes back (c1; M4). Red: Q7's words again.
+    /// After another account is named and the first one comes back, this account can be read again, and this visit's own read
+    /// decides the words (c1; M4). Since the second round of BACKLOG 290 a read from before the visit does not: offline, the empty
+    /// log says that iCloud's hasn't been read.
     func testAReadStaysReadThroughAnotherAccountNamedAndBack() async throws {
         let p = try await settledPhone()
         p.cloud.readSubmitForTesting = { ($0 as? CKQueryOperation)?.queryResultBlock?(.success(nil)) }
@@ -621,8 +738,9 @@ extension Item276CutBackTests {
         p.cloud.accountIdentityForTesting = { "account-a" }
         _ = await p.cloud.acquireCloudLease()
         XCTAssertTrue(p.enrollment.verified)
+        _ = try await eventLog(p) { $0.contains(Self.todaysEmptyWords) && !$0.contains(Self.unreadWords) }
         p.engine.simulateConnectivityForTesting(online: false)
-        XCTAssertFalse(try eventLog(p).contains(Self.unreadWords))
+        _ = try await eventLog(p) { $0.contains(Self.unreadWords) }
     }
 
     /// One subscription's error 36 inside a listing that ends well: the real setup goes on, and the test's words say
@@ -926,15 +1044,20 @@ extension Item276CutBackTests {
 
     private static let retryWords = "Pull down to try again"
 
-    /// A relaunch before the first lookup confirms the saved grant, a restore owed: today's words, not Q7 (limit 8).
-    /// Red: Q7, the grant counted as waiting.
-    func testARelaunchBeforeTheFirstLookupShowsTodaysWords() async throws {
+    /// A relaunch before the first lookup confirms the saved grant, which offline never comes: the empty log says that iCloud's has
+    /// not been read. Until the second round of BACKLOG 290 it said today's words (the design's limit 8); the owner's number 15,
+    /// "whenever this visit's read hasn't finished", takes its place (2026-12-22; the look at a8ee401e, finding 2). Signed out, where
+    /// a pull-down can't read, it says that instead (g3: the two tests below). Red: "No tamper events have been recorded."
+    func testARelaunchBeforeTheFirstLookupIsNoAllClear() async throws {
         let (rig, enrollment) = try await relaunchedWithAnUnconfirmedGrant()
-        XCTAssertNotNil(rig.store.restoreOwedSince, "a control: a restore owed")
         XCTAssertEqual(enrollment.enrolledAccount, "account-a")
-        let shown = try eventLog(rig)
-        XCTAssertFalse(shown.contains(Self.unreadWords), "\(shown)")
-        XCTAssertTrue(shown.contains(Self.todaysEmptyWords), "\(shown)")
+        for online in [true, false] {
+            rig.engine.simulateConnectivityForTesting(online: online)
+            XCTAssertFalse(enrollment.verified, "a control: iCloud has not named the account")
+            let shown = try eventLog(rig)
+            XCTAssertTrue(shown.contains(Self.unreadWords), "online \(online): \(shown)")
+            XCTAssertFalse(shown.contains(Self.todaysEmptyWords), "online \(online): \(shown)")
+        }
     }
 
     /// Signed out: the lookup fails to authenticate, then iOS says no account. A pull-down puts up no line, and the
@@ -950,6 +1073,43 @@ extension Item276CutBackTests {
         XCTAssertNil(p.engine.lastCloudPull)
         let shown = try eventLog(p)
         XCTAssertFalse(shown.contains { $0.contains(Self.retryWords) }, "\(shown)")
+        XCTAssertTrue(shown.contains(Self.outOfReachWords), "verified before, it isn't told to verify: \(shown)")
+        XCTAssertFalse(shown.contains(Self.todaysEmptyWords), "no all-clear: \(shown)")
+    }
+
+    /// Everywhere iCloud can't be read at all, on Pro and once verified: signed out, restricted, another account named, and a verification record that is
+    /// damaged. No all-clear, no pull-down that could not read, and nothing on verifying. A read that ran to its end in this visit has its own words, and
+    /// without Pro they are as before. Red: "No tamper events have been recorded." in all four (astra-117-2).
+    func testAnEmptyEventLogThatCannotReadICloudIsNoAllClear() async throws {
+        func isOutOfReach(_ what: String, _ p: Item265Phone) throws {
+            let shown = try eventLog(p)
+            XCTAssertTrue(shown.contains("No events on this device yet") && shown.contains(Self.outOfReachWords), "\(what): \(shown)")
+            XCTAssertFalse(shown.contains("No events") || shown.contains(Self.todaysEmptyWords), "\(what): \(shown)")
+            XCTAssertFalse(shown.contains { $0.contains(Self.retryWords) || $0.contains("verify iCloud access") }, "\(what): \(shown)")
+        }
+        for status in [CloudExfiltrator.AccountState.noAccount, .restricted] {
+            let p = try await settledPhone()
+            p.cloud.accountStatusForTesting = status
+            await p.cloud.refreshAccountState()
+            XCTAssertTrue(p.enrollment.grantStands, "a control: the account alone is away")
+            try isOutOfReach("\(status)", p)
+        }
+        let other = try await settledPhone()
+        other.cloud.accountIdentityForTesting = { "account-b" }
+        _ = await other.cloud.acquireCloudLease()
+        XCTAssertTrue(other.enrollment.anotherAccountSeen, "a control")
+        try isOutOfReach("another account", other)
+
+        let file = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent("damaged-grant.json")
+        try Data("not a grant".utf8).write(to: file)
+        let damaged = CloudEnrollment(file: file, authenticate: { _ in true }, protectedDataAvailable: { true })
+        let p = try await Item265Rig.phone(enrollment: damaged)
+        XCTAssertFalse(damaged.noAccountEverGranted || damaged.grantStands, "a control")
+        XCTAssertTrue(damaged.isDamaged, "a control")
+        try isOutOfReach("a damaged record", p)
+        let free = try shownOnScreen(NavigationStack { EventLogView() }.environmentObject(p.store).environmentObject(p.engine)
+            .environmentObject(p.cloud).environmentObject(ProEntitlements(resolvedAs: .free))).shown
+        XCTAssertTrue(free.contains(Self.todaysEmptyWords) && !free.contains(Self.outOfReachWords), "without Pro: \(free)")
     }
 
     /// The other order: iOS says no account, then a pull-down's lookup fails to authenticate (g3). Red: the retry line.
@@ -963,6 +1123,7 @@ extension Item276CutBackTests {
         XCTAssertNil(p.engine.lastCloudPull)
         let shown = try eventLog(p)
         XCTAssertFalse(shown.contains { $0.contains(Self.retryWords) }, "\(shown)")
+        XCTAssertTrue(shown.contains(Self.outOfReachWords), "\(shown)")
     }
 
     /// No line goes up while unverified (Home's pull after a notice, failing on the network), and a later lookup that
@@ -979,6 +1140,7 @@ extension Item276CutBackTests {
         XCTAssertNil(p.engine.lastCloudPull)
         let shown = try eventLog(p)
         XCTAssertFalse(shown.contains { $0.contains(Self.retryWords) }, "\(shown)")
+        XCTAssertTrue(shown.contains(Self.outOfReachWords), "\(shown)")
     }
 
     /// Verify names another account and the device authentication is declined: the verification is gone, so the empty
@@ -1007,6 +1169,7 @@ extension Item276CutBackTests {
         }
         let shown = try eventLog(p)
         XCTAssertFalse(shown.contains(Self.unreadWords), "\(shown)")
+        XCTAssertTrue(shown.contains(Self.outOfReachWords), "\(shown)")
     }
 
     /// Backup off on a verified phone: a pull's real failure is still said; the backup switch is an upload rule (g2).
@@ -1231,7 +1394,13 @@ extension Item276CutBackTests {
     /// Coverage.
     func testVerifysOwnLookupFailingPutsUpTheLine() async throws {
         let p = try await settledPhone()
+        let noticed = Asked()
+        p.cloud.accountIdentityForTesting = {
+            noticed.add(1)
+            throw CKError(.networkFailure)
+        }
         p.cloud.noteAccountChanged()
+        try await waitUntil("the notice's own lookup (full-82), before the ones counted here") { !noticed.limits.isEmpty }
         let before = p.engine.launchPullsEndedForTesting
         let lookups = Asked()
         p.cloud.accountIdentityForTesting = {
@@ -1304,6 +1473,25 @@ extension Item276CutBackTests {
         p.engine.cloudUnreadableForTesting = 0
         await p.engine.eventLogPullDown()
         XCTAssertEqual(p.engine.lastCloudPull, CloudPullOutcome(complete: true, unreadable: 0))
+    }
+
+    /// Home asks iOS about the iCloud account as it appears, and iOS doesn't answer. After its ten seconds, here half a second, Home says
+    /// that iCloud has an error. With a longer limit it would go on saying "iCloud ready", its last answer, all that time (BACKLOG 290, the
+    /// audit's 18).
+    func testHomeShowsAnErrorOnceIOSHasNotAnsweredInTenSeconds() async throws {
+        let p = try await settledPhone()
+        CloudEnrollment.sharedForTesting = p.enrollment   // the one Home observes
+        let before = try home(p)
+        XCTAssertTrue(before.contains("iCloud ready"), "a control: iOS's last answer: \(before)")
+        CloudExfiltrator.deadlineScaleForTesting = 0.05
+        var asked = 0
+        p.cloud.accountStatusForTesting = nil
+        p.cloud.accountStatusAskForTesting = { _ in asked += 1 }   // and no answer
+        let screen = HomeView()
+            .environmentObject(p.engine).environmentObject(p.settings).environmentObject(p.cloud)
+            .environmentObject(p.store).environmentObject(p.entitlements)
+        _ = try await shownOnScreen(screen, until: { $0.contains("iCloud error - check iCloud in iOS Settings") }, timeout: .seconds(10))
+        XCTAssertGreaterThan(asked, 0, "a control: Home asked iOS")
     }
 }
 

@@ -207,7 +207,7 @@ final class Item247RoundB2Tests: XCTestCase {
                          timing base: EngineTiming = EngineCharacterizationTests.fastTiming) -> Rig {
         var timing = base
         timing.calibrationReview = card
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.captureMode = .photo

@@ -13,6 +13,7 @@
 //
 
 import CloudKit
+import Combine
 import UIKit
 import XCTest
 @testable import Malinois
@@ -176,6 +177,31 @@ final class Item265OwedDisarmAlertTests: XCTestCase {
         XCTAssertEqual(owed, [], "the late alert went: the muted ones leave")
     }
 
+    /// The phone was switched off twice while it had no connection. Back online, iCloud takes the older record and not the newer, so the one
+    /// alert goes for the older, and fails. It is owed, and goes when the connection next returns, though the newer record is refused
+    /// again. Forgotten, no other device would hear that Malinois was switched off (BACKLOG 290, the audit's 59).
+    func testAStandInThatFailsIsOwedAndGoesAtTheNextConnection() async throws {
+        let phone = try await Rig.phone()
+        phone.engine.simulateConnectivityForTesting(online: false)
+        let older = disarm(phone, minutesAgo: 50), newer = disarm(phone, minutesAgo: 30)
+        let newersRecord = record(newer), oldersAlert = alert(older)
+        phone.saves.answer = { [newersRecord, oldersAlert].contains($0.recordID.recordName) ? CKError(.permissionFailure) : nil }
+        phone.engine.simulateConnectivityForTesting(online: true)
+        let tried = await Rig.waitUntil(timeout: 5) { !phone.saves.attempted(oldersAlert).isEmpty }
+        XCTAssertTrue(tried, "a control: the older's alert goes in the newer's place")
+        await Rig.waitUntil(timeout: 5) { !phone.engine.pendingSweepActive }
+        XCTAssertEqual(phone.saves.landed(oldersAlert), [], "a control: and fails")
+        XCTAssertEqual(owed, [older.id], "so it is owed")
+
+        phone.saves.answer = { $0.recordID.recordName == newersRecord ? CKError(.permissionFailure) : nil }
+        phone.engine.simulateConnectivityForTesting(online: false)
+        phone.engine.simulateConnectivityForTesting(online: true)
+        let sent = await Rig.waitUntil(timeout: 5) { phone.saves.landed(oldersAlert).count == 1 }
+        XCTAssertTrue(sent, "it goes as the connection next returns")
+        await Rig.waitUntil(timeout: 5) { !phone.engine.pendingSweepActive }
+        XCTAssertEqual(owed, [], "and is owed no more")
+    }
+
     /// After an encrypted-data reset the row is pending again: the record and its alert go as one upload, the alert
     /// once, behind its record. Red: nothing was owed.
     func testAfterAResetAnOwedAlertGoesBehindItsRecordInOneUpload() async throws {
@@ -230,9 +256,8 @@ final class Item265OwedDisarmAlertTests: XCTestCase {
 
     /// Six owed alerts failing on the network with a network showing: the door closes after three failures in a row,
     /// and the sweep stops after three passes that did nothing, not at its 20th. Red: nothing was owed or sent.
-    /// (Corrected with the fix: the pass hands out three at a time and one more after each of the first two failures, so
-    /// five of the six go in each pass and the sixth never does; the red commit had four alerts and 27 attempts, which
-    /// the door's rule cannot give.)
+    /// The pass hands out three at a time and one more after each of the first two failures, so five of the six go in each
+    /// pass; since 1.17 the sixth, not yet tried, goes in the second pass (BACKLOG 290; before, it was never handed out).
     func testFailingOwedAlertsCloseTheDoorAndEndTheSweepAfterThreeIdlePasses() async throws {
         let phone = try await Rig.phone()
         var events: [Event] = []
@@ -240,10 +265,16 @@ final class Item265OwedDisarmAlertTests: XCTestCase {
         XCTAssertEqual(owed.count, 6)
         phone.saves.reset()
         phone.saves.answer = { $0.recordID.recordName.hasPrefix("disarm-v2-") ? CKError(.networkFailure) : nil }
+        var ends: [Int] = []   // how many saves had been tried as each pass ended
+        let watch = phone.engine.$pendingSweepWaiting.sink { if $0 { ends.append(phone.saves.attempts.count) } }
+        defer { watch.cancel() }
         await sweep(phone, timeout: 30)
         XCTAssertEqual(phone.saves.attempted("disarm-v2-").count, 45,
                        "three passes, five alerts each before the door closes, three attempts each")
-        XCTAssertEqual(Set(phone.saves.attempted("disarm-v2-")).count, 5, "the sixth is never handed out")
+        XCTAssertEqual(ends, [15, 30], "a control: two waits, between three passes")
+        let first = Set(phone.saves.attempts.prefix(15).flatMap { $0 }), second = Set(phone.saves.attempts.dropFirst(15).prefix(15).flatMap { $0 })
+        XCTAssertEqual(first.count, 5, "a control: five in the first pass")
+        XCTAssertEqual(second.intersection(Set(events.map(alert)).subtracting(first)).count, 1, "the sixth goes in the second pass")
         XCTAssertEqual(owed.count, 6, "all still owed")
     }
 
@@ -313,20 +344,22 @@ final class Item265OwedDisarmAlertTests: XCTestCase {
     // MARK: - Read once the settings have loaded (-18)
 
     /// The list is read by a new coordinator only once the settings have loaded: while they wait for the unlock a pass
-    /// sends nothing and nothing writes the list; at the load it is read and its alert goes. Red: nothing was owed.
+    /// sends nothing and nothing writes the list; at the load it is read and its alert goes. Red: nothing was owed. The store answers nothing
+    /// for the list until the unlock, as a sealed one does: read too early it is empty, counts as read, and the alert is forgotten, so the
+    /// other devices never hear of that disarm (BACKLOG 290, the audit's 48).
     func testTheListIsReadOnlyOnceTheSettingsHaveLoaded() async throws {
         let first = try await Rig.phone()
         let event = await owedDisarm(first)
         XCTAssertEqual(owed, [event.id])
         first.cloud.accountIdentityForTesting = { nil }   // the first launch's engine sends nothing more
         first.store.drainIOForTesting()
-        let sealed = try Item265SealedStore.sealedSettings()
+        let sealed = try Item265SealedStore.sealedSettings(hiding: [MonitoringCloudCoordinator.owedDisarmAlertsKey])
         let second = try await Rig.phone(enrollment: first.enrollment, settings: sealed)
         let read = await Rig.waitUntil(timeout: 3) { Rig.logged(second, event) != nil }
         XCTAssertTrue(read, "the second launch read the log")
         await sweep(second)
         XCTAssertEqual(second.saves.attempted(alert(event)), [], "while the settings wait, the list is not read")
-        XCTAssertEqual(owed, [event.id], "nor written")
+        XCTAssertNil(UserDefaults.standard.object(forKey: MonitoringCloudCoordinator.owedDisarmAlertsKey), "a control: nor written")
         Item265SealedStore.unseal(sealed)
         let sent = await Rig.waitUntil(timeout: 5) { second.saves.landed(self.alert(event)).count == 1 }
         XCTAssertTrue(sent, "read at the load, and sent")

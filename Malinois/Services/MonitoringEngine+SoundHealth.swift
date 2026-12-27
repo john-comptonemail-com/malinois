@@ -14,6 +14,7 @@ extension MonitoringEngine {
     func makeAudioMonitor() -> AudioMonitor {
         let audio = AudioMonitor()
         audio.onHealthReport = { [weak self] report in self?.handleSoundHealthReport(report) }
+        audio.onPersistentNoise = { [weak self] in self?.tripResponder.handleANoiseThatPersists() ?? false }   // ADR 0127
         return audio
     }
 
@@ -21,7 +22,7 @@ extension MonitoringEngine {
     /// the silent audit type: never a siren or a cross-device alert, since a microphone taken by a
     /// call or another app looks the same as one taken on purpose.
     func handleSoundHealthReport(_ report: SoundHealthTracker.Report) {
-        guard sessionPhase.sensorsRunning else { return }
+        guard isLive else { return }
         logStateChange(Self.soundHealthRecordKind(report))
     }
 

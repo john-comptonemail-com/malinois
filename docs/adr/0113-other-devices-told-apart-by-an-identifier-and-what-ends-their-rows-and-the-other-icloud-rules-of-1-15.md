@@ -1,8 +1,8 @@
 # ADR 0113: Other devices told apart by an identifier, what ends their rows, and the other iCloud rules of 1.15
 
-- **Status:** accepted (the owner's rulings on BACKLOG item 265's group 4, 2026-12-04: "all as you recommend, wording
-  approved"; "A, as you recommend" on gpt6.2-astra's design look; "A" on its follow-up look, with its two
-  simplifications; the changed words approved, "A"; the design `docs/design/icloud-devices.md`)
+- **Status:** accepted (the developer's rulings on BACKLOG item 265's group 4, 2026-12-04, and
+  on gpt6.2-astra's design look and on its follow-up look, with its two
+  simplifications; the changed words approved; the design `docs/design/icloud-devices.md`)
 - **Date:** 2026-12-04
 - **Summary:** each device makes an identifier for itself, and Home tells devices apart by it; every interruption ends a
   device's row until its next arm, and Home lists at most ten; a long burst of tamper alerts sounds again every ten

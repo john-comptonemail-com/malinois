@@ -3,6 +3,12 @@ import UIKit
 import XCTest
 @testable import Malinois
 
+// Two tests here, their common set-up, and one test in MonitoringTripResponderTests listen to the engine's separate
+// announcements of an armed session's state. Before those become the announcement of one value
+// (docs/design/1.17/armed-session.md, stage 3; BACKLOG 290), each says in words what it guards for people, which stays
+// whatever announces it, and apart from that how it is announced today, which may change. "Before you arm"
+// (`firstArmBriefing`), the warnings (`Item77RegressionTests`, `Item265PadQuietTests`) and the camera's light
+// (`Item276ReadingsTests`) are listened to as well; they stay outside that value.
 @MainActor
 final class MonitoringArmingFlowTests: XCTestCase {
     private struct LiftEmission {
@@ -177,7 +183,7 @@ final class MonitoringArmingFlowTests: XCTestCase {
         cloud.saveAttemptForTesting = { _ in }
         cloud.automaticSetupBeganForTesting = { observations.setupBegan += 1 }
         cloud.automaticSetupFinishedForTesting = { observations.setupFinished += 1 }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.enabledSensors = permissionQuestion ? [.touch, .camera] : [.touch]
         settings.gracePeriodSeconds = 1
         settings.requireGuidedAccess = false
@@ -198,10 +204,12 @@ final class MonitoringArmingFlowTests: XCTestCase {
             protectedDataAvailable: { true }, thermalState: { .nominal })
         let rig = Rig(engine, camera: camera, observations: observations)
         rigs.append(rig)
+        // How many arms began, for the clean-up alone: it waits for each arm's own work. Nothing here is a guard, so any other
+        // count of the first arming screens will do.
         rig.subscriptions = [
             engine.$notificationFacts.dropFirst().sink { _ in observations.health += 1 },
-            engine.$state.dropFirst().sink { state in
-                if state == .guidedAccessCheck {
+            engine.armedSessionToldForTesting.map { $0.phase }.removeDuplicates().sink { phase in
+                if phase == .guidedAccessCheck {
                     observations.sawGuidedAccessCheck = true
                     observations.preparations += 1
                 }
@@ -267,39 +275,57 @@ final class MonitoringArmingFlowTests: XCTestCase {
         }
     }
 
+    /// For people: an owner whose "Require Guided Access" holds the arm back can lift it for this one arm, and the countdown is
+    /// free to start at once; when the arming screen goes, or the session ends, the requirement holds again, however often it is
+    /// said to have gone.
+    ///
+    /// How it is announced since the armed session is one value (ADR 0122): once for each change, in its own step, and whoever is
+    /// told reads the new value; a second clear changes nothing, and is not announced.
     func testLiftPublicationRetainsCurrentGuardAndEqualAssignmentSemantics() async throws {
         try await withRig(configure: { $0.requireGuidedAccess = true }, body: { rig in
             rig.engine?.beginArming()
             XCTAssertEqual(rig.engine?.state, .guidedAccessCheck)
-            XCTAssertEqual(rig.engine?.armingBlockedByGuidedAccess, true)
+            XCTAssertEqual(rig.engine?.armingBlockedByGuidedAccess, true, "the requirement holds the arm back")
             let probe = rig.weakEngine
             let flow = rig.flow
             let observations = rig.observations
-            rig.subscriptions.append(try XCTUnwrap(rig.engine).$guidedAccessLiftedThisArm.dropFirst().sink { value in
-                observations.lifts.append(LiftEmission(value: value, facade: probe.value?.guidedAccessLiftedThisArm,
+            rig.subscriptions.append(try XCTUnwrap(rig.engine).armedSessionToldForTesting.sink { session in
+                observations.lifts.append(LiftEmission(value: session.terms?.guidedAccessLifted ?? false,
+                    facade: probe.value?.guidedAccessLiftedThisArm,
                     owner: flow.guidedAccessLiftedThisArm, blocked: probe.value?.armingBlockedByGuidedAccess))
             })
             rig.engine?.liftGuidedAccessRequirementForThisArm()
-            // No yield: a didSet bridge exposes new policy early; a scheduled bridge arrives late.
+            // How it is announced. No yield: one that came a step later would leave the screen behind.
             XCTAssertEqual(observations.lifts.count, 1)
             XCTAssertEqual(observations.lifts.first?.value, true)
-            XCTAssertEqual(observations.lifts.first?.facade, false)
-            XCTAssertEqual(observations.lifts.first?.owner, false)
-            XCTAssertEqual(observations.lifts.first?.blocked, true)
-            XCTAssertEqual(rig.engine?.guidedAccessLiftedThisArm, true)
+            XCTAssertEqual(observations.lifts.first?.facade, true)
+            XCTAssertEqual(observations.lifts.first?.owner, true)
+            XCTAssertEqual(observations.lifts.first?.blocked, false)
+            // For people.
+            XCTAssertEqual(rig.engine?.guidedAccessLiftedThisArm, true, "the screen says that it is lifted for this arm")
             XCTAssertTrue(flow.guidedAccessLiftedThisArm)
-            XCTAssertEqual(rig.engine?.armingBlockedByGuidedAccess, false)
-            rig.engine?.clearGuidedAccessLift()
-            rig.engine?.clearGuidedAccessLift()
-            XCTAssertEqual(observations.lifts.map(\.value), [true, false, false])
-            XCTAssertEqual(observations.lifts.map(\.facade), [false, true, false])
-            XCTAssertEqual(observations.lifts.map(\.owner), [false, true, false])
-            XCTAssertEqual(observations.lifts.map(\.blocked), [true, false, true])
+            XCTAssertEqual(rig.engine?.armingBlockedByGuidedAccess, false, "and the countdown may start at once")
+            rig.engine?.clearGuidedAccessLift()   // the arming screen goes
+            rig.engine?.clearGuidedAccessLift()   // and the session ends
+            // How it is announced.
+            XCTAssertEqual(observations.lifts.map(\.value), [true, false], "the second clear is no change")
+            XCTAssertEqual(observations.lifts.map(\.facade), [true, false])
+            XCTAssertEqual(observations.lifts.map(\.owner), [true, false])
+            XCTAssertEqual(observations.lifts.map(\.blocked), [false, true])
+            // For people.
             XCTAssertFalse(flow.guidedAccessLiftedThisArm)
-            XCTAssertEqual(rig.engine?.armingBlockedByGuidedAccess, true)
+            XCTAssertEqual(rig.engine?.armingBlockedByGuidedAccess, true, "a lift is for one arm: the requirement holds again")
         })
     }
 
+    /// For people: the countdown shows its first number at once, and from then on a stop of Malinois leaves its mark. The bar
+    /// begins empty and ends full. What the "Calibrated" card says is of this calibration. And when the card comes up the phone
+    /// is already watching: its sensors run, the armed mark is saved and "armed" is in the log, once. The armed screen comes as
+    /// the card goes.
+    ///
+    /// How it is announced: the number, the bar and the card's words each with the old value still to be read. The card and the
+    /// armed screen are one value since ADR 0122, told in the step of its change; a screen is drawn once that step is over, so
+    /// what the card stands for is read here when going live is complete.
     func testCountdownCalibrationAndReviewPublishAtExistingSessionBoundaries() async throws {
         try await withRig(configure: { $0.enabledSensors = [.touch, .motion] }, body: { rig in
             let monitor = FakeCalibratingMonitor(type: .motion)
@@ -331,31 +357,36 @@ final class MonitoringArmingFlowTests: XCTestCase {
                         && monitor.starts == 0)
                     observations.summaryEndedCalibration.append(monitor.endCalibrations == 1)
                 },
-                try XCTUnwrap(rig.engine).$showingCalibrationReview.dropFirst().sink { value in
-                    observations.milestones.append("review:\(value)")
-                    observations.reviews.append(ReviewEmission(value: value, facade: probe.value?.showingCalibrationReview,
-                        owner: flow.showingCalibrationReview, state: probe.value?.state,
-                        summary: probe.value?.lastCalibration != nil, watch: probe.value?.armedSince != nil,
-                        armedMarker: UserDefaults.standard.object(forKey: MonitoringEngine.armedMarkerKey) != nil,
-                        starts: monitor.starts, armedRows: store.events.filter { $0.stateChange == "armed" }.count))
-                },
-                try XCTUnwrap(rig.engine).$state.dropFirst().sink { state in
-                    if state == .armed { observations.milestones.append("armed") }
+                try XCTUnwrap(rig.engine).armedSessionToldForTesting.sink { session in
+                    if session.phase == .card { observations.milestones.append("card") }
+                    if session.phase == .watching { observations.milestones.append("armed") }
                 }
             ]
+            rig.engine?.moveComparedForTesting = { move, disagreements in
+                XCTAssertEqual(disagreements, [], "the live session's ID and its copies, after \(move)")
+                guard move == .goLive || move == .goCovert else { return }
+                observations.reviews.append(ReviewEmission(value: move == .goLive, facade: probe.value?.showingCalibrationReview,
+                    owner: flow.showingCalibrationReview, state: probe.value?.state,
+                    summary: probe.value?.lastCalibration != nil, watch: probe.value?.armedSince != nil,
+                    armedMarker: UserDefaults.standard.object(forKey: MonitoringEngine.armedMarkerKey) != nil,
+                    starts: monitor.starts, armedRows: store.events.filter { $0.stateChange == "armed" }.count))
+            }
             rig.engine?.confirmGuidedAccessAndStartGrace()
-            XCTAssertEqual(observations.grace.first?.value, 1)
+            // For people.
+            XCTAssertEqual(observations.grace.first?.value, 1, "the countdown shows its first number at once")
+            XCTAssertEqual(observations.grace.first?.marker, true, "from the first number on, a stop leaves its mark")
+            XCTAssertEqual(flow.graceRemaining, 1)
+            // How it is announced today.
             XCTAssertEqual(observations.grace.first?.facade, 0)
             XCTAssertEqual(observations.grace.first?.owner, 0)
             XCTAssertEqual(observations.grace.first?.state, .arming)
-            XCTAssertEqual(observations.grace.first?.marker, true)
-            XCTAssertEqual(flow.graceRemaining, 1)
             XCTAssertNotNil(Self.timer(named: "graceTimer", on: flow), "flow owns the actual scheduled grace timer")
             try await self.require({ rig.engine?.state == .calibrating }, "the real grace timer began calibration")
             XCTAssertEqual(observations.progress.first?.value, 0, "equal initial zero still publishes")
             try await self.require({ rig.engine?.showingCalibrationReview == true }, "the actual calibration timer completed")
             XCTAssertNotNil(observations.calibrationTimer, "the progress callback reads the actual flow timer")
             XCTAssertEqual(observations.calibrationTimer?.isValid, false, "finish invalidates the real timer before review")
+            // How it is announced today: the old number, then the old progress, still to be read.
             var previousRemaining = 0
             for emission in observations.grace {
                 XCTAssertEqual(emission.facade, previousRemaining)
@@ -370,29 +401,34 @@ final class MonitoringArmingFlowTests: XCTestCase {
                 XCTAssertEqual(emission.state, .calibrating)
                 previousProgress = emission.value
             }
-            XCTAssertEqual(previousProgress, 1)
+            // For people.
+            XCTAssertEqual(previousProgress, 1, "the bar ends full")
             XCTAssertEqual(flow.calibrationProgress, 1)
+            XCTAssertEqual(observations.summaryEndedCalibration, [true], "the card's words are of the calibration just ended")
+            XCTAssertEqual(observations.milestones, ["summary", "card"], "and are there before the card is")
+            let review = try XCTUnwrap(observations.reviews.first)
+            XCTAssertTrue(review.summary && review.watch && review.armedMarker,
+                          "as the card comes up the phone is already watching, and a stop would leave the armed mark")
+            XCTAssertEqual(review.starts, 1, "its sensors run")
+            XCTAssertEqual(review.armedRows, 1, "\"armed\" is in the log, once")
+            XCTAssertTrue(flow.showingCalibrationReview)
+            // How it is announced today.
             XCTAssertEqual(observations.summaryOldValueWasNil, [true])
             XCTAssertEqual(observations.summaryBeforeWatch, [true])
-            XCTAssertEqual(observations.summaryEndedCalibration, [true])
-            XCTAssertEqual(observations.milestones, ["summary", "review:true"])
-            let review = try XCTUnwrap(observations.reviews.first)
-            XCTAssertFalse(review.owner)
-            XCTAssertEqual(review.facade, false)
+            XCTAssertTrue(review.value && review.owner)
+            XCTAssertEqual(review.facade, true)
             XCTAssertEqual(review.state, .calibrating)
-            XCTAssertTrue(review.summary && review.watch && review.armedMarker)
-            XCTAssertEqual(review.starts, 1)
-            XCTAssertEqual(review.armedRows, 1)
-            XCTAssertTrue(flow.showingCalibrationReview)
             rig.engine?.goCovert()
-            XCTAssertEqual(observations.milestones, ["summary", "review:true", "review:false", "armed"])
-            let ending = try XCTUnwrap(observations.reviews.last)
-            XCTAssertFalse(ending.value)
-            XCTAssertEqual(ending.facade, true)
-            XCTAssertTrue(ending.owner)
-            XCTAssertEqual(ending.state, .calibrating)
+            // For people.
+            XCTAssertEqual(observations.milestones, ["summary", "card", "armed"], "the armed screen comes as the card goes")
             XCTAssertEqual(rig.engine?.state, .armed)
             XCTAssertFalse(flow.showingCalibrationReview)
+            // How it is announced today.
+            let ending = try XCTUnwrap(observations.reviews.last)
+            XCTAssertFalse(ending.value)
+            XCTAssertEqual(ending.facade, false)
+            XCTAssertFalse(ending.owner)
+            XCTAssertEqual(ending.state, .armed)
         })
     }
 

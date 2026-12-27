@@ -179,7 +179,7 @@ final class Item163RecordCapsTests: XCTestCase {
 
     private func engineWithPlantedCloud() throws -> (EventStore, MonitoringEngine, PlantedCloud) {
         let store = EventStore()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))

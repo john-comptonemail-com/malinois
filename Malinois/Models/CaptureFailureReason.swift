@@ -12,7 +12,7 @@ import Foundation
 /// Why a capture produced no media — the record's honest "why" (item 54). Raw values ride
 /// `Event.captureFailure` and the cloud payload, allow-listed on the way back in.
 enum CaptureFailureReason: String, Sendable, CaseIterable {
-    /// Camera permission is denied in iOS Settings.
+    /// iOS did not allow the camera: refused, restricted, or never asked for.
     case unauthorized
     /// The session could not be configured for the requested lens.
     case cameraUnavailable
@@ -62,11 +62,11 @@ enum CaptureFailureReason: String, Sendable, CaseIterable {
     /// Owner-facing wording for the record.
     var summary: String {
         switch self {
-        case .unauthorized:                return "camera access is denied in iOS Settings"
+        case .unauthorized:                return "Malinois wasn't allowed to use the camera"   // 1.17's S4: true in each case
         case .cameraUnavailable:           return "the camera could not be started"
         case .warmUpTimedOut:              return "the camera did not start in time"
-        case .captureTimedOut:             return "the camera response timed out; recovery may still be pending"
-        case .cameraBusy:                  return "the camera is still recovering from an earlier capture"
+        case .captureTimedOut:             return "the camera didn't answer in time"   // of then, not of now (A21)
+        case .cameraBusy:                  return "the camera was still busy with an earlier capture"
         case .clipPartial:                 return "partial footage was saved; recording ended early or incompletely"
         case .clipUnverified:              return "the original file was saved, but its recording could not be fully verified"
         case .captureFailed:               return "the camera failed while capturing"

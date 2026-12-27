@@ -322,6 +322,10 @@ enum SetAsideLogWords {
     /// Home, while any set-aside log is kept: what happened, and where the log is, in the words of its row in the Event Log
     /// (item 216; the owner, 2026-11-09: "a, 1").
     static let home = "Malinois set aside an event log it couldn't read. It's at the top of the Event Log."
+    /// Home's notice for `count` set-aside logs: with more than one, their number (full-189; the owner, 2026-12-22: "Approve all").
+    static func home(of count: Int) -> String {
+        count > 1 ? "Malinois set aside \(count) event logs it couldn't read. They're at the top of the Event Log." : home
+    }
     /// Its screen's title, and the start of its row in the Event Log.
     static let title = "Set-aside log"
     /// Under its screen's title. Its third sentence leaves out the rows marked `alsoInLog` (item 213's fable-3; Claude's

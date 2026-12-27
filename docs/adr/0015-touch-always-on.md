@@ -14,13 +14,13 @@ It also left a gap the 2026-09-06 review named (item 73, R5): someone who knows 
 switch Touch off in Settings — a change no record shows until the planned settings-change
 record — and later disarm without being photographed, because the hold that opens the pad is
 photographed only as a touch trip. ADR 0014 made every wrong PIN a photographed record, but
-the right PIN adds none (the owner's ruling), so the gap stayed open whenever Touch was off.
+the right PIN adds none (the developer's ruling), so the gap stayed open whenever Touch was off.
 
-The owner, 2026-09-26: "I don't think we should be designing for scenarios where touch is
+The developer, 2026-09-26: "I don't think we should be designing for scenarios where touch is
 disabled as a tripwire, and am not sure it even makes sense to allow touch to be disabled
-since it is the most critical of the tripwires." Three options were put to the owner — always
+since it is the most critical of the tripwires." Three options were put to the developer — always
 on; keep the switch and call "off" unsupported; keep it behind a warning — and the ruling was
-"go with option 1".
+option 1.
 
 ## Decision
 
@@ -41,7 +41,7 @@ on; keep the switch and call "off" unsupported; keep it behind a warning — and
   2026-09-28 review (item 89): item 73's R5 is narrowed, not closed. The Camera switch in
   Settings, behind the PIN and not recorded, still turns the photograph off: the same gap the
   Touch switch left, now through the Camera switch. Whether the disarm-hold and wrong-PIN stills should ignore it,
-  or turning it off should leave a record, is the owner's call (item 89, A1).
+  or turning it off should leave a record, is the developer's call (item 89, A1).
 - The free tier can no longer be inert: `hasActiveTripwire` is always true, and the Home
   warning for "no tripwire on" (F-23) cannot show. It stays in the code as a guard.
 - A setup that produces false touches has no way out. None has been reported, and no common

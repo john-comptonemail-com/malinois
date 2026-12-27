@@ -61,7 +61,7 @@ final class Item73RegressionTests: XCTestCase {
     private func makeRig(timing: EngineTiming? = nil,
                          _ configure: (AppSettings) -> Void = { _ in }) -> Rig {
         let timing = timing ?? EngineCharacterizationTests.fastTiming   // resolved on the actor, not in a default argument
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         configure(settings)
@@ -240,7 +240,7 @@ final class Item73RegressionTests: XCTestCase {
     func testAKillDuringTheCountdownIsRecordedAtTheNextLaunchWithoutAReArm() {
         UserDefaults.standard.set(true, forKey: Self.armingInProgressKey)
         let store = EventStore()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         XCTAssertEqual(engine.state, .disarmed, "no re-arm: the countdown never went live")
@@ -308,10 +308,13 @@ final class Item73RegressionTests: XCTestCase {
         XCTAssertEqual(deactivations, 1, "ordinary stop must still release the session")
     }
 
+    /// A clip borrows the microphone from Sound and gives it back. The camera, kept ready beside Sound, is started again in between:
+    /// one that had started without the microphone would record the clip in silence (BACKLOG 290, the audit's 228).
     func testClipBorrowsAudioWithoutAFullStopAndReturnsItAfterCapture() {
         let rig = makeRig {
             $0.captureMode = .untilClear
             $0.cameraPosition = .front
+            $0.cameraReadiness = .instant   // kept ready: nothing but the clip stops it
             $0.responseMode = .alert
             $0.enabledSensors = [.motion, .audio, .camera]
         }
@@ -319,8 +322,10 @@ final class Item73RegressionTests: XCTestCase {
         rig.engine.replaceMonitorForTesting(audio)
         arm(rig)
         rig.camera.clipAudio = true
+        let stops = rig.camera.shutDowns
         rig.engine.handleTrip(.motion)
         XCTAssertTrue(pump(until: { rig.camera.clips.count == 1 }, timeout: 3))
+        XCTAssertEqual(rig.camera.shutDowns, stops + 1, "the camera is started again, with the microphone")
         XCTAssertFalse(audio.isWatching)
         XCTAssertEqual(audio.capturePauses, 1)
         XCTAssertEqual(audio.stops, 0, "a full stop deactivates the camera's shared audio session")
@@ -576,7 +581,7 @@ final class Item73RegressionTests: XCTestCase {
         let mode = RunLoop.Mode("com.malinois.tests.tracking")
         CFRunLoopAddCommonMode(CFRunLoopGetMain(), CFRunLoopMode(mode.rawValue as CFString))
         let common = Flag(), standard = Flag()
-        Timer.commonMode(interval: 0.05, repeats: false) { _ in common.value = true }
+        Timer.commonMode(interval: 0.05, repeats: false) { common.value = true }
         Timer.scheduledTimer(withTimeInterval: 0.05, repeats: false) { _ in standard.value = true }
         let deadline = Date().addingTimeInterval(1)
         while !common.value && Date() < deadline {

@@ -117,19 +117,66 @@ extension MonitoringEngine {
     /// Item 91 (review 1's F3 (a); the 1.4 review's A1): compares the protection settings with the
     /// ones last recorded, writes one audit record per change, and remembers them. Called when
     /// Settings closes and at every arm, so a change is on the record before the next session
-    /// whatever path it took, the app ended with Settings open included. Launch establishes a
+    /// whatever path it took, the app ended with Settings open included; and since 1.17 when a change of the alerts
+    /// lands after Settings has closed (item 278), where `armedSession` says that it names none. Launch establishes a
     /// missing baseline before Settings can edit it; an unreadable baseline here is adopted
     /// without inventing history. Never while the settings wait for the unlock: the defaults are not the owner's
     /// settings, so a comparison would report changes nobody made (ADR 0055).
-    func recordProtectionChanges() {
+    ///
+    /// They are remembered once their entries are on the storage: at once where the journal took each, as nearly always, otherwise with
+    /// the first save of the log that has them. Malinois closed before that compares them again, and records the change after all
+    /// (full-196, BACKLOG 290). In this run they count as recorded meanwhile, so that none is written twice.
+    func recordProtectionChanges(armedSession: String? = nil) {
         guard !settings.awaitingUnlock else { return }
         let current = ProtectionSettings(settings)
-        let defaults = UserDefaults.standard
-        defer {
-            if let data = try? JSONEncoder().encode(current) { defaults.set(data, forKey: Self.recordedProtectionKey) }
+        guard let recorded = protectionAwaitingTheLog ?? Self.recordedProtection() else { return remember(current) }
+        var last: Event?, isOnDisk = protectionAwaitingTheLog == nil
+        for kind in ProtectionSettings.changeKinds(from: recorded, to: current) {
+            last = logStateChange(kind, armedSession: armedSession)
+            if eventStore.journalDegraded { isOnDisk = false }
         }
-        guard let data = defaults.data(forKey: Self.recordedProtectionKey),
-              let recorded = try? StoredJSON.decode(ProtectionSettings.self, from: data) else { return }
-        for kind in ProtectionSettings.changeKinds(from: recorded, to: current) { logStateChange(kind) }
+        if isOnDisk { return remember(current) }
+        guard let last else { return }   // nothing new, and an earlier change still waits for its entry
+        remember(current, onceOnDisk: last.id)
+    }
+
+    private func remember(_ recorded: ProtectionSettings) {
+        if let data = try? JSONEncoder().encode(recorded) { UserDefaults.standard.set(data, forKey: Self.recordedProtectionKey) }
+    }
+
+    /// Until `entry` is on the storage they count as recorded in this run alone; a later change waits for its own.
+    private func remember(_ recorded: ProtectionSettings, onceOnDisk entry: UUID) {
+        protectionAwaitingTheLog = recorded
+        eventStore.whenOnDisk(entry) { [weak self] in
+            guard let self, protectionAwaitingTheLog == recorded else { return }
+            protectionAwaitingTheLog = nil
+            remember(recorded)
+        }
+    }
+
+    /// The Face ID or Touch ID unlock has gone off, on a PIN screen (ADR 0056) or in Settings, as `verdict` found it: an entry
+    /// at once, not at the next arm, since whoever stands there may close the screen and say nothing (item 278, full-18). For
+    /// changed faces or fingers it gives the reason; otherwise it is the setting's own, where the log last had the unlock on.
+    /// The settings last recorded have it off from then on: Settings' closing writes no second entry, and an unlock turned on
+    /// again first is a change, not what was there before. They are stored once the entry is on the storage, as with every other change
+    /// (`recordProtectionChanges`). Nothing else that waits for Settings' closing is recorded with it.
+    func noteUnlockTurnedOff(_ verdict: BiometricBinding.Verdict) {
+        guard !settings.awaitingUnlock else { return }
+        settings.save()
+        var recorded = protectionAwaitingTheLog ?? Self.recordedProtection(), entry: Event?
+        if verdict == .changed {
+            entry = logStateChange(Event.unlockEnrollmentChangedKind)
+        } else if recorded?.biometricUnlock == true {
+            entry = logStateChange(Event.protectionChangeKind("biometricUnlock", on: false))
+        }
+        recorded?.biometricUnlock = false
+        guard let recorded else { return }
+        // An earlier change that still waits for its entry waits on with this one, the unlock off in it too: saved as it was, it would
+        // put the unlock back to on (full-196). With no entry of its own, it was off there already.
+        if protectionAwaitingTheLog != nil || (entry != nil && eventStore.journalDegraded) {
+            if let entry { remember(recorded, onceOnDisk: entry.id) }
+        } else {
+            remember(recorded)
+        }
     }
 }

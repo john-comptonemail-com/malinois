@@ -1,23 +1,23 @@
 # ADR 0090: The event log's reading is one named state, and a locked launch waits for every file it reads
 
-- **Status:** accepted (the owner, 2026-11-16: "ADR 0090 approved, wording approved", the settings' half and Home's
+- **Status:** accepted (the developer, 2026-11-16, the settings' half and Home's
   line included; BACKLOG items 247 and 248, round c: the inventory's M4, ruled to be named in 1.14, with item 242's
-  A11 and item 224's points 11 and 12, ruled to go with it; the owner, 2026-11-16: "1a, 2a, 3a as you recommend").
-  Corrected the same day as its code was written (Claude, told to the owner): decision 4's folder or link waits first
+  A11 and item 224's points 11 and 12, ruled to go with it; the developer's rulings, 2026-11-16).
+  Corrected the same day as its code was written (Claude, told to the developer): decision 4's folder or link waits first
   beside a sealed file, which Home's line needs; decision 3 names the empty log read, a frozen log, and the keys going
   in the moment after the log was read (a second inventory's S1, which decision 3 already covered). Amended the same
-  day after gpt6-astra's look at round c (the owner: "do as you recommend"; item 248's round c2): decision 5's
-  sentence on the journal made exact; the consequences' count of older tests; and decision 3 twice (the owner's "do as
-  you recommend" and "1a"), which round c3 then changed again (the owner: "a"): **what the wait has in memory and
+  day after gpt6-astra's look at round c (the developer's ruling; item 248's round c2): decision 5's
+  sentence on the journal made exact; the consequences' count of older tests; and decision 3 twice (the developer's
+  rulings), which round c3 then changed again (the developer's ruling): **what the wait has in memory and
   what the unlock takes from it is now ADR 0091**, which restates those two amendments with round c3's change. The
   history is in BACKLOG item 248. Corrected 2026-11-17 (1.14's round e, BACKLOG item 252's gpt6.2-astra-2; Claude, told
-  to the owner): decision 5's "a line that is not the last" was read as any last line; the exception it means is the
+  to the developer): decision 5's "a line that is not the last" was read as any last line; the exception it means is the
   torn last line it names, one with no newline after it, so a last line that ended and does not decode is said on Home
-  too. Corrected again the same day (1.14's round f, gpt6.2-astra-e.5 and e.6; the owner's "a"): decision 5 said the
+  too. Corrected again the same day (1.14's round f, gpt6.2-astra-e.5 and e.6; the developer's ruling): decision 5 said the
   checkpoint drops undecodable lines "after Home has said so", which held only for lines a launch had read; the
   checkpoint now says so itself, the next append cuts a torn last line away, and an empty line that ended counts.
-  **Decision 5 is restated as ADR 0096** (accepted 2026-11-18, round g; the owner: "ADR amendments approved, wording
-  approved"): amended once
+  **Decision 5 is restated as ADR 0096** (accepted 2026-11-18, round g; the developer's ruling):
+  amended once
   and corrected twice here, it changes again (the append and the checkpoint no longer follow a link; a look at the
   journal's last byte that fails), and by the rule for decision records its current form is a record of its own.
 - **Date:** 2026-11-16
@@ -144,7 +144,7 @@ the same two notices (`waitForUnlock`, :507).
    journal's last byte writes a newline first. What follows is the decision as it stood before.) When the reader
    answers unreadable
    or not a plain file for the journal, or a line that ended (its newline written) does not decode, Home shows one line
-   from that launch until Malinois closes, in the owner's words (approved 2026-11-16): "The event journal couldn't be
+   from that launch until Malinois closes, in the developer's words (approved 2026-11-16): "The event journal couldn't be
    read in full - an event recorded just before Malinois last closed may be missing from the log." A journal that cannot
    be opened or read is never written over: the append does not write over a journal it cannot open, and
    the checkpoint does not rewrite one it cannot read. A link in the journal's place is not read at the launch,

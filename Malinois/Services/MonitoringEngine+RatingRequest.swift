@@ -4,9 +4,10 @@
 //
 //  Apple's rating request (BACKLOG 137; 1.8.2's step 27, the owner's ruling: yes; ADR 0058). Malinois asks with
 //  StoreKit's standard request (guideline 5.6.1 allows no other) at a calm moment: after a disarm that ended a live
-//  watch with no incident in it, from the third such disarm on; never while arming, after a tamper, on Home's PIN pad or
-//  under Guided Access (`HomeView.mayAskForRating`). iOS decides whether to show it, at most three times a year. The
-//  count stays on this device; nothing is sent. Kept apart from MonitoringEngine.swift, which sits at the lint limit.
+//  watch with no incident in it, from the third such disarm on; never while arming, after a tamper, on Home's PIN pad,
+//  under Guided Access (`HomeView.mayAskForRating`) or before the walkthrough the same disarm raised. iOS decides
+//  whether to show it, at most three times a year. The count stays on this device; nothing is sent. Kept apart from
+//  MonitoringEngine.swift, which sits at the lint limit.
 //
 
 import Foundation
@@ -41,6 +42,17 @@ extension MonitoringEngine {
         let calm = min(defaults.integer(forKey: Self.calmDisarmsKey), Self.calmDisarmsBeforeRatingRequest) + 1
         defaults.set(calm, forKey: Self.calmDisarmsKey)
         if Self.ratingRequestDue(calmDisarms: calm) { ratingRequestPending = true }
+    }
+
+    /// Called by `disarm()` for a watch that went live, beside the rating request: offers the Guided Access walkthrough
+    /// once, after the owner has actually watched a session run. The arming screen already coaches this, but it's easy to
+    /// skim past while impatient to arm; afterwards there's context for why it matters. Not when Guided Access is already
+    /// on: telling an owner who set it up that they're unprotected is how a security prompt gets trained into reflexive
+    /// dismissal.
+    func noteDisarmForWalkthrough() {
+        guidedAccessWalkthroughDue = OnboardingState.shouldPromptForGuidedAccess(
+            completedASession: true, guidedAccessOn: guidedAccessEnabled,
+            alreadySeen: OnboardingState.hasSeenGuidedAccessPrompt)
     }
 
     /// Home made the request: the flag goes until the next calm disarm.

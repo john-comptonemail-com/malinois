@@ -127,8 +127,9 @@ enum AlertBurst {
         defaults.removeObject(forKey: burstKey(key))
     }
 
-    /// The words of a tamper alert that arrives quietly (item 163's step 16, the owner's "16 - 1", 2026-10-27).
-    static let quietBody = "Tamper detected on your device - one of many alerts arriving at once. The Event Log has each one."
+    /// The words of a tamper alert that arrives quietly (item 163's step 16, the owner's "16 - 1", 2026-10-27; without "The Event
+    /// Log has each one." since 1.17, which a full log made untrue: full-176, the owner, 2026-12-22: "8 approved").
+    static let quietBody = "Tamper detected on your device - one of many alerts arriving at once."
 
     /// Pure (unit-tested). Whether a tamper alert arriving `now` comes quietly, given when the path's earlier tamper
     /// alerts arrived, by its record: once `size` have come within `window`, the rest come quietly while each follows the

@@ -1,14 +1,14 @@
 # ADR 0091: What this phone made while the event log's reading waited is taken as it is in memory at the unlock
 
-- **Status:** accepted (the owner, 2026-11-16: "a", on BACKLOG item 248's options for gpt6-astra's look at round c2).
+- **Status:** accepted (the developer, 2026-11-16, on BACKLOG item 248's options for gpt6-astra's look at round c2).
   It states the current decision for what the event log's reading has in memory while it waits for the unlock, and
   what the unlock's reload takes from memory: ADR 0090's decision 3 as amended twice in round c2, restated with round
-  c3's change (the owner's rule: an amendment that would revise an earlier one becomes a new ADR). ADR 0090 keeps the
+  c3's change (the developer's rule: an amendment that would revise an earlier one becomes a new ADR). ADR 0090 keeps the
   rest of its decisions; the history is in BACKLOG item 248 and `docs/verification/1.14-development.md`.
-- **Corrected** (1.14's round h; the owner, 2026-11-18: "ADR 0097 approved, wording approved"; gpt6.2-astra-g.9, BACKLOG
+- **Corrected** (1.14's round h; the developer, 2026-11-18; gpt6.2-astra-g.9, BACKLOG
   item 252): decision 3 gained the sentence on their places. Before, one with a journal line came back through the
   journal's merge and was placed below one without.
-- **Corrected** (round i; the owner, 2026-11-18: "ADR amendments approved, wording approved, N2 limit";
+- **Corrected** (round i; the developer, 2026-11-18;
   gpt6.2-astra-h.3 to h.5 and the second path inventory's N1, N3 to N5, BACKLOG item 252): decisions 1 and 3 say where
   in the reload these records are placed, that they stay new, that a log set aside at the unlock is read as no log,
   and that the removals' reports wait while the reading waits. Before: with the log set aside, an older row only the
@@ -18,8 +18,8 @@
   a second time; with a readable journal and no readable record of what is new they were taken for seen, and no
   restore from iCloud was owed for an empty older log; and a reading that waited again at the journal still handed the
   removals' reports to the engine, before the journal could take one back.
-- **In part superseded by ADR 0099** (round j; the owner, 2026-11-19: "b, Mythos now", then "a", then "ADR 0098 and
-  0099 approved, wording approved"; gpt6.2-astra-i.2, i.7, i.8, BACKLOG item 252): the removals' reports, the Deletes'
+- **In part superseded by ADR 0099** (round j; the developer, 2026-11-19;
+  gpt6.2-astra-i.2, i.7, i.8, BACKLOG item 252): the removals' reports, the Deletes'
   entries owed and a settings reset's entry wait on one list that the reload drains once it has settled, a note or a
   report owed goes only by a saved log that has its entry, and the restore owed is decided when the log is first read
   in the run, never while the reading waits (as corrected in round j2). The records made while the reading waits are
@@ -38,7 +38,7 @@ a gap:
 - A record made while the reading waits goes into the journal as it is added, and what changes it afterwards (an
   upload's completion, an update) waits for a write of the log, which waits with the reading. The unlock's reload read
   the journal back, and the merge put the record back as it was added. Older than 1.14; found when round c2's own test
-  of it failed in the owner's chain c3.
+  of it failed in the developer's chain c3.
 - Round c2's answer took the copy in memory of any record for its journal line. But a pull from iCloud while the reading
   waits brings this phone's own uploads back as copies from a device, so a record only the journal has could be replaced
   by its own copy from iCloud. And the unlock's reload writes the log with the journal's recovery before it reads the

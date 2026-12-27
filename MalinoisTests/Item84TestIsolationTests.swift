@@ -60,7 +60,7 @@ final class Item84TestIsolationTests: XCTestCase {
 
     /// An engine armed through grace (0 s), calibration and the review, on this test's store.
     private func armedEngine(file: StaticString = #filePath, line: UInt = #line) -> MonitoringEngine {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let engine = MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
@@ -159,7 +159,7 @@ final class Item84TestIsolationTests: XCTestCase {
     func testAnEnginesQueuedProAnswerLandsInItsOwnTest() {
         let owed = "com.malinois.recovery.pendingReArm"
         TestIsolation.setUp(folderPrefix: "MalinoisItem84")
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: EventStore(),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .free)))
         engines.append(engine)   // this class's tearDown disarms it too, so a red run leaks nothing
@@ -195,5 +195,18 @@ final class Item84TestIsolationTests: XCTestCase {
         XCTAssertTrue(TestHost.isTestRunnerLaunch(xcTestLoaded: NSClassFromString("XCTestCase") != nil,
                                                   environment: ProcessInfo.processInfo.environment),
                       "this process, the test runner's")
+    }
+
+    // MARK: - The installed app's own folder
+
+    /// Without a test's folder the log, its photos and its clips are kept where every version so far has kept them. In any other
+    /// folder an update opens an empty Event Log, with all that was there still in the old one (BACKLOG 290, the audit's 204).
+    /// No store is built here: only the place is asked for.
+    func testTheInstalledAppKeepsItsLogWhereItAlwaysHas() {
+        let ours = EventStore.rootOverrideForTesting
+        EventStore.rootOverrideForTesting = nil
+        defer { EventStore.rootOverrideForTesting = ours }
+        let place = EventStore.resolvedRoot().path
+        XCTAssertTrue(place.hasSuffix("/Documents/MalinoisEvents"), "the log is kept in \(place)")
     }
 }

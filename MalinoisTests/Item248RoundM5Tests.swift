@@ -39,6 +39,7 @@ final class Item248RoundM5Tests: XCTestCase {
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem248M5")
+        emergencyCallsPart()   // acknowledged: its tests are in Item290SecondRoundTests
         briefingFlags = [OnboardingState.acknowledgedDisarmBriefing, OnboardingState.acknowledgedGuidedAccessBriefing,
                          OnboardingState.acknowledgedVoiceControlBriefing, OnboardingState.acknowledgedSideButtonBriefing,
                          OnboardingState.acknowledgedNoDeleteBriefing]
@@ -357,6 +358,7 @@ final class Item248RoundM5Tests: XCTestCase {
         NotificationPermission.requestForTesting = { permission.status = .authorized }
         let screen = try layOut(settingsScreen(rig, cloud))
         defer { screen.close() }
+        try await openSettingsPage(.iCloud, in: screen.recorder)
         let drawn = await waitUntil(timeout: 5) {
             screen.recorder.actions[SettingsView.alertsSwitchAction] != nil
                 && screen.recorder.actions[SettingsView.notificationsAllow] != nil
@@ -482,7 +484,7 @@ final class Item248RoundM5Tests: XCTestCase {
     /// Round l's rig: no camera or microphone tripwire, the volume and passcode stood in, a minute's countdown.
     private func makeArmRig(cloud: CloudExfiltrator = CloudExfiltrator(), configure: (AppSettings) -> Void = { _ in })
         -> (engine: MonitoringEngine, store: EventStore, settings: AppSettings, entitlements: ProEntitlements) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         settings.responseMode = .alert

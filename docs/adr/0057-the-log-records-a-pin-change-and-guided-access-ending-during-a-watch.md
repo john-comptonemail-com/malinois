@@ -10,7 +10,7 @@ silent audit type of BACKLOG 8: "armed", "disarmed", "gaLifted", the protection 
 0019, "reinstalled") are what the holder of one credential cannot do without leaving a trace. Two
 things left none. Settings' Change PIN verified the current PIN and stored the new one with nothing
 written, so a PIN-holder could lock the owner out, and the owner's recovery, a reinstall, removed
-the log that would have shown when (the second independent audit's MAL-03, BACKLOG 153). And Guided
+the log that would have shown when (MAL-03 of a second audit by an AI model, BACKLOG 153). And Guided
 Access ending while the watch was live, which under Guided Access takes its passcode, only reset
 the screen-awake hold: the earliest sign of a passcode-holder, given while the phone is still
 online, before the Airplane Mode, the backgrounding and the app deletion such a person goes on to
@@ -55,3 +55,9 @@ Amended 2026-10-23 (1.8.1, BACKLOG 155's A6 and A7): the record covers the calib
 six seconds after calibration when the sensors already watch and the arm cannot be cancelled; it used
 to need the armed or triggered state, so an ending during the review left nothing. And its sentence
 is "Guided Access ended while armed; the watch kept running": the credential is not known.
+
+Amended 2026-12-23 (1.17, BACKLOG 290): Guided Access that was on at any moment of the countdown or calibration and is off as the sensors
+begin to run is one quiet entry then, "Guided Access ended during the countdown; Malinois armed without it"
+("guidedAccessEndedWhileArming"), after "armed" and naming that session. Decision 2 left it out as the owner's own doing; but nobody may be
+looking at the phone by then, and the armed session that follows runs without Guided Access. A cancelled countdown writes none, nor does one
+that ends with Guided Access on. Tests: `Item290GuidedAccessWhileArmingTests`.

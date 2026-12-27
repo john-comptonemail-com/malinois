@@ -1,12 +1,12 @@
 # ADR 0083: A set-aside log's Delete writes a note first, so its status entry is never lost
 
 - **Status:** accepted. BACKLOG item 235's A11, in 1.13 (item 240's list); the design `docs/design/1.13-fixes.md`, part
-  3a, APPROVED 2026-11-12 (the owner: "as you recommend, wording approved", W3). Supersedes in part ADR 0078 (decision
+  3a, APPROVED 2026-11-12 (the developer, W3). Supersedes in part ADR 0078 (decision
   7's first limit, and the consequence naming item 235), which has had three amendments; its decision 7 otherwise stands.
 - **Corrected** (round i, 2026-11-18; BACKLOG item 252, the documents sweep): decision 1 says what the note records
   since round i.
-- **In part superseded by ADR 0099, and its note amended by ADR 0098** (round j; the owner, 2026-11-19: "b, Mythos
-  now", then "a", then "ADR 0098 and 0099 approved, wording approved"; gpt6.2-astra-i.2 and i.4, the second path
+- **In part superseded by ADR 0099, and its note amended by ADR 0098** (round j; the developer, 2026-11-19;
+  gpt6.2-astra-i.2 and i.4, the second path
   inventory's D1d and P2d, BACKLOG item 252): decision 3's note "whose entry is in the log" goes only where a saved
   log, or the journal, has this phone's own row of the entry, never one in memory only; a Delete is refused while the
   event log can be neither read nor set aside, or while Malinois waits for the iPhone's unlock to read it, when its
@@ -35,7 +35,7 @@ log gone and no entry: the one way a Delete could leave no record.
    store reads the notes (`loadSetAsideDeletesOwed`): one whose log is still listed deleted nothing, and goes; one whose
    entry is in the log (the shared ID; the journal may have brought it back) was done, and goes; each of the others is
    handed to the engine, which writes its entry at the moment of the Delete, under the note's ID, placed by its time,
-   with no counts, and the note goes. Its words (the owner's W3): "A set-aside log from Nov 7, 1:25 PM was deleted;
+   with no counts, and the note goes. Its words (the developer's W3): "A set-aside log from Nov 7, 1:25 PM was deleted;
    Malinois was stopped before it could count what went with it", or without a time "A set-aside log was deleted; ...".
 4. **The kind carries counts not known** as "-" in all three together (`setAsideDeleted.<when>.-.-.-`), and is read only
    so; 1.12 and older leave out a kind they cannot read, as they do now.
@@ -43,7 +43,7 @@ log gone and no entry: the one way a Delete could leave no record.
 ## Consequences
 
 - A Delete leaves its entry whatever stops Malinois, at once or at the next launch, if its note could be written. On
-  storage too full for the note, the Delete still goes ahead, and a stop in that moment leaves no entry (the owner's
+  storage too full for the note, the Delete still goes ahead, and a stop in that moment leaves no entry (the developer's
   ruling after 1.13's full review, item 241's A2, 2026-11-13).
 - A note file that cannot be read is removed with a log line, and its entries are lost, as every such entry was before.
 - An edited backup restored to the phone could add a note, and so an entry saying that a log was deleted. It can never

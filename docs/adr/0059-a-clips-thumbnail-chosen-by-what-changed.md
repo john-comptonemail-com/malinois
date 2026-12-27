@@ -10,7 +10,12 @@ once when the finished clip is stored. The log shows it, and it rides in the rec
 clip itself, so on the owner's other devices it is often the only picture of an event until the clip downloads. The
 first second is a poor guess: a Vision trip fires at the first change in the frame, often the edge of a person; in low
 light the first frames are the darkest; and the tripwire is held during a capture, so nothing scores the clip's own
-frames. The owner proposed choosing the frame by content and refined how (BACKLOG 154, ruled 2026-10-22).
+frames.
+
+The developer had noticed that the early frame often shows little, and asked for a more telling one. The first design
+scored a few frames by brightness and change and kept the best. The developer proposed to score them with the Vision
+tripwire's own measure, and to take the first that reaches about 80% of the greatest change, not the greatest itself,
+which is often a hand over the lens or a blur (BACKLOG 154, ruled 2026-10-22).
 
 ## Decision
 

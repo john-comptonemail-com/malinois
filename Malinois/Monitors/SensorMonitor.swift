@@ -110,4 +110,9 @@ struct CalibrationSummary {
     let audioDetail: String?
 
     var isEmpty: Bool { motionQuality == nil && audioQuality == nil }
+    /// Whether everything that was to calibrate did: not Motion with too few readings, nor a microphone that gave none, or heard nothing.
+    var isWhole: Bool {
+        motionQuality != MonitoringEngine.motionNotCalibratedWords && audioQuality != MonitoringEngine.microphoneUnavailableWords
+            && audioQuality != AudioMonitor.heardNothing
+    }
 }

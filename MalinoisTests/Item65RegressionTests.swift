@@ -54,8 +54,9 @@ final class Item65RegressionTests: XCTestCase {
         super.tearDown()
     }
 
-    private func makeRig(_ configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+    private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
+                         _ configure: (AppSettings) -> Void = { _ in }) -> Rig {
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         configure(settings)
@@ -64,7 +65,7 @@ final class Item65RegressionTests: XCTestCase {
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: camera,
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
-                                                          timing: EngineCharacterizationTests.fastTiming))
+                                                          timing: timing))
         return Rig(engine: engine, camera: camera, store: store, settings: settings)
     }
 
@@ -305,5 +306,107 @@ final class Item65RegressionTests: XCTestCase {
         store.setSyncState(.localOnly, for: event.id)
         XCTAssertEqual(store.events.first?.cloudSyncState, .localOnly,
                        "a failed upload can now be recorded, so the sweep retries it")
+    }
+
+    // MARK: - The Sound tripwire and the siren
+
+    /// In Siren mode Sound's recorder lets go of the phone's audio before the siren sounds, and listens again once the alarm has
+    /// ended by itself. Not let go of, it can keep the siren silent or cut it off; not started again, no later noise sets anything
+    /// off until the disarm, and nothing says so (BACKLOG 290, the audit's 34 and 33).
+    func testSoundStopsForTheSirenAndListensAgainOnceTheAlarmHasFaded() {
+        var timing = EngineCharacterizationTests.fastTiming
+        timing.alertDuration = 2   // up long enough to be looked at
+        let rig = makeRig(timing: timing) {
+            $0.enabledSensors = [.motion, .audio]
+            $0.responseMode = .siren
+            $0.sirenRampUp = false
+        }
+        let audio = FakeSensorMonitor(type: .audio)
+        rig.engine.replaceMonitorForTesting(audio)
+        arm(rig)
+        defer { rig.engine.disarm() }
+        XCTAssertTrue(audio.isWatching, "armed, it listens - a control")
+        rig.engine.handleTrip(.motion)
+        XCTAssertTrue(pump(until: { rig.engine.siren.soundRequestsForTesting >= 1 }, timeout: 5), "the siren's turn - a control")
+        XCTAssertFalse(audio.isWatching, "Sound has given way to it")
+        XCTAssertTrue(pump(until: { !rig.engine.alertActive }, timeout: 10), "the alarm ends by itself - a control")
+        XCTAssertTrue(audio.isWatching, "and Sound listens again")
+    }
+
+    /// The network of a phone that lies still is cut, comes back, and is cut again: each loss sounds the alarm and is in the log,
+    /// and Sound listens again after each. Used up by a brief first cut, the check would leave the second one silent and unlogged
+    /// (BACKLOG 290, the audit's 43); and Sound, stopped for the siren, would hear nothing for the rest of the armed session (44).
+    func testASecondSignalLossSoundsTheAlarmAgainAndSoundListensAfterEach() {
+        var timing = EngineCharacterizationTests.fastTiming
+        timing.blackoutDebounce = 0.2
+        let rig = makeRig(timing: timing) {
+            $0.enabledSensors = [.motion, .audio]
+            $0.responseMode = .stealth
+            $0.jammingResponse = true
+        }
+        let audio = FakeSensorMonitor(type: .audio)
+        rig.engine.replaceMonitorForTesting(audio)
+        rig.engine.simulateConnectivityForTesting(online: true)
+        arm(rig)
+        defer { rig.engine.disarm() }
+        for loss in 1...2 {
+            rig.engine.simulateConnectivityForTesting(online: false)
+            XCTAssertTrue(pump(until: { rig.engine.escalation == .blackout }, timeout: 3), "loss \(loss): the alarm")
+            XCTAssertEqual(rig.store.events.filter(\.isSignalLoss).count, loss, "loss \(loss): its entry")
+            XCTAssertFalse(audio.isWatching, "loss \(loss): Sound gives way to the siren")
+            rig.engine.simulateConnectivityForTesting(online: true)
+            XCTAssertNil(rig.engine.escalation, "loss \(loss): over as the network is back - a control")
+            XCTAssertTrue(audio.isWatching, "loss \(loss): Sound listens again")
+        }
+    }
+
+    /// An upload fails on the network while the next trip's clip records with sound, and the attack alarm sounds: the clip's end
+    /// leaves the phone's audio to it, and Sound listens again only once the alarm is over. Started at the clip's end, Sound's
+    /// recorder can silence the alarm (BACKLOG 290, the audit's 35).
+    func testAClipThatEndsUnderTheAttackAlarmDoesNotStartSoundAgain() {
+        let rig = makeRig {
+            $0.enabledSensors = [.motion, .audio, .camera]
+            $0.captureMode = .untilClear
+            $0.cameraPosition = .front
+            $0.clipAudio = true
+            $0.responseMode = .stealth   // no warning of a trip's own: the attack alarm is the only one
+            $0.jammingResponse = true
+        }
+        let audio = FakeSensorMonitor(type: .audio)
+        rig.engine.replaceMonitorForTesting(audio)
+        var uploads = 0
+        var letItFail = false
+        rig.engine.evidencePushForTesting = { _ in
+            uploads += 1
+            guard uploads == 1 else { return .init(syncState: .synced, metaFailureWasInterference: nil) }
+            while !letItFail { try? await Task.sleep(for: .milliseconds(10)) }
+            return .init(syncState: .localOnly, metaFailureWasInterference: true)
+        }
+        let clipsEnd = Item265Gate()
+        rig.engine.simulateConnectivityForTesting(online: true)
+        arm(rig)
+        defer {
+            letItFail = true
+            clipsEnd.open()
+            rig.engine.disarm()
+        }
+        rig.engine.handleTrip(.touch)
+        XCTAssertTrue(pump(until: { uploads == 1 && rig.engine.state == .armed && audio.isWatching }, timeout: 5),
+                      "the first trip's clip is over, its upload under way, and Sound listens - a control")
+        rig.camera.endClipProbeForTesting = { await clipsEnd.wait() }
+        rig.engine.handleTrip(.motion)
+        XCTAssertTrue(pump(until: { rig.camera.clips.count == 2 }, timeout: 3), "the second trip's clip records - a control")
+        XCTAssertFalse(audio.isWatching, "with sound, so Sound is paused - a control")
+        letItFail = true
+        XCTAssertTrue(pump(until: { rig.engine.escalation == .blackout }, timeout: 3), "the attack alarm - a control")
+        XCTAssertEqual(rig.engine.state, .triggered, "while the clip records - a control")
+        let starts = audio.starts
+        clipsEnd.open()
+        XCTAssertTrue(pump(until: { rig.engine.state == .armed }, timeout: 5), "the clip is over - a control")
+        XCTAssertEqual(rig.engine.escalation, .blackout, "and the alarm is not - a control")
+        XCTAssertEqual(audio.starts, starts, "Sound leaves the audio to it")
+        rig.engine.simulateConnectivityForTesting(online: false)
+        rig.engine.simulateConnectivityForTesting(online: true)
+        XCTAssertEqual(audio.starts, starts + 1, "and starts as the alarm ends")
     }
 }

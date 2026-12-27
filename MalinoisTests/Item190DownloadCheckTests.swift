@@ -60,7 +60,9 @@ final class Item190DownloadCheckTests: XCTestCase {
                        "no revision signs iCloud's photo")
     }
 
-    /// Guard: the photo this iPhone signed joins its record as before, and the record is signed again with it.
+    /// Guard: the photo this iPhone signed joins its record as before, and the record is signed again with it: unsigned, its
+    /// latest signature would go on saying that it has no photo, and it could never be shared with signed evidence again
+    /// (BACKLOG 290, the audit's 318). It is in the log on disk too: in memory alone, it would be gone once Malinois is closed (265).
     func testThePhotoThisIPhoneSignedIsAddedAsBefore() async throws {
         let rig = try await makeRig()
         let record = try await capture(rig, front: photo(1))
@@ -70,9 +72,14 @@ final class Item190DownloadCheckTests: XCTestCase {
         XCTAssertEqual(outcome, MonitoringEngine.EvidenceDownload(landed: true, complete: true))
         let name = try XCTUnwrap(held(record.id, rig)?.mediaFilename, "the photo is on the record")
         XCTAssertEqual(try Data(contentsOf: rig.store.mediaDirectory.appendingPathComponent(name)), photo(1))
+        rig.store.drainIOForTesting()
+        let next = EventStore()   // the next launch's
+        XCTAssertEqual(next.events.first { $0.id == record.id }?.mediaFilename, name, "and is there at the next launch")
+        next.drainIOForTesting()
         await pass(rig)
-        XCTAssertEqual(try signedDigests(of: record.id, "primary", rig).last, EvidenceHash.digest(of: photo(1)),
-                       "signed again with it")
+        let signed = EvidenceHash.digest(of: photo(1))
+        XCTAssertEqual(try signedDigests(of: record.id, "primary", rig), [signed, signed],
+                       "signed with it before the removal, and again after the download")
     }
 
     /// The next launch's signer reads what it signed from its file: the check holds as in the launch that signed it.
@@ -363,7 +370,7 @@ final class Item190DownloadCheckTests: XCTestCase {
     // MARK: - The launch
 
     func testTheLaunchHandsTheEngineTheSignerThatSignsTheLog() {
-        let services = MalinoisApp.makeServices(settings: AppSettings(), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
                                                 relaySend: { _ in })
         XCTAssertTrue(services.engine.downloadSigner === services.evidenceSigning.signer,
                       "downloads compared with what the log's signer signed")
@@ -389,7 +396,7 @@ final class Item190DownloadCheckTests: XCTestCase {
         await signer.certifyIfNeeded(records: baseline)
         let entitlements = ProEntitlements(resolvedAs: .trial)
         XCTAssertTrue(entitlements.proActive, "the download is a Pro feature")
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.downloadSigner = signer

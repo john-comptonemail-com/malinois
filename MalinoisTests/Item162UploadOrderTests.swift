@@ -141,7 +141,7 @@ final class Item162UploadOrderTests: XCTestCase {
     func testTheEngineHandsTheUploaderItsLog() {
         let store = EventStore()
         let cloud = CloudExfiltrator()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: cloud,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))

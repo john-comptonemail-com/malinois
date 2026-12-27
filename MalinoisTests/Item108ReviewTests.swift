@@ -12,7 +12,8 @@
 //  - CE-03: the watch remembered a relayed alert before posting it, so a failed post was never retried.
 //  - F8: the torch lit before the clip storage check; orphaned pending clips were never reaped.
 //  - D-07, F6, F10, 8, 2A, 3: a made-up price, the Stealth caption, a PIN pad with no way back to ✓,
-//    the Pro welcome's cloud wording, a warning for an arm without Guided Access, and PIN advice.
+//    the Pro welcome's cloud wording, a warning for an arm without Guided Access, and PIN advice. D-07's tests went with
+//    the purchase screen (ADR 0128).
 //  The pipeline's CE-01 and F14 tests sit in EvidenceCapturePipelineTests, beside their fake host.
 //  Written before the changes, red at that commit (against compile-only stubs).
 //
@@ -108,14 +109,67 @@ final class Item108ReviewTests: XCTestCase {
         let sample = rig.audio.queuedMeterTickForTesting(calibration: true)
         rig.recording = false; rig.level = -160
         for _ in 0..<10 { sample() }
-        rig.recording = true; rig.level = -50
+        // A room of its own: at -50 dBFS a calibration that learned nothing reads the same (BACKLOG 290, the audit's 74).
+        rig.recording = true; rig.level = -62
         for _ in 0..<5 { sample() }
         rig.audio.endCalibration()
-        XCTAssertEqual(rig.audio.calibratedBaselineDB, -50, accuracy: 0.5, "the room, not the outage")
+        XCTAssertEqual(rig.audio.calibratedBaselineDB, -62, accuracy: 0.5, "the room, not the outage")
         rig.audio.start()
         let tick = rig.audio.queuedMeterTickForTesting(calibration: false)
         for _ in 0..<5 { tick() }
         XCTAssertEqual(rig.trips, [], "going live in the same room trips nothing")
+        rig.audio.stop()
+    }
+
+    /// Calibrates a rig's monitor on `room`, then starts it: the tick to watch with, no warm-up left.
+    private func watching(_ rig: SoundRig, room: Double) -> () -> Void {
+        rig.audio.sensitivity = .medium   // trips 14 dB over its bar
+        rig.audio.beginCalibration()
+        let sample = rig.audio.queuedMeterTickForTesting(calibration: true)
+        rig.level = room
+        for _ in 0..<5 { sample() }
+        rig.audio.endCalibration()
+        rig.audio.start()
+        return rig.audio.queuedMeterTickForTesting(calibration: false)
+    }
+
+    /// A vacuum cleaner runs through the calibration: Sound takes the room for no louder than -35 dBFS, so a voice or a door still
+    /// trips it in that armed session (BACKLOG 290, the audit's 75).
+    func testALoudCalibrationDoesNotMakeSoundDeaf() {
+        let rig = SoundRig()
+        let tick = watching(rig, room: -10)
+        XCTAssertEqual(rig.audio.calibratedBaselineDB, -35, accuracy: 0.01, "its ceiling, not the vacuum cleaner")
+        rig.level = -18
+        tick()
+        XCTAssertEqual(rig.trips, [.audio], "a sound over that")
+        rig.audio.stop()
+    }
+
+    /// Steps come nearer: a noise that grows over a few tenths of a second trips Sound. The bar follows the room over seconds, not
+    /// ahead of the noise (BACKLOG 290, the audit's 76).
+    func testANoiseThatGrowsOverAFewReadingsTrips() {
+        let rig = SoundRig()
+        let tick = watching(rig, room: -50)
+        for level in [-42.0, -38, -34, -30] {
+            rig.level = level
+            tick()
+        }
+        XCTAssertEqual(rig.trips, [.audio])
+        rig.audio.stop()
+    }
+
+    /// Armed with a television on, which then goes off: the bar comes down with the room, and an ordinary sound as loud as the
+    /// television was trips Sound (BACKLOG 290, the audit's 77).
+    func testTheBarComesDownWhenTheRoomGrowsQuiet() {
+        let rig = SoundRig()
+        let tick = watching(rig, room: -40)
+        tick()
+        XCTAssertEqual(rig.trips, [], "the television itself trips nothing - a control")
+        rig.level = -62
+        for _ in 0..<200 { tick() }   // twenty seconds of quiet
+        rig.level = -40
+        tick()
+        XCTAssertEqual(rig.trips, [.audio])
         rig.audio.stop()
     }
 
@@ -125,7 +179,7 @@ final class Item108ReviewTests: XCTestCase {
         var timing = EngineCharacterizationTests.fastTiming
         timing.sweepWaitFloor = 0.05
         timing.sweepWaitCeiling = 0.2
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let store = EventStore()
@@ -293,7 +347,7 @@ final class Item108ReviewTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: orphan) }
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-31 * 86_400)],
                                               ofItemAtPath: orphan.path)
-        let services = MalinoisApp.makeServices(settings: AppSettings(), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
                                                 relaySend: { _ in })   // no WatchConnectivity in a test
         TestIsolation.track(services.engine)
         let deadline = Date().addingTimeInterval(5)
@@ -335,7 +389,7 @@ final class Item108ReviewTests: XCTestCase {
         for clip in [named, orphan] {
             try FileManager.default.setAttributes([.modificationDate: monthOld], ofItemAtPath: clip.path)
         }
-        let services = MalinoisApp.makeServices(settings: AppSettings(), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
                                                 relaySend: { _ in })   // no WatchConnectivity in a test
         TestIsolation.track(services.engine)
         let deadline = ContinuousClock.now.advanced(by: .seconds(5))
@@ -346,38 +400,12 @@ final class Item108ReviewTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: named.path), "the clip its note names stays")
     }
 
-    // MARK: - D-07: no made-up price
-
-    /// Until StoreKit has the price, the button and caption name none.
-    func testThePriceIsNeverMadeUp() {
-        XCTAssertEqual(PaywallView.priced("Unlock Pro", displayPrice: nil), "Unlock Pro")
-        XCTAssertEqual(PaywallView.priced("Unlock Pro", displayPrice: "£8.99"), "Unlock Pro - £8.99")
-        XCTAssertFalse(PaywallView.oneTimeCaption(displayPrice: nil).contains("$"))
-        XCTAssertEqual(PaywallView.oneTimeCaption(displayPrice: "€9,99"), "One-time €9,99.")
-    }
-
-    /// The paywall and Settings use them: before StoreKit has answered, neither shows a price, made-up
-    /// or otherwise. Laid out; this read the screens' source for a "$9.99" fallback before (the
-    /// test-suite audit's P4).
-    func testNoScreenFallsBackToAFixedPrice() throws {
-        for status in [ProEntitlements.Status.free, .trial, .earlyAccess] {
-            let entitlements = ProEntitlements(resolvedAs: status)
-            XCTAssertNil(entitlements.product, "StoreKit has not answered")
-            let paywall = try shownOnScreen(PaywallView().environmentObject(entitlements)).shown
-            XCTAssertTrue(paywall.contains(status == .earlyAccess ? "Support Malinois" : "Unlock Pro"), "\(status): \(paywall)")
-            let settings = try settingsShownOnScreen(status: status)
-            let offer = try XCTUnwrap(settings.first { $0.hasSuffix(PaywallView.oneTimeCaption(displayPrice: nil)) },
-                                      "\(status): \(settings)")
-            for text in paywall + [offer] { XCTAssertFalse(text.contains("$"), "\(status): \(text)") }
-        }
-    }
-
     // MARK: - F6, F10, 8, 3: app text and the PIN pad
 
     /// Stealth's caption names the recording indicator instead of promising nothing is shown, as
     /// Settings shows it (laid out; it read the screen's source before: the test-suite audit's P4).
     func testTheStealthCaptionMentionsTheRecordingIndicator() throws {
-        let shown = try settingsShownOnScreen { $0.responseMode = .stealth }
+        let shown = try settingsShownOnScreen(.response) { $0.responseMode = .stealth }
         let caption = try XCTUnwrap(shown.first { $0.hasPrefix("Covert:") }, "\(shown)")
         XCTAssertFalse(caption.contains("nothing is shown"))
         XCTAssertTrue(caption.contains("recording indicator"))
@@ -434,7 +462,7 @@ final class Item108ReviewTests: XCTestCase {
         // Each screen on an engine of its own: closing a test's window ends the arming screen, which
         // clears an unused lift (as leaving the screen does in the app).
         for countdown in [false, true] {
-            let settings = AppSettings()
+            let settings = AppSettings(alarm: true)
             settings.gracePeriodSeconds = 60
             settings.requireGuidedAccess = true
             let entitlements = ProEntitlements(resolvedAs: .trial)

@@ -149,10 +149,32 @@ final class StoredJSONTests: XCTestCase {
         try bytes.write(to: root.appendingPathComponent(EventStore.seenFileName))
         let store = EventStore()
         XCTAssertEqual(store.events, [healthy])
-        XCTAssertEqual(store.seenIDs, Set([healthy.id]))
+        // A mark that is there and can't be read says nothing of what was seen, so nothing counts as seen (full-188; BACKLOG 290, the
+        // second round). Red: everything did, and Home said that nothing was new, whatever had happened.
+        XCTAssertEqual(store.seenIDs, [])
+        XCTAssertEqual(store.newRecordCount, 1, "Home counts it")
         XCTAssertNil(store.restoreOwedSince)
         XCTAssertEqual(try Data(contentsOf: root.appendingPathComponent(EventStore.restoreOwedFileName)), bytes)
         store.drainIOForTesting()
+    }
+
+    /// A folder in the mark's place, as an edited backup could leave, is no mark either; and the next visit to the log makes a
+    /// readable one again where a file can stand. A guard beside the damaged file above: no mark at all still means an install from
+    /// before the feature (`Item81NewSinceLastLookTests.testWhatTheLogHeldBeforeTheFeatureCountsAsSeen`). Red: seen.
+    func testAFolderInTheSeenMarksPlaceCountsNothingAsSeen() throws {
+        let root = try folder(), healthy = event()
+        try JSONEncoder().encode([healthy]).write(to: root.appendingPathComponent("events.json"))
+        let mark = root.appendingPathComponent(EventStore.seenFileName)
+        try FileManager.default.createDirectory(at: mark, withIntermediateDirectories: true)
+        let store = EventStore()
+        XCTAssertEqual(store.newRecordCount, 1)
+        XCTAssertNil(store.restoreOwedSince, "and it owes no restore: what iCloud holds stays news")
+        store.drainIOForTesting()
+        try FileManager.default.removeItem(at: mark)
+        store.markAllSeen()
+        let next = EventStore()
+        XCTAssertEqual(next.newRecordCount, 0, "seen at the visit, and kept")
+        next.drainIOForTesting()
     }
 
     func testMalformedAttachmentIntentCannotAttachOrDeleteMedia() throws {
@@ -262,14 +284,14 @@ final class StoredJSONPathTests: XCTestCase {
 
     func testDamagedSettingsArePreservedResetAndStillOweTheirResetRecord() throws {
         let defaults = UserDefaults.standard
-        let damaged = try damagedKey(in: JSONEncoder().encode(AppSettings()))
+        let damaged = try damagedKey(in: JSONEncoder().encode(AppSettings(alarm: true)))
         defaults.set(damaged, forKey: Self.settingsKey)
 
         let loaded = AppSettings.load()
         XCTAssertTrue(loaded.wasResetAtLoad, "the owner is told that settings were reset")
         XCTAssertFalse(loaded.cloudBackup, "unreadable privacy choices cannot enable uploading")
         XCTAssertEqual(loaded.cloudRetention, .forever, "recovery cannot silently enable cloud deletion")
-        XCTAssertEqual(loaded.gracePeriodSeconds, AppSettings().gracePeriodSeconds)
+        XCTAssertEqual(loaded.gracePeriodSeconds, AppSettings(alarm: true).gracePeriodSeconds)
         let resetID = try XCTUnwrap(defaults.string(forKey: AppSettings.resetPendingKey))
         XCTAssertNotNil(UUID(uuidString: resetID))
         let stashes = defaults.dictionaryRepresentation().keys.filter {
@@ -327,7 +349,7 @@ final class StoredJSONPathTests: XCTestCase {
     }
 
     func testDamagedProtectionBaselineAtLaunchIsAdoptedWithoutInventingAnEdit() throws {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         let damaged = try damagedKey(in: JSONEncoder().encode(ProtectionSettings(settings)))
         UserDefaults.standard.set(damaged, forKey: Self.protectionKey)
         let (engine, store) = makeEngine(settings)
@@ -339,7 +361,7 @@ final class StoredJSONPathTests: XCTestCase {
     }
 
     func testDamagedProtectionBaselineAtComparisonIsAdoptedAndTheNextEditIsRecorded() throws {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         let (engine, store) = makeEngine(settings)
         let damaged = try damagedKey(in: JSONEncoder().encode(ProtectionSettings(settings)))
         UserDefaults.standard.set(damaged, forKey: Self.protectionKey)

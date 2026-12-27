@@ -183,10 +183,28 @@ enum Heartbeat {
         let formatter = RelativeDateTimeFormatter()
         formatter.unitsStyle = .short
         let ago = formatter.localizedString(for: min(date, now), relativeTo: now)
-        let time = Calendar.current.isDate(date, inSameDayAs: now)
-            ? date.formatted(date: .omitted, time: .shortened)
+        return "Last heard \(ago), at \(clock(date, now: now))"
+    }
+
+    /// The time of a sign of life, with the day before it when it is not today.
+    private static func clock(_ date: Date, now: Date) -> String {
+        Calendar.current.isDate(date, inSameDayAs: now) ? date.formatted(date: .omitted, time: .shortened)
             : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
-        return "Last heard \(ago), at \(time)"
+    }
+
+    /// How old a device's last sign of life is, as it is read, before its row says that it may no longer be watching: three beats
+    /// (field-15; BACKLOG 290, the second round).
+    static let silentAfter: TimeInterval = 900
+    /// Whether `heard`, read at `readAt`, is that old. By when it was read, not by the time now: an answer from before this device
+    /// went to the background, or offline, is old without saying anything of the other.
+    static func isSilent(_ heard: LastHeard, readAt: Date) -> Bool {
+        guard case .at(let date, _) = heard else { return false }
+        return readAt.timeIntervalSince(date) > silentAfter
+    }
+    /// The row's line then, in the owner's words (2026-12-22: "Approve all"). "May": a device that only lost its network goes on
+    /// watching.
+    static func silentLine(since date: Date, now: Date) -> String {
+        "Not heard from since \(clock(date, now: now)). It may no longer be watching."
     }
 
     /// A row's battery line, in the owner's words, or nil when the beat carried no level (ADR 0106, as amended): iOS's
@@ -205,9 +223,19 @@ enum Heartbeat {
         return 300
     }
 
+    /// How often a row's time gone by is reckoned anew while it is on screen, with no read of iCloud: its words count in minutes.
+    static var otherDevicesLinePeriod: TimeInterval {
+        #if DEBUG
+        if let otherDevicesLinePeriodForTesting { return otherDevicesLinePeriodForTesting }
+        #endif
+        return 60
+    }
+
     #if DEBUG
     /// A test's shorter interval; nil outside tests.
     nonisolated(unsafe) static var otherDevicesReadIntervalForTesting: TimeInterval?
+    /// A test's shorter period (BACKLOG 290); nil outside tests.
+    nonisolated(unsafe) static var otherDevicesLinePeriodForTesting: TimeInterval?
     #endif
 
     /// Whether a beat goes out now: a Pro session, online.

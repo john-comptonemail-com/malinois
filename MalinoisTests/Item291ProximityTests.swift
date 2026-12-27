@@ -131,7 +131,7 @@ final class Item291ProximityTests: XCTestCase {
     /// install's settings. Red: in both.
     func testProximityIsNoTripwire() {
         XCTAssertEqual(SensorType.tripwires, [.motion, .power, .audio, .vision, .touch])
-        XCTAssertEqual(AppSettings().enabledSensors, [.motion, .power, .camera, .touch])
+        XCTAssertEqual(AppSettings(alarm: true).enabledSensors, [.motion, .power, .camera, .touch])
         XCTAssertNil(Item265ArmingRig.phone().engine.monitorForTesting(.proximity), "nothing watches for it")
     }
 
@@ -141,7 +141,7 @@ final class Item291ProximityTests: XCTestCase {
     func testNeitherSettingsNorTestSensorsNamesIt() async throws {
         _ = try store116(tripwires: ["motion", "power", "proximity", "camera", "touch"])
         let stored = AppSettings.load()
-        let settings = try settingsShownOnScreen { $0.enabledSensors = stored.enabledSensors }
+        let settings = try SettingsPage.allCases.flatMap { page in try settingsShownOnScreen(page) { $0.enabledSensors = stored.enabledSensors } }
         XCTAssertTrue(settings.contains("Tripwire: Power / Cable"), "a control: the switches are read")
         XCTAssertFalse(settings.contains("Tripwire: Proximity"), "its switch")
         XCTAssertEqual(settings.filter { $0.contains("Proximity") }, [], "nor in any other row or text that Settings reports to a test")
@@ -210,7 +210,7 @@ final class Item291ProximityTests: XCTestCase {
     /// with the protection settings as the log last recorded them: the same, or with `recorded` on in place of `tripwires`, as when the
     /// owner switched one and the app ended before Settings closed. Returns the owner's settings, to compare the rest with.
     private func store116(tripwires: [String], recorded: [String]? = nil, _ change: (AppSettings) -> Void = { _ in }) throws -> AppSettings {
-        let owner = AppSettings()
+        let owner = AppSettings(alarm: true)
         owner.sensitivities[.motion] = .high
         owner.gracePeriodSeconds = 42
         owner.captureMode = .clip5
@@ -306,7 +306,7 @@ final class Item291ProximityTests: XCTestCase {
     /// Whatever puts it among the settings again, it doesn't stay, as Touch can't be missing; nor does an arm run it, on Pro or on the free
     /// tier. Red: it stayed.
     func testItCannotBeAmongTheSettingsAgain() {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.enabledSensors.insert(.proximity)
         XCTAssertEqual(settings.enabledSensors, [.motion, .power, .camera, .touch])
         settings.enabledSensors = [.proximity]

@@ -260,39 +260,35 @@ final class Item276CountdownLapseCapTests: XCTestCase {
         store.events.filter { !$0.isMirrored && $0.interrupted == true && $0.armedSession == session }
     }
 
-    /// The first ordering in astra's table (a guard): a departure before the card, still counting down at the close. The
-    /// recorded departure covers the close: the next launch writes no record of its own.
-    func testADepartureStillCountingDownAtTheCloseCoversIt() async throws {
+    /// The first ordering in astra's table: a departure before the card, still counting down at the close. The departure's record
+    /// says that Malinois waits, so the next launch says that arming did not complete (BACKLOG 290, stage 7). Red: it said nothing.
+    func testACloseAfterADepartureStillCountingDownIsSaidAtTheNextLaunch() async throws {
         let phone = try await countingDown()
         phone.engine.handleEnteredBackground()   // the first departure, recorded, then the app is closed
         XCTAssertEqual(lapses(phone.store).count, 1)
         let relaunched = try await relaunch(phone)
         defer { relaunched.disarm() }
         try await Task.sleep(nanoseconds: 500_000_000)
-        XCTAssertEqual(lapses(phone.store).count, 1, "one record of the countdown's end")
-        XCTAssertFalse(phone.store.events.contains { $0.stateChange == "armingInterrupted" }, "and no second")
+        XCTAssertEqual(lapses(phone.store).count, 1, "one record of the departure")
+        XCTAssertEqual(phone.store.events.filter { $0.stateChange == "armingInterrupted" }.count, 1, "and one of the countdown's end")
     }
 
-    /// The second ordering: a departure before the card, the armed session live while Malinois is still away, then a
-    /// close with no return. The countdown's record stays, and the next launch writes the armed session's stop, which
-    /// ends its row on the other devices. Red: the countdown's flag covered the armed session, and no stop was written.
-    func testAnArmedSessionThatWentLiveWhileAwayGetsItsOwnStop() async throws {
+    /// The second ordering: a departure before the card, the countdown over while Malinois is still away, then a close with no
+    /// return. No armed session begins, so the other devices never list this phone as armed, and the next launch says that arming did
+    /// not complete (BACKLOG 290, stage 7). Red: it went live off the screen, where nothing watches.
+    func testNoArmedSessionGoesLiveWhileMalinoisIsAway() async throws {
         let phone = try await countingDown { $0.gracePeriodSeconds = 1 }
         phone.engine.handleEnteredBackground()   // the departure before the card, recorded; no return
         XCTAssertEqual(lapses(phone.store).count, 1)
-        let live = await Item265Rig.waitUntil(timeout: 5) { phone.engine.state == .armed }
-        XCTAssertTrue(live, "the armed session went live while Malinois was away")
-        let armed = try XCTUnwrap(phone.store.events.last { $0.stateChange == "armed" && !$0.isMirrored }, "its arm")
-        XCTAssertNotNil(armed.armedSession, "the arm names its session")
+        try await Task.sleep(nanoseconds: 2_500_000_000)
+        XCTAssertFalse(phone.store.events.contains { $0.stateChange == "armed" }, "nothing went live")
+        XCTAssertFalse(phone.engine.sessionPhase.sensorsRunning)
         let relaunched = try await relaunch(phone)   // closed before any return
         defer { relaunched.disarm() }
-        let stopped = await Item265Rig.waitUntil(timeout: 3) { !self.stops(phone.store, naming: armed.armedSession).isEmpty }
-        XCTAssertTrue(stopped, "the next launch writes the armed session's stop")
-        try await Task.sleep(nanoseconds: 300_000_000)
-        let stop = stops(phone.store, naming: armed.armedSession)
-        XCTAssertEqual(stop.count, 1, "one stop")
-        XCTAssertTrue(stop.allSatisfy { $0.startDate >= armed.startDate }, "from the arm on, so it ends the arm's row")
+        let said = await Item265Rig.waitUntil(timeout: 3) { phone.store.events.contains { $0.stateChange == "armingInterrupted" } }
+        XCTAssertTrue(said, "the next launch says that arming did not complete")
         XCTAssertEqual(lapses(phone.store).count, 1, "the countdown's record stays")
+        XCTAssertEqual(phone.store.events.filter { $0.interrupted == true }.count, 1, "and no armed session's stop")
     }
 
     /// The third ordering (a guard): a departure after the card appears is the armed session's own lapse; a close during
@@ -374,21 +370,23 @@ final class Item276CountdownLapseCapTests: XCTestCase {
     // MARK: - The follow-up look's tests, f4f4 to f4f7 (gpt6.3-astra; guards: each passes at the tip, and fails under the
     // mutation astra used, on a throwaway commit)
 
-    /// f4f4: a departure during calibration, before the card; the armed session goes live while Malinois is away, and
-    /// Malinois is closed under the card, before the screen goes covert. The countdown's flag went as the armed session
-    /// went live, so the next launch writes the armed session's stop. It fails with the flag's removal moved to the
-    /// covert screen (astra's M1).
+    /// f4f4: an automatic re-arm's departure during calibration, before the card, then a return, and a close under the card, before the screen goes
+    /// covert. The countdown's flag went at the return and as the armed session went live, so the next launch writes the armed
+    /// session's stop.
     func testADepartureBeforeTheCardThenACloseUnderTheCardGetsTheArmedSessionsStop() async throws {
         var timing = EngineCharacterizationTests.fastTiming
         timing.calibrationDuration = 1
         timing.calibrationReview = 3
-        let phone = try await countingDown(timing: timing) { $0.gracePeriodSeconds = 0 }
+        let phone = try await Item265Rig.phone(timing: timing) { $0.gracePeriodSeconds = 0 }
+        UserDefaults.standard.set(true, forKey: Item290Mark.reArmOwed.rawValue)
+        phone.engine.performRecoveryReArm()
         let calibrating = await Item265Rig.waitUntil(timeout: 3) { phone.engine.sessionPhase == .calibrating }
         XCTAssertTrue(calibrating, "calibrating, before the card")
-        phone.engine.handleEnteredBackground()   // the departure before the card, recorded; no return
+        phone.engine.handleEnteredBackground()   // the departure before the card, recorded
         XCTAssertEqual(lapses(phone.store).count, 1)
+        phone.engine.handleScenePhase(true)
         let card = await Item265Rig.waitUntil(timeout: 5) { phone.engine.sessionPhase == .card }
-        XCTAssertTrue(card, "the armed session went live while Malinois was away: the card, not yet covert")
+        XCTAssertTrue(card, "the armed session went live after the return: the card, not yet covert")
         let armed = try XCTUnwrap(phone.store.events.last { $0.stateChange == "armed" && !$0.isMirrored }, "its arm")
         let relaunched = try await relaunch(phone)   // closed under the card
         defer { relaunched.disarm() }
@@ -398,10 +396,10 @@ final class Item276CountdownLapseCapTests: XCTestCase {
     }
 
     /// f4f5: the same across an automatic re-arm. An armed session ends in a crash; the next launch writes its stop and
-    /// re-arms; Malinois leaves the screen during the recovery's countdown, the recovered armed session goes live while it
-    /// is away, and Malinois is closed. The launch after writes the recovered session's stop too: two stops, one for each
-    /// armed session. It fails with the flag's removal left out of automatic re-arms (astra's M2).
-    func testAnAutomaticReArmThatWentLiveWhileAwayGetsItsOwnStop() async throws {
+    /// re-arms; Malinois leaves the screen during the recovery's countdown, which runs out while it is away, and is closed. No
+    /// second armed session goes live, and the launch after re-arms again by itself: a re-arm stays owed until the phone is
+    /// armed (BACKLOG 290, stage 7). Red: the recovered session went live off the screen.
+    func testAnAutomaticReArmDoesNotGoLiveWhileMalinoisIsAway() async throws {
         let phone = try await Item265Rig.phone { $0.gracePeriodSeconds = 0 }
         let armed = await Item265Rig.arm(phone)
         XCTAssertTrue(armed, "the first armed session went live")
@@ -415,19 +413,15 @@ final class Item276CountdownLapseCapTests: XCTestCase {
         XCTAssertTrue(counting, "the recovery's countdown")
         XCTAssertEqual(stops(phone.store, naming: first.armedSession).count, 1, "the first armed session's stop")
         recovering.handleEnteredBackground()   // a departure during the recovery's countdown, recorded; no return
-        let live = await Item265Rig.waitUntil(timeout: 5) { recovering.sessionPhase.sensorsRunning }
-        XCTAssertTrue(live, "the recovered armed session went live while Malinois was away")
-        let second = try XCTUnwrap(phone.store.events.first { $0.stateChange == "armed" && !$0.isMirrored },
-                                   "its arm: the newest, the log being newest first")
-        XCTAssertNotEqual(second.armedSession, first.armedSession, "a second armed session")
+        try await Task.sleep(nanoseconds: 2_500_000_000)
+        XCTAssertFalse(recovering.sessionPhase.sensorsRunning, "nothing went live while Malinois was away")
+        XCTAssertEqual(phone.store.events.filter { $0.stateChange == "armed" }.count, 1, "the first armed session's entry alone")
+        UserDefaults.standard.removeObject(forKey: Item290Mark.lastReArm.rawValue)   // as if the first try were long ago
         let relaunched = try await relaunch(phone)   // closed before any return
         defer { relaunched.disarm() }
-        let stopped = await Item265Rig.waitUntil(timeout: 3) {
-            !self.stops(phone.store, naming: second.armedSession).isEmpty
-        }
-        XCTAssertTrue(stopped, "the launch after writes the recovered armed session's stop")
+        let again = await Item265Rig.waitUntil(timeout: 5) { relaunched.isUnderWay && relaunched.armWasAutoRecovered }
+        XCTAssertTrue(again, "the launch after re-arms by itself")
         XCTAssertEqual(stops(phone.store, naming: first.armedSession).count, 1, "one stop for the first")
-        XCTAssertEqual(stops(phone.store, naming: second.armedSession).count, 1, "one stop for the second")
     }
 
     /// f4f6: a departure exactly ten minutes after the run's last starts a new run, recorded; one 599 seconds after goes

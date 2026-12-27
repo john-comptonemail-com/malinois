@@ -239,7 +239,7 @@ final class Item265PadQuietTests: XCTestCase {
         for keyFirst in [true, false] {
             let (phone, pad, clock) = padOpenWithAWarningOwed()
             var shown = 0
-            let watch = phone.engine.$alertActive.dropFirst().filter { $0 }.sink { _ in shown += 1 }
+            let watch = phone.engine.alarmToldForTesting.filter { $0.up != nil }.sink { _ in shown += 1 }
             let number = pad.padNumber
             clock.advance(20.1)
             if keyFirst {

@@ -177,6 +177,9 @@ struct PINPad: View {
 enum ScreenCapture {
     /// The owner's words, draft.
     static let line = "Screen recording or mirroring is on. The PIN keys won't light up while it is."
+
+    /// What a key of a PIN pad tells a test of its face: whether it lights up under a finger. Never drawn.
+    static func keyReport(lightsUp: Bool) -> String { lightsUp ? "PIN key's face: lights up" : "PIN key's face: stays unlit" }
 }
 
 /// The line above every PIN pad and atop the arming screen while iOS reports the screen recorded, mirrored or
@@ -206,7 +209,10 @@ struct PINKeyFace<Label: View>: View {
     let pressed: Bool
     @Environment(\.isSceneCaptured) private var captured
 
-    var body: some View { label.opacity(pressed && !captured ? 0.3 : 1) }
+    var body: some View {
+        label.opacity(pressed && !captured ? 0.3 : 1)
+            .reportedFact(ScreenCapture.keyReport(lightsUp: !captured))
+    }
 }
 
 /// The PIN keys' button style: `PINKeyFace`, in place of `.plain`, which dims a pressed key whatever the screen's
@@ -534,6 +540,9 @@ struct PINRecoveryView: View {
     @State private var authUnavailable = false
     @State private var guidedAccessBlocked = false
 
+    /// With no PIN that this iPhone can read, as after a move to a new one (A22, field-44; the owner, 2026-12-22).
+    static let unreadablePIN = "Your Malinois PIN can't be read on this iPhone. A PIN doesn't move to a new iPhone. Authenticate with Face ID, Touch ID, or your device passcode to set a new one."
+
     private var title: String {
         replacingExistingPIN ? "Reset Malinois PIN" : (kind == .lostHash ? "PIN unavailable" : "Verify it's you")
     }
@@ -543,7 +552,7 @@ struct PINRecoveryView: View {
         }
         switch kind {
         case .lostHash:
-            return "Your Malinois PIN can't be read on this device. Authenticate with Face ID, Touch ID, or your device passcode to set a new one."
+            return Self.unreadablePIN
         case .lostSetupFlag:
             return "Your Malinois PIN was kept. Authenticate with Face ID, Touch ID, or your device passcode to continue."
         }
@@ -681,6 +690,9 @@ struct PINEntryView: View {
     /// Whether the pad draws the screen-recording line above its keys; false where the screen draws it above the pad, as
     /// the stop pad of an automatic re-arm does with the Guided Access line (ADR 0118).
     var showsCaptureLine = true
+    /// Told when this pad turns the unlock off, with why (ADR 0056): a gate that allows biometrics hands it to the engine,
+    /// which puts it on the record at once (`MonitoringEngine.noteUnlockTurnedOff`; item 278, full-18).
+    var onUnlockTurnedOff: ((BiometricBinding.Verdict) -> Void)?
     var onSuccess: () -> Void
     var onCancel: () -> Void
     var onActivity: (() -> Void)? = nil
@@ -690,8 +702,9 @@ struct PINEntryView: View {
     /// pad a status entry naming itself (`MonitoringEngine.noteWrongPIN(on:)`, ADR 0109).
     var onFailure: () -> Void
 
-    /// The red line after a wrong PIN, on screen until the next digit is typed (item 234's A6).
-    nonisolated static let incorrectPINLine = "Incorrect PIN"
+    /// The red line after a wrong PIN, on screen until the next digit is typed (item 234's A6). After one this pad has no length to submit
+    /// at by itself (`check`), so its ✓ key is there for the next (A12, field-38; the owner, 2026-12-22: "Approve all eight").
+    nonisolated static let incorrectPINLine = "Incorrect PIN. Type it again, then tap ✓."
 
     /// What the pad tells a test that lays it out while Face ID or Touch ID answers (BACKLOG 272), never drawn.
     nonisolated static let biometricWaitReport = "PIN pad: Face ID or Touch ID answering, no keys"
@@ -702,6 +715,10 @@ struct PINEntryView: View {
     nonisolated static func showsKeys(awaitingBiometric: Bool, offerSettled: Bool, allowBiometrics: Bool) -> Bool {
         !awaitingBiometric && (offerSettled || !allowBiometrics)
     }
+
+    /// What a test gives the pad titled `title` a wrong PIN by, past the pad's own checks: the very answer its caller handed it
+    /// (BACKLOG 290). Never drawn.
+    nonisolated static func failureAction(_ title: String) -> String { "Wrong PIN: " + title }
 
     /// What the pad tells a test that lays it out of its caller's `allowBiometrics` (BACKLOG item 253's T4), never
     /// drawn: a simulator has no Face ID or Touch ID to show the offer itself.
@@ -732,6 +749,10 @@ struct PINEntryView: View {
     /// success, and the Face ID symbol, if it is up, stays through its departure. The background ends only the request
     /// out: a pad still up at the return has its keys (2.2.6).
     @State private var visitEnded = false
+    /// The visit ended by the pad's departure alone. iOS takes a pad away on its way up and brings the same one back when it
+    /// was asked for while another screen was closing (BACKLOG 290): it then starts a new visit, with its offer and its
+    /// keys. After its Cancel or a right answer it never does.
+    @State private var onlyLeft = false
     /// An offer that waits because Malinois was not active (2.2.3), made once it is: the only offer Malinois becoming
     /// active makes, so it never replaces a request out, asks again after a refusal or a Cancel, or spends the sealed
     /// read's one retry (gpt6.3-astra-f5r5).
@@ -791,6 +812,7 @@ struct PINEntryView: View {
                         Text(Self.incorrectPINLine)
                             .font(.footnote)
                             .foregroundStyle(.red)
+                            .multilineTextAlignment(.center)
                             .reportedOnScreen(Self.incorrectPINLine)
                     } else if reservesCaptionRow {
                         // The red line's row, blank, as tall as the line was: the keys stay where they were. Before
@@ -836,6 +858,7 @@ struct PINEntryView: View {
                     Button("Cancel", action: cancelVisit)
                         .foregroundStyle(.white.opacity(0.7))
                         .reportedAction("Cancel: " + title, cancelVisit)
+                        .reportedAction(Self.failureAction(title)) { onFailure() }
                 }
                 .padding(40)
                 .frame(maxWidth: .infinity, minHeight: room.height)
@@ -873,12 +896,16 @@ struct PINEntryView: View {
         // The first offer is decided before the first frame is drawn (SwiftUI runs this before it), so a gate that
         // offers Face ID never shows its keys first (BACKLOG 272).
         .onAppear {
+            if onlyLeft { onlyLeft = false; visitEnded = false }   // brought back: a new visit (BACKLOG 290)
             tryBiometrics()
             offerSettled = !offerWaiting   // waiting: neither keys nor the symbol until it is made or not (2.2.3)
         }
         // A gate that leaves ends its visit with the symbol still up: its keys are never drawn on the way out
         // (gpt6.3-astra-f5e4).
-        .onDisappear { endVisit() }
+        .onDisappear {
+            if !visitEnded { onlyLeft = true }
+            endVisit()
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background { endBiometricRequest(); sealedRetry.drop() }
             if phase == .active, offerWaiting {   // the offer that waited, and no other (f5r5)
@@ -912,8 +939,9 @@ struct PINEntryView: View {
         offerBiometrics()
     }
 
-    /// Ends this pad's visit, once and for good (2.2.2): its Face ID request, whose answer then opens nothing, leaving the
-    /// symbol up if it is; its sealed read's retry; and an offer that waits.
+    /// Ends this pad's visit (2.2.2), for good unless the pad only left and is brought back (`onlyLeft`): its Face ID
+    /// request, whose answer then opens nothing, leaving the symbol up if it is; its sealed read's retry; and an offer that
+    /// waits.
     private func endVisit() {
         visitEnded = true
         biometricRequest.cancel()
@@ -958,7 +986,11 @@ struct PINEntryView: View {
             }
             return
         }
-        guard verdict == .bound else { bindingLapse = verdict; return }
+        guard verdict == .bound else {
+            bindingLapse = verdict
+            if !settings.biometricUnlock { onUnlockTurnedOff?(verdict) }
+            return
+        }
         let request = biometricRequest.begin(ctx)
         awaitingBiometric = true   // the symbol, not the keys, while it answers (BACKLOG 272)
         PINScreenAuthentication.evaluate(ctx, policy: .deviceOwnerAuthenticationWithBiometrics,
@@ -1084,9 +1116,10 @@ enum BiometricKind: Equatable, CaseIterable {
 
     /// The arming screen's line on an iPhone without a device passcode (1.8.2's step 34, item 155's F3): the owner's
     /// wording (2026-10-23), naming this phone's Settings screen.
-    var noPasscodeWarning: String {
-        "This iPhone has no passcode, so a forced restart opens it and ends Guided Access. Set one in Settings → \(settingsScreen)."
-    }
+    var noPasscodeWarning: String { Self.noPasscode + "Set one in Settings → \(settingsScreen)." }
+    /// The same at the top of Settings' Security page, where "Settings" alone would be read as that screen (item 278's A14).
+    var noPasscodeInSettings: String { Self.noPasscode + "Set one in iOS Settings → \(settingsScreen)." }
+    private static let noPasscode = "This iPhone has no passcode, so a forced restart opens it and ends Guided Access. "
 
     /// The iOS Settings screen that holds the device passcode.
     var settingsScreen: String {
@@ -1115,7 +1148,7 @@ enum BiometricKind: Equatable, CaseIterable {
     }
     /// PIN recovery on a phone without a device passcode.
     var recoveryNeedsPasscode: String {
-        "Recovery requires a device passcode. Set one in iOS Settings → \(settingsScreen), then tap Try Again."
+        "Recovery requires a device passcode. Set one in iOS Settings → \(settingsScreen), then come back and try again."
     }
     /// The PIN pad's caption when Guided Access keeps the biometric from being offered.
     var guidedAccessCaption: String { "\(name) is unavailable during Guided Access - enter your PIN." }
@@ -1137,8 +1170,9 @@ enum BiometricKind: Equatable, CaseIterable {
         case .bound:
             return ""
         case .changed:
+            // Where to look before it is turned on again, which takes whatever is enrolled by then (A4, field-23).
             return "\(name) unlock turned off: a face or finger was added or removed on this iPhone since you turned it "
-                + "on. Enter your PIN; to use \(name) again, turn it on in Settings."
+                + "on. Enter your PIN. If that wasn't you, check iOS Settings → \(settingsScreen) before you turn it on again."
         case .unbound:
             return "\(name) unlock is off until you turn it on again in Settings, which now ties it to \(enrolledPlural) "
                 + "on this iPhone. Enter your PIN."

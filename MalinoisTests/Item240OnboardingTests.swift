@@ -43,6 +43,7 @@ final class Item240OnboardingTests: XCTestCase {
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem240")
+        emergencyCallsPart()   // acknowledged: its tests are in Item290SecondRoundTests
         for key in Self.keys { saved[key] = UserDefaults.standard.object(forKey: key) }
     }
 
@@ -141,7 +142,7 @@ final class Item240OnboardingTests: XCTestCase {
         XCTAssertTrue(GuidedAccessPromptView.passcodeStep.hasSuffix("A forced restart still ends the armed session."),
                       GuidedAccessPromptView.passcodeStep)
         XCTAssertEqual(SettingsView.armingDelayCaption,
-                       "Any enabled tripwire fires on its own. Time to set the device down and step away before monitoring starts.")
+                       "Time to set the device down and step away before monitoring starts.")
         var guidedAccessEnded = Event(startDate: Date(), endDate: Date(), triggeredSensors: [])
         guidedAccessEnded.stateChange = "guidedAccessEnded"
         XCTAssertEqual(guidedAccessEnded.sensorSummary, "Guided Access ended while armed; monitoring went on")
@@ -183,10 +184,40 @@ final class Item240OnboardingTests: XCTestCase {
         XCTAssertFalse(other.contains { $0.contains("Volume Buttons") })
         // A wrong count is the failure above: reading past the end would stop the whole test run (the round's undo check).
         guard siren.count == 7, other.count == 6 else { return }
-        XCTAssertTrue(siren[6].hasPrefix("Also in Guided Access → Options, turn OFF Side Button"), siren[6])
-        XCTAssertTrue(other[5].hasPrefix("In Guided Access → Options, turn OFF Side Button"), other[5])
-        XCTAssertEqual(Array(other[0..<5]), Array(siren[0..<5]))
+        XCTAssertTrue(siren[5].hasPrefix("Also in Guided Access → Options, turn OFF Side Button"), siren[5])
+        XCTAssertTrue(other[4].hasPrefix("In Guided Access → Options, turn OFF Side Button"), other[4])
+        XCTAssertEqual(Array(other[0..<4]), Array(siren[0..<4]))
         XCTAssertEqual(siren[1], ArmingView.passcodeStep)
+    }
+
+    /// "Tap Start" is the last step: the list goes as Start is tapped, so whoever follows the numbers has turned the Side
+    /// Button and, in Siren mode, the Volume Buttons off by then, and Voice Control before opening Guided Access (full-34;
+    /// BACKLOG 290). Red: Start was the fourth, and the three after it were gone before anyone read them.
+    func testTapStartIsTheLastStep() {
+        for siren in [true, false] {
+            let steps = ArmingView.guidedAccessSteps(siren: siren)
+            func place(_ words: String) -> Int { steps.firstIndex { $0.contains(words) } ?? -1 }
+            XCTAssertEqual(steps.last, "Tap Start (top-right) to lock the device to Malinois.", "Siren mode \(siren): \(steps)")
+            XCTAssertLessThan(place("Voice Control is off"), place("triple-click"), "Siren mode \(siren)")
+            XCTAssertLessThan(place("triple-click"), place("turn OFF Side Button"), "Siren mode \(siren): the Options open with it")
+            if siren { XCTAssertLessThan(place("turn OFF Volume Buttons"), place("turn OFF Side Button")) }
+        }
+    }
+
+    /// Folded after the first armed session under Guided Access in any mode, the steps keep the Volume Buttons one in Siren
+    /// mode, in its words: an owner who chose Siren later was never told of it (full-34). Red: the folded line alone.
+    func testTheFoldedStepsKeepTheVolumeButtonsOneInSirenMode() async throws {
+        let step = try XCTUnwrap(ArmingView.guidedAccessSteps(siren: true).first { $0.contains("Volume Buttons") })
+        OnboardingState.hasArmedUnderGuidedAccess = true
+        let rig = makeRig()
+        rig.engine.beginArming()
+        defer { rig.engine.cancelArming() }
+        for (mode, wanted) in [(ResponseMode.siren, true), (.alert, false)] {
+            rig.settings.responseMode = mode
+            let shown = try shownOnScreen(arming(rig)).shown
+            XCTAssertTrue(shown.contains(ArmingView.foldedSteps), "a control: folded, \(mode): \(shown)")
+            XCTAssertEqual(shown.contains(step), wanted, "\(mode): \(shown)")
+        }
     }
 
     /// After the first armed session under Guided Access, the arming screen folds its setup steps into one line.
@@ -219,11 +250,12 @@ final class Item240OnboardingTests: XCTestCase {
 
     /// The part's words as the owner approved them again after 1.13's full review (item 241's B1, 2026-11-13: "as you
     /// recommend, wording approved"): the log's limit and a set-aside log's Delete named, which "Nothing is deleted" left
-    /// out.
+    /// out; and 1.17's S7 (the owner, 2026-12-21: "approve all ten"): since 1.15 it is not always the oldest that goes. Red:
+    /// "its oldest entries make way for new ones" (1.16's mythos-51).
     func testTheNothingIsDeletedWordsAreTheOwnersApprovedOnes() {
         XCTAssertEqual(FirstArmBriefing.noDeleteHeading, "No one can delete an entry")
         XCTAssertEqual(FirstArmBriefing.noDeleteText,
-                       "Every arm, disarm and trip goes in the Event Log, and no one can delete an entry, not even with your PIN. When the log is full, its oldest entries make way for new ones, and a log Malinois had to set aside can be deleted whole, with your PIN. To try the sensors without recording anything, use Test sensors on Home.")
+                       "Every arm, disarm and trip goes in the Event Log, and no one can delete an entry, not even with your PIN. When the log is full, some entries, most often the oldest, make way for new ones, and a log Malinois had to set aside can be deleted whole, with your PIN. To try the sensors without recording anything, use Test sensors on Home.")
     }
 
     // MARK: - The paths: the launch
@@ -237,7 +269,7 @@ final class Item240OnboardingTests: XCTestCase {
             UserDefaults.standard.removeObject(forKey: Self.cardKey)
             UserDefaults.standard.removeObject(forKey: Self.noDeleteKey)
             OnboardingState.hasArmedOnce = armedBefore
-            let services = MalinoisApp.makeServices(settings: AppSettings(), entitlements: ProEntitlements(resolvedAs: .free),
+            let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
                                                     relaySend: { _ in })   // no WatchConnectivity in a test
             TestIsolation.track(services.engine)
             XCTAssertNotNil(UserDefaults.standard.object(forKey: Self.cardKey), "the launch writes the card's value: \(label)")
@@ -257,7 +289,7 @@ final class Item240OnboardingTests: XCTestCase {
     /// would take a phone that still has its PIN to the welcome screen and a new PIN's setup.
     func testRootViewRoutesByTheRuleAndOnlyTheWelcomeOpensTestSensors() throws {
         let root = try flatSource("Malinois/Views/RootView.swift")
-        XCTAssertTrue(root.contains("switch Welcome.launchScreen(pinUnresolved: pinStateUnresolved, disarmed: engine.state == .disarmed, recovery: recovery != nil, needsPINSetup: needsPINSetup, pinSetupChosen: pinSetupChosen) {"),
+        XCTAssertTrue(root.contains("switch Welcome.launchScreen(pinUnresolved: pinStateUnresolved, disarmed: !engine.isUnderWay, recovery: recovery != nil, needsPINSetup: needsPINSetup, pinSetupChosen: pinSetupChosen) {"),
                       "RootView routes by the rule, with its own state")
         XCTAssertTrue(root.contains("case .welcome: WelcomeView(onSeeItWork: { showWelcomeTest = true }, onSetAPIN: { pinSetupChosen = true })"),
                       "the welcome screen's two ways on")
@@ -454,9 +486,9 @@ final class Item240OnboardingTests: XCTestCase {
 
     /// The lawful-use line shows under "Record audio in clips", which Settings shows only with clips.
     func testTheLawfulUseLineShowsUnderRecordAudioInClips() throws {
-        let clips = try settingsShownOnScreen { $0.captureMode = .clip5 }
+        let clips = try settingsShownOnScreen(.capture) { $0.captureMode = .clip5 }
         XCTAssertTrue(clips.contains(SettingsView.audioLawfulUse), "with clips: \(clips)")
-        let photos = try settingsShownOnScreen { $0.captureMode = .photo }
+        let photos = try settingsShownOnScreen(.capture) { $0.captureMode = .photo }
         XCTAssertFalse(photos.contains(SettingsView.audioLawfulUse), "no clips, no audio switch, no line")
     }
 
@@ -472,7 +504,7 @@ final class Item240OnboardingTests: XCTestCase {
 
     /// An engine as the arming tests build one: Guided Access not required, a countdown of a minute.
     private func makeRig() -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let store = EventStore()

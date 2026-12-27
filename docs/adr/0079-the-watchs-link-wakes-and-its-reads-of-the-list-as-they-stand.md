@@ -1,7 +1,7 @@
 # ADR 0079: The watch gives a link wake back at its deadline, and one run of alerts shares the list's two seconds
 
-- **Status:** accepted. States two decisions 1.12 made in BACKLOG items 212 and 218 (the latter ruled 2026-11-09: "as you
-  recommend, wording approved"), which earlier records still said otherwise. Supersedes in part ADR 0043 (decision 3's
+- **Status:** accepted. States two decisions 1.12 made in BACKLOG items 212 and 218 (the latter ruled 2026-11-09),
+  which earlier records still said otherwise. Supersedes in part ADR 0043 (decision 3's
   wake rule), ADR 0051 (its sentence on the queued copy's wake) and ADR 0052 (decision 4's deadline, for the reads before
   posts). Written 2026-11-10, after a sweep of the documents against the code found the three stale; ADR 0052 has had
   its amendments, so under AGENTS.md's rule this is a record of its own.

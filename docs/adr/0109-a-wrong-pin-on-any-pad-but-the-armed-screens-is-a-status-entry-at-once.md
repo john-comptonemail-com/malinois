@@ -1,10 +1,12 @@
 # ADR 0109: A wrong PIN on any pad but the armed screen's is a status entry, at once
 
-- **Status:** accepted (the owner's ruling B on item 242's A10, 2026-12-02: "all as you recommend, wording approved";
+- **Status:** accepted (the developer's ruling B on item 242's A10, 2026-12-02;
   BACKLOG items 242, 252, 255 and 265; the design `docs/design/pin-screens.md`, revised after gpt6.2-astra's look of
   2026-12-02; after its look at the feature as built, the same day, three statements corrected and a consequence and a
   limit added). Supersedes in part ADR 0014 (decision 5 and its 2026-10-27 amendment's last sentence); amends ADR 0018
   (decision 1) and ADR 0054 (decision 2).
+- **Corrected 2026-12-23** (1.17, BACKLOG 290; the developer, that day): decision 3 says "normally" now of what a
+  restart does to a wait.
 - **Date:** 2026-12-02
 
 ## Context
@@ -29,7 +31,7 @@ record.
 3. No second count is stored beside the lockout's. Its count and wait are unchanged and bound the rate: five wrong
    PINs without a wait, then a wait from 30 s doubling to an hour, so 11 entries in the first hour, then one an hour,
    and five more after each of the owner's correct PINs, on a phone left running (the wait's clock stops while the
-   phone sleeps, and a restart ends a wait in progress, not the count).
+   phone sleeps, and a restart normally ends a wait in progress, not the count).
 4. No photo and no alert: a quiet status entry, written on the phone first. On Pro with iCloud backup on, a phone whose
    iCloud access is verified starts its upload at once, as for the other status entries, and the entry is off the
    phone once iCloud accepts it.
@@ -99,3 +101,8 @@ Checked against the code as built (2026-12-02):
   it brings that state back. Nor a record type of their own, which 1.13 and 1.14 would not fetch: a CloudKit schema
   change with its own deployment, for a line on their screens that ends with the update. Nor a kind those versions
   already read: none means a wrong PIN.
+
+## Amendment (2026-12-22, 1.17): one more status entry counts as new on Home
+
+The Face ID unlock's going off for changed faces or fingers (ADR 0056) counts on Home until the Event Log next opens, by the same rule
+as a wrong PIN and for the same reason: someone else may have been at the pad (`Event.isStatusEntryCountedAsNew`).

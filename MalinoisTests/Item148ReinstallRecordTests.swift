@@ -46,7 +46,7 @@ final class Item148ReinstallRecordTests: XCTestCase {
                                          authenticate: { _ in true })
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "account-A" }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.responseMode = .alert

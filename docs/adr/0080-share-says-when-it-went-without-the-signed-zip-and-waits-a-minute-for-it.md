@@ -1,8 +1,8 @@
 # ADR 0080: Share says when it went without the signed ZIP, and waits a minute at most for it
 
-- **Status:** accepted. States three decisions 1.12 made: BACKLOG item 200 (the owner, 2026-11-07: "as you recommend,
-  wording approved", its option (a)), item 220's defect 1 (the owner, 2026-11-09: into 1.12) and item 234's A2 (the
-  owner, 2026-11-11: "1"; decision 3, added that day, before this record's first release). Supersedes in part
+- **Status:** accepted. States three decisions 1.12 made: BACKLOG item 200 (the developer, 2026-11-07:
+  its option (a)), item 220's defect 1 (the developer, 2026-11-09: into 1.12) and item 234's A2 (the
+  developer, 2026-11-11; decision 3, added that day, before this record's first release). Supersedes in part
   ADR 0070's section 4 ("Nothing new is on screen", and what it says of a bundle that cannot be made) and, in its
   consequences, the sentence that an edit made just before Share "is in the bundle once the log's write of it has
   reached the signer". Written 2026-11-10, after a sweep of the documents against the code found that section stale;

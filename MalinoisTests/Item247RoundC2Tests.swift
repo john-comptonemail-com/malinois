@@ -146,7 +146,7 @@ final class Item247RoundC2Tests: XCTestCase {
         let notes = try file(EventStore.setAsideDeletesOwedFileName)
         try JSONEncoder().encode([note]).write(to: notes)
         let launched = try launchSealingJustAfterTheLogIsRead(notes)
-        _ = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: launched.store, cloud: CloudExfiltrator(),
+        _ = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: launched.store, cloud: CloudExfiltrator(),
                                                  camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
                                                  timing: EngineCharacterizationTests.fastTiming))
         XCTAssertFalse(launched.events.contains { $0.id == earlier.id }, "what was read dropped")
@@ -322,6 +322,27 @@ final class Item247RoundC2Tests: XCTestCase {
         XCTAssertEqual(store.events.first { $0.id == logged.id }?.endDate, at, "the log's record, in memory")
         let onDisk = try JSONDecoder().decode([Event].self, from: Data(contentsOf: file("events.json")))
         XCTAssertEqual(onDisk.first { $0.id == logged.id }?.endDate, at, "and on disk")
+    }
+
+    /// Another of the owner's devices raises an alarm while this phone is locked and its log still waits for the unlock. After the
+    /// unlock the alarm is in the log, beside the log's own record, in memory and on disk (BACKLOG 290, the audit's 22).
+    func testAnotherDevicesRecordThatArrivesWhileWaitingIsInTheLogAfterTheUnlock() throws {
+        let logged = incident(secondsAgo: 60)
+        try plantLog([logged])
+        Self.seal(try file("events.json"))
+        let phone = LockState()
+        let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
+        XCTAssertFalse(store.acceptsWrites, "the reading waits - a control")
+        let at = Date().addingTimeInterval(-30)
+        let theirs = Event(startDate: at, endDate: at, triggeredSensors: [.motion], cloudSyncState: .synced, sourceDevice: "iPad mini")
+        store.mergeFromCloud([theirs])
+        XCTAssertTrue(store.events.contains { $0.id == theirs.id }, "in memory while the reading waits - a control")
+        unlock(phone)
+        XCTAssertTrue(pump(until: { store.acceptsWrites }, timeout: 3), "read at the unlock - a control")
+        store.drainIOForTesting()
+        XCTAssertEqual(Set(store.events.map(\.id)), [theirs.id, logged.id], "in the log, beside its own record")
+        let onDisk = try JSONDecoder().decode([Event].self, from: Data(contentsOf: file("events.json")))
+        XCTAssertEqual(Set(onDisk.map(\.id)), [theirs.id, logged.id], "and on disk")
     }
 
     // MARK: - Helpers

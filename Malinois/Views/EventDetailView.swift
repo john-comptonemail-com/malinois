@@ -54,6 +54,8 @@ struct EventDetailView: View {
     @State private var downloadRefused = false
     /// A capture the download brought did not fit within the size limit, and was not added (BACKLOG 233 (b)).
     @State private var downloadNoRoom = false
+    /// A capture the download brought could not be saved here (1.17's S3).
+    @State private var downloadNotKept = false
     /// Item 52: when the phone that armed this watch was last heard from (an arm record from
     /// another phone, on Pro); nil until the reader answers.
     @State private var lastHeard: LastHeard?
@@ -65,31 +67,30 @@ struct EventDetailView: View {
     private var current: Event { setAside ? event : (eventStore.events.first { $0.id == event.id } ?? event) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                if let shareNote {
-                    Label(shareNote, systemImage: "doc.zipper")
-                        .font(.footnote)
-                        .foregroundStyle(.orange)
-                }
+        // The note above what scrolls, not over it: a scroll view draws under a top inset (ADR 0118).
+        VStack(spacing: 0) {
+            shareNoteBar
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    mediaSection
 
-                mediaSection
+                    metadata
 
-                metadata
-
-                if !current.motionTrace.isEmpty {
-                    traceSection("Motion (user-accel, g)", values: current.motionTrace, color: .blue)
+                    if !current.motionTrace.isEmpty {
+                        traceSection("Motion (user-accel, g)", values: current.motionTrace, color: .blue)
+                    }
+                    if !current.audioTrace.isEmpty {
+                        traceSection("Sound (dBFS)", values: current.audioTrace, color: .purple)
+                    }
                 }
-                if !current.audioTrace.isEmpty {
-                    traceSection("Sound (dBFS)", values: current.audioTrace, color: .purple)
-                }
+                .padding()
             }
-            .padding()
         }
+        .task(id: shareNote) { await announceShareNote() }
         .navigationTitle("Event")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
-            if !setAside {
+            if !setAside, !current.staysByItsKind {   // one that never leaves this iPhone is not offered to be sent either
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(action: startShare) {
                         Image(systemName: "square.and.arrow.up")
@@ -113,6 +114,31 @@ struct EventDetailView: View {
             guard Heartbeat.showsLastHeard(for: current, pro: entitlements.proActive, setAside: setAside) else { return }
             lastHeard = await engine.lastHeard(session: current.id)
         }
+    }
+
+    /// The note after a share that went without the signed ZIP, above what scrolls, so it shows wherever the reader is
+    /// (1.16's mythos-31); no larger than the arming screens' warnings, so the event keeps most of a small screen.
+    @ViewBuilder
+    private var shareNoteBar: some View {
+        if let shareNote {
+            Label(shareNote, systemImage: "doc.zipper")
+                .font(.footnote)
+                .foregroundStyle(.orange)
+                .reportedOnScreen(shareNote)
+                .fixedSize(horizontal: false, vertical: true)   // whole, never cut short
+                .dynamicTypeSize(...ArmingWarnings.largestTextSize)
+                .padding(.horizontal)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// VoiceOver says the note once the share sheet has had a moment to leave: said over a closing sheet, it can be lost.
+    private func announceShareNote() async {
+        guard let shareNote else { return }
+        try? await Task.sleep(for: .seconds(1))
+        guard !Task.isCancelled else { return }
+        AccessibilityNotification.Announcement(shareNote).post()
     }
 
     /// What Share hands the system sheet: the sentence, each photo or clip still on the phone, then the evidence bundle
@@ -195,9 +221,15 @@ struct EventDetailView: View {
     }
 
     /// The line under the download when a capture did not fit within the size limit (BACKLOG 233 (b); the owner's "wording
-    /// approved", 2026-11-12, W1).
+    /// approved", 2026-11-12, W1), with 1.17's last sentence (S2; "approve all ten", 2026-12-21): a full iPhone can rarely
+    /// make the room.
     static let downloadNoRoomNote = "A capture wasn't downloaded: there isn't room for it on this iPhone. Malinois stores "
-        + "up to 2 GB of photos and clips here, and a download never deletes others to make room."
+        + "up to 2 GB of photos and clips here, and a download never deletes others to make room. Another of your devices "
+        + "with Malinois may have room for it."
+
+    /// The line under the download when a capture came back and could not be kept (item 241's A3, 1.17's S3; the owner,
+    /// 2026-12-21: "approve all ten").
+    static let downloadNotKeptNote = "A capture came back from iCloud but couldn't be saved on this iPhone - try again later."
 
     /// A marked event's line, past its armed session's allowance for iCloud (ADR 0114; the owner's approved words,
     /// 2026-12-05): on this iPhone, where a full capture was stored and Pro is active.
@@ -342,12 +374,18 @@ struct EventDetailView: View {
                         .foregroundStyle(.orange)
                         .reportedOnScreen(Self.downloadNoRoomNote)
                 }
+                if downloadNotKept {
+                    Text(Self.downloadNotKeptNote)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .reportedOnScreen(Self.downloadNotKeptNote)
+                }
                 if downloadFoundNothing {
                     Text("Nothing came back - the full capture may not be in iCloud, or iCloud isn't reachable.")
                         .font(.caption2)
                         .foregroundStyle(.orange)
                         .reportedOnScreen("Nothing came back - the full capture may not be in iCloud, or iCloud isn't reachable.")
-                } else if downloadIncomplete {
+                } else if downloadIncomplete, !downloadNotKept {   // the line above says what became of the rest
                     // Landed something, but a slot went unchecked (R3-3): say so instead
                     // of presenting a partial download as the whole story.
                     Text("A capture downloaded, but not everything could be checked - try again for the rest.")
@@ -360,22 +398,26 @@ struct EventDetailView: View {
     }
 
     /// Downloads the event's full capture from iCloud and says how it went: a capture that is not the one this iPhone
-    /// signed, not added (item 190's A4); one with no room for it, not added (BACKLOG 233 (b)); nothing came back; or not
-    /// everything could be checked.
+    /// signed, not added (item 190's A4); one with no room for it, not added (BACKLOG 233 (b)); one that could not be saved
+    /// (1.17's S3); nothing came back; or not everything could be checked.
     private func startDownload() {
         Task {
             downloading = true
             downloadRefused = false
             downloadNoRoom = false
+            downloadNotKept = false
             downloadFoundNothing = false
             downloadIncomplete = false
             let outcome = await engine.downloadFullEvidence(for: current.id)
             downloading = false
             downloadRefused = outcome.refused
             downloadNoRoom = outcome.noRoom
-            // Something came back (not added, or no room for it): not "nothing came back".
-            downloadFoundNothing = !outcome.landed && !outcome.refused && !outcome.noRoom
-            downloadIncomplete = !outcome.complete
+            downloadNotKept = outcome.notKept
+            // Something came back (not added, no room for it, or not saved): not "nothing came back".
+            downloadFoundNothing = !outcome.landed && !outcome.refused && !outcome.noRoom && !outcome.notKept
+            // "A capture downloaded, but …" only when one was (1.16's astra-11): with none, the lines above say what happened,
+            // and the download stays offered, the record still lacking its file here.
+            downloadIncomplete = outcome.landed && !outcome.complete
         }
     }
 
@@ -391,21 +433,38 @@ struct EventDetailView: View {
         }
     }
 
-    /// Pure (unit-tested): whether the detail screen shows a record's "Duration" (or "Recording") row. Not for an
-    /// interruption: its start and end are when monitoring last ran and when it was found, or both its writing, and its
-    /// sentence gives them (ADR 0100's decision 5).
+    /// Pure (unit-tested): whether the detail screen shows a record's "Duration" row. Only where the time between its start and its end says something
+    /// of what it records (BACKLOG 290). So not for:
+    /// - an interruption: its start and end are when monitoring last ran and when it was found, or both its writing, and its sentence gives
+    ///   them (ADR 0100's decision 5);
+    /// - the entry that counts the shorter covered screens, which has none;
+    /// - a record with a clip, whose own length is shown (`showsRecording`), unless it is a flood's, which goes on long after its clip;
+    /// - "Signal loss" and a noise that persists: theirs is the time Malinois took to answer, whatever the loss or the noise lasted;
+    /// - a time that would read "0.00 s" or less: a status entry of one moment, a covered screen whose length is not known, a trip whose
+    ///   photo is still being taken, an end before its start;
+    /// - another device's copy that lasts a day: its reader cuts a longer one there (`CloudExfiltrator.clampedEndDate`).
     static func showsDuration(for event: Event) -> Bool {
-        event.interrupted != true
+        if event.interrupted == true || event.stateChange == Event.coversCappedKind { return false }
+        if showsRecording(for: event), (event.sustainedCount ?? 0) <= 1 { return false }
+        if event.isSignalLoss || event.persistentNoise == true { return false }
+        if event.isMirrored, event.duration >= 86_400 { return false }
+        return event.duration >= 0.005
+    }
+
+    /// Pure (unit-tested): whether it shows the "Recording" row, the length of each of the record's clips.
+    static func showsRecording(for event: Event) -> Bool {
+        event.interrupted != true && event.stateChange != Event.coversCappedKind && !event.durationSummary.isEmpty
     }
 
     private var metadata: some View {
         VStack(alignment: .leading, spacing: 10) {
             row("Time", current.startDate.formatted(date: .abbreviated, time: .standard))
-            if Self.showsDuration(for: current) {
-                row(current.durationSummary.isEmpty ? "Duration" : "Recording",
-                    current.durationSummary.isEmpty ? String(format: "%.2f s", current.duration) : current.durationSummary)
-            }
-            row("Triggered by", current.sensorSummary)
+            if Self.showsDuration(for: current) { timeRow("Duration", String(format: "%.2f s", current.duration)) }
+            if Self.showsRecording(for: current) { timeRow("Recording", current.durationSummary) }
+            // Nothing triggered a status entry, or the record of an interruption (A11).
+            let label = current.isStateChange || current.interrupted == true ? "Entry" : "Triggered by"
+            row(label, current.sensorSummary)
+                .reportedOnScreen(label)
             if current.ownerAttributed == true {   // W12 (BACKLOG 265's group 6, part 3)
                 Text(Event.ownerMarkScreenWords)
                     .font(.subheadline)
@@ -431,9 +490,9 @@ struct EventDetailView: View {
             }
             if CloudSyncState.showsBadge(setAside: setAside, alsoInLog: alsoInLog) {
                 HStack {
-                    Text("Exfiltration").foregroundStyle(.secondary)
+                    Text("iCloud copy").foregroundStyle(.secondary).reportedOnScreen("iCloud copy")
                     Spacer()
-                    let held = holdReason != nil, recordOnly = current.filesStayOnThisPhone == true
+                    let held = holdReason != nil || current.staysByItsKind, recordOnly = current.onlyItsRecordIsKnownSynced
                     let badge = current.cloudSyncState.badge(held: held, setAside: setAside, recordOnly: recordOnly)
                     Label(badge, systemImage: "icloud")
                         .badgeTint(current.cloudSyncState.tint(held: held, setAside: setAside, recordOnly: recordOnly))
@@ -458,6 +517,9 @@ struct EventDetailView: View {
                 .padding(.vertical, 4)
         }
     }
+
+    /// How long: told to a test with its value.
+    private func timeRow(_ label: String, _ value: String) -> some View { row(label, value).reportedOnScreen(label + " " + value) }
 
     private func row(_ label: String, _ value: String) -> some View {
         HStack {

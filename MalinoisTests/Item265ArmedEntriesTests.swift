@@ -64,13 +64,18 @@ final class Item265ArmedEntriesTests: XCTestCase {
 
     // MARK: - (a) The volume
 
-    /// Below half at the five-minute check while offline: read before the check's test for a network. Red: none.
+    /// Below half at the five-minute check while offline: read before the check's test for a network. Red: none. So is the time
+    /// monitoring last ran: without it, the record of a restart in a night with no network says that monitoring stopped hours
+    /// before it did (BACKLOG 290, the audit's 230).
     func testTheVolumeAtTheFiveMinuteCheckWhileOffline() {
         let phone = phone(volume: 0.3)
         Rig.arm(phone)
         defer { phone.engine.disarm() }
         phone.engine.simulateConnectivityForTesting(online: false)
+        func lastRan() -> Any? { UserDefaults.standard.object(forKey: MonitoringEngine.armedLastRanKey) }
+        XCTAssertNil(lastRan(), "no check has run yet - a control")
         phone.engine.runArmedCheck()
+        XCTAssertNotNil(lastRan(), "the check saves when monitoring last ran")
         XCTAssertEqual(entries(phone, Event.volumeLowKind).count, 1, "W19 at the check")
         XCTAssertEqual(entries(phone, Event.volumeLowKind).first?.sensorSummary, Self.volumeWords)
     }
@@ -280,16 +285,56 @@ final class Item265ArmedEntriesTests: XCTestCase {
         unplugged.engine.disarm()
     }
 
-    /// With the Power tripwire off, a second arm reads the battery afresh (-58; red, as none is written). Battery
-    /// monitoring itself, on from the arm's start to the disarm as today, is not read here: the Simulator reports it off
-    /// whatever is set.
-    func testASecondArmReadsTheBatteryAfresh() {
+    /// With the Power tripwire off, a second arm reads the battery afresh (-58; red, as none is written), and asks iOS for its
+    /// reports again, which the disarm ended: unasked, no 20% or 10% entry comes, and Auto takes a phone on its charger for one on
+    /// battery, with Vision's camera off (BACKLOG 290, the audit's 40). The request is heard, not read back: the Simulator reports
+    /// it off whatever is set.
+    func testASecondArmReadsTheBatteryAfresh() throws {
+        let reports = try ChargerReports()
+        defer { reports.stop() }
         let phone = phone(battery: (0.08, .unplugged)) { $0.enabledSensors = [.touch, .motion] }
         Rig.arm(phone)
         phone.engine.disarm()
+        XCTAssertEqual(reports.asked.last, false, "the disarm ends the reports - a control: \(reports.asked)")
         Rig.arm(phone)
+        XCTAssertEqual(reports.asked.last, true, "asked for again: \(reports.asked)")
         XCTAssertEqual(entries(phone, Event.batteryLow10Kind).count, 2, "the second armed session's own entry")
         phone.engine.disarm()
+    }
+
+    // MARK: - iOS's own notices
+
+    /// iOS says that headphones, a speaker or a car was connected, and that the battery fell: each armed session hears both by itself,
+    /// the second since Malinois was opened like the first, and a disarmed phone neither. The other tests here call what a notice
+    /// leads to, so none saw a Malinois that no longer listened, whose log then never mentions either (BACKLOG 290, the audit's 30,
+    /// 41 and 42).
+    func testEachArmedSessionHearsIOSsOwnNotices() throws {
+        let audio = AVAudioSession.sharedInstance()
+        try audio.setCategory(.playback)
+        defer { try? audio.setActive(false, options: .notifyOthersOnDeactivation) }
+        let phone = phone()
+        defer { phone.engine.disarm() }
+        for number in 1...2 {
+            phone.engine.batteryForTesting = { (0.25, .unplugged) }
+            Rig.arm(phone)
+            try audio.setActive(true)   // the disarm lets go of it
+            let own = try XCTUnwrap(audio.currentRoute.outputs.first, "the Simulator's own output - a control")
+            let session = phone.engine.armedSessionName
+            func written() -> [String] { phone.store.events.filter { $0.armedSession == session }.compactMap(\.stateChange) }
+            let output = Event.outputConnectedKind(name: own.portName)
+            XCTAssertFalse(written().contains(output) || written().contains(Event.batteryLow20Kind), "neither yet - a control")
+            IOSNotice.newAudioOutput()
+            IOSNotice.batteryLevel(0.19, phone.engine)
+            XCTAssertTrue(Rig.pump(until: { written().contains(output) }, timeout: 2), "armed session \(number), an output: \(written())")
+            XCTAssertTrue(Rig.pump(until: { written().contains(Event.batteryLow20Kind) }, timeout: 2),
+                          "armed session \(number), the battery: \(written())")
+            phone.engine.disarm()
+            let before = phone.store.events.count
+            IOSNotice.newAudioOutput()
+            IOSNotice.batteryLevel(0.09, phone.engine)
+            Rig.pump(until: { false }, timeout: 0.3)
+            XCTAssertEqual(phone.store.events.count, before, "disarmed: neither - a control")
+        }
     }
 
     // MARK: - What the other devices and the watch get

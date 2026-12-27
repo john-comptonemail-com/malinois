@@ -1,24 +1,24 @@
 # ADR 0094: A record written while the settings wait is marked, and decided when they are read
 
-- **Status:** superseded by ADR 0097 (2026-11-18; the note below). Accepted before (the owner, 2026-11-17: "ADRs 0094 and 0095 approved, wording approved"; proposed the same day on
-  the owner's "a" to gpt6.2-astra's look at round e, its findings e.1 and e.2; BACKLOG item 252, round f). It amends ADR
+- **Status:** superseded by ADR 0097 (2026-11-18; the note below). Accepted before (the developer, 2026-11-17; proposed the same day on
+  the developer's ruling on gpt6.2-astra's look at round e, its findings e.1 and e.2; BACKLOG item 252, round f). It amends ADR
   0055: decision 2's "uploads wait without marking anything" and its "Not covered" paragraph; the rest of ADR 0055
   stands, and so does round e's order (the launch's recovery, where it waited, reads the settings first when they can be read). Corrected
-  as its code was written (Claude, told to the owner): decision 4 said the check of an upload's copy passes over the
+  as its code was written (Claude, told to the developer): decision 4 said the check of an upload's copy passes over the
   mark and the name; it passes over the name, the mark needing no such care.
-  **Amended 2026-11-18** (the owner: "ADR amendments approved, wording approved"; proposed the same day on the owner's
-  "a" to gpt6.2-astra's look at round f, its findings f.1 to f.4, f.11 and f.12, and a second path inventory; BACKLOG
+  **Amended 2026-11-18** (the developer; proposed the same day on the developer's
+  ruling on gpt6.2-astra's look at round f, its findings f.1 to f.4, f.11 and f.12, and a second path inventory; BACKLOG
   item 252, round g): decisions 6 to 9 added (the switch waits for the decisions; a writer's own copy; nothing of a
   marked record asked of iCloud; an upload's completion passes over the mark, which decision 4's parenthesis had
   denied), the third case's sentence on the switch corrected, the consequence on a hold still owed restated, three
   consequences added. Corrected as its code was written, and after a documents sweep of it (Claude, told to the
-  owner): decision 6 and the consequence on a refused change read as if the log were written and awaited at every
+  developer): decision 6 and the consequence on a refused change read as if the log were written and awaited at every
   change of the switch (it is where a decision is not yet known to be on disk, and with nothing decided a log that
   cannot be saved does not stop a change); decision 6's "or a record can be given neither restriction" is said as what
   it means for a record in the log, and decision 7 says what holds for a copy whose row has gone; decision 7's "for
   the rest of the run" is now what the code does (as first written, a later change of the switch released such a
   copy); decision 3 names the third moment of the pass; the consequence on a reset names ADR 0049.
-- **Superseded by ADR 0097** (1.14's round h; the owner, 2026-11-18: "ADR 0097 approved, wording approved"): a record
+- **Superseded by ADR 0097** (1.14's round h; the developer, 2026-11-18): a record
   written while the backup switch cannot be read stays on the phone for good, as one written with backup off does,
   and nothing is decided later. What follows is the record of rounds f and g, as it stood.
 - **Date:** 2026-11-17

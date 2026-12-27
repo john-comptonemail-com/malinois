@@ -1,18 +1,18 @@
 # ADR 0071: Evidence signing: the keys this install certified, kept where an edited backup cannot change them
 
-- **Status:** accepted: the owner's ruling of 2026-11-02, "go on the fixes, A3 a, A4 a, A5 a, A6 a" (BACKLOG item 190,
+- **Status:** accepted: the developer's ruling of 2026-11-02 (BACKLOG item 190,
   A3, on DeepSeek's deepseek-1 in the full review of `aa71756`). It adds to ADR 0069, the signer as it stands, whose
   decisions are unchanged. Built on `claude/1.10` (round 190A), 2026-11-02. Corrected in place the same day, before it
-  shipped, for round 190B (BACKLOG item 190, the change reviews of `29d6501`; the owner's "codex-1 a, codex-2 a,
-  codex-3 a" and "deepseek-1 b"): which of the file's keys join the list, the list read with the file or neither, the
+  shipped, for round 190B (BACKLOG item 190, the change reviews of `29d6501`; the developer's rulings on codex-1, codex-2,
+  codex-3 and deepseek-1): which of the file's keys join the list, the list read with the file or neither, the
   log the launch read deciding the line, and what a bundle says when its chain stops at a key it lacks. Corrected in
-  place again the same day, still before it shipped, for round 190C (the change reviews of `b7702f5`; the owner's
-  "codex-1 a, codex-2 a, codex-3 a" and "deepseek-2 a, deepseek-3 a, deepseek-5 a"): a key from the file joins the list
+  place again the same day, still before it shipped, for round 190C (the change reviews of `b7702f5`; the developer's
+  rulings on codex-1, codex-2, codex-3, deepseek-2, deepseek-3 and deepseek-5): a key from the file joins the list
   only when this install made it; the store hands the signer the log it read; a list the Keychain refused is written
   again, and one that cannot be decoded is taken as none. Corrected in place once more, the same day and still before it
-  shipped, for round 190D (the change reviews of `424d8ce`; the owner's "deepseek-2 a"): a list written before the note
-  of the keys made decodes, and a key it lacks stays off it; the round's other fixes (the owner's "codex-1 a, codex-2 a,
-  codex-3 a" and "deepseek-1 a") meet decisions this record already states. And for round 190E (DeepSeek's note on
+  shipped, for round 190D (the change reviews of `424d8ce`; the developer's ruling on deepseek-2): a list written before the note
+  of the keys made decodes, and a key it lacks stays off it; the round's other fixes (the developer's rulings on codex-1, codex-2,
+  codex-3 and deepseek-1) meet decisions this record already states. And for round 190E (DeepSeek's note on
   `63e77b0`): point 3 says the list's last certified key, as the code has it.
 - **Date:** 2026-11-02
 
@@ -78,8 +78,8 @@ so that an edited backup cannot add to it; the signature file had no such anchor
   restoring it can take that key away unseen.
 - Where the edit keeps the earlier keys' lines and takes out only the last key's, the bundle's chain stops at the key
   taken out, which it does not hold: the check says so (`Report.chainBreak`), and the verifier reports each earlier key
-  as cut off from the export's key by it, a problem, the history having been cut (DeepSeek's deepseek-1, the owner's
-  "b"). With the whole file taken out the bundle holds no earlier key, and only the note on the key it follows remains.
+  as cut off from the export's key by it, a problem, the history having been cut (DeepSeek's deepseek-1, the developer's
+  ruling). With the whole file taken out the bundle holds no earlier key, and only the note on the key it follows remains.
 - On another iPhone the list is not there (it does not move to another iPhone), nor after a backup made before 1.10 is restored:
   a backup edited and restored there leaves no trace, as a restore that takes the newest records off the phone does,
   and a key of another install put in its file can be the one the next key follows (SECURITY.md's limits).

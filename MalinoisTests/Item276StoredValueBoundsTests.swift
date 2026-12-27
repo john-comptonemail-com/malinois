@@ -66,7 +66,7 @@ final class Item276StoredValueBoundsTests: XCTestCase {
 
     /// A disarmed engine on a store of its own, its entitlement unresolved, so nothing reaches iCloud.
     private func disarmedEngine(store: EventStore = EventStore()) -> MonitoringEngine {
-        TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
+        TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
                                              camera: FakeCamera(), entitlements: ProEntitlements.unresolvedForTesting()))
     }
 
@@ -118,7 +118,7 @@ final class Item276StoredValueBoundsTests: XCTestCase {
         let key = "com.malinois.settings"
         defer { UserDefaults.standard.removeObject(forKey: key) }
         for (stored, read) in [(Int.max, 120), (121, 120), (-5, 0), (Int.min, 0), (15, 15), (0, 0), (120, 120)] {
-            let settings = AppSettings()
+            let settings = AppSettings(alarm: true)
             settings.gracePeriodSeconds = stored
             UserDefaults.standard.set(try JSONEncoder().encode(settings), forKey: key)
             XCTAssertEqual(AppSettings.load().gracePeriodSeconds, read, "stored \(stored)")
@@ -160,7 +160,7 @@ final class Item276StoredValueBoundsTests: XCTestCase {
             armed.armedSession = session
             store.add(armed)
         }
-        _ = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
+        _ = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
                                                  camera: FakeCamera(), entitlements: ProEntitlements.unresolvedForTesting()))
         let record = try XCTUnwrap(store.events.first { $0.interrupted == true }, "the launch wrote its record",
                                    file: file, line: line)
@@ -200,7 +200,7 @@ final class Item276StoredValueBoundsTests: XCTestCase {
         let engine = disarmedEngine()
         for saved in [Double.nan, -Double.nan, Double.infinity, -Double.infinity] {
             UserDefaults.standard.set(saved, forKey: MonitoringEngine.armedLastRanKey)
-            XCTAssertNil(engine.consumeMonitoringRan(), "\(saved)")
+            XCTAssertNil(engine.saved.readAtAStart(startUp: nil).lastRan, "\(saved)")
             XCTAssertNil(UserDefaults.standard.object(forKey: MonitoringEngine.armedLastRanKey), "taken away (\(saved))")
         }
     }
@@ -241,7 +241,7 @@ final class Item276StoredValueBoundsTests: XCTestCase {
     /// engine's arming asks for no PIN (Home does), so no Keychain. Red: the count's `+ 1` overflowed and stopped the app.
     func testACancelOnARunAtTheLargestCountStaysThereAndNothingTraps() throws {
         let store = EventStore()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
@@ -256,6 +256,7 @@ final class Item276StoredValueBoundsTests: XCTestCase {
             XCTAssertEqual(engine.state, .disarmed)
         }
         cancelACountdown()
+        try markTheFirstFiveCancelsTold()   // BACKLOG 290, full-77
         var record = try XCTUnwrap(store.events.first { $0.stateChange == "armingCancelled" }, "the run's record")
         record.cancelCount = Int.max
         store.update(record)

@@ -45,15 +45,14 @@ final class Item141WordingTests: XCTestCase {
     func testTheBackupSwitchCaptionNamesTheIPhonesOwnBackups() throws {
         XCTAssertTrue(SettingsView.backupCaption.contains("own backups"), SettingsView.backupCaption)
         XCTAssertTrue(SettingsView.backupCaption.contains("iCloud Backup"), SettingsView.backupCaption)
-        XCTAssertTrue(try source("Malinois/Views/SettingsView.swift").contains("Text(Self.backupCaption)"),
-                      "the switch shows another caption")
+        XCTAssertTrue(try settingsShownOnScreen(.iCloud).contains(SettingsView.backupCaption), "the switch shows another caption")
     }
 
     /// The free-tier footer: Malinois uploads nothing, and the iPhone's own backups can still hold the evidence.
     func testTheFreeTierFooterDoesNotSayTheEvidenceIsOnlyOnThisDevice() throws {
         XCTAssertFalse(SettingsView.freeTierNote.contains("device only"), SettingsView.freeTierNote)
         XCTAssertTrue(SettingsView.freeTierNote.contains("own backups"), SettingsView.freeTierNote)
-        XCTAssertTrue(try source("Malinois/Views/SettingsView.swift").contains("Text(Self.freeTierNote)"),
+        XCTAssertTrue(try settingsShownOnScreen(.iCloud, status: .free).contains(SettingsView.freeTierNote),
                       "the footer shows other words")
     }
 
@@ -61,7 +60,7 @@ final class Item141WordingTests: XCTestCase {
     func testTheFreeTierCountdownDoesNotSayTheEvidenceCannotReachICloud() throws {
         XCTAssertFalse(ArmingView.freeTierNotice.contains("won't back up to iCloud"), ArmingView.freeTierNotice)
         XCTAssertTrue(ArmingView.freeTierNotice.contains("own backups"), ArmingView.freeTierNotice)
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let entitlements = ProEntitlements(resolvedAs: .free)
@@ -85,7 +84,7 @@ final class Item141WordingTests: XCTestCase {
     func testTheStorageCaptionSaysItCoversEveryDevice() throws {
         XCTAssertTrue(SettingsView.retentionCaption.contains("all your devices"), SettingsView.retentionCaption)
         XCTAssertTrue(SettingsView.retentionCaption.contains("shortest"), SettingsView.retentionCaption)
-        XCTAssertTrue(try source("Malinois/Views/SettingsView.swift").contains("Text(Self.retentionCaption)"),
+        XCTAssertTrue(try settingsShownOnScreen(.iCloud).contains(SettingsView.retentionCaption),
                       "the setting shows another caption")
     }
 
@@ -139,7 +138,7 @@ final class Item141WordingTests: XCTestCase {
             enrollment.registerLocalEvent(event)
             store.add(event)
         }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudBackup = backupOn
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),

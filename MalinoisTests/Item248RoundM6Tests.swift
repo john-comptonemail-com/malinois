@@ -105,6 +105,7 @@ final class Item248RoundM6Tests: XCTestCase {
         }
         let screen = try layOut(settingsScreen(rig, cloud))
         defer { screen.close() }
+        try await openSettingsPage(.iCloud, in: screen.recorder)
         let drawn = await waitUntil(timeout: 5) { screen.recorder.actions[SettingsView.alertsSwitchAction] != nil }
         XCTAssertTrue(drawn, "the switch: \(screen.recorder.shown)")
         screen.recorder.actions[SettingsView.alertsSwitchAction]?()   // the owner's "on"
@@ -329,7 +330,7 @@ final class Item248RoundM6Tests: XCTestCase {
     /// Round l's rig: no camera or microphone tripwire, the volume and passcode stood in, a minute's countdown.
     private func makeArmRig(cloud: CloudExfiltrator = CloudExfiltrator(), configure: (AppSettings) -> Void = { _ in })
         -> (engine: MonitoringEngine, store: EventStore, settings: AppSettings, entitlements: ProEntitlements) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         settings.responseMode = .alert

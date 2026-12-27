@@ -14,10 +14,18 @@ final class CoreTypesTests: XCTestCase {
     // MARK: - Outbound links (BACKLOG 21)
 
     func testEveryAppLinkIsHTTPSOnAKnownHost() {
-        for row in AppLinks.rows {
-            XCTAssertEqual(row.url.scheme, "https", row.title)
-            XCTAssertTrue(AppLinks.allowedHosts.contains(row.url.host ?? ""), "\(row.title) → \(row.url)")
+        for url in AppLinks.rows.map(\.url) + [AppLinks.review] {
+            XCTAssertEqual(url.scheme, "https", "\(url)")
+            XCTAssertTrue(AppLinks.allowedHosts.contains(url.host ?? ""), "\(url)")
         }
+    }
+
+    /// Item 279: the overview's last row goes to the App Store's review page for Malinois, a fourth address beside Help's
+    /// three, and the hosts are these three and no other. Red: no such address.
+    func testTheReviewPageIsTheAppStoresForMalinois() {
+        XCTAssertEqual(AppLinks.review.absoluteString, "https://apps.apple.com/app/id6797636246?action=write-review")
+        XCTAssertFalse(AppLinks.rows.map(\.url).contains(AppLinks.review), "not one of Help's")
+        XCTAssertEqual(AppLinks.allowedHosts, ["john-comptonemail-com.github.io", "github.com", "apps.apple.com"])
     }
 
     func testAppLinksMatchTheRegisteredPagesAndTheMirror() {
@@ -85,15 +93,17 @@ final class CoreTypesTests: XCTestCase {
 
     // MARK: - Sensor threshold / sensitivity mappings (pin the README table)
 
+    /// README's three figures for each level: the tilt, the multiple of the noise, and the least jolt, which is the one in force on a
+    /// still table (the least jolt since BACKLOG 290, the audit's 82).
     @MainActor
     func testMotionThresholdsMatchReadme() {
         let m = MotionMonitor()
         m.sensitivity = .high
-        XCTAssertEqual(m.tiltThresholdDegrees, 1.5); XCTAssertEqual(m.spikeMultiplier, 3.0)
+        XCTAssertEqual(m.tiltThresholdDegrees, 1.5); XCTAssertEqual(m.spikeMultiplier, 3.0); XCTAssertEqual(m.minimumSpike, 0.03)
         m.sensitivity = .medium
-        XCTAssertEqual(m.tiltThresholdDegrees, 3.0); XCTAssertEqual(m.spikeMultiplier, 5.0)
+        XCTAssertEqual(m.tiltThresholdDegrees, 3.0); XCTAssertEqual(m.spikeMultiplier, 5.0); XCTAssertEqual(m.minimumSpike, 0.06)
         m.sensitivity = .low
-        XCTAssertEqual(m.tiltThresholdDegrees, 6.0); XCTAssertEqual(m.spikeMultiplier, 9.0)
+        XCTAssertEqual(m.tiltThresholdDegrees, 6.0); XCTAssertEqual(m.spikeMultiplier, 9.0); XCTAssertEqual(m.minimumSpike, 0.12)
     }
 
     @MainActor
@@ -279,6 +289,26 @@ final class CoreTypesTests: XCTestCase {
             if case .trip = d.evaluate(f, tripFraction: 0.05) { tripped = true; break }
         }
         XCTAssertTrue(tripped, "sub-threshold creep over 40% of the view must eventually trip via the session anchor")
+    }
+
+    /// Somebody edges slowly into a tenth of the view, in clothes close to the room's colour: too little of it for the rule above, so
+    /// only the reference that follows the view can tell. It follows slowly, over about ten seconds, and no further than its limit.
+    /// Were it quicker, the first of the two would be taken for the room as it comes; without the limit, the second, slower one
+    /// (BACKLOG 290, the audit's 92 and 94).
+    func testVisionTripsOnASlowChangeInATenthOfTheView() {
+        let changes: [(what: String, pictures: Int, brighterBy: (Int) -> Int)] = [
+            ("two shades a picture, up to 36", 60, { min(2 * $0, 36) }),
+            ("a shade every other picture, up to 60", 200, { min($0 / 2, 60) }),
+        ]
+        for change in changes {
+            var d = calibrated(on: flat(100))
+            var tripped = false
+            for picture in 1...change.pictures where !tripped {
+                let view = blob(base: 100, value: UInt8(100 + change.brighterBy(picture)), fraction: 0.10)
+                if case .trip = d.evaluate(view, tripFraction: VisionDetector.tripFraction(for: .medium)) { tripped = true }
+            }
+            XCTAssertTrue(tripped, change.what)
+        }
     }
 
     /// The rolling baseline never drifts past the anchor's budget, even under sustained push.

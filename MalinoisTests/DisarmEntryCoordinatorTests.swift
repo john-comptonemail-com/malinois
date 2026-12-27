@@ -93,6 +93,7 @@ final class DisarmEntryCoordinatorTests: XCTestCase {
         rig.coordinator.noteCandidate()
         XCTAssertTrue(rig.coordinator.inFlow, "attribution window open on the hold")
         XCTAssertFalse(rig.coordinator.presentationSuppressed, "a bare touch buys no silence (F1)")
+        XCTAssertFalse(rig.coordinator.warningSuppressed, "nor puts a warning off, which is what the engine asks (BACKLOG 290)")
         let id = UUID()
         rig.coordinator.noteCandidateEvent(id)
         // A correct PIN now attributes that event.

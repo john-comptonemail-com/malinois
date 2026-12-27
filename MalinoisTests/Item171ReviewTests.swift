@@ -176,7 +176,7 @@ final class Item171ReviewTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: gate)
         cloud.accountIdentityForTesting = { nil }
         cloud.saveAttemptForTesting = { _ in throw CKError(.networkUnavailable) }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
@@ -195,6 +195,7 @@ final class Item171ReviewTests: XCTestCase {
         phone.engine.beginArming()
         phone.engine.confirmGuidedAccessAndStartGrace()
         phone.engine.cancelArming()   // the run's first cancel: a record of its own
+        try markTheFirstFiveCancelsTold()   // BACKLOG 290, full-77
         phone.engine.beginArming()
         phone.engine.confirmGuidedAccessAndStartGrace()
         XCTAssertEqual(phone.engine.state, .arming)

@@ -182,8 +182,9 @@ struct EvidenceExporter: Sendable {
     /// phone, the log's own (newest first, as the store orders it; ADR 0069, section 6), never by the records' times,
     /// which the phone's clock sets (item 187, codex-2 on 09d997f).
     static func watch(around record: Event, in log: [Event]) -> Set<UUID> {
-        // This phone's own records: another device's arm or disarm is not this phone's session.
-        let own = log.filter { !$0.isMirrored }
+        // This phone's own records: another device's arm or disarm is not this phone's session. Nor an entry that stays on this iPhone by
+        // its kind (`Event.staysByItsKind`): its signature stands in the bundle as a hash, like any other record's (BACKLOG 290).
+        let own = log.filter { !$0.isMirrored && (!$0.staysByItsKind || $0.id == record.id) }
         // The record as the log has it: a caller's copy from before the add has no name.
         guard let record = own.first(where: { $0.id == record.id }) else { return [] }
         if let session = record.armedSession {

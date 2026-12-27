@@ -3,14 +3,20 @@
 - **Status:** accepted; how long the trail is kept amended by ADR 0022; where the reader is and what it shows
   (decision 4) amended by ADR 0106 (1.14), superseded by ADR 0107: Home also shows each other device armed, with its
   battery
+- **Amended 2026-12-22** (1.17, BACKLOG 290; full-90 of the full review): a beat's priority. It went at CloudKit's own,
+  the ordinary one, which by Apple's page on `CKOperation` is discretionary and pauses while an iPhone is in Low Power Mode, so
+  an armed iPhone could fall silent with nobody near it. It goes now at the priority the evidence has
+  (`CloudExfiltrator.awaitedPriority`), and so does everything else the owner or an armed session waits for: the ARM tap's
+  check, the alerts' setup and removal, the test alert, and every read. iCloud's clean-up of old photos, clips and heartbeats
+  stays below it. Not measured on an iPhone, so the documents go on advising against Low Power Mode (the developer, 2026-12-22).
 - **Date:** 2026-09-28
 
 ## Context
 
 An attacker's best moves against an armed phone are to silence it: a forced restart, a Faraday bag,
 destruction. Each leaves nothing on the phone's own record, and on Pro the cloud copy holds only
-what went up before. Item 52 (filed 2026-09-01) made the silence itself evidence. The owner ruled
-the design pass "all as recommended" (2026-09-28): a beat every five minutes while armed and
+what went up before. Item 52 (filed 2026-09-01) made the silence itself evidence. The developer ruled
+on the design pass (2026-09-28): a beat every five minutes while armed and
 online, the reader on the arm record's detail, a beat that cannot be sent dropped and never sent
 late, the battery and charging state in each beat; and, for how a reader finds the latest beat
 when every field is encrypted, a per-session record saved over (choice (a) of three).
@@ -42,7 +48,7 @@ when every field is encrypted, a per-session record saved over (choice (a) of th
 - Apple sees that the records exist and when they arrive, as with the disarm signal; SECURITY.md
   says so.
 - The new record type must be deployed to Production in the CloudKit Console before a release
-  carries it (the owner's step; Part 4 of `store/CLOUDKIT_SCHEMA_1_1.md` has the steps).
+  carries it (the developer's step; Part 4 of `store/CLOUDKIT_SCHEMA_1_1.md` has the steps).
 - The thermal state rides the beat (follow-up 1, after 1.4): each beat carries iOS's state in item
   38's words, encrypted, left out when it has no name. The field needs its own deploy to
   Production before the release that carries it (Part 5 of `store/CLOUDKIT_SCHEMA_1_1.md`).
@@ -53,7 +59,7 @@ when every field is encrypted, a per-session record saved over (choice (a) of th
   network, when each is sent and when its result comes, write a quiet status entry, and the next beat that reaches
   iCloud with a network showing in the same way its end (a beat sent or answered with no network counts for neither),
   with a length counted from the first of the two, leaving out time Malinois was off the screen, which can include
-  time with no network (1.16: the owner's ruling on neon-10, BACKLOG 276); at most three such stretches an armed
+  time with no network (1.16: the developer's ruling on neon-10, BACKLOG 276); at most three such stretches an armed
   session, the third one's end not written; a beat
   that iCloud refuses for a full iCloud names it on Home; and the ARM tap saves, then deletes, one empty record of this
   type named

@@ -67,7 +67,7 @@ final class Item155NotificationAskTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountStatusForTesting = .available
         await cloud.refreshAccountState()
-        return TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: EventStore(), cloud: cloud,
+        return TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(), cloud: cloud,
                                                     camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                     timing: EngineCharacterizationTests.fastTiming))
     }
@@ -107,5 +107,45 @@ final class Item155NotificationAskTests: XCTestCase {
         let engine = await makeEngine(verifiedFor: nil)
         await engine.refreshNotificationHealth()
         XCTAssertFalse(engine.notificationAskDue)
+    }
+
+    // MARK: - A refusal made in iOS Settings
+
+    /// iOS's answer about notifications, stood in at iOS's own property, so that the lines of the installed app read it: the
+    /// app's own stand-in is answered before them (`refreshNotificationHealth`). The Simulator was never asked, and can't refuse.
+    @MainActor
+    private final class IOSsAnswer {
+        private let method: Method
+        private let iOSsOwn: IMP
+
+        init(_ status: UNAuthorizationStatus) async throws {
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            method = try XCTUnwrap(class_getInstanceMethod(object_getClass(settings), #selector(getter: UNNotificationSettings.authorizationStatus)),
+                                   "iOS's property")
+            let value = status.rawValue
+            let answer: @convention(block) @Sendable (AnyObject) -> Int = { _ in value }
+            iOSsOwn = method_setImplementation(method, imp_implementationWithBlock(answer))
+        }
+
+        /// iOS's own property back in its place.
+        func stop() { imp_removeBlock(method_setImplementation(method, iOSsOwn)) }
+    }
+
+    /// Notifications for Malinois are turned off in iOS Settings, and the owner comes back: Home says that alerts from the other
+    /// devices won't be shown here. Unread at the return, or read wrongly, the owner waits for alerts that never come (BACKLOG
+    /// 290, the audit's 46 and 29).
+    func testARefusalMadeInIOSSettingsIsSaidOnTheReturn() async throws {
+        let phone = try await Item265Rig.phone()
+        await Item265Rig.launchReadIsOver(phone)
+        XCTAssertNil(NotificationPermission.statusForTesting, "no stand-in of the app's own - a control")
+        let refused = try await IOSsAnswer(.denied)
+        defer { refused.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(phone.engine.notificationNotice, "refused in iOS Settings, and nobody has looked - a control")
+        phone.engine.handleScenePhase(true)
+        let said = await Item265Rig.waitUntil(timeout: 5) {
+            phone.engine.notificationNotice?.hasPrefix("Notifications are off for Malinois") == true
+        }
+        XCTAssertTrue(said, "\(phone.engine.notificationNotice ?? "nothing")")
     }
 }

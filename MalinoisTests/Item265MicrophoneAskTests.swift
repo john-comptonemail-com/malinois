@@ -40,8 +40,8 @@ final class Item265MicrophoneAskTests: XCTestCase {
     static let bothPickerCaption = "Captures the front and rear cameras simultaneously. Video only; clips of both cameras "
         + "will not contain audio."
     /// A2, under the capture Mode picker while the response is Siren and the mode is a clip (gpt6.2-astra-2).
-    static let sirenClipNote = "Siren mode photographs each trigger instead of filming it, so the clip settings apply "
-        + "when the response is Alert or Stealth."
+    static let sirenClipNote = "Siren mode takes photos instead of clips, so the clip settings apply "
+        + "when Tripwire Response is Alert or Stealth."
     static let w30 = "Clips are video only. Turn this on to add sound from the microphone; iOS asks for microphone access "
         + "the first time you turn it on with Guided Access off."
     /// With clip audio off, the microphone allowed, and refused (the end look's astra-1; "wording approved").
@@ -66,7 +66,7 @@ final class Item265MicrophoneAskTests: XCTestCase {
     private func needs(_ sensors: Set<SensorType>, pro: Bool = true, mode: ResponseMode = .alert,
                        capture: CaptureMode = .clip3, position: CameraChoice = .front, multiCam: Bool = false,
                        clipAudio: Bool = true, cameraAllowed: Bool = true) -> ArmNeeds {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.enabledSensors = sensors
         settings.responseMode = mode
         settings.captureMode = capture
@@ -83,6 +83,8 @@ final class Item265MicrophoneAskTests: XCTestCase {
         XCTAssertTrue(needs([.touch, .camera]).camera, "the camera, Camera on")
         let both = needs([.touch, .camera], position: .both, multiCam: true)
         XCTAssertFalse(both.clips, "Both on a two-camera phone: its clips have no sound")
+        // Unasked, those clips would be silent and nothing would say so (BACKLOG 290, the audit's 309).
+        XCTAssertTrue(needs([.touch, .camera], position: .both).clips, "Both on a one-camera phone: the front camera's clips have sound")
         XCTAssertFalse(needs([.touch, .camera], cameraAllowed: false).microphone, "a camera refused or unanswered, Sound off: none")
         XCTAssertTrue(needs([.touch, .camera, .audio], cameraAllowed: false).sound, "with Sound on: Sound")
         XCTAssertFalse(needs([.touch, .camera], mode: .siren).clips, "Siren mode's captures are photos")
@@ -319,7 +321,7 @@ final class Item265MicrophoneAskTests: XCTestCase {
         UserDefaults.standard.set(Date().timeIntervalSince1970 - 600, forKey: "com.malinois.recovery.lastAt")
         let camera = FakeCamera()
         camera.videoPermission = .notDetermined
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.enabledSensors = [.touch, .camera]
         let entitlements = ProEntitlements.unresolvedForTesting()
@@ -505,7 +507,7 @@ final class Item265MicrophoneAskTests: XCTestCase {
         for (status, shown) in [(ProEntitlements.Status.free, false), (.trial, true)] {
             let camera = FakeCamera()
             camera.supportsMultiCam = true
-            let screen = try settingsShownOnScreen(status: status, camera: camera) {
+            let screen = try settingsShownOnScreen(.capture, status: status, camera: camera) {
                 $0.cameraPosition = .both; $0.captureMode = .clip3; $0.enabledSensors = [.touch, .camera]
             }
             XCTAssertEqual(screen.contains(Self.bothPickerCaption), shown, "\(status): \(screen)")
@@ -519,7 +521,7 @@ final class Item265MicrophoneAskTests: XCTestCase {
         let cases: [(ResponseMode, CaptureMode, Bool)] = [(.siren, .clip3, true), (.alert, .clip3, false),
                                                           (.stealth, .clip3, false), (.siren, .photo, false)]
         for (response, capture, shown) in cases {
-            let screen = try settingsShownOnScreen { $0.responseMode = response; $0.captureMode = capture }
+            let screen = try settingsShownOnScreen(.capture) { $0.responseMode = response; $0.captureMode = capture }
             XCTAssertEqual(screen.contains(Self.sirenClipNote), shown, "\(response), \(capture): \(screen)")
         }
     }

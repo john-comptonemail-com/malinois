@@ -5,10 +5,10 @@
 
 ## Context
 
-On build51 the owner recorded a Front-camera, three-second clip with clip audio enabled,
+On build51 the developer recorded a Front-camera, three-second clip with clip audio enabled,
 microphone permission granted, and both Sound and Vision tripwires enabled. The original
 2.8-second MOV contained a mono 48 kHz AAC track whose 134,400 decoded samples were all zero.
-With only Sound disabled, the owner reported audible playback inside Malinois.
+With only Sound disabled, the developer reported audible playback inside Malinois.
 
 The capture pipeline warms the camera before pausing Sound. That pause called the monitor's
 full stop, which explicitly deactivated the shared AVAudioSession immediately before recording.
@@ -44,7 +44,7 @@ Reference: [Apple AVAudioSession.setActive documentation](https://developer.appl
 
 ## Build53 refinement after the build52 phone test
 
-Build52 passed on battery but remained silent while charging in Auto. The owner then kept the
+Build52 passed on battery but remained silent while charging in Auto. The developer then kept the
 phone charging and selected Battery saver: recording was audible. This isolates the persistent
 warm-camera path rather than charging itself. The first correction was insufficient on hardware.
 

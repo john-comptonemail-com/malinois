@@ -55,14 +55,18 @@ extension MonitoringCloudCoordinator {
 
     /// An owed alert sent alone in a sweep pass, by its record name: what the pass reads of it, as of an upload. It went:
     /// the pass's own progress, as a row landing is, and it leaves the list at the pass's end. It failed: a failure in a
-    /// row for the closed door, and it stays owed (-35). Its record landed before, so it counts as landed for the late
-    /// disarms' stand-in rule (-6).
+    /// row for the closed door, and it stays owed (-35), with a mark of its own in the run's order (`UploadRules`). Its
+    /// record landed before, so it counts as landed for the late disarms' stand-in rule (-6).
     func sweepOwedAlert(_ event: Event) async -> SweepUploadOutcome {
         let refusalsBefore = refusalsNoted
         let answer = await cloud.pushDisarmSignal(event)
         noteAlertAnswer(answer, refusalsBefore: refusalsBefore)
         let sent = answer == .sent
-        return SweepUploadOutcome(id: event.id, landed: sent, uploaded: true, alerted: sent, transient: sweepTransient)
+        var refused = false
+        if case .failed(let failure) = answer { refused = failure.answered }
+        // Neither sent nor failed: no save was tried (`notAsked`).
+        return SweepUploadOutcome(id: event.id, landed: sent, uploaded: true, alerted: sent, tried: !sent && answer != .notAsked,
+                                  refused: refused, transient: sweepTransient)
     }
 
     /// A "disarmed" alert's answer as the refusals read it (part 3(b); -34): refused for a full iCloud, it notes one,

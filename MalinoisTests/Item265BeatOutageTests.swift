@@ -26,6 +26,7 @@ final class Item265BeatOutageTests: XCTestCase {
     }
 
     override func tearDown() {
+        CloudExfiltrator.deadlineScaleForTesting = 1
         TestIsolation.tearDown()
         super.tearDown()
     }
@@ -216,6 +217,25 @@ final class Item265BeatOutageTests: XCTestCase {
         XCTAssertEqual(iCloudKinds(phone), [Event.iCloudUnreachableKind], "one entry an outage")
         await beat(phone, beats, .landed, at: 1_600, clock: clock)
         XCTAssertEqual(iCloudKinds(phone), [Event.iCloudUnreachableKind, "iCloudReachable.1500"])
+    }
+
+    /// Somebody lets the armed phone show a network and lets nothing through: iCloud takes the heartbeats and never answers. After the
+    /// second the log says that iCloud couldn't be reached. Taken for iCloud's own answer, the log would never say it. The beats are the
+    /// timer's own, and each waits its thirty seconds, here one and a half (BACKLOG 290, the audit's 16).
+    func testTwoHeartbeatsICloudNeverAnswersAreInTheLog() async throws {
+        var timing = EngineCharacterizationTests.fastTiming
+        timing.heartbeatInterval = 0.3
+        let phone = try await Item265Rig.phone(timing: timing) { $0.gracePeriodSeconds = 0 }
+        var beats: [CKModifyRecordsOperation] = []
+        phone.cloud.beatSubmitForTesting = { beats.append($0) }   // taken, and never answered
+        CloudExfiltrator.deadlineScaleForTesting = 0.05
+        let armed = await Item265Rig.arm(phone)
+        XCTAssertTrue(armed, "a control: armed")
+        defer { phone.engine.disarm() }
+        let written = await Item265Rig.waitUntil(timeout: 10) { !self.iCloudKinds(phone).isEmpty }
+        XCTAssertTrue(written, "the log says that iCloud couldn't be reached")
+        XCTAssertEqual(iCloudKinds(phone), [Event.iCloudUnreachableKind], "once")
+        XCTAssertEqual(beats.first?.isCancelled, true, "a control: the first beat was given up, unanswered")
     }
 
     /// A refusal or a throttle between two failures breaks the run: nothing is written.

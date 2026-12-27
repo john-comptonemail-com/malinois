@@ -91,7 +91,7 @@ final class Item57WatchReviewTests: XCTestCase {
         try seal()
         let phone = LockState()
         let store = EventStore(protectedDataAvailable: { phone.unlocked })
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.notifyOtherDevices = true
         var sent: [WatchAlertMessage] = []
         let relay = WatchAlertRelay(store: store, settings: settings,
@@ -253,6 +253,69 @@ final class Item57WatchReviewTests: XCTestCase {
         XCTAssertEqual(reactivations, 1)
     }
 
+    // MARK: - What WatchConnectivity and iOS themselves call (BACKLOG 290)
+
+    /// Switching the link on is what makes it hear the app come to the front. Without it, after one failed activation an alert waits on
+    /// the iPhone until some later alert is sent, and opening Malinois brings nothing back (BACKLOG 290, the audit's 116). Through the
+    /// link's own way to ask, and iOS's own notice.
+    func testSwitchingTheLinkOnMakesTheForegroundRetryAFailedActivation() throws {
+        let activations = try WatchActivations()
+        defer { activations.end() }
+        let session = StandInWatchSession()
+        var clock = Date(timeIntervalSince1970: 1_800_000_000)
+        let link = WatchLink(session: { session }, now: { clock })
+        link.activate()
+        XCTAssertEqual(activations.asks, 1, "- a control: switched on")
+        session.state = .notActivated
+        link.activationCompleted(.notActivated, on: session)   // the activation failed
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(activations.asks, 1, "- a control: not before its wait")
+        clock = clock.addingTimeInterval(5)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(activations.asks, 2, "the app coming to the front asks for the link again")
+    }
+
+    /// WatchConnectivity's own three notices reach the link: that it is up, that the owner is switching watches, and that the old watch is
+    /// done with. Without the first every alert for the watch stays on the iPhone for good; without the second one made during the switch
+    /// is thrown away; without the third the new watch hears nothing until Malinois is started again (BACKLOG 290, the audit's 118, 119
+    /// and 120). The other tests call the steps behind the notices.
+    func testWatchConnectivitysOwnNoticesReachTheLink() throws {
+        let activations = try WatchActivations()
+        defer { activations.end() }
+        let session = StandInWatchSession()
+        session.ready = true
+        let link = WatchLink(session: { session })
+        let first = message(), during = message()
+        link.session(WCSession.default, activationDidCompleteWith: .activated, error: nil)
+        link.send(first)
+        XCTAssertEqual(session.queued, [first.eventID], "the link is up: an alert goes at once")
+        link.sessionDidBecomeInactive(WCSession.default)
+        link.send(during)
+        XCTAssertFalse(session.queued.contains(during.eventID), "held while the owner switches watches")
+        link.sessionDidDeactivate(WCSession.default)
+        XCTAssertEqual(activations.asks, 1, "activated again, for the new watch")
+        link.activationCompleted(.activated, on: session)
+        XCTAssertEqual(session.queued.last, during.eventID, "- a control: and then it goes to the new watch")
+    }
+
+    /// A test alert's screen says that the watch was sent its part only where an alert can get there: the link up, a watch paired, and
+    /// Malinois installed on it. Otherwise, with a paired watch that has no Malinois, it would say so though nothing was sent (BACKLOG 290, the audit's
+    /// 117); every test of the test alert answers this question itself.
+    func testTheLinkCanDeliverOnlyToAPairedWatchWithMalinois() {
+        let session = StandInWatchSession()
+        session.ready = true
+        let link = WatchLink(session: { session })
+        XCTAssertTrue(link.canDeliver, "- a control: the link up, a paired watch with Malinois")
+        session.installed = false
+        XCTAssertFalse(link.canDeliver, "Malinois is not on the watch")
+        session.installed = true
+        session.paired = false
+        XCTAssertFalse(link.canDeliver, "- a control: no watch is paired")
+        session.paired = true
+        session.state = .notActivated
+        XCTAssertFalse(link.canDeliver, "- a control: the link is not up")
+    }
+
     // MARK: - Finding 5: once per event across restarts
 
     /// The watch remembers the relayed alerts it showed, the newest `rememberedRelayLimit`, so a copy
@@ -294,18 +357,51 @@ final class Item57WatchReviewTests: XCTestCase {
 /// with the app installed; `queued` and `sentNow` are what the link handed it, by event.
 final class StandInWatchSession: WatchSessionPort {
     var ready = false
+    /// A watch paired, and Malinois installed on it, where a test tells the two apart: as `ready` says until then (BACKLOG 290).
+    var paired: Bool?
+    var installed: Bool?
     /// The session's activation state: activated unless a test says otherwise (item 155's A10).
     var state: WCSessionActivationState = .activated
     private(set) var queued: [UUID] = []
     private(set) var sentNow: [UUID] = []
     var activationState: WCSessionActivationState { state }
-    var isPaired: Bool { ready }
-    var isWatchAppInstalled: Bool { ready }
+    var isPaired: Bool { paired ?? ready }
+    var isWatchAppInstalled: Bool { installed ?? ready }
     var isReachable: Bool { ready }
     func sendNow(_ userInfo: [String: Any]) {
         if let message = WatchAlertMessage(userInfo: userInfo) { sentNow.append(message.eventID) }
     }
     func queue(_ userInfo: [String: Any]) {
         if let message = WatchAlertMessage(userInfo: userInfo) { queued.append(message.eventID) }
+    }
+}
+
+/// WatchConnectivity's own activation, stood in for while a test runs: each ask is counted, and activates nothing. The app has one such
+/// session for the whole run of the tests: activated for real it would stay so for every later test, and its answer, which comes on
+/// another thread, could drop the alert a test has waiting. `end()` puts iOS's own method and the session's delegate back (BACKLOG 290).
+@MainActor
+final class WatchActivations {
+    private(set) var asks = 0
+    private let method: Method
+    private let iOSsOwn: IMP
+    private var standIn: IMP?
+    private weak var delegateBefore: (any WCSessionDelegate)?
+
+    init() throws {
+        XCTAssertTrue(WCSession.isSupported(), "- a control: an iPhone's Simulator has WatchConnectivity; without it the link does nothing")
+        method = try XCTUnwrap(class_getInstanceMethod(type(of: WCSession.default), #selector(WCSession.activate)), "iOS's activation")
+        iOSsOwn = method_getImplementation(method)
+        delegateBefore = WCSession.default.delegate
+        let note: @convention(block) (WCSession) -> Void = { [weak self] _ in self?.asks += 1 }
+        let standIn = imp_implementationWithBlock(note)
+        self.standIn = standIn
+        method_setImplementation(method, standIn)
+    }
+
+    func end() {
+        method_setImplementation(method, iOSsOwn)
+        if let standIn { imp_removeBlock(standIn) }
+        standIn = nil
+        WCSession.default.delegate = delegateBefore
     }
 }

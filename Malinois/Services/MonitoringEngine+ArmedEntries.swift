@@ -5,7 +5,7 @@
 //  BACKLOG 265's group 6, part 8 (docs/design/arming-share-settings.md; ADR 0115): three silent status entries while an
 //  armed session's sensors run, best effort, each once per armed session: the media volume iOS reports below half in a
 //  session where a siren can sound, the first new audio output iOS reports, and the battery at or below 20% and 10%
-//  while unplugged. Never before the sensors run, while disarmed or in Test sensors. Apart from MonitoringEngine.swift,
+//  while unplugged; and since 1.17 free storage under 1 GB (BACKLOG 290). Never before the sensors run, while disarmed or in Test sensors. Apart from MonitoringEngine.swift,
 //  which sits near the lint size limits.
 //
 
@@ -30,13 +30,20 @@ struct AudioOutputPort: Equatable, Sendable {
 }
 
 extension MonitoringEngine {
-    /// The keys of `armedEntriesLogged`, one per entry, never per name.
+    /// The keys of `tally.entriesLogged`, one per entry, never per name.
     private static let volumeEntry = "volume"
     private static let outputEntry = "output"
+    private static let storageEntry = "storage"
 
     /// Listens for new audio outputs and battery levels from go-live to the disarm.
     func observeArmedEntries() {
         guard armedEntriesObservers.isEmpty else { return }
+        coveredScreenAtGoLive()   // another screen already over Malinois (BACKLOG 290)
+        for kind in [Event.voiceOverOnWhileArmingKind, Event.assistiveTouchOnWhileArmingKind] where assistiveEntriesOwed.contains(kind) {
+            logStateChange(kind)
+        }
+        assistiveEntriesOwed = []
+        assistiveTouchWasOff = guidedAccessEnabled && !assistiveFeatures.assistiveTouch   // for this armed session (BACKLOG 290)
         let center = NotificationCenter.default
         armedEntriesObservers.append(center.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil,
                                                         queue: .main) { [weak self] note in
@@ -75,13 +82,25 @@ extension MonitoringEngine {
     }
 
     /// Below half, in an armed session where a siren can sound: once (W19). Read at the five-minute check before its
-    /// test for a network, at each return while armed, and as an alarm is about to sound.
+    /// test for a network, at each return while armed, and as an alarm is about to sound. Not off the screen, nor are storage and the battery: nothing
+    /// is monitored there, and the next start would take the entry's time for the last at which monitoring ran (BACKLOG 290). The return asks.
     func noteVolumeWhileArmed() {
-        guard sessionPhase.sensorsRunning, !armedEntriesLogged.contains(Self.volumeEntry),
-              ArmCheck.sirenCanSound(mode: settings.responseMode, alarmOn: settings.jammingResponse),
+        guard isLive, !outages.appAway, !tally.entriesLogged.contains(Self.volumeEntry),
+              aSirenCanSound,
               outputVolumeNow < 0.5 else { return }
-        armedEntriesLogged.insert(Self.volumeEntry)
+        tally.entriesLogged.insert(Self.volumeEntry)
         logStateChange(Event.volumeLowKind)
+    }
+
+    // MARK: - (a2) Storage
+
+    /// Under 1 GB of free storage in an armed session that began with more, or whose look at the ARM tap failed: once (BACKLOG 290's
+    /// number 33). Read at the five-minute check and at each return. The entry stays on this iPhone (`Event.staysByItsKind`).
+    func noteStorageWhileArmed() {
+        guard isLive, !outages.appAway, !tally.entriesLogged.contains(Self.storageEntry),
+              !ArmCheck.storageIsLow(freeStorageBytes), ArmCheck.storageIsLow(freeStorageNow) else { return }
+        tally.entriesLogged.insert(Self.storageEntry)
+        logStateChange(Event.storageLowKind, staysOnThisPhone: true)
     }
 
     // MARK: - (b) An output
@@ -98,10 +117,10 @@ extension MonitoringEngine {
     /// An audio route changed (W20): the first new output of the armed session that was live at the notice, once.
     func noteOutputRouteChange(reason: AVAudioSession.RouteChangeReason, previous: [AudioOutputPort],
                                current: [AudioOutputPort], noticeSession: String) {
-        guard sessionPhase.sensorsRunning, noticeSession != Event.noArmedSession, noticeSession == armedSessionName,
-              !armedEntriesLogged.contains(Self.outputEntry),
+        guard isLive, noticeSession != Event.noArmedSession, noticeSession == armedSessionName,
+              !tally.entriesLogged.contains(Self.outputEntry),
               let output = Self.newOutput(reason: reason, previous: previous, current: current) else { return }
-        armedEntriesLogged.insert(Self.outputEntry)
+        tally.entriesLogged.insert(Self.outputEntry)
         logStateChange(Event.outputConnectedKind(name: output.name))
     }
 
@@ -140,14 +159,35 @@ extension MonitoringEngine {
 
     /// The battery while armed (W21, W22): at go-live, each level change, an unplugging and each return.
     func noteBatteryWhileArmed() {
-        guard sessionPhase.sensorsRunning else { return }
+        guard isLive, !outages.appAway else { return }
         let battery = batteryNow
-        guard let kind = Self.batteryEntryKind(level: battery.level, state: battery.state, logged: armedEntriesLogged)
+        guard let kind = Self.batteryEntryKind(level: battery.level, state: battery.state, logged: tally.entriesLogged)
         else { return }
-        armedEntriesLogged.insert(kind)
+        tally.entriesLogged.insert(kind)
         logStateChange(kind)
     }
 
     /// The battery's level changed (part 8 (c)).
     func handleBatteryLevelChange() { noteBatteryWhileArmed() }
+
+    // MARK: - VoiceOver and AssistiveTouch switched on, while armed or while arming, since 1.17 (BACKLOG 290)
+
+    /// Either switched on since the ARM tap, once each, from what iOS says `now`: written at once while the sensors run, and
+    /// owed at go-live before, on or off by then (the ARM tap forgets what was switched on while disarmed).
+    /// For AssistiveTouch iOS answers only under Guided Access: compared with an
+    /// answer that it was off (`assistiveTouchWasOff`), so one that was on all along is none.
+    func noteAssistiveFeatures(_ now: AssistiveFeatures) {
+        let running = isLive
+        if now.voiceOver, !assistiveFeatures.voiceOver {
+            if running { logOnceWhileArmed(Event.voiceOverOnKind) } else { assistiveEntriesOwed.insert(Event.voiceOverOnWhileArmingKind) }
+        }
+        if now.assistiveTouch, assistiveTouchWasOff {
+            if running { logOnceWhileArmed(Event.assistiveTouchOnKind) } else { assistiveEntriesOwed.insert(Event.assistiveTouchOnWhileArmingKind) }
+        }
+    }
+
+    private func logOnceWhileArmed(_ kind: String) {
+        guard tally.entriesLogged.insert(kind).inserted else { return }
+        logStateChange(kind)
+    }
 }

@@ -32,8 +32,8 @@ final class Item115CloudBackupTests: XCTestCase {
 
     /// On by default, remembered, and on for settings saved before the switch existed.
     func testBackupIsOnByDefaultAndRemembered() throws {
-        XCTAssertTrue(AppSettings().cloudBackup)
-        let settings = AppSettings()
+        XCTAssertTrue(AppSettings(alarm: true).cloudBackup)
+        let settings = AppSettings(alarm: true)
         settings.cloudBackup = false
         let data = try JSONEncoder().encode(settings)
         XCTAssertFalse(try JSONDecoder().decode(AppSettings.self, from: data).cloudBackup)
@@ -189,7 +189,7 @@ final class Item115CloudBackupTests: XCTestCase {
     }
 
     private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.responseMode = .alert

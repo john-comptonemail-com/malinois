@@ -30,7 +30,7 @@ final class Item137RatingRequestTests: XCTestCase {
     // MARK: - Helpers
 
     private func makeEngine(grace: Int = 0) -> (engine: MonitoringEngine, store: EventStore) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = grace
         settings.requireGuidedAccess = false
         settings.responseMode = .stealth

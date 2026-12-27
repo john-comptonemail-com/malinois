@@ -331,6 +331,9 @@ final class Item90EvidenceFormTests: XCTestCase {
         XCTAssertEqual(EvidenceHash.digest(of: Data("abc".utf8)), EvidenceForm.Digest(sha256: abc, bytes: 3))
     }
 
+    /// A photo's or clip's hash is of the whole file. A file that can't be read to its end is an error, and the event waits: the
+    /// part read so far must never be signed as the photo (BACKLOG 290, the audit's 333). A socket stands in for such a file: it
+    /// opens, gives the reader's first megabyte, and then has nothing more to give and no end.
     func testAFilesDigestReadsTheWholeFileInPieces() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Item90Digest-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -345,6 +348,19 @@ final class Item90EvidenceFormTests: XCTestCase {
         try Data().write(to: empty)
         XCTAssertEqual(try EvidenceHash.digest(ofFileAt: empty), EvidenceForm.Digest(sha256: TestApp.sha256(Data()), bytes: 0))
         XCTAssertThrowsError(try EvidenceHash.digest(ofFileAt: folder.appendingPathComponent("missing.mov")))
+        var ends: [Int32] = [0, 0]
+        XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends), 0)
+        defer { ends.forEach { close($0) } }
+        var room: Int32 = 4 << 20
+        for end in ends {
+            for side in [SO_SNDBUF, SO_RCVBUF] { setsockopt(end, SOL_SOCKET, side, &room, socklen_t(MemoryLayout<Int32>.size)) }
+            _ = fcntl(end, F_SETFL, O_NONBLOCK)
+        }
+        let part = content.prefix((1 << 20) + 5)
+        XCTAssertEqual(part.withUnsafeBytes { write(ends[1], $0.baseAddress, $0.count) }, part.count, "a control: more than a piece waits")
+        let breaksOff = URL(fileURLWithPath: "/dev/fd/\(ends[0])")
+        XCTAssertEqual(try FileHandle(forReadingFrom: breaksOff).read(upToCount: 1), content.prefix(1), "a control: it opens and is read")
+        XCTAssertThrowsError(try EvidenceHash.digest(ofFileAt: breaksOff), "a file that breaks off has no hash")
     }
 
     // MARK: - Helpers

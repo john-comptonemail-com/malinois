@@ -1,6 +1,6 @@
 # ADR 0042: The Apple Watch app receives alerts and reads no records
 
-- **Status:** accepted (owner's ruling, 2026-10-12, "go with A"); for 1.6; amended by ADR 0043 (the
+- **Status:** accepted (the developer's ruling, 2026-10-12); for 1.6; amended by ADR 0043 (the
   iPhone relays its own alerts over a direct link; one subscription-listing server call). Amends ADR 0013:
   decision 4 narrows from "receives and reads" to "receives", and decision 5's shared
   build-settings file becomes a test over per-target settings.
@@ -17,7 +17,7 @@ Since then 1.5.1 drew an enrollment boundary (ADR 0039): private records are rea
 installation verified with device-owner authentication, and the iPhone's own notification
 extension went generic rather than become an unverified background reader. A watch app that
 reads records would be another such reader, needing its own verification and a shared
-authorization design that has not been reviewed. The owner chose Apple Watch alerts over Room
+authorization design that has not been reviewed. The developer chose Apple Watch alerts over Room
 Watch for 1.6 and accepted the narrower scope.
 
 ## Decision
@@ -34,6 +34,8 @@ Watch for 1.6 and accepted the narrower scope.
    whether alerts will arrive: registration failed, iCloud unavailable, notifications off, ready.
    Since 1.15 (ADR 0115, BACKLOG item 265's group 6): it says whether it is ready for alerts, and names the two routes
    an alert can take, the link from its iPhone and iCloud.
+   Since 1.17 (BACKLOG item 290, 2026-12-23): it says first that notifications are off, whatever else is wrong, since no
+   alert shows on the watch then, by either route; what else is wrong stands in the lines below.
 4. **Version lockstep by test.** The watch carries the iPhone app's `MARKETING_VERSION` and
    `CURRENT_PROJECT_VERSION` per target, like the notification extension, and a test fails if any
    app target differs.

@@ -47,9 +47,9 @@ extension MonitoringEngine {
 
     /// iOS reported a new thermal state (item 38). Recorded only while a watch is live.
     func handleThermalStateChange(_ thermalState: ProcessInfo.ThermalState) {
-        guard sessionPhase.sensorsRunning,
-              let kind = Self.thermalRecordKind(for: thermalState, alreadyLogged: thermalKindsLogged) else { return }
-        thermalKindsLogged.insert(kind)
+        guard isLive,
+              let kind = Self.thermalRecordKind(for: thermalState, alreadyLogged: tally.thermalKindsLogged) else { return }
+        tally.thermalKindsLogged.insert(kind)
         logStateChange(kind)
     }
 
@@ -66,10 +66,9 @@ extension MonitoringEngine {
         handleThermalStateChange(thermalState())
     }
 
-    /// Stops listening at the disarm; the next watch records afresh.
+    /// Stops listening at the disarm; the next arm's counts are its own, so the next watch records afresh.
     func stopThermalSentinel() {
         if let thermalObserver { NotificationCenter.default.removeObserver(thermalObserver) }
         thermalObserver = nil
-        thermalKindsLogged.removeAll()
     }
 }

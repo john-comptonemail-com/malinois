@@ -66,6 +66,20 @@ final class Item140CleanupRaceTests: XCTestCase {
         FileManager.default.fileExists(atPath: store.mediaDirectory.appendingPathComponent(name).path)
     }
 
+    /// An event `secondsAgo` old whose photo has never reached iCloud: 100 bytes, from the front camera.
+    private func pendingEvent(in store: EventStore, secondsAgo: TimeInterval) throws -> Event {
+        var event = try syncedEvent(in: store, secondsAgo: secondsAgo)
+        event.cloudSyncState = .pending
+        return event
+    }
+
+    /// Whether the record still names the event's photo and the photo is there, once the store's file work is done.
+    private func hasItsPhoto(_ event: Event, in store: EventStore) -> Bool {
+        store.drainIOForTesting()
+        guard let name = event.mediaFilename else { return false }
+        return media(of: event.id, in: store) == [name] && fileExists(name, in: store)
+    }
+
     /// gpt6-astra's probe: one synced event over a 10-byte limit gains a late rear capture while its files are
     /// measured. The limit still takes it (a storage emergency), but on the record: evidence that never uploaded is
     /// never deleted unmarked.
@@ -144,6 +158,93 @@ final class Item140CleanupRaceTests: XCTestCase {
         XCTAssertEqual(passes, 1, "one pass measured and freed it")
         XCTAssertEqual(media(of: newest.id, in: store).count, 1)
         XCTAssertNil(store.events.first { $0.id == oldest.id }?.mediaDiscarded, "synced media is a cache, not a loss")
+    }
+
+    // MARK: - BACKLOG 290: an upload beside the storage limit, and what changes while the photos are measured
+
+    /// A photo that is being uploaded stays until its upload has ended, and until then no other photo goes in its place: an older
+    /// one that never reached iCloud exists nowhere else (BACKLOG 290, the audit's 207). The same for an upload that begins while
+    /// the limit measures the files: its photo would be neither in iCloud nor on the iPhone (208).
+    func testAnUploadsPhotoStaysAndNoOtherGoesInItsPlace() async throws {
+        let store = EventStore(switchesForTesting: switches)
+        store.mediaBudgetForTesting = 150
+        let older = try pendingEvent(in: store, secondsAgo: 20)
+        let newer = try pendingEvent(in: store, secondsAgo: 10)
+        let measured = TestFlag()
+        let hold = TestFlag()
+        defer { hold.value = false; store.mediaMeasuredForTesting = nil; store.drainIOForTesting() }
+        store.beginUpload(newer.id)
+        store.add(older)
+        store.add(newer)
+        let looked = await waitUntil(timeout: 3) { store.byteCapPruneIdleForTesting }
+        XCTAssertTrue(looked, "the limit has looked - a control")
+        XCTAssertTrue(hasItsPhoto(older, in: store), "over the limit only by the upload: the older photo exists nowhere else")
+        XCTAssertTrue(hasItsPhoto(newer, in: store), "the photo being uploaded")
+        store.setSyncState(.synced, for: newer.id)
+        store.endUpload(newer.id)
+        let freed = await waitUntil(timeout: 3) { media(of: newer.id, in: store).isEmpty }
+        XCTAssertTrue(freed, "its upload ended, the photo iCloud has is the one that goes")
+        XCTAssertTrue(hasItsPhoto(older, in: store), "and the older one stays")
+
+        store.mediaBudgetForTesting = 10
+        hold.value = true
+        holdAfterMeasuring(store, measured: measured, hold: hold)
+        store.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch]))   // the limit looks again
+        let entered = await waitUntil(timeout: 3) { measured.value }
+        XCTAssertTrue(entered, "the files are measured - a control")
+        store.beginUpload(older.id)
+        hold.value = false
+        let decided = await waitUntil(timeout: 3) { store.byteCapPruneIdleForTesting }
+        XCTAssertTrue(decided, "the limit has decided - a control")
+        XCTAssertTrue(hasItsPhoto(older, in: store), "its upload began while the files were measured")
+        store.endUpload(older.id)
+        let gone = await waitUntil(timeout: 3) { media(of: older.id, in: store).isEmpty }
+        XCTAssertTrue(gone, "with no upload the limit takes it - a control")
+    }
+
+    /// iCloud's copies are found gone (its encrypted data was reset) while the limit measures the files: the photo on the iPhone
+    /// is the only one left, so if the limit still takes it, the record says that its loss is to be checked (BACKLOG 290, the
+    /// audit's 209). And the photo goes only once a saved log no longer names it: the save fails here, as on a full iPhone, and a
+    /// start after it would read a log that names a deleted photo (210).
+    func testAPhotoICloudNoLongerHasIsMarkedAndGoesOnlyOnceTheLogIsSaved() async throws {
+        let store = EventStore(switchesForTesting: switches)
+        store.mediaBudgetForTesting = 10
+        let event = try syncedEvent(in: store, secondsAgo: 0)
+        let name = try XCTUnwrap(event.mediaFilename)
+        let measured = TestFlag()
+        let hold = TestFlag(true)
+        var passes = 0
+        store.mediaMeasuredForTesting = { [switches] in
+            passes += 1
+            if passes == 1 {
+                measured.value = true
+                while hold.value { try? await Task.sleep(nanoseconds: 10_000_000) }
+            } else {   // the first look left the photo for this one, and saved the log: only this one's own save fails
+                store.drainIOForTesting()
+                switches.logSaveFails = true
+            }
+        }
+        defer {
+            hold.value = false
+            store.mediaMeasuredForTesting = nil
+            switches.logSaveFails = false
+            store.drainIOForTesting()
+        }
+        store.add(event)
+        let entered = await waitUntil(timeout: 3) { measured.value }
+        XCTAssertTrue(entered, "the files are measured - a control")
+        store.requeueAllForReupload()
+        hold.value = false
+        let decided = await waitUntil(timeout: 3) { store.byteCapPruneIdleForTesting }
+        XCTAssertTrue(decided, "the limit has decided - a control")
+        XCTAssertEqual(media(of: event.id, in: store), [], "the limit takes the photo - a control")
+        XCTAssertEqual(store.events.first?.mediaDiscardUnchecked, true, "the record says that its loss is to be checked")
+        store.drainIOForTesting()
+        XCTAssertTrue(fileExists(name, in: store), "the log on the iPhone still names it, so the photo is there")
+        switches.logSaveFails = false
+        store.flush()
+        store.drainIOForTesting()
+        XCTAssertFalse(fileExists(name, in: store), "it goes with the save that lands - a control")
     }
 
     // MARK: - Item 155's T1: the checkpoint observer hook across threads (BACKLOG 163, step 12)

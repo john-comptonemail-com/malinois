@@ -85,11 +85,14 @@ final class Item265RetentionStatementTests: XCTestCase {
     }
 
     /// A key App Attest lost: the new key's retention statement retires the old key's statement too, and a bundle passes.
-    /// Red: both statements stay.
+    /// Red: both statements stay. The old key signed once more after its own statement, so what that statement named shows as a
+    /// gap in every later ZIP unless the new one names it too: an honest iPhone's evidence would be reported as lacking
+    /// signatures (BACKLOG 290, the audit's 321).
     func testANewKeysStatementRetiresTheOldKeysStatement() async throws {
         let (signer, keys, chain, _) = try makeSigner()
         var log = await signTrips(signer, count: 3)
         try await retireOldest(signer, &log)
+        try await addARecord(signer, &log)   // signed with the old key, after its statement
         let oldKey = try XCTUnwrap(file.read()?.first { $0.kind == .keyCertified }?.key)
         await keys.lose(oldKey.base64EncodedString())
         try await addARecord(signer, &log)   // its signature refused: a new key certified

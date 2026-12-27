@@ -1,9 +1,9 @@
 # ADR 0074: Full-media retrieval by record name, checked against what the phone signed
 
-- **Status:** accepted (the owner, 2026-11-04: "a, approved"; BACKLOG item 190's A4, its download half, item 192's
+- **Status:** accepted (the developer, 2026-11-04; BACKLOG item 190's A4, its download half, item 192's
   step 2). Supersedes ADR 0002, whose decision and three amendments it restates with the check decision 5 adds (the
-  owner's rule of 2026-11-01: a further change to a record amended three times is a new record). Decision 6 added for
-  1.13 (BACKLOG item 233's (b); the owner, 2026-11-12: "as you recommend, wording approved", D3 (a)).
+  developer's rule of 2026-11-01: a further change to a record amended three times is a new record). Decision 6 added for
+  1.13 (BACKLOG item 233's (b); the developer, 2026-11-12, D3 (a)).
 - **Date:** 2026-11-04
 
 ## Context
@@ -15,7 +15,7 @@ of its records at each revision, its photos' and clips' digests included (ADR 00
 signed photo's bytes changed between a record's revisions. But a photo saved in iCloud under the name of one of this
 iPhone's own photos still joined that record at the next download, and the phone signed the record again with it: anyone
 able to write the owner's private iCloud records could put other bytes in a signed record, which the phone itself then
-vouched for (BACKLOG item 190's A4, codex-3 on 1.10 (81); the owner's ruling of 2026-11-02, "A4 a": the verifier's half
+vouched for (BACKLOG item 190's A4, codex-3 on 1.10 (81); the developer's ruling of 2026-11-02: the verifier's half
 in 1.10, the download's later).
 
 ## Decision
@@ -38,7 +38,7 @@ in 1.10, the download's later).
    their key; `MonitoringCloudCoordinator.mayFill`). The comparison and the attachment fall in one turn of the signer's,
    as a pass or a share signs alone: a signature in progress is finished first, the lines the file refused are written
    first and one it still refuses counts, and no signature is made between the comparison and the attachment (item 194's
-   codex-1). One that differs is not added and iCloud's copy is left as it is; the event's screen says, in the owner's
+   codex-1). One that differs is not added and iCloud's copy is left as it is; the event's screen says, in the developer's
    words: "A capture in iCloud differs from the one this iPhone recorded, so it wasn't added - iCloud's copy is
    unchanged." A slot no revision of this phone's names (a copy from another device, a record from before 1.10, or one
    signed without it) takes the capture as before. While the signer cannot read its file, a capture is never added
@@ -48,8 +48,9 @@ in 1.10, the download's later).
    limit measures it: `EventStore.measureStoredMedia`), measured off the main actor, and measured again while a capture
    was saved meanwhile, so that the answer holds for the turn that adds it (`MonitoringCloudCoordinator.room(for:)`).
    One that does not fit is not added, its file removed at once, and the rest of the download goes on; the event's
-   screen says, in the owner's words: "A capture wasn't downloaded: there isn't room for it on this iPhone. Malinois
-   stores up to 2 GB of photos and clips here, and a download never deletes others to make room." After three changes in
+   screen says, in the developer's words: "A capture wasn't downloaded: there isn't room for it on this iPhone. Malinois
+   stores up to 2 GB of photos and clips here, and a download never deletes others to make room. Another of your devices
+   with Malinois may have room for it." (its last sentence since 1.17). After three changes in
    a row the room is not known, and the capture waits for another try, as an unchecked slot does. Before, the limit ran
    after the download and could remove older photos and clips, the last copies wherever iCloud's retention had since
    removed its own; a face or finger can start a download (item 233).
@@ -63,19 +64,19 @@ in 1.10, the download's later).
   name of one of its own no longer joins unless it is the one signed, so the phone never signs it into the record. It
   stays open where no signature covers the slot, as stated above.
 - Nothing is written about a refusal: the record and its signatures stay as signed, and the screen's line is shown at
-  the download only (the owner's ruling, option a). Not taken: a note the event keeps on this phone (b), and a statement
+  the download only (the developer's ruling, option a). Not taken: a note the event keeps on this phone (b), and a statement
   in the record's next signed revision (c), a second change to the evidence format in 1.11 that 1.10's verifier would
   refuse.
 - The comparison sits where the capture is placed in its slot, after the store has written its file, so a capture is
   compared with the slot it fills; a file the download stored that does not join its record (refused, its slot filled
   meanwhile, the record gone or the account changed) is removed at once, after a check that no record names it, so
   refused captures never pile up outside the storage limit (item 194's codex-2).
-- The latest revision naming the slot is the reference (Claude's choice, noted to the owner): a file that changed in
+- The latest revision naming the slot is the reference (Claude's choice, noted to the developer): a file that changed in
   place and was signed again is compared with its later bytes, and an earlier revision's photo is refused.
 - Decision 6: a download can be refused while the phone is at its limit; the owner downloads again once there is room.
   A capture saved after a downloaded file is added sets off the limit in the usual order, as any capture does. The
   check runs after the store has written the file, so a clip is never staged twice, and a file that does not fit is
-  removed as a refused one is. Not taken (the owner's D3): a limit after a download that takes only downloaded copies,
+  removed as a refused one is. Not taken (the developer's D3): a limit after a download that takes only downloaded copies,
   or downloaded copies first at every pass; both still remove older downloads, which can be the last copies.
 - What ADR 0002's amendments left stands: a file a record names that never reaches iCloud, or was since removed from it,
   keeps the offer up, and a tap says nothing came back; a capture uploaded before 1.8.2 has no record of what landed;

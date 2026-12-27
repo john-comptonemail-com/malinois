@@ -34,6 +34,7 @@ enum OnboardingState {
     private static let sideButtonBriefingKey = "com.malinois.onboarding.acknowledgedSideButtonBriefing"
     private static let firstSessionCardKey = "com.malinois.onboarding.firstSessionCardDismissed"
     private static let noDeleteBriefingKey = "com.malinois.onboarding.acknowledgedNoDeleteBriefing"
+    private static let emergencyCallsBriefingKey = "com.malinois.onboarding.acknowledgedEmergencyCallsBriefing"
     private static let armedUnderGuidedAccessKey = "com.malinois.onboarding.hasArmedUnderGuidedAccess"
 
     static var hasSeenTrialWelcome: Bool {
@@ -95,6 +96,13 @@ enum OnboardingState {
     static var acknowledgedSideButtonBriefing: Bool {
         get { UserDefaults.standard.bool(forKey: sideButtonBriefingKey) }
         set { UserDefaults.standard.set(newValue, forKey: sideButtonBriefingKey) }
+    }
+
+    /// The same for its part on emergency calls (BACKLOG 290's W1), due at every arm the owner starts with Guided Access on, until
+    /// acknowledged. Never seeded, so every install sees it once.
+    static var acknowledgedEmergencyCallsBriefing: Bool {
+        get { UserDefaults.standard.bool(forKey: emergencyCallsBriefingKey) }
+        set { UserDefaults.standard.set(newValue, forKey: emergencyCallsBriefingKey) }
     }
 
     /// Writes both acknowledgments' starting values once, at launch, before anything can arm (item 131; the owner's
@@ -260,7 +268,7 @@ enum FirstRunVerification {
     /// With what the other devices need for the alerts: on an iPhone or iPad, a PIN and iCloud access verified there, as
     /// only then does Malinois ask it for notifications (BACKLOG 286's mythos-2; the owner, 2026-12-20: "Approve as
     /// written").
-    static let text = "With Pro, Malinois uploads evidence to your private iCloud and alerts your other Apple devices "
+    static let text = "Malinois uploads evidence to your private iCloud and alerts your other Apple devices "
         + "through iCloud only after you verify iCloud access on this iPhone. Malinois won't upload anything recorded "
         + "before you verify. For the alerts on your other devices: on an iPhone or iPad, install Malinois, set a PIN, "
         + "verify iCloud access there too and allow notifications; on an Apple Watch, open it once."
@@ -333,6 +341,7 @@ struct FirstRunVerificationView: View {
                     }
                 }
                 Button(FirstRunVerification.notNowButton, action: onDone)
+                    .reportedAction(FirstRunVerification.notNowButton) { onDone() }
                     .disabled(busy)
             }
             .padding(24)
@@ -520,7 +529,9 @@ struct GuidedAccessPromptView: View {
     /// What the screen says a session without Guided Access risked (item 140 pins its words).
     static let sessionNotice = "That session ran **without Guided Access**. Malinois caught what happened - but anyone holding your phone could have swiped the app away or powered it off before the evidence uploaded."
     /// What Guided Access does about calls and Siri (item 140 pins its words).
-    static let callsAndSiri = "Calls and Siri are restricted, and the siren comes back after a call"
+    static let callsAndSiri = "Calls and Siri are restricted"
+    /// The walkthrough's last paragraph: that arming requires it, and where that is switched off.
+    static let requirementNote = "Malinois requires it to arm by default - the arming screen has these steps too, with a one-arm skip for testing. Turning the requirement off for good is in Settings → Security → Require Guided Access."
     /// The setup's last step, at each arm; an iPhone SE triple-clicks its Home button.
     static let armingStep = "Then whenever you arm Malinois: tap ARM first, and on the arming screen "
         + "triple-click the side (or Home) button and tap Start."
@@ -569,9 +580,7 @@ struct GuidedAccessPromptView: View {
                 .padding(16)
                 .background(RoundedRectangle(cornerRadius: 14).fill(Color.primary.opacity(0.06)))
 
-                Text("Malinois requires it to arm by default - the arming screen shows these steps every time, with a one-arm skip for testing. Turning the requirement off for good is in Settings → Require Guided Access.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                ReportedCaption(text: Self.requirementNote)
                     .multilineTextAlignment(.center)
 
                 Button(action: onDismiss) {

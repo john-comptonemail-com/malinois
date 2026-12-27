@@ -35,6 +35,14 @@ final class Item144LockoutValueTests: XCTestCase {
         }
     }
 
+    /// An hour's wait as Malinois writes it, set at a time where the computer rounds its end up by a hair: it is a wait and no damage (BACKLOG 290). Red: damage, which
+    /// a fresh hour replaces at each look.
+    func testAnHoursWaitRoundedUpIsNoDamage() {
+        let setAt: TimeInterval = 3_000 + 0x3p-41, ends = setAt + KeychainService.maxLockoutDelay
+        XCTAssertGreaterThan(ends - setAt, KeychainService.maxLockoutDelay, "a hair more than an hour - a control")
+        XCTAssertTrue(KeychainService.lockoutValueIsWellFormed("\(ends)|\(setAt)", wallNow: 0), "\(ends)|\(setAt)")
+    }
+
     /// The wait can never exceed the longest lockout, whatever the stored numbers say.
     func testTheRemainingWaitIsBoundedByTheLongestLockout() {
         XCTAssertEqual(KeychainService.lockoutRemaining(stored: "100000|1000", uptime: 1000, wallNow: 0), 3600,

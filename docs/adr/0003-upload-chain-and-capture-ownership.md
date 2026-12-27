@@ -41,9 +41,9 @@ one stop.
 
 ## Amendments, now ADR 0075
 
-From 2026-09-20 to 2026-10-30 this record took twelve amendments, from the owner's report on 1.3.2, the security
+From 2026-09-20 to 2026-10-30 this record took twelve amendments, from the developer's report on 1.3.2, the security
 audits of 1.8 and the reviews from 1.8.1 to 1.9. ADR 0075 states the design they built, as it stands; the BACKLOG
-items named hold each defect, the review that found it and the owner's ruling. The amendments, for what cites them (the
+items named hold each defect, the review that found it and the developer's ruling. The amendments, for what cites them (the
 code and its tests cite the second and the third):
 
 1. 2026-09-20, 1.3.2: the pending sweep finishes what it starts: it says it is running, a save that gives up says why,

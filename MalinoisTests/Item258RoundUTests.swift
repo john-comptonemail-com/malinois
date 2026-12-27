@@ -86,7 +86,7 @@ final class Item258RoundUTests: XCTestCase {
         cloud.subscriptionSaveForTesting = { _ in true }
         cloud.readSubmitForTesting = { _ in }
         cloud.readDeadlineForTesting = 0.2
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = true
         settings.responseMode = .siren
@@ -169,7 +169,7 @@ final class Item258RoundUTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: gate)
         cloud.accountIdentityForTesting = { nil }   // offline: no account answers
         cloud.saveAttemptForTesting = { _ in throw CKError(.networkUnavailable) }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
@@ -210,11 +210,14 @@ final class Item258RoundUTests: XCTestCase {
     func testTheMinuteCountsFromTheRunsFirstCancelNotItsLast() async throws {
         let phone = try await offlinePhone()
         cancelACountdown(phone)
+        try markTheFirstFiveCancelsTold()   // BACKLOG 290, full-77
         try ageTheRun(by: 31)
         cancelACountdown(phone)
         XCTAssertEqual(cancels(phone).count, 1, "31 seconds after the first: on its record")
         try ageTheRun(by: 30)
         cancelACountdown(phone)
         XCTAssertEqual(cancels(phone).count, 2, "61 seconds after the first: a record of its own")
+        cancelACountdown(phone)
+        XCTAssertEqual(cancels(phone).count, 2, "and that one starts no new five")
     }
 }

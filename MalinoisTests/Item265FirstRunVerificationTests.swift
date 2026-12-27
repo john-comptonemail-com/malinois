@@ -111,10 +111,10 @@ final class Item265FirstRunVerificationTests: XCTestCase {
 
     /// The step's words, approved with the design (2026-12-04), and since 1.16 the other devices' setup (BACKLOG 276's
     /// mythos-1; the owner, 2026-12-15: "words approved"), in build 96's words (BACKLOG 286's mythos-2; the owner,
-    /// 2026-12-20: "Approve as written").
+    /// 2026-12-20: "Approve as written"), and by now without "With Pro," at their beginning (ADR 0128).
     func testTheStepsWordsAreTheApprovedOnes() {
         XCTAssertEqual(FirstRunVerification.title, "Back up to iCloud and alert your other devices")
-        XCTAssertEqual(FirstRunVerification.text, "With Pro, Malinois uploads evidence to your private iCloud and alerts "
+        XCTAssertEqual(FirstRunVerification.text, "Malinois uploads evidence to your private iCloud and alerts "
             + "your other Apple devices through iCloud only after you verify iCloud access on this iPhone. Malinois won't "
             + "upload anything recorded before you verify. For the alerts on your other devices: on an iPhone or iPad, "
             + "install Malinois, set a PIN, verify iCloud access there too and allow notifications; on an Apple Watch, "
@@ -402,6 +402,7 @@ final class Item265FirstRunVerificationTests: XCTestCase {
         await phone.cloud.refreshAccountState()
         let recorder = OnScreenRecorder()
         try await onScreen(settingsScreen(phone), recorder) {
+            try await openSettingsPage(.iCloud, in: recorder)
             let offered = await Item265Rig.waitUntil(timeout: 10) { recorder.actions[SettingsView.verifyAction] != nil }
             XCTAssertTrue(offered, "the button: \(recorder.shown)")
             recorder.actions[SettingsView.verifyAction]?()
@@ -658,9 +659,10 @@ extension Item265FirstRunVerificationTests {
         XCTAssertFalse(CloudEnrollment(file: file).holdsForGood(record), "a control: its binding not in the file")
         _ = await phone.cloud.userRecordName()
         let paused = enrollment.notice
-        XCTAssertTrue(paused.hasPrefix("iCloud is paused."), "a control: the name's words replaced it: \(paused)")
+        XCTAssertTrue(paused.hasPrefix("Verify iCloud access"), "a control: the name's words replaced it: \(paused)")
         let recorder = OnScreenRecorder()
         try await onScreen(settingsScreen(phone), recorder) {
+            try await openSettingsPage(.iCloud, in: recorder)
             let offered = await Item265Rig.waitUntil(timeout: 10) {
                 recorder.actions[SettingsView.verifyAction] != nil && recorder.shown.contains(paused)
             }
@@ -673,6 +675,8 @@ extension Item265FirstRunVerificationTests {
             phone.engine.noteWrongPIN(on: .settings)
             XCTAssertTrue(CloudEnrollment(file: file).holdsForGood(record), "a control: the next save wrote the binding")
             let own = "Verification did not complete. Local monitoring remains available; retry while disarmed."
+            let again = await Item265Rig.waitUntil(timeout: 5) { recorder.actions[SettingsView.verifyAction] != nil }
+            XCTAssertTrue(again, "the button, no longer greyed")
             recorder.actions[SettingsView.verifyAction]?()
             let then = await Item265Rig.waitUntil(timeout: 5) { recorder.shown.contains(own) }
             XCTAssertTrue(then, "the failed Verify's own words in the caption once nothing is unsaved: \(recorder.shown)")

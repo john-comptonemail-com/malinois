@@ -4,7 +4,8 @@
 //
 //  BACKLOG item 290, full-5 of the full review of 2026-12-22, confirmed by the owner on an iPhone with 1.16 the same day: a
 //  finger at the very top or bottom of the armed screen left no Touch entry, and a hold there opened no PIN screen. Written
-//  before the fix, red at that commit. For 1.16.1, and for 1.17 as it is.
+//  before the fix, red at that commit. For 1.16.1, and for 1.17 as it is. With it, from the audit of the tests of the same day: a
+//  touch needs no movement (its 155).
 //
 
 import SwiftUI
@@ -62,5 +63,44 @@ final class Item290ArmedEdgesTests: XCTestCase {
         for (name, y) in places {
             XCTAssertTrue(area.contains(CGPoint(x: window.bounds.midX, y: y)), "\(name), at \(y): the layer is \(area)")
         }
+    }
+
+    /// A touch on the armed screen or on the Calibrated card counts as a finger comes down, whether it then moves or not: the drag
+    /// that both screens' layer listens for has no distance to cover first. With SwiftUI's own ten points, someone who taps the
+    /// black screen, or rests a finger on it, leaves no entry, no photo and no alert (BACKLOG 290, the audit's 155). Read off the
+    /// layer's own gestures, as `Item246RoundUTests` reads a view's loops: a test can't make one.
+    func testATouchNeedsNoMovementOnEitherScreen() {
+        let press = GestureState(wrappedValue: false)
+        let armed = gestures(in: Color.clear.touchTripwireLayer(press: press, hold: (5, {})))
+        let card = gestures(in: Color.clear.touchTripwireLayer(press: press, hold: nil))
+        XCTAssertEqual(armed.drags.map { $0.minimumDistance }, [0], "the armed screen: one drag, counted from its first point")
+        XCTAssertEqual(card.drags.map { $0.minimumDistance }, [0], "the Calibrated card: the same")
+        XCTAssertEqual(armed.holds.map { $0.minimumDuration }, [5], "the walk finds the hold that opens the PIN pad - a control")
+        XCTAssertEqual(card.holds.count, 0, "which the card does not have - a control")
+    }
+
+    private struct Gestures {
+        var drags: [DragGesture] = []
+        var holds: [LongPressGesture] = []
+    }
+
+    /// Every drag and hold in `value`, a view's own value, wherever SwiftUI's modifiers keep them. Objects are not walked: none
+    /// of a view's own gestures live in one.
+    private func gestures(in value: Any, depth: Int = 0) -> Gestures {
+        var found = Gestures()
+        if let drag = value as? DragGesture {
+            found.drags = [drag]
+        } else if let hold = value as? LongPressGesture {
+            found.holds = [hold]
+        } else if depth < 40 {
+            let mirror = Mirror(reflecting: value)
+            guard mirror.displayStyle != .class else { return found }
+            for child in mirror.children {
+                let inside = gestures(in: child.value, depth: depth + 1)
+                found.drags += inside.drags
+                found.holds += inside.holds
+            }
+        }
+        return found
     }
 }

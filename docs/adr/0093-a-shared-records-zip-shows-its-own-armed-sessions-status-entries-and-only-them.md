@@ -1,11 +1,11 @@
 # ADR 0093: A shared record's ZIP shows its own armed session's status entries, and only them
 
-- **Status:** accepted (the owner, 2026-11-17: "b", then "go", on BACKLOG item 252's round e: item 243's fable-2 with
+- **Status:** accepted (the developer, 2026-11-17, on BACKLOG item 252's round e: item 243's fable-2 with
   gpt6.2-astra-1, as recommended there). It states the window of ADR 0070's section 2 ("the status records of the
   watch around it"), whose rule it changes; ADR 0070's other sections stand. The history is in BACKLOG items 243 and
   252 and `docs/verification/1.14-development.md`.
-- **Superseded in part by ADR 0095** (1.14's round f, gpt6.2-astra's look at round e, e.3, e.4 and e.9; the owner,
-  2026-11-17: "ADRs 0094 and 0095 approved"): a record made from 1.14 on names its armed session, and its window is the
+- **Superseded in part by ADR 0095** (1.14's round f, gpt6.2-astra's look at round e, e.3, e.4 and e.9; the developer,
+  2026-11-17): a record made from 1.14 on names its armed session, and its window is the
   status entries that name the same one. This record's rule stands for records made before, which name nothing, read
   among themselves; its list gains the Guided Access waiver, and a countdown's own lapse is read as written while no
   session was live (decision 2 said no interruption is). Corrected with it: the consequences' example of an entry of

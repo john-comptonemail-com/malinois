@@ -67,6 +67,10 @@ extension MonitoringCloudCoordinator {
         let uploaded: Bool
         /// Its "disarmed" alert went out behind its record (item 187's deepseek-5): what the stand-in rule reads.
         let alerted: Bool
+        /// A save of it was tried and did not go through, a file still owed included; false for one never sent.
+        let tried: Bool
+        /// It did not land because iCloud turned it down: an answer, which is no sign of an outage.
+        let refused: Bool
         let transient: CloudExfiltrator.TransientFailure?
     }
 
@@ -77,7 +81,8 @@ extension MonitoringCloudCoordinator {
     /// closes it only when several records in a row have failed with none landing in between,
     /// which is what an outage looks like — one record that cannot get through, a large clip
     /// on a slow link, must not hold the others back. Refusals never close it: each record
-    /// gets its one attempt, as before.
+    /// gets its one attempt, as before. Nor do they count among the failures in a row, though an earlier transient
+    /// failure stands in the pass; they do not end the row either, so they cannot draw a pass out.
     nonisolated static func sweepDoorClosed(transient: CloudExfiltrator.TransientFailure?,
                                             failuresInARow: Int) -> Bool {
         guard let transient else { return false }
@@ -142,19 +147,16 @@ extension MonitoringCloudCoordinator {
         return await cloud.pushDisarmSignal(event)
     }
 
-    /// One piece of a pass's work: a record's upload, with the alert behind it when it carries one, or an owed
-    /// "disarmed" alert sent alone (BACKLOG 265's group 3, part 2).
-    enum SweepWork: Sendable {
-        case upload(Event)
-        case alert(Event)
-    }
-
-    /// A piece of a pass's work done: `muted` names the late disarms whose alert the pass skips (item 74 line 9).
-    func sweepWork(_ work: SweepWork, muted: Set<UUID>) async -> SweepUploadOutcome {
+    /// A piece of a pass's work done, and marked if it failed: `muted` names the late disarms whose alert the pass skips
+    /// (item 74 line 9), `lease` is the pass's own.
+    func sweepWork(_ work: UploadRules.Work, muted: Set<UUID>, lease: CloudEnrollment.Lease?) async -> SweepUploadOutcome {
+        let outcome: SweepUploadOutcome
         switch work {
-        case .upload(let event): return await sweepUpload(event, disarmSignal: !muted.contains(event.id))
-        case .alert(let event): return await sweepOwedAlert(event)
+        case .upload(let event): outcome = await sweepUpload(event, disarmSignal: !muted.contains(event.id))
+        case .alert(let event): outcome = await sweepOwedAlert(event)
         }
+        noteHowItEnded(work, outcome, lease: lease)
+        return outcome
     }
 
     /// One record's upload inside the sweep.
@@ -170,13 +172,14 @@ extension MonitoringCloudCoordinator {
             let wanted = event.stateChange.map { CloudExfiltrator.disarmSignalWanted(kind: $0) } ?? false
             return SweepUploadOutcome(id: event.id, landed: landed, uploaded: outcome.state == .synced,
                                       alerted: outcome.state == .synced && disarmSignal && wanted,
-                                      transient: sweepTransient)
+                                      tried: outcome.state != .synced,
+                                      refused: outcome.state != .synced && outcome.transient == nil, transient: sweepTransient)
         }
         #endif
-        let (uploaded, alerted) = await exfiltrateReportingAlert(event, disarmSignal: disarmSignal)
+        let (uploaded, alerted, tried, refused) = await exfiltrateReportingAlert(event, as: .again, disarmSignal: disarmSignal)
         let landed = eventStore.events.first { $0.id == event.id }?.cloudSyncState == .synced
-        return SweepUploadOutcome(id: event.id, landed: landed, uploaded: uploaded, alerted: alerted,
-                                  transient: sweepTransient)
+        return SweepUploadOutcome(id: event.id, landed: landed, uploaded: uploaded, alerted: alerted, tried: tried,
+                                  refused: refused, transient: sweepTransient)
     }
 
     /// Uploads whatever has not reached iCloud yet: the pending sweep. Started by the launch,
@@ -189,8 +192,9 @@ extension MonitoringCloudCoordinator {
     /// Returns when the FIRST pass is done, as it always has: the Event Log and the launch
     /// both follow it with a pull, which must not sit behind a throttle's waits. When a pass
     /// ends on a transient failure with records left, the sweep carries on by itself (item
-    /// 79): follow-up passes on the engine's own task, each after the wait
-    /// `sweepFollowUpDelay` names, until nothing is left or that rule says stop.
+    /// 79): follow-up passes, each after the wait `sweepFollowUpDelay` names, until nothing is
+    /// left or that rule says stop. Every pass, the first included, is on the engine's own task:
+    /// a caller that is cancelled, as the Event Log's is when it closes, stops none (1.17).
     /// `pendingSweepActive` covers the whole of it, `pendingSweepWaiting` the waits.
     func retryPendingSync() async {
         guard entitlements.proActive else { return }   // cloud backup is Pro
@@ -205,7 +209,10 @@ extension MonitoringCloudCoordinator {
         // again at once. Now the pass's own lookup is the first: a throttle on it hands nothing out and its wait
         // reaches the follow-up, as a lookup that failed for want of a network has since item 152's lead 1; no
         // account ends the sweep at once, as before.
-        await runSweepPass(1, idlePasses: 0)
+        // On the engine's own task, as its later passes are: a screen that closes cancels its own task, never an upload.
+        let lifetime = retainHostForFiniteWork()
+        let firstPass = Task { defer { lifetime.keepAlive() }; await runSweepPass(1, idlePasses: 0) }
+        await firstPass.value
     }
 
     /// Whether a sweep would have anything to do: a record of this phone's not yet sent that the backup rules allow and
@@ -262,8 +269,9 @@ extension MonitoringCloudCoordinator {
         #else
         let needsLease = true
         #endif
-        var lease: CloudEnrollment.Lease?
-        if needsLease { lease = await cloud.acquireCloudLease() }
+        var granted: CloudEnrollment.Lease?
+        if needsLease { granted = await cloud.acquireCloudLease() }
+        let lease = granted   // a constant, for the uploads that run beside this pass
         if needsLease, lease == nil, sweepTransient == nil {
             endPendingSweep()   // no account, or another one
             return
@@ -277,7 +285,7 @@ extension MonitoringCloudCoordinator {
         // few retries, would take tens of seconds run strictly serially (and hang
         // pull-to-refresh). Run a few at a time so badges clear quickly without
         // flooding CloudKit.
-        var pending = Self.sweepOrder(eventStore.events.filter { $0.cloudSyncState != .synced && backupAllows($0) })   // items 115, 148
+        var pending = eventStore.events.filter { $0.cloudSyncState != .synced && backupAllows($0) }   // item 115
         // The owed "disarmed" alerts whose rows are synced go alone, one entry per event (BACKLOG 265's group 3, part 2),
         // through a row's filters and before the late rule is taken, so an ineligible one mutes none.
         var owed = owedAlertRows()
@@ -299,7 +307,8 @@ extension MonitoringCloudCoordinator {
         let passStart = Date()
         let muted = Self.mutedLateDisarmSignals(in: pending + owed, now: passStart, lateAfter: Self.lateDisarmSignalAge)
         let late = Self.lateDisarms(in: pending + owed, now: passStart, lateAfter: Self.lateDisarmSignalAge)
-        let work = pending.map(SweepWork.upload) + owed.filter { !muted.contains($0.id) }.map(SweepWork.alert)
+        let waiting = pending.map(UploadRules.Work.upload) + owed.filter { !muted.contains($0.id) }.map(UploadRules.Work.alert)
+        let work = UploadRules.order(waiting, marks: uploadMarks)   // a disarm first, and what failed last (item 290)
         let maxConcurrent = 3
         // What each upload did, for the late disarms' alert (item 170's codex-3); an owed alert's record landed before it
         // (part 2; -6).
@@ -311,7 +320,7 @@ extension MonitoringCloudCoordinator {
         await withTaskGroup(of: SweepUploadOutcome.self) { group in
             var next = work.makeIterator()
             for _ in 0..<maxConcurrent {
-                if let item = next.next() { group.addTask { await self.sweepWork(item, muted: muted) } }
+                if let item = next.next() { group.addTask { await self.sweepWork(item, muted: muted, lease: lease) } }
             }
             // A throttle or an outage closes the door for this pass (item 79; the rule is
             // `sweepDoorClosed`): what is in flight finishes, and the rest waits for the
@@ -324,10 +333,10 @@ extension MonitoringCloudCoordinator {
                 if outcome.uploaded { uploadedIDs.insert(outcome.id) }
                 if outcome.alerted { alertedIDs.insert(outcome.id) }
                 if outcome.uploaded && outcome.landed { progressed += 1 }
-                failuresInARow = outcome.landed ? 0 : failuresInARow + 1
+                if outcome.landed { failuresInARow = 0 } else if !outcome.refused { failuresInARow += 1 }
                 doorClosed = doorClosed || Self.sweepDoorClosed(transient: outcome.transient,
                                                                 failuresInARow: failuresInARow)
-                if !doorClosed, let item = next.next() { group.addTask { await self.sweepWork(item, muted: muted) } }
+                if !doorClosed, let item = next.next() { group.addTask { await self.sweepWork(item, muted: muted, lease: lease) } }
             }
         }
         // R3-2 backstop: a sweep whose only traffic was state records (their branch consumes

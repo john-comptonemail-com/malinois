@@ -38,7 +38,7 @@ final class Item175ThumbnailRetryTests: XCTestCase {
         let calls = Calls()
         cloud.accountIdentityForTesting = { calls.lookups += 1; return nil }
         let store = EventStore()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
             camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),

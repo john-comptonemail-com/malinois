@@ -243,6 +243,7 @@ final class Item247RoundATests: XCTestCase {
         var timing = EngineCharacterizationTests.fastTiming
         timing.sustainedIdleClear = 10
         timing.floodCaptureInterval = 60
+        timing.floodSendInterval = 0   // every tenth trip, not once in 20 seconds (since 1.17)
         return timing
     }()
 
@@ -274,7 +275,7 @@ final class Item247RoundATests: XCTestCase {
     private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
                          entitlements: ProEntitlements = ProEntitlements(resolvedAs: .trial),
                          configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.captureMode = .photo
@@ -301,7 +302,7 @@ final class Item247RoundATests: XCTestCase {
     /// A launch while the phone is locked, so the recovery waits for the foreground (as Item175RecoveryMarkerTests).
     private func launch(store: EventStore) -> Rig {
         storesForTeardown.append(store)
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }

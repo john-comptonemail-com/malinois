@@ -1,9 +1,9 @@
 # ADR 0041: The PIN pad submits at the PIN's confirmed length
 
-- **Status:** accepted (owner's ruling, 2026-10-12); for 1.6. Supersedes the disarm pad's length
+- **Status:** accepted (the developer's ruling, 2026-10-12); for 1.6. Supersedes the disarm pad's length
   concealment (finding F-25, built into the first version) and the setup screen's "6 recommended"
   nudge (reviews R1-L1 and R2). Amended for 1.6 (65) after the 1.6 reviews (BACKLOG 108, F10 and the
-  owner's decision 3): ✓ returns after a wrong entry; setup advises a code of its own.
+  developer's decision 3): ✓ returns after a wrong entry; setup advises a code of its own.
 - **Date:** 2026-10-12
 
 ## Context
@@ -50,7 +50,7 @@ and lock the owner out.
    every try, and the owner could never enter the real PIN. The next presentation reads the
    length again.
 7. Setup advises a code different from the iPhone passcode and the Guided Access passcode (65;
-   the owner kept the 4-digit default): a code shared with either falls with it, to one glance
+   the developer kept the 4-digit default): a code shared with either falls with it, to one glance
    over the owner's shoulder.
 
 ## Consequences

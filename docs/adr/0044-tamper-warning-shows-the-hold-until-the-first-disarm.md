@@ -1,10 +1,10 @@
 # ADR 0044: The tamper warning shows how to disarm until the owner's first disarm
 
-- **Status:** accepted (owner's ruling, 2026-10-12, "A is fine", after the options were put with
+- **Status:** accepted (the developer's ruling, 2026-10-12, after the options were put with
   build 60; item 107's request: "Maybe on the first arm we should also display the disarm
   instructions on the alerting screen"); in 1.6 since build 60. Narrows the rule, held since the
   first build, that the tamper warning never shows the hold that reveals the PIN pad (SECURITY.md,
-  the armed screen's code). Amended for 1.6 (65) at the owner's request (2026-10-13): decision 4's
+  the armed screen's code). Amended for 1.6 (65) at the developer's request (2026-10-13): decision 4's
   texts say "the screen", not "the black screen", and the countdown's reminder is red. See also
   ADR 0050 (1.8): a one-time screen before a new install's first arm.
 - **Date:** 2026-10-12
@@ -12,13 +12,13 @@
 ## Context
 
 The armed screen is black and the hold that reveals the PIN pad is learned only from the arming
-screen, where it was the first of three small steps in a lightly tinted card. The owner found the
+screen, where it was the first of three small steps in a lightly tinted card. The developer found the
 instructions easy to miss. A new owner who picks up the armed phone to try it meets the warning
 (Alert, the default) or the siren, with no word on how to stop it.
 
 The warning left the hold out on purpose: printing it "would hand a thief the bypass". Checked in
 code on 2026-10-12, the hold opens the PIN pad and nothing more. A running alarm stays up until a
-correct PIN (`alertAction`); capture and upload continue; each wrong PIN is a record with a photo
+correct PIN (`ResponseTable` since 1.17, ADR 0126); capture and upload continue; each wrong PIN is a record with a photo
 (ADR 0014) and counts toward the lockout (five free tries, then waits from 30 s doubling to an
 hour). While someone types on the pad, a fresh warning or flash does not start, a limit SECURITY.md
 already accepts. The hold is not a secret: the README, the support page and the App Review notes

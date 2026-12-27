@@ -166,6 +166,33 @@ final class Item250RoundD2Tests: XCTestCase {
         XCTAssertEqual(Set(try journalIDs()), [saved.id, unsaved.id], "the journal as it was")
     }
 
+    // MARK: - BACKLOG 290: a rewrite that does not succeed leaves the journal as it was
+
+    /// The iPhone is full, so the log's save failed and the journal alone has the newest record; the journal is then to be written
+    /// again, and the full iPhone refuses that too. A new copy that could not be written never takes the old one's place, or the
+    /// record is lost once Malinois ends (BACKLOG 290, the audit's 212).
+    func testARewriteThatCannotBeWrittenLeavesTheJournalAsItWas() throws {
+        switches.journalRewriteFails = true
+        let store = EventStore(switchesForTesting: switches)
+        let both = try tryToRewriteTheJournal(store)
+        XCTAssertEqual(Set(try journalIDs()), both, "the journal as it was, the unsaved record in it")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: try file(".events.journal.rewrite").path), "no half copy is left")
+    }
+
+    /// The new copy reaches the storage before it is put in the old journal's place: in the other order a power cut between the
+    /// two leaves an empty or torn journal, and the record that only the journal had is lost (BACKLOG 290, the audit's 213). The
+    /// journal is locked here, so the move is refused, and what was done before it can be told.
+    func testTheJournalsRewriteIsFlushedBeforeItsMoveIsTried() throws {
+        let journal = try file("events.journal")
+        defer { try? FileManager.default.setAttributes([.immutable: false], ofItemAtPath: journal.path) }
+        let store = EventStore(switchesForTesting: switches)
+        let both = try tryToRewriteTheJournal(store) {
+            try FileManager.default.setAttributes([.immutable: true], ofItemAtPath: journal.path)
+        }
+        XCTAssertEqual(store.journalRewriteFullSyncsForTesting, 1, "the new copy reached the storage before its move was tried")
+        XCTAssertEqual(Set(try journalIDs()), both, "the move was refused, and the journal is as it was - a control")
+    }
+
     // MARK: - GPT-6-d.4: a disarm while a clip's room is being counted (red at the red commit)
 
     /// A disarm while a clip's room is being counted, and an armed session started before the count ends: the attempt
@@ -279,7 +306,7 @@ final class Item250RoundD2Tests: XCTestCase {
 
     /// An engine with iCloud backup on, online, whose sweeps send through `sweepUploadForTesting` (as item 116's tests do).
     private func makeRig() -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
@@ -304,6 +331,20 @@ final class Item250RoundD2Tests: XCTestCase {
         store.drainIOForTesting()
         XCTAssertTrue(pump(until: { store.journalRewritesTriedForTesting > 0 }, timeout: 3), "the checkpoint wrote the journal again")
         return unsaved
+    }
+
+    /// The same, for a rewrite that is not to succeed: `prepare` runs once both lines are in the journal, before the checkpoint.
+    /// Answers the two records.
+    private func tryToRewriteTheJournal(_ store: EventStore, after prepare: () throws -> Void = {}) throws -> Set<UUID> {
+        let saved = motionEvent(), unsaved = motionEvent()
+        store.add(saved)
+        store.drainIOForTesting()
+        switches.logSaveFails = true
+        store.add(unsaved)
+        store.drainIOForTesting()
+        try prepare()
+        XCTAssertTrue(pump(until: { store.journalRewritesTriedForTesting > 0 }, timeout: 3), "the rewrite was tried - a control")
+        return [saved.id, unsaved.id]
     }
 
     private static func rigEnrollmentFile() -> URL {

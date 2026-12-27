@@ -22,7 +22,6 @@ import XCTest
 final class Item235PurgeEntryTests: XCTestCase {
     private static let freeUp = "Free up iCloud space…"
     private static let dialogTitle = "Delete full-resolution photos and clips from iCloud?"
-    private static let sixMonths = "Older than 6 months: " + dialogTitle
 
     override func setUp() {
         super.setUp()
@@ -37,27 +36,39 @@ final class Item235PurgeEntryTests: XCTestCase {
     // MARK: - Through Settings
 
     /// Settings' button and its dialog's "Older than 6 months", pressed: the purge goes through the engine, and the Event
-    /// Log has an entry with the period and the events' count.
+    /// Log has an entry with the period and the events' count. The button itself deletes nothing, it asks; and "Older than 12
+    /// months" deletes from twelve months on. Otherwise iCloud's full photos and clips go for good with a tap that asked nothing, or
+    /// those of the months that the owner meant to keep (BACKLOG 290, the audit's 359 and 360).
     func testSettingsFreeUpICloudSpaceLeavesAnEntry() async throws {
-        let rig = makeRig(oldEvents: 3)
-        let recorder = OnScreenRecorder()
-        let screen = SettingsView()
-            .environmentObject(rig.settings).environmentObject(rig.cloud)
-            .environmentObject(rig.entitlements).environmentObject(rig.engine)
-            .environmentObject(rig.store).environmentObject(CameraController())
-        try await onScreen(screen, recorder) {
-            try await waitUntil("the button offered") { recorder.actions[Self.freeUp] != nil }
-            recorder.actions[Self.freeUp]?()
-            try await waitUntil("the dialog's choice offered") { recorder.actions[Self.sixMonths] != nil }
-            recorder.actions[Self.sixMonths]?()
-            try await waitUntil("the purge's entry") { !self.purgeEntries(rig).isEmpty }
+        var earlier: Set<UUID> = []   // the first round's entry: one log for the test
+        for months in [6, 12] {
+            let rig = makeRig(oldEvents: 3)
+            let recorder = OnScreenRecorder()
+            let screen = SettingsView()
+                .environmentObject(rig.settings).environmentObject(rig.cloud)
+                .environmentObject(rig.entitlements).environmentObject(rig.engine)
+                .environmentObject(rig.store).environmentObject(CameraController())
+            func written() -> [Event] { purgeEntries(rig).filter { !earlier.contains($0.id) } }
+            try await onScreen(screen, recorder) {
+                try await openSettingsPage(.iCloud, in: recorder)
+                try await waitUntil("the button offered") { recorder.actions[Self.freeUp] != nil }
+                recorder.actions[Self.freeUp]?()
+                let choice = "Older than \(months) months: " + Self.dialogTitle
+                try await waitUntil("the question, with its choices") { recorder.actions[choice] != nil }
+                XCTAssertEqual(rig.probe.deleted, 0, "nothing is deleted before a choice")
+                recorder.actions[choice]?()
+                try await waitUntil("the purge's entry") { !written().isEmpty }
+            }
+            let entry = try XCTUnwrap(written().first)
+            earlier.insert(entry.id)
+            XCTAssertEqual(entry.stateChange.flatMap(Event.iCloudMediaPurged(kind:)),
+                           Event.ICloudMediaPurged(months: months, events: 3, failed: false))
+            XCTAssertEqual(entry.sensorSummary,
+                           "Full photos and clips of 3 events older than \(months) months were deleted from iCloud")
+            XCTAssertFalse(entry.isMirrored, "this phone's own entry, signed and uploaded as its others are")
+            XCTAssertGreaterThan(rig.probe.deleted, 0, "iCloud was asked to delete")
+            rig.store.drainIOForTesting()   // on disk before the next round's store reads it
         }
-        let entry = try XCTUnwrap(purgeEntries(rig).first)
-        XCTAssertEqual(entry.stateChange.flatMap(Event.iCloudMediaPurged(kind:)),
-                       Event.ICloudMediaPurged(months: 6, events: 3, failed: false))
-        XCTAssertEqual(entry.sensorSummary, "Full photos and clips of 3 events older than 6 months were deleted from iCloud")
-        XCTAssertFalse(entry.isMirrored, "this phone's own entry, signed and uploaded as its others are")
-        XCTAssertGreaterThan(rig.probe.deleted, 0, "iCloud was asked to delete")
     }
 
     // MARK: - Through the engine
@@ -95,8 +106,11 @@ final class Item235PurgeEntryTests: XCTestCase {
 
     /// The daily automatic retention writes none of this entry: its first deletion under a period writes its own kind
     /// (ADR 0114, which replaces D4 (a)'s "none"; BACKLOG 265's group 5). Red before group 5: no entry of either kind.
+    /// On an iPhone with no identifier for its records yet, as a new one is, whatever ran before on this Simulator (BACKLOG
+    /// 290, the audit's 342).
     func testTheAutomaticRetentionWritesItsOwnEntryNotThisOne() async throws {
         try KeychainTestEntitlement.require()
+        KeychainService.deleteDeviceIdentifierForTesting()
         let defaults = UserDefaults.standard
         let keys = ["com.malinois.cloudRetention.lastRun", "com.malinois.cloudRetention.lastAttempt"]
         keys.forEach { defaults.removeObject(forKey: $0) }
@@ -169,7 +183,7 @@ final class Item235PurgeEntryTests: XCTestCase {
     /// Settings on Pro with `retention`, and iCloud's side stood in for: `oldEvents` events older than any period, their
     /// deletions answered as done, or as failed.
     private func makeRig(oldEvents: Int, deleteFails: Bool = false, retention: CloudRetention = .manual) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudRetention = retention
         let store = EventStore()
         let cloud = CloudExfiltrator()

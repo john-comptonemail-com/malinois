@@ -171,10 +171,13 @@ final class Item86RegressionTests: XCTestCase {
         let phone = LockState()
         let store = EventStore(protectedDataAvailable: { phone.unlocked })
         XCTAssertFalse(store.logWasQuarantined, "at launch it waits")
+        XCTAssertEqual(store.setAsideLogs.count, 0, "nothing is set aside yet - a control")
         phone.unlocked = true   // the phone is unlocked, and the file still cannot be read
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         XCTAssertTrue(pump(until: { store.logWasQuarantined }, timeout: 3), "broken, not sealed: set aside, and Home says so")
         XCTAssertEqual(try backups().count, 1)
+        // What Home and the Event Log go by: without it the log looks empty, as if nothing had been recorded (the audit's 21).
+        XCTAssertEqual(store.setAsideLogs.count, 1, "on the list that Home and the Event Log show, in this run")
     }
 
     /// After a log that waited for the unlock turns out broken and is set aside, records are

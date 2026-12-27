@@ -301,7 +301,7 @@ final class Item252RoundJTests: XCTestCase {
     /// locked launch it is not written again: at the unlock the saved row is the reset's, with its own time. At the red
     /// commit it was written again in the wait, and its copy, with the later launch's time, took the saved row's place.
     func testASettingsResetsEntryAlreadyOnDiskKeepsItsTimeAtALockedLaunch() async throws {
-        let owner = AppSettings()
+        let owner = AppSettings(alarm: true)
         owner.requireGuidedAccess = false
         owner.save()
         let id = UUID()
@@ -552,17 +552,20 @@ final class Item252RoundJTests: XCTestCase {
     }
 
     /// A report owed from an earlier launch, saved with the armed session its removal was made in, names that session in
-    /// its "removed to make room" entry. At the red commit it named none.
+    /// its "removed to make room" entry. At the red commit it named none. It is a removal of that armed session, so its entry is
+    /// written though one from outside it was written the same day; taken for a removal while disarmed, it would not be, and
+    /// nothing would say that records never sent to iCloud are gone (BACKLOG 290, the audit's 206).
     func testAReportOwedFromAnEarlierLaunchNamesTheSessionItsRemovalWasMadeIn() async throws {
         let enrollment = try await verifiedEnrollment()
         let removed = trip(10)
         enrollment.registerLocalEvent(removed)   // tied to the account: an upload missed
         let session = UUID().uuidString
-        let owed = [OwedReportOnDisk(id: UUID(), events: [removed], watch: nil, session: session)]
+        let armed = Date().addingTimeInterval(-3_600)
+        let owed = [OwedReportOnDisk(id: UUID(), events: [removed], watch: armed, session: session)]
         try JSONEncoder().encode(owed).write(to: try root().appendingPathComponent(EventStore.reportsOwedFileName))
         let rig = proRig(backup: true, enrollment: enrollment)
         defer { rig.engine.sweepUploadForTesting = nil }
-        rig.engine.lastUnsyncedRemovalMarker = nil   // an entry is due
+        rig.engine.lastUnsyncedRemovalMarker = (at: Date().addingTimeInterval(-3 * 3_600), watch: nil)   // while disarmed
         let reported = await waitUntil(timeout: 5) { rig.store.removalsAwaitingReport.isEmpty }
         XCTAssertTrue(reported, "the report ran")
         let entry = try XCTUnwrap(rig.store.events.first { $0.stateChange == "unsyncedRemoved" }, "its entry")
@@ -715,7 +718,7 @@ final class Item252RoundJTests: XCTestCase {
     /// A launch whose settings (backup as given) cannot be read yet, so they wait; the event log can be read, and the
     /// launch's recovery waits (UIKit says locked to the engine).
     private func sealedLaunch(backup: Bool, enrollment: CloudEnrollment) throws -> Rig {
-        let owner = AppSettings()
+        let owner = AppSettings(alarm: true)
         owner.cloudBackup = backup
         owner.gracePeriodSeconds = 0
         owner.requireGuidedAccess = false
@@ -738,7 +741,7 @@ final class Item252RoundJTests: XCTestCase {
     /// A Pro engine, disarmed, its settings read (backup as given), the phone unlocked; what a sweep offers is recorded.
     private func proRig(backup: Bool, enrollment: CloudEnrollment, store given: EventStore? = nil)
         -> (engine: MonitoringEngine, settings: AppSettings, store: EventStore, offered: Offered) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.cloudBackup = backup

@@ -232,7 +232,7 @@ final class Item250RoundD3Tests: XCTestCase {
     /// An engine over `store` with iCloud backup on, online, whose sweeps send through `sweepUploadForTesting` (as item
     /// 116's tests do); `enrollment` when the test needs an installation verified for an account.
     private func makeRig(store: EventStore, enrollment: CloudEnrollment? = nil) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.responseMode = .alert

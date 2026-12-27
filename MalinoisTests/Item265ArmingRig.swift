@@ -28,7 +28,7 @@ enum Item265ArmingRig {
     static func phone(pro: Bool = true, timing: EngineTiming = EngineCharacterizationTests.fastTiming,
                       camera: FakeCamera = FakeCamera(),
                       _ configure: (AppSettings) -> Void = { _ in }) -> Item265ArmingPhone {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         configure(settings)

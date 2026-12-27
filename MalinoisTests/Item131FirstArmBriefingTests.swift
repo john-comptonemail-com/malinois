@@ -36,6 +36,7 @@ final class Item131FirstArmBriefingTests: XCTestCase {
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem131")
+        emergencyCallsPart()   // acknowledged: its tests are in Item290SecondRoundTests
         for key in [Self.disarmAckKey, Self.guidedAccessAckKey, Self.voiceControlAckKey, Self.sideButtonAckKey,
                     Self.noDeleteAckKey] {
             savedAcks[key] = UserDefaults.standard.object(forKey: key)
@@ -67,7 +68,7 @@ final class Item131FirstArmBriefingTests: XCTestCase {
 
     private func engine(gracePeriod: Int = 60) -> (engine: MonitoringEngine, camera: FakeCamera, settings: AppSettings,
                                                     entitlements: ProEntitlements) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = gracePeriod
         settings.requireGuidedAccess = false
         let camera = FakeCamera()
@@ -169,7 +170,7 @@ final class Item131FirstArmBriefingTests: XCTestCase {
         newInstall()
         UserDefaults.standard.set(true, forKey: Self.pendingReArmKey)
         let entitlements = ProEntitlements.unresolvedForTesting()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
@@ -185,9 +186,11 @@ final class Item131FirstArmBriefingTests: XCTestCase {
 
     // MARK: - The screen
 
-    /// Item 204 (TestFlight 83; the owner, 2026-11-05: "yes"): the footnote in plain words, for any part the screen shows.
+    /// The footnote, true whether Guided Access is on or off (1.17's S6; the owner, 2026-12-21: "approve all ten"). Red: "You
+    /// can find these steps on the arming screen too.", of which that screen has two under Guided Access (1.16's mythos-40).
     func testTheFootnoteSaysWhereTheStepsAre() {
-        XCTAssertEqual(FirstArmBriefing.footnote, "You can find these steps on the arming screen too.")
+        XCTAssertEqual(FirstArmBriefing.footnote,
+                       "The arming screen shows how to disarm and how to end Guided Access each time you arm.")
     }
 
     /// Both parts, in the owner's words, with the forgotten-passcode line and the button.

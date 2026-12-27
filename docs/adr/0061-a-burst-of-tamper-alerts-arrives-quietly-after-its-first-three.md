@@ -1,21 +1,21 @@
 # ADR 0061: A burst of tamper alerts arrives quietly after its first three
 
-- **Status:** accepted (the owner's ruling, 2026-10-27: "16 - 1", on BACKLOG 163's step 16, item 153's MAL-04, after
+- **Status:** accepted (the developer's ruling, 2026-10-27, on BACKLOG 163's step 16, item 153's MAL-04, after
   check C on 1.8.1); for 1.8.2 (79). Amends ADR 0045 (a tamper alert in a burst is not Time Sensitive) and ADR 0052
   (the watch's alert extension applies the same rule to iCloud's tamper alerts).
-- **Amended 2026-10-28** (BACKLOG 169's codex-3, the owner: "1 - yes"): each alert path counts its own record of
+- **Amended 2026-10-28** (BACKLOG 169's codex-3, the developer): each alert path counts its own record of
   tamper arrivals, not the notification list (decision 1), and the watch app applies the rule to the alerts its iPhone
   relays (path 3). Codex's review of the first version found the list emptied under the count: by the owner's clearing,
   and on the watch by the app's own tidy-up, which removes iCloud's copy of an event it showed relayed, so a re-upload of
   such events stayed loud there; and relayed alerts under an hour old, too young for ADR 0051's summary, tapped one by
   one.
-- **Amended again 2026-10-28** (BACKLOG 170's codex-5, the owner: "rest yes"): a running burst is kept apart from the
+- **Amended again 2026-10-28** (BACKLOG 170's codex-5, the developer): a running burst is kept apart from the
   bounded record, its last arrival under a key of its own, so it lasts while each tamper alert follows the one before by
   less than 150 seconds however long it runs. Before, it ended when its first three left the record (fifty arrivals,
   an hour), and a long, sparse burst turned loud again with no gap. An arrival dated before the burst's last (the clock
   moved back) does not continue it. The watch app counts a relayed tamper alert once it is shown (BACKLOG 170's
   codex-4): alerts it could not show used up a burst's first three.
-- **Amended a third time 2026-10-28** (BACKLOG 171's codex-1 and codex-2, the owner: "as recommended"): an arrival dated
+- **Amended a third time 2026-10-28** (BACKLOG 171's codex-1 and codex-2, the developer): an arrival dated
   before any the record holds (the clock moved back) starts the record afresh from it, and taps; before, the record's
   older arrivals could still quiet a lone alert, an edge the rule had had since step 16. The arrivals and the running
   burst's last are one value, written at once; a record in the second amendment's form, two values, is read once and
@@ -26,7 +26,7 @@
 
 After "Delete Data from iCloud" in iOS Settings, the phone's next launch finds its records gone and uploads them again
 (BACKLOG 87). Each re-created record fires the tamper subscription, whose pushes the alert extensions show Time
-Sensitive (ADR 0045). Item 153's MAL-04 suspected one alert per record; check C on 1.8.1 (the owner, 2026-10-27)
+Sensitive (ADR 0045). Item 153's MAL-04 suspected one alert per record; check C on 1.8.1 (the developer, 2026-10-27)
 confirmed it: the iPhone uploaded 334 records again, and the iPad received one Time Sensitive alert per tamper record.
 The same kind of burst follows an encrypted-data reset's requeue, and a phone uploading a backlog after a spell offline.
 
@@ -35,7 +35,7 @@ thumbnail is encrypted. A field in the clear on re-uploaded records, read by the
 the push, is what 1.6 (66) tried for another purpose; with it iCloud sent no alert pushes at all (ADR 0046), whose rule
 is that any second attempt is proven first on two devices in the Development environment.
 
-Options put to the owner (2026-10-27): (1) a rule in the alert extensions that quiets a burst after its first alerts,
+Options put to the developer (2026-10-27): (1) a rule in the alert extensions that quiets a burst after its first alerts,
 nothing changed in iCloud; (2) the re-uploads marked, with one summary alert, on ADR 0046's ground (Development builds on
 two devices first, then a schema deploy to Production). Ruled: (1), in 1.8.2, with check C again on TestFlight 79.
 
@@ -92,3 +92,8 @@ two devices first, then a schema deploy to Production). Ruled: (1), in 1.8.2, wi
 - Tests: `Item153AlertBurstTests` (each part of the rule, both extensions, the record, the relayed backlog, the disarm
   alert left alone). Device checks: a backlog uploaded after a spell offline, the watch away for a while and back, then
   check C again on TestFlight 79.
+
+## Amendment (2026-12-22, 1.17): the quiet alert's words
+
+Decision 2's second sentence, "The Event Log has each one.", goes (BACKLOG item 290's W8, the full review's full-176; the developer, 2026-12-22):
+a full log makes way for new entries, so it was not always true. The rest is unchanged.

@@ -1,8 +1,8 @@
 # ADR 0069: Evidence signing: records that leave the log
 
-- **Status:** accepted: the owner's rulings of 2026-10-31 and 2026-11-01 (BACKLOG item 182), as they stand in 1.10
-  (81). It replaces ADR 0066's thirteen amendments, which built this design one review at a time (the owner,
-  2026-11-01: "a, with the next round's documents"); ADR 0066 keeps its decision. Each defect, the review that found it
+- **Status:** accepted: the developer's rulings of 2026-10-31 and 2026-11-01 (BACKLOG item 182), as they stand in 1.10
+  (81). It replaces ADR 0066's thirteen amendments, which built this design one review at a time (the developer,
+  2026-11-01); ADR 0066 keeps its decision. Each defect, the review that found it
   and the ruling: BACKLOG item 182 and `docs/verification/1.10-development.md`.
 - **Date:** 2026-11-01
 - **Summary:** A signed record that leaves the log is named in a signed statement, retention for what the size limit
@@ -85,11 +85,11 @@ its ID comes back as another record.
 
 ### 5. The line in the event log
 
-- Each absence statement gets one line in the event log, through the engine's `logStateChange`, in the words the owner
+- Each absence statement gets one line in the event log, through the engine's `logStateChange`, in the words the developer
   approved: "A signed record from Oct 14, 9:03 PM is no longer in the log", or "3 signed records, from Oct 14, 9:03 PM
   to Oct 15, 8:10 AM, are no longer in the log" (the times as the watch's alerts show them; without known times, "A
   signed record is no longer in the log"). Its kind is `signedRecordsGone.<count>.<first>.<last>` (whole seconds since
-  1970). It stands out, at the owner's request: a red warning sign on a red tile, its words in red, semibold and in
+  1970). It stands out, at the developer's request: a red warning sign on a red tile, its words in red, semibold and in
   full. It is the first thing evidence signing puts on screen.
 - The line's ID is a version 8 UUID made from its statement's SHA-256, and its time and words come from the statement:
   the moment the phone signed it, and the count and starts of the records it names. So a relaunch finds the line in
@@ -140,7 +140,7 @@ leaves the bundle out, and Home says the log could not be read.
   not yet retired, is named gone: the removals' key stays with the old phone. Accepted with the ruling.
 - A signer's line older than a full log's every entry is the one the limit takes once it is noted; its absence
   statement stays in every bundle.
-- What the design cannot show, stated in SECURITY.md in the owner's approved words: someone who can restore an edited
+- What the design cannot show, stated in SECURITY.md in the developer's approved words: someone who can restore an edited
   backup can fill the log with made-up records until the limit removes the one they want, with every older one; once
   the log is full, they can also move a record to the end of the log, or mark an incident as part of a flood or as
   backed up to iCloud, so that the limit removes it before older ones; and someone who can restore edited backups more
@@ -154,6 +154,11 @@ leaves the bundle out, and Home says the log could not be read.
   most one; a file an earlier version left with several gets one at its first share.
 - Tried and undone: ordering the log and the limit by the records' times. It made the phone's clock a lever: with the
   clock set back before a full pool's oldest row, each new row of that pool went in its own add, never signed (the
-  owner, 2026-11-01: "clock a").
+  developer, 2026-11-01).
 - Not taken: the full check of each key's certification at load (Apple's chain at the time of its statement, and the
   App ID). It would close only the forged-key way, which every bundle already shows.
+
+## Amendment (2026-12-22, 1.17): the line says what later checks will say
+
+Each form of the line for signed records gone from the log ends in ". Later checks of evidence from this iPhone will report it" (A10, the full
+review's full-251; the developer, 2026-12-22), so that an owner who hands over evidence is not surprised by what the check finds.

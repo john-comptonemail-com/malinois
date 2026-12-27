@@ -95,43 +95,53 @@ final class Item265HomeListTests: XCTestCase {
     }
 
     /// The next launch's record of a restart or a forced quit, as the engine writes it at the relaunch, ends the row too,
-    /// with or without an identifier. Red: listed.
+    /// with or without an identifier. Red: listed. A phone restarted or closed before its first five-minute check has its stop dated at the
+    /// arm's own time, and ends its row too: listed as armed, nothing would be watching it (BACKLOG 290, the audit's 68). The arm is in the
+    /// past: a date in the future is moved as it is read, the arm's and the stop's each on its own.
     func testANextLaunchsInterruptionRecordEndsTheRow() throws {
+        let armedAt = Date(timeIntervalSince1970: 1_790_000_000)
+        let checks: [(what: String, lastRan: Date?)] = [("a check ten minutes later", armedAt.addingTimeInterval(600)), ("no check yet", nil)]
         for cause in [InterruptionCause.rebooted, .terminated] {
             for id in [UUID(), nil] as [UUID?] {
-                let armedAt = Date(timeIntervalSince1970: 1_800_000_000)
-                let armRow = Event(startDate: armedAt, endDate: armedAt, triggeredSensors: [], cloudSyncState: .pending,
-                                   stateChange: "armed")
-                let times = MonitoringEngine.stopRecordTimes(cause: cause, lastRan: armedAt.addingTimeInterval(600),
-                                                             sessionsNewest: armedAt, startedUp: nil,
-                                                             now: armedAt.addingTimeInterval(3_600))
-                var stop = Event(startDate: times.start, endDate: times.end, triggeredSensors: [],
-                                 cloudSyncState: .pending, interrupted: true, interruptionCause: cause.rawValue)
-                stop.armedSession = armRow.id.uuidString
-                let arm = try Self.readElsewhere(armRow, id: id)
-                let lapse = try Self.readElsewhere(stop, id: id)
-                XCTAssertEqual(listed([arm, lapse]), [], "\(cause), identifier \(id == nil ? "none" : "carried")")
+                for check in checks {
+                    let armRow = Event(startDate: armedAt, endDate: armedAt, triggeredSensors: [], cloudSyncState: .pending,
+                                       stateChange: "armed")
+                    let times = MonitoringEngine.stopRecordTimes(cause: cause, lastRan: check.lastRan, sessionsNewest: armedAt,
+                                                                 startedUp: nil, now: armedAt.addingTimeInterval(3_600))
+                    var stop = Event(startDate: times.start, endDate: times.end, triggeredSensors: [],
+                                     cloudSyncState: .pending, interrupted: true, interruptionCause: cause.rawValue)
+                    stop.armedSession = armRow.id.uuidString
+                    let arm = try Self.readElsewhere(armRow, id: id)
+                    let lapse = try Self.readElsewhere(stop, id: id)
+                    let which = "\(cause), identifier \(id == nil ? "none" : "carried"), \(check.what)"
+                    XCTAssertEqual(lapse.startDate == arm.startDate, check.lastRan == nil, "a control: the stop's own time: \(which)")
+                    XCTAssertEqual(listed([arm, lapse]), [], which)
+                }
             }
         }
     }
 
     /// An end at its arm's own time ends it, whichever order the log holds them in ("at or after", -33). Red: by the
-    /// order read, the arm first.
+    /// order read, the arm first. With the device's identifier on both, as every record since 1.15 has it, and with none (BACKLOG 290, the
+    /// audit's 68).
     func testAnEndAtItsArmsOwnTimeEndsIt() {
         let at = Date(timeIntervalSince1970: 1_800_000_000)
-        for kind in ["disarmed", "armingCancelled", "reArmSkipped"] {
-            let arm = Event(startDate: at, endDate: at, triggeredSensors: [], cloudSyncState: .synced, stateChange: "armed",
-                            sourceDevice: Self.elsewhere)
-            let end = Event(startDate: at, endDate: at, triggeredSensors: [], cloudSyncState: .synced, stateChange: kind,
-                            sourceDevice: Self.elsewhere)
-            XCTAssertEqual(listed([arm, end]), [], "\(kind) after the arm in the log")
-            XCTAssertEqual(listed([end, arm]), [], "\(kind) before the arm in the log")
+        for id in [nil, UUID()] {
+            func made(_ kind: String?, interruption: InterruptionCause? = nil) -> Event {
+                var event = Event(startDate: at, endDate: at, triggeredSensors: [], cloudSyncState: .synced,
+                                  interrupted: interruption == nil ? nil : true, interruptionCause: interruption?.rawValue,
+                                  stateChange: kind, sourceDevice: Self.elsewhere)
+                event.sourceDeviceID = id
+                return event
+            }
+            let arm = made("armed"), carried = id == nil ? "no identifier" : "an identifier"
+            for kind in ["disarmed", "armingCancelled", "reArmSkipped"] {
+                let end = made(kind)
+                XCTAssertEqual(listed([arm, end]), [], "\(kind) after the arm in the log, \(carried)")
+                XCTAssertEqual(listed([end, arm]), [], "\(kind) before the arm in the log, \(carried)")
+            }
+            XCTAssertEqual(listed([arm, made(nil, interruption: .locked)]), [], "an interruption at the arm's own time, \(carried)")
         }
-        let arm = Event(startDate: at, endDate: at, triggeredSensors: [], cloudSyncState: .synced, stateChange: "armed",
-                        sourceDevice: Self.elsewhere)
-        let lapse = Event(startDate: at, endDate: at, triggeredSensors: [], cloudSyncState: .synced, interrupted: true,
-                          interruptionCause: InterruptionCause.locked.rawValue, sourceDevice: Self.elsewhere)
-        XCTAssertEqual(listed([arm, lapse]), [], "an interruption at the arm's own time")
     }
 
     /// The limit, pinned (-10): an interruption dated before its arm, by a clock set back between the two, leaves the arm

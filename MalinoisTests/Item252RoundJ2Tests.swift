@@ -97,7 +97,7 @@ final class Item252RoundJ2Tests: XCTestCase {
     /// account.
     func testAResetsEntryOwedFromAnEarlierLaunchThatNothingTiesToAnAccountIsHeld() async throws {
         let enrollment = try await verifiedEnrollment()
-        let owner = AppSettings()
+        let owner = AppSettings(alarm: true)
         owner.cloudBackup = true
         owner.save()
         let id = UUID()
@@ -305,20 +305,27 @@ final class Item252RoundJ2Tests: XCTestCase {
 
     /// K2 (the owner's "a"): within one run the allowance is spent as its entry is written, saved or not, so a second
     /// removal's report before the first entry is saved writes no second entry; but it is spent for good only once a
-    /// saved log has the entry. At the red commit it was spent for good with the entry in memory.
+    /// saved log has the entry. At the red commit it was spent for good with the entry in memory. The same for the entry that
+    /// says that records of this armed session were removed: spent before it is saved, a stop loses it and no later start writes
+    /// it (BACKLOG 290, the audit's 235).
     func testWithinARunTheAllowanceHoldsBeforeTheEntryIsSavedAndIsSpentForGoodOnlyOnceItIs() async throws {
         let enrollment = try await verifiedEnrollment()
         switches.logSaveFails = true   // no entry is saved
         let rig = engine(backup: true, enrollment: enrollment)
         defer { rig.engine.sweepUploadForTesting = nil }
         rig.engine.lastUnsyncedRemovalMarker = nil   // an entry is due
-        let one = trip(10), two = trip(11)
+        let session = UUID().uuidString
+        var one = trip(10)
+        one.armedSession = session
+        let two = trip(11)
         enrollment.registerLocalEvent(one)   // tied to the account: uploads missed
         enrollment.registerLocalEvent(two)
-        rig.engine.noteCountEviction([one])
+        LateReport.$removalSession.withValue(session) { rig.engine.noteCountEviction([one]) }
         rig.engine.noteCountEviction([two])
         XCTAssertEqual(rig.store.events.filter { $0.stateChange == "unsyncedRemoved" }.count, 1, "one entry in the run")
         XCTAssertNil(rig.engine.lastUnsyncedRemovalMarker, "not spent for good: its entry is not saved")
+        XCTAssertTrue(rig.store.events.contains { $0.stateChange == Event.sessionRecordsRemovedKind }, "the session's - a control")
+        XCTAssertNil(UserDefaults.standard.string(forKey: MonitoringEngine.sessionRemovalEntryKey), "nor is the session's")
         switches.logSaveFails = false
         rig.store.add(status(30, "pinChanged"))   // the next save lands, the entry with it
         let spent = await waitUntil(timeout: 3) {
@@ -326,6 +333,8 @@ final class Item252RoundJ2Tests: XCTestCase {
             return rig.engine.lastUnsyncedRemovalMarker != nil
         }
         XCTAssertTrue(spent, "spent for good once a saved log has the entry")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: MonitoringEngine.sessionRemovalEntryKey), session,
+                       "and so is the session's - a control")
     }
 
     /// K2 (the owner's "a"): the bindings' pruning keeps the account bindings of the records a report still owed names,
@@ -494,7 +503,7 @@ final class Item252RoundJ2Tests: XCTestCase {
 
     /// A Pro engine, disarmed, its settings read (backup as given), the phone unlocked.
     private func engine(backup: Bool, enrollment: CloudEnrollment) -> (engine: MonitoringEngine, store: EventStore) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.cloudBackup = backup

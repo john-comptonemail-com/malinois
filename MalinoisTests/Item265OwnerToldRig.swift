@@ -157,7 +157,7 @@ enum Item265Rig {
         let saves = Item265Saves(), checks = Item265Checks()
         answering(saves)
         let cloud = cloud(enrollment: grant, saves: saves, checks: checks)
-        let settings = given ?? AppSettings()
+        let settings = given ?? AppSettings(alarm: true)
         if given == nil {
             settings.gracePeriodSeconds = 60
             settings.requireGuidedAccess = false
@@ -182,6 +182,14 @@ enum Item265Rig {
         await waitUntil(timeout: 3) { !engine.pendingSweepActive }
         return Item265Phone(engine: engine, store: log, settings: settings, entitlements: entitlements, cloud: cloud,
                             enrollment: grant, saves: saves, checks: checks, camera: camera)
+    }
+
+    /// Waits until the launch's own read of iCloud has ended, after which the engine reads iOS's notifications: the
+    /// simulator's own answer, never asked, which would otherwise land on what a test sets. Then nothing is wrong with them.
+    static func launchReadIsOver(_ phone: Item265Phone) async {
+        await waitUntil(timeout: 5) { phone.engine.launchPullsEndedForTesting > 0 && !phone.engine.cloudRestoreInProgress }
+        try? await Task.sleep(for: .milliseconds(100))
+        phone.engine.setNotificationFactsForTesting(.init())
     }
 
     /// An evidence event with a photo for each camera in `cameras` (the first the primary), and `thumbnail` as its
@@ -261,6 +269,8 @@ enum Item265SealedStore {
     // Read and written by setUp and tearDown, which XCTest runs on the main thread, one test at a time (item 97).
     nonisolated(unsafe) private static var savedSettings: Data?
     nonisolated(unsafe) private static var folder: URL?
+    /// What the settings store holds under other keys and doesn't answer until the unlock (`sealedSettings(hiding:)`).
+    nonisolated(unsafe) private static var hidden: [String: Any] = [:]
     nonisolated private static var canary: URL? { folder?.appendingPathComponent("canary") }
 
     nonisolated static func begin() {
@@ -280,12 +290,14 @@ enum Item265SealedStore {
         AppSettings.canaryURLOverrideForTesting = nil
         folder = nil
         savedSettings = nil
+        hidden = [:]
     }
 
     /// The owner's settings stored (backup and Cross-device alerts on, a minute's countdown, no Guided Access required),
-    /// then the store sealed: the settings returned wait for the unlock, on their defaults meanwhile.
-    @MainActor static func sealedSettings() throws -> AppSettings {
-        let owner = AppSettings()
+    /// then the store sealed: the settings returned wait for the unlock, on their defaults meanwhile. A sealed store answers nothing for
+    /// any key: name those the test is about in `hiding`, and they are back at the unlock.
+    @MainActor static func sealedSettings(hiding keys: [String] = []) throws -> AppSettings {
+        let owner = AppSettings(alarm: true)
         owner.cloudBackup = true
         owner.notifyOtherDevices = true
         owner.gracePeriodSeconds = 60
@@ -295,6 +307,10 @@ enum Item265SealedStore {
         let file = try XCTUnwrap(canary, "begin() first")
         try Data("1".utf8).write(to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        for key in keys {
+            hidden[key] = UserDefaults.standard.object(forKey: key)
+            UserDefaults.standard.removeObject(forKey: key)
+        }
         let settings = AppSettings.load()
         settings.useProtectedDataAnswerForTesting { false }
         XCTAssertTrue(settings.awaitingUnlock, "the settings wait for the unlock")
@@ -304,6 +320,8 @@ enum Item265SealedStore {
     /// The unlock: the canary readable, the protected data available, iOS's notice posted.
     @MainActor static func unseal(_ settings: AppSettings) {
         if let canary { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: canary.path) }
+        for (key, value) in hidden { UserDefaults.standard.set(value, forKey: key) }
+        hidden = [:]
         settings.useProtectedDataAnswerForTesting { true }
         NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
     }

@@ -6,7 +6,7 @@
 ## Context
 
 The Proximity tripwire, on by default, needed an iOS feature that also acts on the display; ADR 0064 had accepted that. A check by the
-owner on an iPhone with 1.16 (2026-12-22) showed that it costs more than the tripwire gives: its only entry of its own was a hand near the
+developer on an iPhone with 1.16 (2026-12-22) showed that it costs more than the tripwire gives: its only entry of its own was a hand near the
 top of the phone that neither touches nor moves it.
 
 ## Decision

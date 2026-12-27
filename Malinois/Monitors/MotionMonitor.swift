@@ -59,6 +59,91 @@ final class MotionMonitor: SensorMonitor {
 
     private var hasTripped = false
 
+    // MARK: - Before the countdown (BACKLOG 290)
+
+    /// Why Device motion can't trip, though it is on: iOS keeps motion data from Malinois, says that there is no sensor, or
+    /// no reading has come for `stallThreshold`. `firstAwaited`: none has come yet, and that is not known to be wrong.
+    enum Silence: Sendable { case notAllowed, noSensor, noReadings, firstAwaited }
+
+    /// The answer while the arming list shows; nil with readings coming, or outside it.
+    private var silence: Silence? {
+        didSet { if silence != oldValue { onSilence?(silence) } }
+    }
+    /// Called on the main actor when the answer changes.
+    var onSilence: ((Silence?) -> Void)?
+    /// When the look for readings began, and when it last asked for them; nil outside it.
+    private var look: (startedAt: TimeInterval, askedAt: TimeInterval)?
+
+    /// From the ARM tap until the calibration begins or the arm ends: whether readings come. Asked for again every
+    /// `stallThreshold` while none do.
+    func startLooking() {
+        guard Self.sensorIsThere != nil, look == nil else { return }
+        look = (uptime(), uptime())
+        lastSampleAt = nil
+        askForReadings()
+        lookAgain()
+        watchdog?.invalidate()
+        watchdog = Timer.commonMode(interval: 1, repeats: true) { [weak self] in self?.lookAgain() }
+    }
+
+    private func askForReadings() {
+        // @Sendable: CoreMotion calls this on `queue`, never the main actor (item 97, as in `startUpdates`).
+        manager.startDeviceMotionUpdates(to: queue) { @Sendable [weak self] motion, _ in
+            guard let self, motion != nil else { return }
+            Task { @MainActor in self.readingCame() }
+        }
+    }
+
+    private func readingCame() {
+        guard look != nil else { return }
+        lastSampleAt = uptime()
+        if silence == .noReadings || silence == .firstAwaited { silence = nil }
+    }
+
+    private func lookAgain() {
+        guard let look else { return }
+        let now = uptime()
+        let quiet = Self.isStalled(lastSample: lastSampleAt, startedAt: look.startedAt, now: now)
+        if Self.isKeptFromMalinois { silence = .notAllowed }
+        else if Self.sensorIsThere == false { silence = .noSensor }
+        else { silence = quiet ? .noReadings : lastSampleAt == nil ? .firstAwaited : nil }
+        guard quiet, now - look.askedAt > Self.stallThreshold else { return }
+        self.look?.askedAt = now
+        manager.stopDeviceMotionUpdates()
+        askForReadings()
+    }
+
+    private func stopLooking() {
+        guard look != nil else { return }
+        look = nil
+        watchdog?.invalidate(); watchdog = nil
+        manager.stopDeviceMotionUpdates()
+        silence = nil
+    }
+
+    /// iOS's answer, since 27.2, that Malinois may not read the motion sensors.
+    private static var isKeptFromMalinois: Bool {
+        #if DEBUG
+        if notAllowedForTesting { return true }
+        #endif
+        guard #available(iOS 27.2, *) else { return false }
+        let answer = CMMotionManager.authorizationStatus
+        return answer == .denied || answer == .restricted
+    }
+
+    /// iOS's answer to whether the sensor is there; nil in the Simulator, which has none and stands for an iPhone that has:
+    /// its silence is said nowhere.
+    private static var sensorIsThere: Bool? {
+        #if DEBUG
+        if let sensorForTesting { return sensorForTesting }
+        #endif
+        #if targetEnvironment(simulator)
+        return nil
+        #else
+        return manager.isDeviceMotionAvailable
+        #endif
+    }
+
     // MARK: - Delivery watchdog (BACKLOG 5)
 
     /// Motion is the only continuous-stream tripwire (20 Hz). If, while watching, no sample
@@ -139,6 +224,13 @@ final class MotionMonitor: SensorMonitor {
     }
 
     #if DEBUG
+    /// A test's answer to whether the sensor is there: the Simulator has none (BACKLOG 290).
+    static var sensorForTesting: Bool?
+    /// A test's answer that iOS keeps motion data from Malinois (BACKLOG 290).
+    static var notAllowedForTesting = false
+    /// A reading that comes while the arming list shows, as CoreMotion would give it.
+    func readingForTesting() { readingCame() }
+
     /// The uptime clock a test drives (item 180's A11).
     var uptimeForTesting: (() -> TimeInterval)?
 
@@ -235,6 +327,7 @@ final class MotionMonitor: SensorMonitor {
     // MARK: - Calibration
 
     func beginCalibration() {
+        stopLooking()   // the arming list is gone (BACKLOG 290)
         // Each calibration starts from the default, so no earlier arm's noise carries over (part 2).
         noiseFloor = Self.defaultNoiseFloor
         learnedBar = nil
@@ -342,6 +435,18 @@ final class MotionMonitor: SensorMonitor {
     /// (0 or 1 reading), the default's bar then standing.
     var calibratedBar: (microG: Int, sensitivity: Sensitivity)? { learnedBar }
 
+    /// Whether the last calibration got too few readings to learn from (BACKLOG 290); never in the Simulator, unless a test
+    /// gives it a sensor or the calibration's readings.
+    var calibrationLearnedNothing: Bool {
+        #if DEBUG
+        if calibrationReadingsForTesting != nil { return learnedBar == nil }
+        #endif
+        return learnedBar == nil && Self.sensorIsThere != nil
+    }
+
+    /// How many readings the last calibration got (BACKLOG 290).
+    var calibrationReadingCount: Int { accelSamples.count }
+
     /// Pure (unit-tested; part 2): whether a recorded bar is raised, above its sensitivity's floor.
     nonisolated static func isRaised(microG: Int, sensitivity: Sensitivity) -> Bool {
         microG > Int((minimumSpike(sensitivity) * 1_000_000).rounded())
@@ -390,12 +495,11 @@ final class MotionMonitor: SensorMonitor {
         awaitingReadingAfterStall = false
         startUpdates()
         watchdog?.invalidate()
-        watchdog = Timer.commonMode(interval: watchdogInterval, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.checkForStall() }
-        }
+        watchdog = Timer.commonMode(interval: watchdogInterval, repeats: true) { [weak self] in self?.checkForStall() }
     }
 
     func stop() {
+        stopLooking()
         watchdog?.invalidate(); watchdog = nil
         watchStartedAt = nil
         awaitingReadingAfterStall = false

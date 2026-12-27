@@ -27,6 +27,7 @@ final class Item248RoundLTests: XCTestCase {
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem248L")
+        emergencyCallsPart()   // acknowledged: its tests are in Item290SecondRoundTests
         briefingFlags = [OnboardingState.acknowledgedDisarmBriefing, OnboardingState.acknowledgedGuidedAccessBriefing,
                          OnboardingState.acknowledgedVoiceControlBriefing, OnboardingState.acknowledgedSideButtonBriefing,
                          OnboardingState.acknowledgedNoDeleteBriefing]
@@ -63,7 +64,7 @@ final class Item248RoundLTests: XCTestCase {
     /// stood in so the Simulator's own leave no line, a minute's countdown, and the connection as the test says.
     private func makeRig(pro: Bool = true, cloud: CloudExfiltrator = CloudExfiltrator(), online: Bool = true,
                          configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
@@ -324,14 +325,15 @@ final class Item248RoundLTests: XCTestCase {
         for change in cases { assertTheAlarmsRowLast(input(change)) }   // beside each, the alarm's whole line (f4x6)
         XCTAssertEqual(texts(input { $0.online = false }), [ArmCheck.noNetworkUploadsLine, ArmCheck.noNetworkAlarmLine])
         XCTAssertEqual(texts(input { $0.online = false; $0.alarmOn = false }),
-                       [ArmCheck.noNetworkUploadsLine, ArmCheck.alarmOffLine])
+                       [ArmCheck.noNetworkUploadsLine])
         XCTAssertEqual(texts(input { $0.online = false; $0.pro = false }),
                        [ArmingView.freeTierNotice, ArmCheck.noNetworkAlarmLine])
     }
 
-    /// Alarm on suspected attack off is on the list (N11; item 252's mythos-B1). Red: no list.
-    func testTheAlarmSwitchOffIsOnTheList() {
-        XCTAssertEqual(texts(input { $0.alarmOn = false }), [ArmCheck.alarmOffLine])
+    /// Alarm on suspected attack off is not on the list since 1.17, where a new install starts with it off: a new owner would be warned at every arm (BACKLOG
+    /// 290's step 6; it was there from 1.14 on: N11, item 252's mythos-B1). Red: its line.
+    func testTheAlarmSwitchOffIsNotOnTheList() {
+        XCTAssertEqual(texts(input { $0.alarmOn = false }), [])
     }
 
     /// In Alert and Stealth with the alarm on, the siren on signal loss is the last line, in grey (N12), and the list
@@ -349,7 +351,7 @@ final class Item248RoundLTests: XCTestCase {
         XCTAssertEqual(ArmCheck.lines(input { $0.mode = .siren }),
                        [ArmCheck.Line(.grey, Item276AlarmWordsTests.sirenModeLine + failedSend, systemImage: "speaker.wave.2")],
                        "Siren mode on Pro with backup on: its own line, then a failed send's sentence (BACKLOG 276's mythos-8)")
-        XCTAssertEqual(texts(input { $0.mode = .alert; $0.alarmOn = false }), [ArmCheck.alarmOffLine])
+        XCTAssertEqual(texts(input { $0.mode = .alert; $0.alarmOn = false }), [])
     }
 
     /// The arming screens' notices move into the list in their words: the low volume, the camera, the microphone, the
@@ -403,11 +405,11 @@ final class Item248RoundLTests: XCTestCase {
 
     /// A siren can sound in Siren mode, and in every mode with Alarm on suspected attack on. Red: Siren mode only.
     func testASirenCanSoundInEveryModeWithTheAlarmOn() {
-        XCTAssertTrue(ArmCheck.sirenCanSound(mode: .alert, alarmOn: true))
-        XCTAssertTrue(ArmCheck.sirenCanSound(mode: .stealth, alarmOn: true))
-        XCTAssertTrue(ArmCheck.sirenCanSound(mode: .siren, alarmOn: false))
-        XCTAssertFalse(ArmCheck.sirenCanSound(mode: .alert, alarmOn: false))
-        XCTAssertFalse(ArmCheck.sirenCanSound(mode: .stealth, alarmOn: false))
+        XCTAssertTrue(ResponseTable.aSirenCanSound(in: .alert, switchIsOn: true))
+        XCTAssertTrue(ResponseTable.aSirenCanSound(in: .stealth, switchIsOn: true))
+        XCTAssertTrue(ResponseTable.aSirenCanSound(in: .siren, switchIsOn: false))
+        XCTAssertFalse(ResponseTable.aSirenCanSound(in: .alert, switchIsOn: false))
+        XCTAssertFalse(ResponseTable.aSirenCanSound(in: .stealth, switchIsOn: false))
     }
 
     /// The low-volume warning shows in Alert mode with the alarm on, read at the ARM tap. Red: Siren mode only.
@@ -533,7 +535,7 @@ final class Item248RoundLTests: XCTestCase {
     func testTheAutomaticReArmNeverWaitsForArmAnyway() async throws {
         UserDefaults.standard.set(true, forKey: "com.malinois.recovery.pendingReArm")
         UserDefaults.standard.set(Date().timeIntervalSince1970 - 600, forKey: "com.malinois.recovery.lastAt")
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.responseMode = .alert
         settings.enabledSensors = [.touch, .motion]
@@ -674,14 +676,15 @@ final class Item248RoundLTests: XCTestCase {
         XCTAssertNil(notice(ts: true, pro: false))
     }
 
-    /// Guard: notifications refused, or the push registration failed, still say what they said, and alone.
-    func testARefusalOrAFailedRegistrationStillSaysWhatItSaid() {
+    /// Notifications refused, or the push registration failed, are said alone. Red for the second: the developer's words.
+    func testARefusalOrAFailedRegistrationIsSaidAlone() {
         let denied = MonitoringEngine.notificationNotice(authDenied: true, registrationFailed: false, notifyOtherDevices: true,
                                                          pro: true, timeSensitiveOff: true, scheduledSummary: true)
         XCTAssertEqual(denied, "Notifications are off for Malinois - tamper alerts from your other devices won't be shown on this device. Allow Notifications in iOS Settings.")
         let unregistered = MonitoringEngine.notificationNotice(authDenied: false, registrationFailed: true,
                                                                notifyOtherDevices: true, pro: true, soundsOff: true)
-        XCTAssertEqual(unregistered, "Push registration failed - this device can't receive cross-device tamper alerts right now.")
+        XCTAssertEqual(unregistered, "This device can't receive alerts from your other devices right now. Close Malinois and open it "
+                       + "again to retry.")   // in the owner's words of 2026-12-22 (A11)
     }
 
     // MARK: - The screens
@@ -722,13 +725,13 @@ final class Item248RoundLTests: XCTestCase {
     /// The first arming screen shows the list between "How to disarm" and Start countdown, with every line the engine
     /// reads. Red: no list.
     func testTheFirstArmingScreenShowsTheListBetweenHowToDisarmAndStartCountdown() async throws {
-        // The free tier with the alarm off: two lines whatever the Simulator's iCloud says, and no alert setup at the arm.
-        let rig = makeRig(pro: false) { $0.jammingResponse = false }
+        // The free tier with the alarm and Camera off: two lines whatever the Simulator's iCloud says, and no alert setup at the arm.
+        let rig = makeRig(pro: false) { $0.jammingResponse = false; $0.enabledSensors.remove(.camera) }
         let screen = try layOut(arming(rig))
         defer { screen.close() }
         rig.engine.beginArming()
         let laidOut = await waitUntil(timeout: 5) {
-            [ArmCheck.heading, ArmCheck.alarmOffLine, ArmingView.freeTierNotice, DisarmTip.holdHeadline, "Start countdown"]
+            [ArmCheck.heading, ArmCheck.cameraOffLine, ArmingView.freeTierNotice, DisarmTip.holdHeadline, "Start countdown"]
                 .allSatisfy { screen.recorder.frames[$0] != nil }
         }
         XCTAssertTrue(laidOut, "the list is on the first arming screen: \(screen.recorder.shown)")
@@ -756,14 +759,17 @@ final class Item248RoundLTests: XCTestCase {
         rig.engine.beginArming()
         let setUp = await waitUntil(timeout: 3) { calls.setupsFinished >= 1 }
         XCTAssertTrue(setUp, "the arm's alert setup answered")
-        XCTAssertEqual(texts(rig.engine.armCheckInput), [], "nothing to warn about on this phone")
+        // This rig has Camera off, which 1.17 says in grey, no warning (BACKLOG 290, the second round).
+        XCTAssertEqual(texts(rig.engine.armCheckInput), ["Camera is off, so no photo or clip will be captured."],
+                       "nothing to warn about on this phone")
         let said = await waitUntil(timeout: 5) { screen.recorder.shown.contains(ArmCheck.nothingToFix) }
         XCTAssertTrue(said, "\"Nothing to fix.\": \(screen.recorder.shown)")
         rig.engine.cancelArming()
     }
 
     /// While the event log can't be saved, the screen shows its red line, Start countdown asks "Arm anyway" in a dialog,
-    /// and that answer starts the countdown. Red: no line, and no question.
+    /// and that answer starts the countdown. Red: no line, and no question. The button itself is pressed: wired past the question,
+    /// it would arm a phone that keeps no record, and the owner would not hear of it (BACKLOG 290, the audit's 159).
     func testTheArmingScreenAsksArmAnywayAndItsAnswerStartsTheCountdown() async throws {
         let rig = makeRig()
         try await makeTheLogFail(rig.store)
@@ -772,7 +778,9 @@ final class Item248RoundLTests: XCTestCase {
         rig.engine.beginArming()
         let redLine = await waitUntil(timeout: 5) { screen.recorder.shown.contains(HomeView.logNotice) }
         XCTAssertTrue(redLine, "the log's red line is on the list: \(screen.recorder.shown)")
-        rig.engine.startCountdownTapped()   // Start countdown's action
+        let ready = await waitUntil(timeout: 5) { screen.recorder.actions[ArmingView.startCountdown] != nil }
+        XCTAssertTrue(ready, "Start countdown can be pressed - a control: \(screen.recorder.shown)")
+        screen.recorder.actions[ArmingView.startCountdown]?()
         let asked = await waitUntil(timeout: 5) { screen.recorder.shown.contains(ArmCheck.armAnywayTitle) }
         XCTAssertTrue(asked, "Start countdown asks again: \(screen.recorder.shown)")
         XCTAssertEqual(rig.engine.state, .guidedAccessCheck, "no countdown before the answer")
@@ -785,14 +793,14 @@ final class Item248RoundLTests: XCTestCase {
 
     /// The countdown repeats the list's lines, without its heading. Red: no list.
     func testTheCountdownRepeatsTheList() async throws {
-        let rig = makeRig(pro: false) { $0.jammingResponse = false }
+        let rig = makeRig(pro: false) { $0.jammingResponse = false; $0.enabledSensors.remove(.camera) }
         let screen = try layOut(arming(rig))
         defer { screen.close() }
         rig.engine.beginArming()
         rig.engine.confirmGuidedAccessAndStartGrace()
         let repeated = await waitUntil(timeout: 5) {
             rig.engine.state == .arming && screen.recorder.shown.contains(DisarmTip.countdownReminder)
-                && !screen.recorder.shown.contains(ArmCheck.heading) && screen.recorder.shown.contains(ArmCheck.alarmOffLine)
+                && !screen.recorder.shown.contains(ArmCheck.heading) && screen.recorder.shown.contains(ArmCheck.cameraOffLine)
         }
         XCTAssertTrue(repeated, "the countdown repeats the list's lines: \(screen.recorder.shown)")
         rig.engine.cancelArming()

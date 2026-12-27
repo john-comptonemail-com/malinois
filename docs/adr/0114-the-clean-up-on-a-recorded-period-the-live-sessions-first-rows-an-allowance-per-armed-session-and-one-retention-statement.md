@@ -1,8 +1,8 @@
 # ADR 0114: The clean-up on a recorded period, the live session's first rows, an allowance per armed session, and one retention statement
 
-- **Status:** accepted (the owner's rulings on BACKLOG item 265's group 5, 2026-12-05: "all as you recommend, wording
-  approved", every question A and question 6's size 1 GB; "A" on gpt6.2-astra's design look; the revision's words
-  approved, "wording approved"; the design `docs/design/event-log-retention.md`). Decisions 4 and 5 changed in 1.16
+- **Status:** accepted (the developer's rulings on BACKLOG item 265's group 5, 2026-12-05:
+  every question A and question 6's size 1 GB; and on gpt6.2-astra's design look; the revision's words
+  approved; the design `docs/design/event-log-retention.md`). Decisions 4 and 5 changed in 1.16
   (ADR 0117, decisions 1 and 3): another device's sustained-activity copies go first among its copies, a record past
   its allowance that still has its file goes with the records waiting to upload, and the allowance's entry waits for
   new events to go to the verified account; the size limit no longer removes a Vision still, so the limit below of an
@@ -111,3 +111,37 @@ only after a pull, and sent everything bound to the account again when it found 
   0055 (the defaults' 12 months), ADR 0109 (decision 7), ADR 0035 (decision 2's order), ADR 0088 (copies first in the
   incident budget), ADR 0069 and ADR 0067 (every retention statement in every bundle), ADR 0097 (a record's files never
   uploaded) and ADR 0076 (the 20 newest synced records) point here.
+
+## Amendment (2026-12-22, 1.17): what the check of iCloud's copies finds goes on the record
+
+BACKLOG item 290's number 25 (the developer, 2026-12-22). That iCloud's copies are gone can be the
+tampering itself, and only Home's line said it, which the next ARM takes away. Now an entry says it too, and Home counts it as new
+(ADR 0018): "12 of this iPhone's events were missing from iCloud and will upload again", each time the check sends some again; and after
+a reset of iCloud's protected data, once a run of the app and only where something goes up again, "iCloud's protected data was reset,
+which cleared the cloud copies. This iPhone's events will upload again.", with no number, which would grow as a log that waited for
+the unlock is read. With iCloud backup off the entry says "... were missing from iCloud. They will upload once iCloud backup is on." The reset's entry
+has no such form yet. The
+two answers that send nothing again, another account and an account that can't be confirmed, stay Home's line alone. Tests:
+`Item290AfterSettingsTests`.
+
+Amended 2026-12-23 (1.17, BACKLOG 290): decision 4's order holds for records the owner has seen. A record marked "You (disarm)" goes
+first only once the Event Log has been opened after it; until then it has the place of any other record of its class, since the mark says
+that the correct PIN followed, not who entered it. And in the status budget the first ten wrong-PIN entries of this phone that nobody has
+seen are passed over, as the live session's first rows are, until the Event Log has been opened. Ten, so that most of the budget stays
+free. Tests: `Item290FullLogTests`.
+
+Amended 2026-12-23 (1.17, BACKLOG 290): **which of a long handling's photos go.** Decision 4's order took them from the oldest on, so on a full log somebody who came
+in the middle of a long noise was in none of the photos that were left, while its beginning and its end were. Now, among the photos of one handling, each time the one
+goes whose neighbours in the log are closest together in time, so that those left are spread over the whole of it: in eight hours with
+a photo every 20 seconds and 450 places about one a minute. A handling's first record, with its count, and its last go only when no photo between any may, the
+oldest first. **Of photos alike close, those that iCloud has go first,** so what is on this iPhone alone stands better. No stretch of the night is emptied for
+it: taken all before the others, they would leave a visit from before a network was cut in no photo on this iPhone. The classes, their order, and what is
+never taken are as they were; so is the order for the 2 GB of photos and clips, which takes a flood's oldest first. Test: `Item290LongFloodTests`.
+
+Amended 2026-12-24 (1.17, BACKLOG 290; approved by the developer, 2026-12-24): **of a long handling's records, those that have no picture go before its photos,** the closest
+together first; its first record and its last stay as above. A record has none where the attempt failed and there is no file, no thumbnail and no receipt of an upload. The
+failure alone does not say so, since a photo can still come late, and a record with neither a photo nor a failure counts as a photo: it is not finished. Test: the same.
+
+Amended 2026-12-24 (1.17, BACKLOG 290; approved by the developer, 2026-12-24): the record of a flood that still goes on, which counts its triggers, is never taken; once the flood is
+over it goes with the floods, as before. Nor is an event whose photo or clip is still being taken. And a persistent noise that nothing joined (ADR 0127) has none of the 50 places of
+an armed session's first incidents. Tests: `Item290LongFloodTests`, `Item290NoiseThatPersistsTests`.

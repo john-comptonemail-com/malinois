@@ -319,6 +319,16 @@ final class Item122SetAsideLogTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("Media").appendingPathComponent(named)), Data([0xFF, 0xD8, 0x01]))
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("Media").appendingPathComponent(other).path),
                        "a photo it does not name stays out")
+        let photo = media.appendingPathComponent(named)
+        XCTAssertEqual(try? Data(contentsOf: photo), Data([0xFF, 0xD8, 0x01]), "the photo is still on the iPhone")
+        XCTAssertEqual(try? Data(contentsOf: file), bytes, "and so is the set-aside log")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: photo.path)   // it can't be copied
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: photo.path) }
+        let shares = scratch.appendingPathComponent("shares", isDirectory: true)
+        XCTAssertThrowsError(try SetAsideLogShare.zip(of: SetAsideLog(url: file), mediaDirectory: media, temporaryDirectory: shares),
+                             "no ZIP that lacks a photo its README says it has")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: shares.path), [], "and nothing of it is left")
     }
 
     // MARK: - The words
@@ -332,6 +342,10 @@ final class Item122SetAsideLogTests: XCTestCase {
     /// clips as a matter of course.
     func testTheWordsAreTheOwnersApprovedOnes() {
         XCTAssertEqual(SetAsideLogWords.home, "Malinois set aside an event log it couldn't read. It's at the top of the Event Log.")
+        // With more than one, their number (full-189; the owner, 2026-12-22: "Approve all"). Red: a second changed nothing on Home.
+        XCTAssertEqual(SetAsideLogWords.home(of: 1), SetAsideLogWords.home)
+        XCTAssertEqual(SetAsideLogWords.home(of: 2),
+                       "Malinois set aside 2 event logs it couldn't read. They're at the top of the Event Log.")
         XCTAssertEqual(SetAsideLogWords.title, "Set-aside log")
         XCTAssertEqual(SetAsideLogWords.explanation, "This log couldn't be read as a whole, so Malinois set it aside and started a new "
                        + "one. These are the records it could read. Except any marked below, they are not in your event log. A "
@@ -364,7 +378,7 @@ final class Item122SetAsideLogTests: XCTestCase {
     func testHomeSaysSoWhileAnyIsKept() throws {
         let home = try source("Malinois/Views/HomeView.swift")
         XCTAssertTrue(home.contains("if !eventStore.setAsideLogs.isEmpty {"))
-        XCTAssertTrue(home.contains("Label(SetAsideLogWords.home,"))
+        XCTAssertTrue(home.contains("SetAsideLogWords.home(of: eventStore.setAsideLogs.count)"))   // their number (full-189)
         XCTAssertFalse(home.contains("if eventStore.logWasQuarantined {"), "no longer only at the launch that set it aside")
     }
 
@@ -375,7 +389,8 @@ final class Item122SetAsideLogTests: XCTestCase {
     func testTheEventLogListsThemAtItsTop() throws {
         let log = try source("Malinois/Views/EventLogView.swift")
         XCTAssertTrue(log.contains(
-            "if eventStore.events.isEmpty && eventStore.setAsideLogs.isEmpty && deleteNotices.isEmpty && pullNotices.isEmpty {"))
+            "if eventStore.events.isEmpty && eventStore.setAsideLogs.isEmpty && deleteNotices.isEmpty && pullNotices.isEmpty\n"
+                + "                && unreadableNotices.isEmpty {"))   // the last since BACKLOG 290's second round
         XCTAssertTrue(log.contains("ForEach(eventStore.setAsideLogs) { setAside in"))
         XCTAssertTrue(log.contains("SetAsideLogView(log: setAside)"))
     }
@@ -386,7 +401,7 @@ final class Item122SetAsideLogTests: XCTestCase {
         XCTAssertTrue(screen.contains("EventDetailView(event: record, setAside: true)"))
         let detail = try source("Malinois/Views/EventDetailView.swift")
         XCTAssertTrue(detail.contains("var setAside = false"))
-        XCTAssertTrue(detail.contains("if !setAside {"), "no Share of its own")
+        XCTAssertTrue(detail.contains("if !setAside, !current.staysByItsKind {"), "no Share of its own")
         XCTAssertTrue(detail.contains("if !setAside, current.mayLackAFileHere"), "no download")
     }
 
@@ -770,7 +785,9 @@ final class Item122SetAsideLogTests: XCTestCase {
     }
 
     /// A guard, green before the fix and after: a log whose photos the event log names too goes alone, as its
-    /// confirmation says ("only it names"), and there is nothing to tell.
+    /// confirmation says ("only it names"), and there is nothing to tell. So does one whose photo an event names that could not be
+    /// saved yet, as on a full iPhone, where the owner may well delete a set-aside log to make room (BACKLOG 290, the audit's
+    /// 223), and one whose photo only the note of a capture still being saved names (224).
     func testDeleteOfALogWhosePhotosOthersNameHasNothingToTell() async throws {
         let (store, log, photo) = try storeWithALogNamingAPhoto()
         var live = event(4)
@@ -781,6 +798,30 @@ final class Item122SetAsideLogTests: XCTestCase {
         XCTAssertEqual(deleted, .deleted)
         XCTAssertEqual(store.setAsideDeletionsToTell, [])
         XCTAssertTrue(FileManager.default.fileExists(atPath: photo.path), "the event log's photo stays")
+
+        let capture = event(5)
+        store.add(capture)
+        store.drainIOForTesting()
+        let stored = await store.store(.still(Data([0xFF, 0xD8, 0x02])), ext: "jpg", attachingTo: capture, camera: "front")
+        let saving = photo.deletingLastPathComponent().appendingPathComponent(try XCTUnwrap(stored).filename)
+        let unsaved = photo.deletingLastPathComponent().appendingPathComponent("\(UUID().uuidString).jpg")
+        try Data([0xFF, 0xD8, 0x03]).write(to: unsaved)
+        var inMemory = event(6)
+        inMemory.mediaFilename = unsaved.lastPathComponent
+        store.switchesForTesting.logSaveFails = true
+        defer { store.switchesForTesting.logSaveFails = false }
+        store.add(inMemory)
+        store.drainIOForTesting()
+        let onDisk = Set(try JSONDecoder().decode([Event].self, from: Data(contentsOf: try logURL())).flatMap(\.storedMediaNames))
+        XCTAssertTrue(onDisk.isDisjoint(with: [saving.lastPathComponent, unsaved.lastPathComponent]),
+                      "the log on disk names neither - a control")
+        let second = log.deletingLastPathComponent().appendingPathComponent("events.corrupt-1762520100.json")
+        try JSONEncoder().encode([recorded(saving.lastPathComponent, minute: 2), recorded(unsaved.lastPathComponent, minute: 3)])
+            .write(to: second)
+        let deletedToo = await store.deleteSetAsideLog(SetAsideLog(url: second))
+        XCTAssertEqual(deletedToo, .deleted, "the second log goes - a control")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: unsaved.path), "the photo of an event not saved yet stays")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: saving.path), "the photo of a capture still being saved stays")
     }
 
     /// A guard, green before the fix and after: a log that names no photo or clip on the phone goes alone, with another
@@ -887,16 +928,21 @@ final class Item122SetAsideLogTests: XCTestCase {
         XCTAssertTrue(shown.contains("Nothing was deleted."), "\(shown)")
     }
 
-    /// The control: after a whole delete the Event Log, laid out the same way, has no notice.
+    /// The control: after a whole delete the Event Log, laid out the same way, has no notice. Before it, the log is listed there with
+    /// its number of records: that row is the only way to its events, to read, send or delete them, and Home says that it is there
+    /// (BACKLOG 290, the audit's 357).
     func testTheEventLogSaysNothingAfterAWholeDelete() async throws {
         let (store, log, photo) = try storeWithALogNamingAPhoto()
         store.add(event(1))
         store.drainIOForTesting()
+        let row = SetAsideLogWords.row(setAsideAt: SetAsideLog(url: log).setAsideAt, records: 1, unreadable: 0)
+        _ = try await shownOnScreen(eventLog(of: store), until: { $0.contains(row) })
         let deleted = await store.deleteSetAsideLog(SetAsideLog(url: log))
         XCTAssertEqual(deleted, .deleted)
         XCTAssertFalse(FileManager.default.fileExists(atPath: photo.path), "the photo only it named went")
         let shown = try shownOnScreen(eventLog(of: store)).shown
         XCTAssertFalse(shown.contains(Self.leftTitle) || shown.contains(Self.notDeletedTitle), "\(shown)")
+        XCTAssertFalse(shown.contains { $0.hasPrefix(SetAsideLogWords.title) }, "the log is no longer listed: \(shown)")
     }
 
     /// The notice goes when the owner presses its OK, on the Event Log laid out for real: the row leaves the screen, and
@@ -974,11 +1020,11 @@ final class Item122SetAsideLogTests: XCTestCase {
         XCTAssertEqual(detail.components(separatedBy: "Heartbeat.showsLastHeard(for: current, pro: entitlements.proActive, "
                                          + "setAside: setAside)").count - 1, 2, "the read and the row")
         XCTAssertTrue(detail.contains("guard !setAside, entitlements.proActive else { return nil }"), "no hold reason")
-        XCTAssertTrue(detail.contains("let held = holdReason != nil, recordOnly = current.filesStayOnThisPhone == true"))
+        XCTAssertTrue(detail.contains("let held = holdReason != nil || current.staysByItsKind, recordOnly = current.onlyItsRecordIsKnownSynced"))
         XCTAssertTrue(detail.contains("current.cloudSyncState.badge(held: held, setAside: setAside, recordOnly: recordOnly)"))
         let row = try source("Malinois/Views/EventLogView.swift")
         XCTAssertTrue(row.contains("guard !setAside, entitlements.proActive else { return nil }"), "no hold note")
-        XCTAssertTrue(row.contains("let held = holdReason != nil, recordOnly = event.filesStayOnThisPhone == true"))
+        XCTAssertTrue(row.contains("let held = holdReason != nil || event.staysByItsKind, recordOnly = event.onlyItsRecordIsKnownSynced"))
         XCTAssertTrue(row.contains("event.cloudSyncState.badge(held: held, setAside: setAside, recordOnly: recordOnly)"))
         let screen = try source("Malinois/Views/SetAsideLogView.swift")
         XCTAssertTrue(screen.contains("EventRow(event: record, setAside: true, alsoInLog: alsoInLog)"))
@@ -1031,18 +1077,22 @@ final class Item122SetAsideLogTests: XCTestCase {
     }
 
     /// The event's screen of a set-aside record the event log also has shows no iCloud row; that of a record only the
-    /// set-aside log has, laid out the same way, shows its own.
+    /// set-aside log has, laid out the same way, shows its own. It shows the event as the set-aside log has it: the event log's copy came
+    /// back without its photo, and in its place the photo would be shown nowhere (BACKLOG 290, the audit's 353).
     func testTheEventScreenOfASetAsideRecordTheEventLogAlsoHasShowsNoBadge() throws {
         let rig = makeScreenRig()
-        let onlyThere = event(1), inBoth = event(2)
+        let onlyThere = event(1)
+        var inBoth = event(2)
         var uploaded = inBoth
         uploaded.cloudSyncState = .synced
+        inBoth.primaryCamera = "front"   // the photo's camera, which only the set-aside log's copy has
         rig.store.add(uploaded)
         rig.store.drainIOForTesting()
         let alone = try shownOnScreen(screenOf(NavigationStack { EventDetailView(event: onlyThere, setAside: true) }, rig)).shown
         XCTAssertTrue(alone.contains("Local only"), "the screen is laid out: \(alone)")
         let both = try shownOnScreen(screenOf(NavigationStack { EventDetailView(event: inBoth, setAside: true) }, rig)).shown
         XCTAssertTrue(both.filter(Self.badges.contains).isEmpty, "\(both)")
+        XCTAssertTrue(both.contains("Front camera"), "the event as the set-aside log has it: \(both)")
     }
 
     /// The guard: the event's screen of a set-aside record only that log has keeps its badge, "Synced when set aside" for
@@ -1541,7 +1591,8 @@ final class Item122SetAsideLogTests: XCTestCase {
         var named = only
         named.mediaFilename = "e.jpg"
         named.secondaryMediaFilename = "f.mov"
-        XCTAssertEqual(SetAsideLogShare.liveMedia(of: [only, named]), ["e.jpg", "f.mov"])
+        named.visionReferenceFilename = "g.jpg"   // the picture Vision compared with, a photo like the others (the audit's 388)
+        XCTAssertEqual(SetAsideLogShare.liveMedia(of: [only, named]), ["e.jpg", "f.mov", "g.jpg"])
     }
 
     /// Share's folder, through the real search of the log's bytes: its own photo goes; one the current log names stays
@@ -1997,7 +2048,9 @@ final class Item122SetAsideLogTests: XCTestCase {
     /// Codex 1 of the second full review of 1.12: with the owner's Face ID or Touch ID unlock on, a face or finger opens
     /// the Event Log, and a set-aside log's Delete asked for a confirmation only, so a face or finger could delete the log
     /// and its photos and clips, where SECURITY.md says one opens read surfaces only. The log's screen laid out for real:
-    /// Delete opens the PIN pad, not the confirmation, and deletes nothing. Written before the fix, red at that commit.
+    /// Delete opens the PIN pad, not the confirmation, and deletes nothing. Written before the fix, red at that commit. Here and
+    /// in the tests below, what is pressed is the button's own action, where it was a second copy of it (BACKLOG 290, the
+    /// audit's 346).
     func testDeleteOnTheScreenOpensThePINPadAndNotTheConfirmation() async throws {
         try setThePIN()
         defer { KeychainService.wipeStalePINData() }
@@ -2113,7 +2166,7 @@ final class Item122SetAsideLogTests: XCTestCase {
     /// unlock as the owner set it and shows no such caption.
     func testDeletesPadOffersNoFaceOrFinger() async throws {
         try setThePIN()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         defer {
             settings.biometricUnlock = false
             BiometricBinding.canEvaluateForTesting = nil
@@ -2360,7 +2413,7 @@ final class Item122SetAsideLogTests: XCTestCase {
 
     /// An engine on `store`, on the free tier, as the screens' rigs make one.
     private func engine(on store: EventStore) -> MonitoringEngine {
-        TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
+        TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
                                              camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
                                              timing: EngineCharacterizationTests.fastTiming))
     }
@@ -2411,7 +2464,7 @@ final class Item122SetAsideLogTests: XCTestCase {
 
     /// The screen of the set-aside log at `log`, laid out in a window with what the app gives it: the store, and the
     /// settings a PIN pad reads.
-    private func deleteScreen(of log: URL, store: EventStore, settings: AppSettings = AppSettings()) throws -> DeleteScreen {
+    private func deleteScreen(of log: URL, store: EventStore, settings: AppSettings = AppSettings(alarm: true)) throws -> DeleteScreen {
         let recorder = OnScreenRecorder()
         let phase = TestPhase()
         let entitlements = ProEntitlements(resolvedAs: .free)
@@ -2660,7 +2713,7 @@ final class Item122SetAsideLogTests: XCTestCase {
     private func eventLog(of store: EventStore) -> some View {
         let cloud = CloudExfiltrator()
         let entitlements = ProEntitlements(resolvedAs: .free)
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: cloud,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(), entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
         return NavigationStack { EventLogView() }
@@ -2684,7 +2737,7 @@ final class Item122SetAsideLogTests: XCTestCase {
     private func makeScreenRig() -> ScreenRig {
         let store = EventStore()
         let entitlements = ProEntitlements(resolvedAs: .free)
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
         return ScreenRig(store: store, engine: engine, entitlements: entitlements)

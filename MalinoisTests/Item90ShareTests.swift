@@ -221,19 +221,21 @@ final class Item90ShareTests: XCTestCase {
     /// sheets after it did. And iOS asks a sheet's items as soon as it opens. The screen laid out in a window and Share
     /// pressed twice: each sheet carries a bundle of its own, and neither, left standing, signs an export statement; a
     /// destination picked in the first (its operation run, as iOS would) signs one, and the bundle's folder goes with
-    /// the sheet.
+    /// the sheet. The ZIP made for it shows the event's armed session, when Malinois was armed and disarmed: with the event
+    /// alone, nothing would say what was left out (BACKLOG 290, the audit's 326).
     func testOnTheScreenEachSheetCarriesTheBundleAndOneLeftStandingSignsNothing() async throws {
         TestIsolation.setUp(folderPrefix: "Item90ShareScreen")
         defer { TestIsolation.tearDown() }
         let (signer, _) = try makeSigner()
         await signer.certifyIfNeeded(records: [])
-        let record = trip(1)
-        await signer.logWritten(generation: 1, events: [record])
+        let armed = status(0, "armed"), record = trip(1), disarmed = status(2, "disarmed")
+        await signer.logWritten(generation: 1, events: [disarmed, record, armed])
         let exporter = EvidenceExporter(signer: signer, mediaDirectory: folder, temporaryDirectory: folder.appendingPathComponent("tmp"))
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         let entitlements = ProEntitlements(resolvedAs: .free)
         let store = EventStore()
-        store.add(record)
+        // Before the engine is made, which would name them as of no armed session.
+        for event in [armed, record, disarmed] { store.add(event) }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
@@ -264,14 +266,16 @@ final class Item90ShareTests: XCTestCase {
             XCTAssertFalse(bundles.contains { $0 === bundle }, "sheet \(sheet), a bundle of its own")
             bundles.append(bundle)
             try await Task.sleep(for: .seconds(1))   // the asks iOS makes of a sheet as it opens
-            XCTAssertEqual(signatures(), sheet, "sheet \(sheet), left standing: no export statement signed")
+            // Three for the log's records, and from the second sheet on the first one's export statement.
+            XCTAssertEqual(signatures(), 2 + sheet, "sheet \(sheet), left standing: no export statement signed")
             if sheet == 1 {
                 // AirDrop picked: the sheet's operation, on a thread of its own.
                 let made = await withCheckedContinuation { continuation in
                     DispatchQueue.global().async { continuation.resume(returning: bundle.madeBundle(for: .airDrop)) }
                 }
                 let zip = try XCTUnwrap(made)
-                XCTAssertEqual(signatures(), 2, "the export statement, signed for the destination picked")
+                XCTAssertEqual(signatures(), 4, "the export statement, signed for the destination picked")
+                XCTAssertEqual(try shownByTheLastExport(), [1...3], "the ZIP shows the event with its armed and disarmed entries")
                 host.dismiss(animated: false)
                 try await waitUntil("sheet 1's bundle gone with it") {
                     !FileManager.default.fileExists(atPath: zip.deletingLastPathComponent().path)
@@ -281,6 +285,69 @@ final class Item90ShareTests: XCTestCase {
             }
             try await waitUntil("sheet \(sheet) closed") { host.presentedViewController == nil }
         }
+    }
+
+    /// Share on the screen of an event that both cameras caught: both photos go, the first camera's and then the second's, and the ZIP
+    /// shows, with the event, that Malinois was armed before it and disarmed after it. Otherwise whoever is sent the evidence gets one
+    /// photo of the two, perhaps not the one with the face, or a ZIP in which nothing says that Malinois was armed; and nobody is told
+    /// (BACKLOG 290, the audit's 354 and 355).
+    func testSharingAnEventBothCamerasCaughtSendsBothPhotosAndTheZIPShowsItsArmedSession() async throws {
+        TestIsolation.setUp(folderPrefix: "Item90ShareBoth")
+        defer { TestIsolation.tearDown() }
+        let store = EventStore()
+        let media = store.mediaDirectory
+        let photos = [UUID().uuidString + ".jpg", UUID().uuidString + ".jpg"]
+        for name in photos { try Data("the photo \(name)".utf8).write(to: media.appendingPathComponent(name)) }
+        let start = TestApp.date(2026, 10, 31, 1, 2)
+        var armed = Event(startDate: start.addingTimeInterval(-60), endDate: start.addingTimeInterval(-60), triggeredSensors: [],
+                          stateChange: "armed")
+        var event = Event(startDate: start, endDate: start.addingTimeInterval(5), triggeredSensors: [.motion], mediaFilename: photos[0],
+                          secondaryMediaFilename: photos[1], primaryCamera: "front", secondaryCamera: "rear")
+        var disarmed = Event(startDate: start.addingTimeInterval(60), endDate: start.addingTimeInterval(60), triggeredSensors: [],
+                             stateChange: "disarmed")
+        armed.armedSession = "S"
+        event.armedSession = "S"
+        disarmed.armedSession = "S"
+        for one in [armed, event, disarmed] { store.add(one) }
+        let signer = EvidenceSigner(file: file, keys: FakeKeyService(chain: try TestAttestationChain()), mediaDirectory: media,
+                                    app: "1.17 (99)", retryAfter: 0)
+        await signer.certifyIfNeeded(records: [])
+        await signer.logWritten(generation: 1, events: store.events)
+        XCTAssertEqual(signatures(), 3, "each of the three is signed - a control")
+        let exporter = EvidenceExporter(signer: signer, mediaDirectory: media, temporaryDirectory: folder.appendingPathComponent("tmp"))
+        let entitlements = ProEntitlements(resolvedAs: .free)
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
+                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          timing: EngineCharacterizationTests.fastTiming))
+        let recorder = OnScreenRecorder()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
+                                  "the test host has no window scene")
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let host = UIHostingController(rootView: NavigationStack { EventDetailView(event: event) }
+            .environmentObject(store).environmentObject(engine).environmentObject(entitlements)
+            .environment(\.evidenceExporter, exporter).environment(\.onScreenRecorder, recorder))
+        window.rootViewController = host
+        window.isHidden = false
+        defer {
+            host.dismiss(animated: false)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await waitUntil("Share on the screen") { recorder.actions["Share evidence"] != nil }
+        recorder.actions["Share evidence"]?()
+        try await waitUntil("the share sheet") { !recorder.shared.isEmpty && host.presentedViewController != nil }
+        let sent = try XCTUnwrap(recorder.shared.first)
+        XCTAssertEqual(sent.compactMap { ($0 as? URL)?.lastPathComponent }, photos, "both cameras' photos, the first camera's first")
+        let bundle = try XCTUnwrap(sent.last as? EvidenceBundleItem, "and the ZIP - a control")
+        let made = await withCheckedContinuation { continuation in   // AirDrop picked: the sheet's operation, on a thread of its own
+            DispatchQueue.global().async { continuation.resume(returning: bundle.madeBundle(for: .airDrop)) }
+        }
+        XCTAssertNotNil(made, "made for the destination picked - a control")
+        let statement = try XCTUnwrap(file.read()?.last { $0.kind == .signature }?.statement, "what was signed for it - a control")
+        guard case .export(let export) = try EvidenceForm.read(statement) else { return XCTFail("no export statement - a control") }
+        XCTAssertEqual(export.shown.flatMap(\.counters).reduce(0) { $0 + $1.count }, 3,
+                       "the ZIP shows the event, and that Malinois was armed and disarmed")
     }
 
     // MARK: - What Share sends
@@ -335,7 +402,7 @@ final class Item90ShareTests: XCTestCase {
     func testTheLaunchHandsTheExporterTheSignerAndTheMediaFolder() {
         TestIsolation.setUp(folderPrefix: "Item90ShareLaunch")
         defer { TestIsolation.tearDown() }
-        let services = MalinoisApp.makeServices(settings: AppSettings(), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
                                                 relaySend: { _ in })
         XCTAssertTrue(services.evidenceExporter.signer === services.evidenceSigning.signer, "the signer that signs the log")
         XCTAssertEqual(services.evidenceExporter.mediaDirectory, services.eventStore.mediaDirectory)
@@ -363,7 +430,7 @@ final class Item90ShareTests: XCTestCase {
         defer { TestIsolation.tearDown() }
         let left = FileManager.default.temporaryDirectory.appendingPathComponent("MalinoisExport-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
-        let services = MalinoisApp.makeServices(settings: AppSettings(), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
                                                 relaySend: { _ in })
         var waited = 0
         while FileManager.default.fileExists(atPath: left.path), waited < 1_000 {   // the sweep runs in the background
@@ -388,7 +455,19 @@ final class Item90ShareTests: XCTestCase {
 
     private func sheet() -> UIActivityViewController { UIActivityViewController(activityItems: [], applicationActivities: nil) }
 
+    private func status(_ minute: Int, _ kind: String) -> Event {
+        let start = TestApp.date(2026, 10, 31, 1, minute)
+        return Event(startDate: start, endDate: start, triggeredSensors: [], stateChange: kind)
+    }
+
     private func signatures() -> Int? { file.read()?.filter { $0.kind == .signature }.count }
+
+    /// The counters of the statements that the last signature, an export statement, says its ZIP shows; none when it is another.
+    private func shownByTheLastExport() throws -> [ClosedRange<UInt32>] {
+        let last = try XCTUnwrap(file.read()?.last { $0.kind == .signature }?.statement)
+        guard case .export(let export) = try EvidenceForm.read(last) else { return [] }
+        return export.shown.flatMap(\.counters)
+    }
 
     /// Lets the main run loop turn until `condition` holds, pressing `button`, when given, every half second meanwhile;
     /// stops the test after `timeout`.

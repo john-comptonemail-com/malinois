@@ -44,12 +44,12 @@ final class Item82BiometricWordingTests: XCTestCase {
                        + "Tied to the fingers enrolled now: if one is added or removed, this turns off until you turn it "
                        + "on again.")   // ADR 0056
         XCTAssertEqual(kind.recoveryNeedsPasscode,
-                       "Recovery requires a device passcode. Set one in iOS Settings → Touch ID & Passcode, then tap Try Again.")
+                       "Recovery requires a device passcode. Set one in iOS Settings → Touch ID & Passcode, then come back and try again.")
         XCTAssertEqual(kind.guidedAccessCaption, "Touch ID is unavailable during Guided Access - enter your PIN.")
     }
 
-    /// A Face ID iPhone keeps today's words.
-    func testAFaceIDIPhoneKeepsTodaysWords() {
+    /// The four texts on a Face ID iPhone. The reset's since 1.17 without the button that is gone on the return (A23, full-268).
+    func testAFaceIDIPhoneIsToldAboutFaceID() {
         let kind = BiometricKind.faceID
         XCTAssertEqual(kind.unlockToggleTitle, "Face ID unlock")
         XCTAssertEqual(kind.unlockToggleCaption,
@@ -58,7 +58,7 @@ final class Item82BiometricWordingTests: XCTestCase {
                        + "Tied to the faces enrolled now: if one is added or removed, this turns off until you turn it "
                        + "on again.")   // ADR 0056
         XCTAssertEqual(kind.recoveryNeedsPasscode,
-                       "Recovery requires a device passcode. Set one in iOS Settings → Face ID & Passcode, then tap Try Again.")
+                       "Recovery requires a device passcode. Set one in iOS Settings → Face ID & Passcode, then come back and try again.")
         XCTAssertEqual(kind.guidedAccessCaption, "Face ID is unavailable during Guided Access - enter your PIN.")
     }
 

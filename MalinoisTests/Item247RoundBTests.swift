@@ -44,12 +44,14 @@ final class Item247RoundBTests: XCTestCase {
     // MARK: - D1: the charger under the "Calibrated" card
 
     /// On battery at go-live the camera stands down (Auto); plugged in under the card, it warms, as charging keeps it
-    /// ready, with the Power tripwire off (on, the plug-in trips and the response sets the camera right).
+    /// ready, with the Power tripwire off (on, the plug-in trips and the response sets the camera right). The three tests of a
+    /// charger that is heard tell it by iOS's own notice: a Malinois that no longer listened left Vision without its camera on a
+    /// charger, and the camera running on battery (BACKLOG 290, the audit's 26).
     func testAPlugInUnderTheCalibratedCardWarmsTheCamera() {
         let rig = makeRig(charging: false, card: 30)
         underTheCard(rig)
         let warmed = rig.camera.warmUps.count
-        rig.engine.handleBatteryStateChange(charging: true)
+        IOSNotice.charger(true, rig.engine)
         XCTAssertTrue(pump(until: { rig.camera.warmUps.count > warmed }, timeout: 2), "warmed for the armed session")
     }
 
@@ -59,7 +61,7 @@ final class Item247RoundBTests: XCTestCase {
         let rig = makeRig(charging: true, card: 30)
         underTheCard(rig)
         let stoodDown = rig.camera.shutDowns
-        rig.engine.handleBatteryStateChange(charging: false)
+        IOSNotice.charger(false, rig.engine)
         XCTAssertTrue(pump(until: { rig.camera.shutDowns > stoodDown }, timeout: 2), "stood down on battery")
     }
 
@@ -71,7 +73,7 @@ final class Item247RoundBTests: XCTestCase {
         XCTAssertTrue(pump(until: { rig.engine.state == .armed }, timeout: 5), "armed")
         pump(until: { false }, timeout: 0.3)   // what going live owed has come
         let warmed = rig.camera.warmUps.count
-        rig.engine.handleBatteryStateChange(charging: true)
+        IOSNotice.charger(true, rig.engine)
         XCTAssertTrue(pump(until: { rig.camera.warmUps.count > warmed }, timeout: 2), "warmed while watching")
     }
 
@@ -150,7 +152,7 @@ final class Item247RoundBTests: XCTestCase {
                          timing base: EngineTiming = EngineCharacterizationTests.fastTiming) -> Rig {
         var timing = base
         timing.calibrationReview = card
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.captureMode = .photo

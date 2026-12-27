@@ -129,6 +129,24 @@ final class Item265SignatureFileLinkTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: file.url), Data())
     }
 
+    /// The iPhone is full: the signature file opens and its line can't be written. The signature must not count as saved:
+    /// Malinois would take the event for signed though its signature is nowhere (BACKLOG 290, the audit's 315). The file's
+    /// descriptor is made read-only once it is open, so the write itself fails, as it does with no space left.
+    func testALineTheDiskRefusesIsNotCountedAsWritten() throws {
+        let path = file.url.path
+        EvidenceSignatureFile.protectionForTesting = { descriptor in
+            let readOnly = open(path, O_RDONLY)
+            guard readOnly >= 0 else { return false }
+            defer { close(readOnly) }
+            return dup2(readOnly, descriptor) == descriptor
+        }
+        XCTAssertFalse(file.append(Self.line), "a line that isn't in the file counts as written")
+        XCTAssertEqual(try Data(contentsOf: file.url), Data(), "nothing was written - a control")
+        EvidenceSignatureFile.protectionForTesting = nil
+        XCTAssertTrue(file.append(Self.line), "with room again, the same line is written - a control")
+        XCTAssertEqual(file.read(), [Self.line], "and it is in the file - a control")
+    }
+
     /// The launch's question counts a link, or anything that is not a plain file, as evidence, and a file it cannot read
     /// yet (sealed) too; a plain file of key lines only, once readable, shows none. A second launch before the recovery
     /// screen finds the link where it was, and counts it again (-43, -47).

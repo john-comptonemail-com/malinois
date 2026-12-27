@@ -139,7 +139,7 @@ final class Item166ReviewTests: XCTestCase {
     /// An engine over `store` whose Pro check has answered `pro`, with `enrollment`'s grant; evidence pushes stay
     /// pending (no CloudKit in the Simulator).
     private func engine(over store: EventStore, enrollment: CloudEnrollment, pro: ProEntitlements) -> MonitoringEngine {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
@@ -249,7 +249,7 @@ final class Item166ReviewTests: XCTestCase {
         let verified = await enrollment.enroll(account: "account-a", resolve: { "account-a" })
         XCTAssertTrue(verified, "a verified installation")
         let store = EventStore(switchesForTesting: switches)
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         let cloud = CloudExfiltrator(enrollment: enrollment)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
@@ -598,7 +598,7 @@ final class Item166ReviewTests: XCTestCase {
         try log.write(to: root.appendingPathComponent("events.json"))
 
         let store = EventStore(switchesForTesting: switches)
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         let cloud = CloudExfiltrator(enrollment: enrollment)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
@@ -1206,7 +1206,7 @@ final class Item166ReviewTests: XCTestCase {
         let enrollment = CloudEnrollment(file: root.appendingPathComponent("grant/state.json"), authenticate: { _ in true })
         let store = EventStore(switchesForTesting: switches)
         XCTAssertTrue(store.hasReadTheLog, "the restored log was read")
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
@@ -1238,7 +1238,7 @@ final class Item166ReviewTests: XCTestCase {
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         let enrollment = CloudEnrollment(file: root.appendingPathComponent("grant/state.json"), authenticate: { _ in true })
         let store = EventStore(switchesForTesting: switches)
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
@@ -1291,7 +1291,7 @@ final class Item166ReviewTests: XCTestCase {
         EventStore.rootOverrideForTesting = root
         XCTAssertTrue(store.hasReadTheLog, "the relaunch read the log")
         let enrollment = CloudEnrollment(file: image.appendingPathComponent("grant/state.json"), authenticate: { _ in true })
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
@@ -1332,7 +1332,7 @@ final class Item166ReviewTests: XCTestCase {
         let enrollment = CloudEnrollment(file: grant.appendingPathComponent("state.json"), authenticate: { _ in true })
         let store = EventStore(switchesForTesting: switches)
         XCTAssertTrue(store.hasReadTheLog, "the restored log was read")
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
@@ -1374,7 +1374,7 @@ final class Item166ReviewTests: XCTestCase {
         XCTAssertFalse(store.hasReadTheLog, "the launch waits for the first unlock")
         store.mediaBudgetForTesting = 10
         let enrollment = CloudEnrollment(file: root.appendingPathComponent("grant/state.json"), authenticate: { _ in true })
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
@@ -1729,8 +1729,8 @@ final class Item166ReviewTests: XCTestCase {
     /// for all devices", while each iPhone keeps sending its own alerts to its own Apple Watch until its own switch is
     /// off (ADR 0043; README and SECURITY.md say so). Read as Settings shows it.
     func testTheAlertsCaptionSaysEachIPhoneKeepsAlertingItsOwnWatch() throws {
-        let shown = try settingsShownOnScreen()
-        let caption = try XCTUnwrap(shown.first { $0.hasPrefix("Alert every device on this iCloud account") },
+        let shown = try settingsShownOnScreen(.iCloud)
+        let caption = try XCTUnwrap(shown.first { $0.hasPrefix("When any device on this iCloud account") },
                                     "Settings shows no alerts caption: \(shown)")
         XCTAssertFalse(caption.contains("removes alerts for all devices"), caption)
         XCTAssertFalse(caption.contains("One switch for the whole account"), caption)

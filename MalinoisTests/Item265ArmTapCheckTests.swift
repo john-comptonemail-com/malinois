@@ -106,6 +106,33 @@ final class Item265ArmTapCheckTests: XCTestCase {
         phone.engine.cancelArming()
     }
 
+    /// iCloud is full, and says so of the check's record alone: the operation itself ends as a success. The arming list still names the full
+    /// iCloud. And where it ends without a word on the record, nothing is known: a full iCloud named before stays named. Taken for a save
+    /// that went through, the list could say "Nothing to fix" with nothing of the armed session able to leave the phone (BACKLOG 290, the
+    /// audit's 14).
+    func testTheRecordsOwnAnswerDecidesTheRealCheck() async throws {
+        let full = try await Rig.phone(), icloud = ICloudStandIn()
+        icloud.serve(full.cloud)
+        icloud.answer = { $0 is CKModifyRecordsOperation ? .refusesEach(.quotaExceeded) : .does }
+        full.engine.beginArming()
+        let named = await Rig.waitUntil(timeout: 3) { Rig.armCheck(full).contains(ArmCheck.iCloudFullLine) }
+        XCTAssertTrue(named, "the arming list names the full iCloud: \(Rig.armCheck(full))")
+        await settle()
+        XCTAssertEqual(icloud.recordChanges.count, 1, "the save alone: a refused record has nothing to delete")
+        full.engine.cancelArming()
+
+        let unsure = try await Rig.phone(), silent = ICloudStandIn()
+        try await noteAFullICloud(unsure)
+        silent.serve(unsure.cloud)
+        silent.answer = { $0 is CKModifyRecordsOperation ? .endsWithoutAWord : .does }
+        unsure.engine.beginArming()
+        let deleting = await Rig.waitUntil(timeout: 3) { silent.recordChanges.count == 2 }
+        XCTAssertTrue(deleting, "a control: the check is over, with the delete of a record that may be there")
+        await settle()
+        XCTAssertEqual(unsure.engine.uploadRefusalLine, ArmCheck.iCloudFullLine, "the full iCloud named before stays named")
+        unsure.engine.cancelArming()
+    }
+
     /// Control: the automatic re-arm after a relaunch, through the real recovery, checks nothing.
     func testControlTheAutomaticReArmChecksNothing() async throws {
         UserDefaults.standard.set(true, forKey: MonitoringEngine.pendingReArmKey)

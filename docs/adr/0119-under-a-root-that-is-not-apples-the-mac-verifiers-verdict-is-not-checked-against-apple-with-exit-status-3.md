@@ -1,7 +1,7 @@
 # ADR 0119: Under a root that is not Apple's, the Mac verifier's verdict is NOT CHECKED AGAINST APPLE, with exit status 3
 
-- **Status:** accepted (the owner, 2026-12-18: "Yes, all as recommended" on 1.16's security review, its finding D1, and
-  "Approve the wording"; BACKLOG item 284). It supersedes in part ADR 0070's section 6, "Then PASS (exit status 0) or
+- **Status:** accepted (the developer, 2026-12-18, on 1.16's security review by Mythos 5.2, its finding D1, and
+  the wording; BACKLOG item 284). It supersedes in part ADR 0070's section 6, "Then PASS (exit status 0) or
   the problems (1) … Status 2 when nothing was checked", for a bundle that checks out under a root given with `--root`
   that is not Apple's as built in.
 - **Date:** 2026-12-18

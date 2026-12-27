@@ -223,7 +223,7 @@ final class Item248RoundM3Tests: XCTestCase {
         cloud.accountIdentityForTesting = { "account-a" }
         cloud.accountStatusForTesting = .available
         cloud.saveAttemptForTesting = { _ in }   // the alert's push goes through
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudBackup = true
         settings.gracePeriodSeconds = 60   // the owed re-arm's countdown outlasts the test
         let launch = try launchAfterAKill(settings: settings, cloud: cloud, entitlements: ProEntitlements(resolvedAs: .trial))
@@ -247,7 +247,7 @@ final class Item248RoundM3Tests: XCTestCase {
         let enrollment = try await verifiedEnrollment()
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "account-a" }
-        let stored = AppSettings()
+        let stored = AppSettings(alarm: true)
         stored.cloudBackup = true
         stored.save()
         let canary = canaryFolder.appendingPathComponent("canary")
@@ -362,12 +362,9 @@ final class Item248RoundM3Tests: XCTestCase {
         XCTAssertFalse(rig.engine.notificationAskDue, "alerts off: no invitation")
     }
 
-    /// Settings reads the notifications again after the alerts switch's change lands and after the permission's answer,
-    /// and Home when Settings closes, so a refusal just given shows on Home. Red: neither read them again.
-    func testSettingsAndHomeReadTheNotificationsAgainAfterAnAnswer() throws {
-        let settingsView = try source("Malinois/Views/SettingsView.swift")
-        XCTAssertGreaterThanOrEqual(settingsView.components(separatedBy: "engine.refreshNotificationHealth()").count - 1, 2,
-                                    "after the switch's change and after the permission's answer")
+    /// Home reads the notifications again when Settings closes, so a refusal just given shows there. Red: it did not.
+    /// Settings' own two readings are `Item278SettingsChangesTests`', on a laid-out Settings (since 1.17).
+    func testHomeReadsTheNotificationsAgainWhenSettingsCloses() throws {
         let home = try source("Malinois/Views/HomeView.swift")
         let sheet = try XCTUnwrap(home.range(of: ".sheet(isPresented: $showSettings"), "Home's Settings sheet")
         let after = home[sheet.upperBound...].prefix(240)
@@ -536,7 +533,7 @@ final class Item248RoundM3Tests: XCTestCase {
     /// Round l's rig: no camera or microphone tripwire, the volume and passcode stood in, a minute's countdown.
     private func makeArmRig(cloud: CloudExfiltrator = CloudExfiltrator(), configure: (AppSettings) -> Void = { _ in })
         -> (engine: MonitoringEngine, store: EventStore, settings: AppSettings, entitlements: ProEntitlements) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
@@ -623,7 +620,7 @@ final class Item248RoundM3Tests: XCTestCase {
 
     /// A new launch's engine, on the same phone's stored state.
     private func relaunch() -> MonitoringEngine {
-        TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: EventStore(), cloud: CloudExfiltrator(),
+        TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(), cloud: CloudExfiltrator(),
                                              camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                              timing: EngineCharacterizationTests.fastTiming, thermalState: { .nominal }))
     }

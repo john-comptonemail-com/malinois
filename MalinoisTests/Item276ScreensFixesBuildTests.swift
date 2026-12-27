@@ -84,7 +84,7 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
 
     /// An engine launched on fresh settings, the Pro check not yet answered.
     private func launch() -> MonitoringEngine {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         settings.enabledSensors = [.touch, .motion]
         return TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
@@ -161,19 +161,22 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
     }
 
     /// The log's gate alone, with Face ID unlock on and bound (or its first read sealed), laid out in a window; its
-    /// presenter leaves it up after its Cancel, as a cover that is closing does for a moment, and runs `cancelled`.
+    /// presenter leaves it up after its Cancel, as a cover that is closing does for a moment, and runs `cancelled`. With
+    /// `answersForIOS` false the pad's request goes on to iOS's own call, on the context the test gave it.
     private func faceIDPad(_ held: HeldAnswer, opened: Count = Count(), phase: Phase = Phase(), sealed: Bool = false,
-                           cancelled: @escaping @MainActor () -> Void = {}) throws -> Screen {
+                           answersForIOS: Bool = true, cancelled: @escaping @MainActor () -> Void = {}) throws -> Screen {
         KeychainService.resetAttempts()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.biometricUnlock = true
         BiometricBinding.canEvaluateForTesting = true
         BiometricBinding.stateForTesting = { Self.enrolled }
         BiometricBinding.protectedDataAvailableForTesting = !sealed
         BiometricBinding.bindingReadForTesting = { (errSecSuccess, Self.enrolled) }
-        PINScreenAuthentication.evaluateForTesting = { policy, reply in
-            held.policies.append(policy)
-            held.reply = reply
+        if answersForIOS {
+            PINScreenAuthentication.evaluateForTesting = { policy, reply in
+                held.policies.append(policy)
+                held.reply = reply
+            }
         }
         let pad = PINEntryView(title: Self.logGate, allowBiometrics: true, onSuccess: { opened.value += 1 },
                                onCancel: cancelled, onFailure: {})
@@ -415,16 +418,6 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
         await assertTheRowFollows(SettingsView.badgePlace, rig.camera, on: screen)
     }
 
-    /// The support screen has its own row, from the root's signal, wherever it opens (Home's and Settings' sheets inherit
-    /// it) (C′). Red: none.
-    func testTheSupportScreenShowsItsOwnRow() async throws {
-        let rig = makeRig()
-        let screen = try layOut(PaywallView().environmentObject(rig.entitlements)
-            .environment(\.recordingSignal, rig.camera.isRecordingActivePublisher))
-        defer { screen.close() }
-        await assertTheRowFollows(PaywallView.badgePlace, rig.camera, on: screen)
-    }
-
     /// Test Sensors' row reads the engine's camera, which production shares with the screen (f5d21): the test drives it
     /// there. Red: the screen's own badge read another camera object, which never came on.
     func testTestSensorsRowFollowsTheEnginesCamera() async throws {
@@ -504,9 +497,9 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
         await assertTheRowFollows(PINSetupView.badgePlace, rig.camera, on: screen)
     }
 
-    /// Each row of a screen with a navigation bar sits above the bar, the screen's title, Done, Share and Restore
+    /// Each row of a screen with a navigation bar sits above the bar, the screen's title, Done and Share
     /// included, inside the window, at the standard and the largest text size, with the system's safe areas (f5r8, f5r18;
-    /// the page's check 15): Home's stack with the Event Log open, Settings, the support screen and Test Sensors. Red: no
+    /// the page's check 15): Home's stack with the Event Log open, Settings and Test Sensors. Red: no
     /// such rows.
     func testEachRowIsAboveItsScreensNavigationBar() async throws {
         try usePIN()
@@ -524,11 +517,6 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
             let settings = try layOut(settingsScreen(rig).environment(\.dynamicTypeSize, size), safeAreas: true)
             try await assertAboveTheBar(SettingsView.badgePlace, on: settings, size)
             settings.close()
-            let support = try layOut(PaywallView().environmentObject(rig.entitlements)
-                .environment(\.recordingSignal, rig.camera.isRecordingActivePublisher)
-                .environment(\.dynamicTypeSize, size), safeAreas: true)
-            try await assertAboveTheBar(PaywallView.badgePlace, on: support, size)
-            support.close()
             let test = try layOut(DryRunView().environmentObject(rig.engine).environmentObject(rig.settings)
                 .environmentObject(rig.entitlements).environmentObject(CameraController())
                 .environment(\.dynamicTypeSize, size), safeAreas: true)
@@ -889,15 +877,14 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
     }
 
     /// An engine on Pro with "Require Guided Access" switched off, a fake camera, and a countdown long enough to look at.
-    private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
-                         status: ProEntitlements.Status = .trial) -> Rig {
-        let settings = AppSettings()
+    private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming) -> Rig {
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let camera = FakeCamera()
         let store = EventStore()
         let cloud = CloudExfiltrator()
-        let entitlements = ProEntitlements(resolvedAs: status)
+        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: camera, entitlements: entitlements, timing: timing))
         return Rig(engine: engine, camera: camera, store: store, settings: settings, cloud: cloud,
@@ -1225,7 +1212,7 @@ extension Item276ScreensFixesBuildTests {
     func testTheBriefingAndTheArmingScreensScrollBelowRECNeverUnderIt() async throws {
         let rig = makeRig()
         let parts = FirstArmBriefing.Parts(disarm: true, guidedAccess: true, voiceControl: true, sideButton: true,
-                                           noDelete: true)
+                                           noDelete: true, emergencyCalls: true)
         for size in [DynamicTypeSize.large, .accessibility5] {
             let briefing = try layOut(FirstArmBriefingView(parts: parts, recording: rig.camera.isRecordingActivePublisher,
                                                            onAcknowledge: {})
@@ -1407,13 +1394,29 @@ extension Item276ScreensFixesBuildTests {
 
     // MARK: f5b5: the pad's Cancel invalidates the request's context itself
 
-    /// A context that tells whether it was invalidated.
+    /// A context that tells whether it was invalidated, and stands in for iOS at its own call: what iOS was asked, and an answer when
+    /// the test says.
     private final class WatchedContext: LAContext {
         private(set) var invalidated = false
+        private(set) var asked: [LAPolicy] = []
+        private var reply: (@Sendable (Bool, (any Error)?) -> Void)?
 
         override func invalidate() {
             invalidated = true
             super.invalidate()
+        }
+
+        override func evaluatePolicy(_ policy: LAPolicy, localizedReason: String,
+                                     reply: @escaping @Sendable (Bool, (any Error)?) -> Void) {
+            asked.append(policy)
+            self.reply = reply
+        }
+
+        /// iOS's answer, on a thread of its own, as iOS gives it.
+        func give(_ ok: Bool) {
+            guard let reply else { return }
+            self.reply = nil
+            DispatchQueue.global().async { reply(ok, nil) }
         }
     }
 
@@ -1445,6 +1448,31 @@ extension Item276ScreensFixesBuildTests {
         held.give(true)
         try await Task.sleep(for: .milliseconds(300))
         XCTAssertEqual(opened.value, 0, "a success after Cancel opens nothing")
+    }
+
+    /// What iOS itself is asked for at the Event Log's pad: a face or a finger, and never the iPhone's passcode in its place. Otherwise
+    /// anyone who knows that passcode opens the log without the Malinois PIN. Its no leaves the keys, its yes opens the log (BACKLOG 290,
+    /// the audit's 384; the tests before stood in one step before iOS's own call).
+    func testThePadAsksIOSForAFaceOrFingerAlone() async throws {
+        for given in [false, true] {
+            let contexts = Contexts()
+            PINScreenAuthentication.contextForTesting = {
+                let context = WatchedContext()
+                contexts.made.append(context)
+                return context
+            }
+            let opened = Count()
+            let screen = try faceIDPad(HeldAnswer(), opened: opened, answersForIOS: false)
+            defer { screen.close() }
+            let asked = await settles { contexts.made.last?.asked.isEmpty == false }
+            XCTAssertTrue(asked, "iOS is asked - a control")
+            XCTAssertEqual(contexts.made.flatMap(\.asked), [.deviceOwnerAuthenticationWithBiometrics],
+                           "for a face or a finger, never for the iPhone's passcode")
+            contexts.made.last?.give(given)
+            let done = await settles { given ? opened.value == 1 : screen.recorder.actions["PIN key 1"] != nil }
+            XCTAssertTrue(done, given ? "given, the log opens" : "refused, the keys are there")
+            XCTAssertEqual(opened.value, given ? 1 : 0, "opened by iOS's yes alone")
+        }
     }
 
     // MARK: f5b6: the protected data's notice to an inactive pad; the retry dropped apart from the visit's end
@@ -1620,6 +1648,43 @@ extension Item276ScreensFixesBuildTests {
         XCTAssertFalse(screen.recorder.shown.contains(PINContinuityView.storageUnavailableLine), "no storage line")
     }
 
+    /// The device owner's check cancelled or failed: the screen offers to ask again and no new PIN can be chosen; asked again and
+    /// passed, it can (BACKLOG 290, the audit of the tests, 2026-12-22: its 380). Without a PIN and with one that was kept. Nor can one be
+    /// chosen on an iPhone without a passcode, where nobody can be asked for anything: otherwise whoever holds it chooses the PIN and reads
+    /// the log (its 379).
+    func testACancelledOrFailedCheckGrantsNoReset() async throws {
+        try KeychainTestEntitlement.require()
+        for kind in [KeychainService.RecoveryKind.lostHash, .lostSetupFlag] {
+            let held = HeldAnswer()
+            let screen = try resetScreen(kind, held, phase: Phase())
+            defer { screen.close() }
+            if kind == .lostSetupFlag { await press(PINContinuityView.forgotPIN, on: screen) }
+            let asked = await settles { held.reply != nil }
+            XCTAssertTrue(asked, "\(kind): the device owner is asked - a control")
+            held.give(false)
+            let offered = await settles {
+                screen.recorder.actions["Authenticate"] != nil || screen.recorder.actions[PINContinuityView.cancelReset] != nil
+            }
+            XCTAssertTrue(offered, "\(kind): the answer came - a control")
+            XCTAssertNil(screen.recorder.actions[PINContinuityView.cancelReset], "\(kind): no new PIN can be chosen")
+            PINScreenAuthentication.canEvaluateDeviceOwnerForTesting = false   // no passcode on this iPhone
+            await press("Authenticate", on: screen)
+            let told = await settles {
+                screen.recorder.actions["Try Again"] != nil || screen.recorder.actions[PINContinuityView.cancelReset] != nil
+            }
+            XCTAssertTrue(told, "\(kind): the screen has its answer - a control")
+            XCTAssertNil(screen.recorder.actions[PINContinuityView.cancelReset], "\(kind): no passcode, and no new PIN can be chosen")
+            XCTAssertEqual(held.policies.count, 1, "\(kind): iOS was asked nothing more - a control")
+            PINScreenAuthentication.canEvaluateDeviceOwnerForTesting = true   // one was set
+            await press("Try Again", on: screen)
+            let again = await settles { held.reply != nil }
+            XCTAssertTrue(again, "\(kind): asked again")
+            held.give(true)
+            let granted = await settles { screen.recorder.actions[PINContinuityView.cancelReset] != nil }
+            XCTAssertTrue(granted, "\(kind): passed, a new PIN can be chosen")
+        }
+    }
+
     // MARK: f5b9: the rows on the real routes
 
     /// From the app's root with no PIN: Welcome, "Set a PIN", both entries, and the trial welcome that follows with backup
@@ -1642,16 +1707,6 @@ extension Item276ScreensFixesBuildTests {
         try await Task.sleep(for: .seconds(1))   // the move to "Confirm your PIN", and its animation
         await submit("7394", on: screen)
         await assertTheRowFollows(TrialWelcomeView.badgePlace, rig.camera, on: screen)
-    }
-
-    /// The support screen opened from Home's own button, its row from the signal Home's screen inherits, following the
-    /// camera on, off and on (gpt6.3-astra-f5b9: a real route to it). A guard.
-    func testTheSupportScreenOpenedFromHomeShowsItsRow() async throws {
-        let rig = makeRig(status: .earlyAccess)
-        let screen = try layOut(home(rig).environment(\.recordingSignal, rig.camera.isRecordingActivePublisher))
-        defer { screen.close() }
-        await press(HomeProBadge.supportAction, on: screen)
-        await assertTheRowFollows(PaywallView.badgePlace, rig.camera, on: screen)
     }
 
     /// An event's detail pushed on Home's stack, at the standard and the largest text size: its Share in the bar, the
@@ -1769,7 +1824,7 @@ extension Item276ScreensFixesBuildTests {
     private func reArmingRig(grace: Int = 60, timing: EngineTiming = EngineCharacterizationTests.fastTiming) -> Rig {
         UserDefaults.standard.set(true, forKey: MonitoringEngine.pendingReArmKey)
         UserDefaults.standard.set(Date().timeIntervalSince1970 - 600, forKey: "com.malinois.recovery.lastAt")
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = grace
         settings.requireGuidedAccess = false
         let camera = FakeCamera()
@@ -1792,7 +1847,7 @@ extension Item276ScreensFixesBuildTests {
         try usePIN()
         defer { KeychainService.wipeStalePINData() }
         let rig = reArmingRig()
-        let reArming = await settles { rig.engine.state == .arming && rig.engine.armingWasAutoRecovered }
+        let reArming = await settles { rig.engine.state == .arming && rig.engine.armWasAutoRecovered }
         XCTAssertTrue(reArming, "the automatic re-arm's countdown (\(rig.engine.state))")
         defer { rig.engine.disarm() }
         rig.camera.setRecordingActive(true)
@@ -2059,10 +2114,14 @@ extension Item276ScreensFixesBuildTests {
     /// From an armed session, the disarm, Home from the app's root, the log's own gate (its own words), the PIN, and the
     /// log open with the stack's row above its bar, the camera on (gpt6.3-astra-f5c7: the front route from the disarm).
     /// An event's detail is pushed by a row's link, which a unit test cannot press: the pushed detail's bar is checked
-    /// in `testAPushedEventsShareIsBelowTheStacksRow`. A guard.
+    /// in `testAPushedEventsShareIsBelowTheStacksRow`. The Guided Access walkthrough, which the first disarm brings over Home,
+    /// is behind the owner here: with it up no button of Home's can be pressed. A guard.
     func testFromADisarmHomesLogGateAndTheLogShowTheirRows() async throws {
         try usePIN()
         defer { KeychainService.wipeStalePINData() }
+        let seen = OnboardingState.hasSeenGuidedAccessPrompt
+        OnboardingState.hasSeenGuidedAccessPrompt = true
+        defer { OnboardingState.hasSeenGuidedAccessPrompt = seen }
         let armedOnce = OnboardingState.hasArmedOnce
         OnboardingState.hasArmedOnce = true
         defer { OnboardingState.hasArmedOnce = armedOnce }
@@ -2084,7 +2143,7 @@ extension Item276ScreensFixesBuildTests {
         XCTAssertTrue(screen.recorder.shown.contains("REC: " + HomeView.gateBadgePlace), "the gate's row")
         await submit(Self.pin, on: screen)
         let open = await settles { screen.recorder.actions[HomeView.eventLogBack] != nil }
-        XCTAssertTrue(open, "the log is open")
+        XCTAssertTrue(open, "the log is open: \(screen.recorder.shown)")
         try await assertAboveTheBar(HomeView.stackBadgePlace, on: screen, .large)
     }
 
@@ -2099,7 +2158,7 @@ extension Item276ScreensFixesBuildTests {
         timing.calibrationDuration = 6
         timing.calibrationReview = 60
         let rig = reArmingRig(grace: 8, timing: timing)
-        let reArming = await settles { rig.engine.state == .arming && rig.engine.armingWasAutoRecovered }
+        let reArming = await settles { rig.engine.state == .arming && rig.engine.armWasAutoRecovered }
         XCTAssertTrue(reArming, "the automatic re-arm's countdown (\(rig.engine.state))")
         defer { rig.engine.disarm() }
         rig.camera.setRecordingActive(true)

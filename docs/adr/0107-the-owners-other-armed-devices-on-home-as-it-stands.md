@@ -1,7 +1,7 @@
 # ADR 0107: The owner's other armed devices on Home, as it stands
 
-- **Status:** accepted (round p; the owner, 2026-11-22: "a, but let's try to avoid the next review finding a few things
-  in the new code"; BACKLOG item 248). It supersedes ADR 0106 (2026-11-21, amended once on 2026-11-22) and restates its
+- **Status:** accepted (round p; the developer, 2026-11-22;
+  BACKLOG item 248). It supersedes ADR 0106 (2026-11-21, amended once on 2026-11-22) and restates its
   decisions as the code has them after round p, with rounds q's and r's corrections, so that one record says what
   Home's list does. Like ADR 0106, it amends ADR 0020's decision 4 (where the beat is read and what it shows); ADR
   0020's decision 5 (a beat never alerts) stands. ADR 0088's amendment (the event store keeps a listed device's arm
@@ -15,10 +15,10 @@
 ## Context
 
 Cut the network, or force a restart with the buttons, before touching an armed phone, and nobody is told (item 255's
-M1). ADR 0106 (round n) put the answer the owner chose on Home: each other device armed now, with when it was last
+M1). ADR 0106 (round n) put the answer the developer chose on Home: each other device armed now, with when it was last
 heard from and its battery, read from the beat record each armed session already saves. The looks at rounds m10 and n
 and at round o (gpt6.2-astra; BACKLOG item 248) found twelve things each, most in how Home learns which devices are
-armed. Rounds o and p fixed them as the owner ruled. ADR 0106 had by then been corrected in place and amended once, and
+armed. Rounds o and p fixed them as the developer ruled. ADR 0106 had by then been corrected in place and amended once, and
 the next change would have been a second amendment correcting the first. This record restates the design as it now
 stands instead.
 
@@ -52,7 +52,7 @@ Facts the design rests on:
    records with none by name; every interruption, and a "reinstalled" record with the identifier, end a row too, "at or
    after" its arm; at most ten are listed. This limits "One name is one row" and the rows renamed or reinstalled devices
    left, below.
-2. **What a row says, in the owner's words:**
+2. **What a row says, in the developer's words:**
    - the device's name;
    - "Last heard 4 min. ago, at 14:05": iOS's words for the time gone by, then the time, with the date before it when it
      is not today ("at Nov 18, 9:52 PM");
@@ -66,6 +66,10 @@ Facts the design rests on:
    says "No heartbeat on record"; when a read fails while the device is online, "Could not check iCloud".
    Under the section: "A device that loses power or its connection, or is turned off, stops being heard from. Malinois
    sends no alert when it does."
+   **Amended 2026-12-22** (1.17, BACKLOG 290's second round, field-15; the developer's ruling): where the last beat was more than
+   15 minutes old as it was read, three beats missed, the row says in orange, read aloud as a warning, "Not heard from since
+   2:04 PM. It may no longer be watching.", with the date where it is not today. By the time of the read, not the time now: an answer
+   from before this device was in the background or offline says nothing new of the other.
 3. **When Home pulls** (`pullForHome`). Each pull asks iCloud for the newest records of each record type in pages of up
    to a hundred, as a push's pull does, and stops between pages once a hundred readable records of a type are in;
    records it cannot read do not count, so a pull can ask for more pages. Evidence records come with their thumbnails.
@@ -106,7 +110,7 @@ One of Home's pulls runs at a time. A pull asked for meanwhile is owed and made 
 - **The ordinary case:** away from home, the owner opens Malinois on the iPad. Coming forward pulls, and the iPhone at
   home is listed: last heard from three minutes ago, at 64%, plugged in. **A silenced phone:** its row keeps the time
   it went quiet, older each time the owner looks, until it arms or disarms again.
-- **Limits.** The rare compound ones are stated, by the owner's rule of 2026-11-20:
+- **Limits.** The rare compound ones are stated, by the developer's rule of 2026-11-20:
   - Home left open in the foreground with the connection up lists a device that arms meanwhile at the next pull of any
     kind: the next coming forward, closing of the Event Log, push, Verify iCloud access or launch.
   - A pull reaches only the newest records of each type. It asks for them in pages of up to a hundred and stops between
@@ -146,7 +150,7 @@ One of Home's pulls runs at a time. A pull asked for meanwhile is owed and made 
     row stays (rare compound).
   - While the file that notes each copy's account cannot be read (damaged, or before the first unlock), every copy is
     listed, whichever account supplied it (rare compound).
-  - Anyone who sees this device unlocked sees which devices are armed: plain view is the owner's choice.
+  - Anyone who sees this device unlocked sees which devices are armed: plain view is the developer's choice.
   - Nothing tells the owner when the beats stop, and the battery is as of the last beat.
 - **Cost:** each pull asks for pages of up to a hundred records of each of four record types until a hundred readable
   records of a type are in, thumbnails included. Each read is an account check and the fetch of one record, every five
@@ -154,7 +158,7 @@ One of Home's pulls runs at a time. A pull asked for meanwhile is owed and made 
   or past a full budget), the small file that notes each copy's account is written twice at each coming forward: the
   foreground's cleanup removes that copy's note and the pull writes it again.
 - **Public text:** the sentences of README.md and SECURITY.md change with the TestFlight candidate's wording (the
-  owner's rule of 2026-11-20).
+  developer's rule of 2026-11-20).
 - **Device checks on 1.14's TestFlight:**
   - with the iPhone armed, the iPad's Home lists it with its battery when the iPad's Malinois comes forward after the
     arm, and the line's time moves on;

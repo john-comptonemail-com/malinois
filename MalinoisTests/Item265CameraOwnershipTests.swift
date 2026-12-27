@@ -852,8 +852,56 @@ final class Item265CameraOwnershipTests: XCTestCase {
         XCTAssertEqual(outcome.capture?.camera, .rear, "the lens of its file")
     }
 
+    /// The phone lies face down and the owner chose the rear camera. The photos that no trip asks for by itself, a flood's every
+    /// twenty seconds, a signal loss's and one taken again after an interruption, come from that camera too: the front one sees
+    /// the table. A flood's or a signal loss's photo that the camera hands over only after its time is saved all the same. With
+    /// Camera switched off, neither takes one (BACKLOG 290, the audit's 238, 239, 246, 247, 252 and 364).
+    func testAFloodsASignalLosssAndARetriedPhotoKeepTheirCameraAndALateOneIsSaved() throws {
+        let rig = makeRig(timing: Self.shortTiming) {
+            $0.cameraPosition = .rear
+            $0.enabledSensors.insert(.vision)   // without it Rear is the front camera (ADR 0012)
+        }
+        arm(rig)
+        defer { rig.engine.disarm() }
+        for blackout in [false, true] {
+            let whose = blackout ? "a signal loss's" : "a flood's"
+            let before = Set(rig.store.events.map(\.id)), stills = rig.camera.stills.count
+            func record() -> Event? { rig.store.events.first { !before.contains($0.id) && !$0.isStateChange } }
+            rig.camera.holdStills = true
+            Task { await rig.engine.captureCadenceForTesting(blackout: blackout) }
+            XCTAssertTrue(pump(until: { rig.camera.stills.count > stills }, timeout: 3), "\(whose) photo is being taken - a control")
+            XCTAssertEqual(rig.camera.warmUps.last?.camera, .rear, "\(whose) photo is asked of the rear camera")
+            XCTAssertTrue(pump(until: { !rig.engine.tripResponder.cadenceCaptureBusy }, timeout: 4), "its time ran out - a control")
+            XCTAssertNotNil(record(), "\(whose) record - a control")
+            XCTAssertNil(record()?.mediaFilename, "without its photo so far - a control")
+            releaseTheFlood(rig)
+            XCTAssertNotNil(record()?.mediaFilename, "\(whose) late photo is saved")
+        }
+
+        spoilAPhotoWithAnInterruption(rig)
+        let spoiled = try XCTUnwrap(rig.engine.tripResponder.captureRetry?.eventID, "one is to be taken again - a control")
+        func retried() -> Event? { rig.store.events.first { $0.id == spoiled } }
+        rig.camera.onSessionEvent?(.interruptionEnded)
+        XCTAssertTrue(pump(until: { retried()?.mediaFilename != nil && !rig.engine.tripResponder.cadenceCaptureBusy }, timeout: 3),
+                      "it was taken again - a control")
+        XCTAssertEqual(retried()?.primaryCamera, "rear", "with the rear camera")
+
+        rig.settings.enabledSensors.remove(.camera)
+        func incidents() -> Int { rig.store.events.filter { !$0.isStateChange }.count }
+        let stills = rig.camera.stills.count, before = incidents()
+        Task { await rig.engine.captureCadenceForTesting(blackout: false) }
+        settle(0.2)   // each photo above was asked of the camera within a few hundredths of a second
+        XCTAssertEqual(rig.camera.stills.count, stills, "with Camera off a flood takes no photo")
+        XCTAssertEqual(incidents(), before, "and makes no record of one")
+        Task { await rig.engine.captureCadenceForTesting(blackout: true) }
+        settle(0.2)
+        XCTAssertEqual(incidents(), before + 1, "a signal loss has its record all the same - a control")
+        XCTAssertEqual(rig.camera.stills.count, stills, "but no photo either")
+    }
+
     /// A photo that comes after its attempt's clock ran out is saved late to its event, with the lens it was taken on. Red
-    /// at its red commit: the lens asked for.
+    /// at its red commit: the lens asked for. A trip answered while that photo still has the camera gets its own once the camera is
+    /// free, though iOS never reported an interruption: it would stay without one for good (BACKLOG 290, the audit's 253).
     func testALatePhotoIsSavedWithTheLensItWasTakenOn() {
         let rig = makeRig(timing: Self.shortTiming)
         arm(rig)
@@ -861,9 +909,17 @@ final class Item265CameraOwnershipTests: XCTestCase {
         holdATripsPhoto(rig)
         XCTAssertTrue(pump(until: { !rig.engine.tripResponder.isHandlingTrigger }, timeout: 4), "the attempt's clock ran out")
         XCTAssertNil(incident(rig)?.mediaFilename, "the response ended without the photo")
+        func record(_ id: UUID?) -> Event? { rig.store.events.first { $0.id == id } }
+        let first = incident(rig)?.id
+        rig.engine.handleTrip(.motion)
+        XCTAssertTrue(pump(until: { self.incident(rig)?.id != first && !rig.engine.tripResponder.isHandlingTrigger }, timeout: 3),
+                      "a second trip is answered meanwhile - a control")
+        let second = incident(rig)?.id
+        XCTAssertEqual(record(second)?.captureFailure, CaptureFailureReason.cameraBusy.rawValue, "without the camera - a control")
         rig.camera.releaseStills()
-        XCTAssertTrue(pump(until: { self.incident(rig)?.mediaFilename != nil }, timeout: 3), "the late photo is saved")
-        XCTAssertEqual(incident(rig)?.primaryCamera, "rear", "with the lens it was taken on")
+        XCTAssertTrue(pump(until: { record(first)?.mediaFilename != nil }, timeout: 3), "the late photo is saved")
+        XCTAssertEqual(record(first)?.primaryCamera, "rear", "with the lens it was taken on")
+        XCTAssertTrue(pump(until: { record(second)?.mediaFilename != nil }, timeout: 3), "and the second trip gets its own")
     }
 
     /// The control: a single capture on the rear lens fills the event's main slot (Vision on: without it, Rear captures
@@ -1093,7 +1149,7 @@ final class Item265CameraOwnershipTests: XCTestCase {
 
     private func makeRig(timing: EngineTiming = Item265CameraOwnershipTests.timing, charging: Bool? = nil,
                          _ configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.captureMode = .photo

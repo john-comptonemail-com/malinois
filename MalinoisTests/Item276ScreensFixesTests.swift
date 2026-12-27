@@ -74,7 +74,7 @@ final class Item276ScreensFixesTests: XCTestCase {
     private func faceIDGate(_ held: HeldAnswer, allow: Bool = true, opened: Count = Count(),
                             phase: Phase? = nil) throws -> Screen {
         KeychainService.resetAttempts()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.biometricUnlock = true
         BiometricBinding.canEvaluateForTesting = true
         BiometricBinding.stateForTesting = { Self.enrolled }
@@ -202,7 +202,7 @@ final class Item276ScreensFixesTests: XCTestCase {
     /// there, W1 in orange. Red: no colour reported.
     func testSettingsDrawsTheCaptionInItsColour() throws {
         let mic = CameraController.microphonePermission
-        let shown = try settingsShownOnScreen {
+        let shown = try settingsShownOnScreen(.capture) {
             $0.captureMode = .clip3
             $0.clipAudio = true
             $0.responseMode = .alert
@@ -658,12 +658,20 @@ final class Item276ScreensFixesTests: XCTestCase {
     }
 
     /// f5e7: the app delegate's own answer to iOS for an alert that arrives while Malinois is open: Notification Center
-    /// alone with an armed engine, and everything once disarmed. A guard: it fails when the delegate answers otherwise.
+    /// alone with an armed engine, and everything once disarmed. A guard: it fails when the delegate answers otherwise. And iOS
+    /// asks that delegate, which the launch gives it: otherwise another device's alert is not shown while Malinois is open, and a
+    /// tapped one does not lead to the Event Log (BACKLOG 290, the audit's 149).
     func testTheDelegatesOwnAnswerWhileArmedIsNotificationCenterAlone() async throws {
         let phone = Item265ArmingRig.phone { $0.enabledSensors = [.touch, .motion] }
         await arm(phone.engine)
         let notification = try Self.aNotification()
         let delegate = AppDelegate()
+        _ = delegate.application(UIApplication.shared, didFinishLaunchingWithOptions: nil)
+        defer {   // the test runner's app has neither
+            UNUserNotificationCenter.current().delegate = nil
+            PrivacyCover.shared.stopForTesting()
+        }
+        XCTAssertTrue(UNUserNotificationCenter.current().delegate === delegate, "the launch has iOS ask Malinois")
         let box = OptionsBox()
         delegate.userNotificationCenter(UNUserNotificationCenter.current(), willPresent: notification) { box.value = $0 }
         let armed = await settles { box.value != nil }
@@ -677,8 +685,9 @@ final class Item276ScreensFixesTests: XCTestCase {
         XCTAssertEqual(box.value, [.banner, .sound, .list], "disarmed: as any alert")
     }
 
-    /// Whether `image` has orange pixels (iOS's orange, drawn opaque), as the caption's warning colour.
-    private static func hasOrangePixels(_ image: UIImage) -> Bool {
+    /// Whether `image` has pixels, drawn opaque, of Settings' warning colour in the light look: a dark amber, red 0.59, green
+    /// 0.31, blue 0.05 (item 278's design; iOS's orange, with red 1, is hard to read on white and is not it).
+    private static func hasAmberPixels(_ image: UIImage) -> Bool {
         guard let cg = image.cgImage else { return false }
         let width = cg.width, height = cg.height
         var pixels = [UInt8](repeating: 0, count: width * height * 4)
@@ -694,20 +703,21 @@ final class Item276ScreensFixesTests: XCTestCase {
             let alpha = Double(pixels[index + 3])
             let red = Double(pixels[index]) / alpha, green = Double(pixels[index + 1]) / alpha
             let blue = Double(pixels[index + 2]) / alpha
-            if red > 0.85 && green > 0.3 && green < 0.75 && blue < 0.3 { return true }
+            if red > 0.5 && red < 0.7 && green > 0.24 && green < 0.4 && blue < 0.17 { return true }
         }
         return false
     }
 
-    /// f5e8: the caption under Record audio in clips as drawn: orange pixels when it warns, none otherwise. Red: the
-    /// caption drawn grey whatever it says.
+    /// f5e8: the caption under Record audio in clips as drawn, in the light look: amber pixels when it warns, none otherwise.
+    /// Red: the caption drawn grey whatever it says.
     func testTheMicrophoneCaptionIsDrawnInItsColour() throws {
         let words = "Microphone access hasn't been allowed yet, so clips have no sound."
         for warns in [true, false] {
-            let renderer = ImageRenderer(content: ClipAudioCaption(text: words, warns: warns).frame(width: 300))
+            let renderer = ImageRenderer(content: ClipAudioCaption(text: words, warns: warns).frame(width: 300)
+                .environment(\.colorScheme, .light))
             renderer.scale = 3
             let image = try XCTUnwrap(renderer.uiImage, "nothing drawn")
-            XCTAssertEqual(Self.hasOrangePixels(image), warns, warns ? "the warning in orange" : "the plain caption grey")
+            XCTAssertEqual(Self.hasAmberPixels(image), warns, warns ? "the warning in amber" : "the plain caption grey")
         }
     }
 
@@ -738,7 +748,7 @@ final class Item276ScreensFixesTests: XCTestCase {
 
     /// An engine on Pro with "Require Guided Access" switched off, a fake camera, and a countdown long enough to look at.
     private func makeRig() -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let camera = FakeCamera()

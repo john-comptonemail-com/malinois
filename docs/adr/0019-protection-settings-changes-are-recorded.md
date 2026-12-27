@@ -10,8 +10,8 @@ session without disarming anything, by switching a tripwire off (the Camera trip
 which turns every capture off, the disarm hold's and a wrong PIN's too), dropping the Guided
 Access requirement, silencing the other devices' alerts or turning the jamming response off.
 Review 1 (2026-09-06, finding F3) found that nothing recorded such a change; SECURITY.md has said
-so since 1.3.1, and the owner queued the record for 1.4. The 1.4 review (item 89, A1) met the
-same gap through the Camera tripwire, and the owner ruled it built (2026-09-28).
+so since 1.3.1, and the developer queued the record for 1.4. The 1.4 review (item 89, A1) met the
+same gap through the Camera tripwire, and the developer ruled it built (2026-09-28).
 
 ## Decision
 
@@ -45,7 +45,7 @@ same gap through the Camera tripwire, and the owner ruled it built (2026-09-28).
 ## D6 correction — 2026-09-30
 
 The first implementation adopted its baseline only when Settings closed or an arm began.
-The owner's phone check found the first weakening was missing but the restoration was logged:
+The developer's phone check found the first weakening was missing but the restoration was logged:
 the first edit had already happened when it became the baseline. Engine construction now
 establishes a missing or unreadable baseline before editing is possible, preserving an existing
 one. This corrects the intended first-launch adoption rule above; it adds no new record kind,
@@ -56,7 +56,7 @@ after it, including a first-visit undo and an unreported edit across relaunch.
 
 Decision 1 left out settings that change whether the next session catches or tells anything: a quieter response mode,
 a lower sensitivity, a longer grace period, the camera cold on battery, no illumination, Face ID unlock and a shorter
-iCloud retention (BACKLOG 153's MAL-09, item 155's A15; SECURITY.md said so). The owner took all seven (item 163's
+iCloud retention (BACKLOG 153's MAL-09, item 155's A15; SECURITY.md said so). The developer took all seven (item 163's
 step 22). Each change now leaves one record the same way (decisions 2 to 4), in the order of the Settings screen:
 switched on or off for Face ID unlock (`settingOn.biometricUnlock`; its "off" does not say "in Settings", since it also
 switches off by itself when the enrolled faces or fingers change, ADR 0056), and set to a value for the others
@@ -72,7 +72,7 @@ ramp, the alert's words, the PIN pad's scramble, the device's label) leaves no r
 
 When the stored settings cannot be decoded, the launch resets them to their defaults (ADR 0049), and the next arm
 compared those defaults with the surviving baseline: each difference became a record "in Settings" ("Arming grace
-period set to 15 s in Settings"), an edit nobody made (Codex's codex-10). The owner ruled (2026-10-24, option (a)) that
+period set to 15 s in Settings"), an edit nobody made (Codex's codex-10). The developer ruled (2026-10-24, option (a)) that
 the reset leaves its own record instead, "Settings couldn't be read and were reset to their defaults", once, when the
 settings resolve (`AppSettings.wasResetAtLoad`, per loaded object), and that the reset settings become the baseline
 then, so the records after it show only real edits. The record is a quiet status entry like the others: uploaded on
@@ -87,3 +87,25 @@ written again, while another device's copy of its own reset, or an earlier reset
 codex-17 found a date check taking them). A note that holds no identity (a timestamp, as development builds of 1.8.2
 wrote it, or damage) is given one before the record is written, so a retry finds that record too (codex-17's
 residual). Tests: `Item163SettingsResetTests`.
+
+## Amendment (2026-12-22, 1.17): an alerts change confirmed late, and two names
+
+- Turning Cross-device alerts on or off waits for iCloud's answer, and since 1.17 that answer can come after Settings has
+  closed (ADR 0120). The change is then recorded as it is confirmed, not at the next arm (BACKLOG 278; the developer, 2026-12-21).
+  While Settings is open it still waits for the closing (decision 3). A page of Settings that closes records
+  nothing.
+- The log uses the settings' own names: "Alarm on suspected attack switched off in Settings" for "Jamming response", and
+  "Arming delay set to 15 s in Settings" for "Arming grace period". The kinds kept in a record did not change, so entries made
+  before 1.17 read the new words too.
+- Tests: `Item278SettingsChangesTests`, `Item91SettingsRecordTests`, `Item153SettingsRecordsTests`.
+
+## Amendment (2026-12-22, 1.17): the Face ID unlock's going off is recorded at once
+
+An unlock that goes off for changed faces or fingers has a kind of its own with the reason, and is written the moment it goes off, not
+at Settings' closing or the next arm (ADR 0056's amendment of the same day). So is one turned off in Settings where nothing vouches for
+the faces enrolled, and it stays on the record though it is turned on again in the same visit.
+
+Amended 2026-12-23 (1.17, BACKLOG 290): the settings compared count as recorded once the entries of their changes are on the storage, not as
+soon as they are written: where the log cannot be saved, the next comparison after a new start finds the change again and records it. In the
+same run it is not written twice. And a tripwire that has no sensitivity of its own saved, as one that came after the install, is compared as
+the Medium it runs on, so its first change is an entry too. Tests: `Item290RecoveryFindingsTests`.

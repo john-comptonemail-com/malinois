@@ -84,12 +84,14 @@ final class Item233DownloadRoomTests: XCTestCase {
         XCTAssertTrue(hasFile(older, rig), "nothing removed")
     }
 
-    /// The first camera's capture fits and the second's, measured with it, does not: the second is not added.
+    /// The first camera's capture fits and the second's, measured with it, does not: the second is not added. Alone it would fit, so the
+    /// room is measured again once the first has landed: both added, the size limit would delete an older photo (BACKLOG 290, the
+    /// audit's 263).
     func testTheSecondCamerasPhotoThatDoesNotFitIsNotAdded() async throws {
         let rig = makeRig(budget: 16)
         let older = try await savedPhoto(rig, bytes: 8, minutesAgo: 60)
         let mirror = merged(rig, cameras: ["front", "rear"])
-        try iCloudHands(rig, [("front", try photoFile(bytes: 6)), ("rear", try photoFile(bytes: 12))])
+        try iCloudHands(rig, [("front", try photoFile(bytes: 6)), ("rear", try photoFile(bytes: 6))])
         let result = await rig.engine.downloadFullEvidence(for: mirror.id)
         XCTAssertTrue(result.landed, "the front's photo")
         XCTAssertTrue(result.noRoom, "the rear's did not fit")
@@ -168,11 +170,16 @@ final class Item233DownloadRoomTests: XCTestCase {
         }
     }
 
-    /// W1, word for word (the owner's "wording approved", 2026-11-12).
+    /// W1, word for word (the owner's "wording approved", 2026-11-12), with 1.17's last sentence (S2; the owner, 2026-12-21:
+    /// "approve all ten"). Red: without it, nothing says what to do instead (1.16's mythos-12). And the limit is the 2 GB they
+    /// name: a smaller one deletes the oldest photos and clips from the iPhone sooner than the owner was told (BACKLOG 290, the
+    /// audit's 203).
     func testTheWordsAreTheApprovedOnes() {
         XCTAssertEqual(EventDetailView.downloadNoRoomNote,
                        "A capture wasn't downloaded: there isn't room for it on this iPhone. Malinois stores up to 2 GB "
-                       + "of photos and clips here, and a download never deletes others to make room.")
+                       + "of photos and clips here, and a download never deletes others to make room. Another of your "
+                       + "devices with Malinois may have room for it.")
+        XCTAssertEqual(EventStore.maxMediaBytes, 2_000_000_000, "the 2 GB the words name")
     }
 
     // MARK: - Helpers
@@ -187,7 +194,7 @@ final class Item233DownloadRoomTests: XCTestCase {
         let store = EventStore()
         store.mediaBudgetForTesting = budget
         let entitlements = ProEntitlements(resolvedAs: .trial)
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
                                                           entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))

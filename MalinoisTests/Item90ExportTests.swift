@@ -83,6 +83,30 @@ final class Item90ExportTests: XCTestCase {
         XCTAssertEqual(report.unshown, [])
     }
 
+    /// An entry that stays on this iPhone by its kind, that storage ran low, is not shown in the ZIP of an event of its armed session: its
+    /// signature stands there as a hash alone, as any other record's (BACKLOG 290's number 33; the look at part 2, 2). For a session
+    /// named and for one told by the log's order. Red: shown in full, to whoever is sent the event.
+    func testAnEntryThatStaysOnThisIPhoneIsNotShownInAnEventsBundle() async throws {
+        for session in [UUID().uuidString, nil] {
+            try? FileManager.default.removeItem(at: file.url)
+            let (signer, _, chain) = try makeSigner()
+            var log = [status(15, "disarmed"), trip(13), status(12, Event.storageLowKind), status(11, "motionStalled"), status(10, "armed")]
+            for index in log.indices { log[index].armedSession = session }
+            await signer.certifyIfNeeded(records: [])
+            await signer.logWritten(generation: 1, events: log)
+            let made = try await exporter(signer).folder(of: log[1], log: log, in: out)
+            let report = try check(try XCTUnwrap(made), chain)
+            let shown = Set(report.signatures.compactMap { line -> UUID? in
+                if case .record(let revision)? = line.entry?.statement { return revision.id }
+                return nil
+            })
+            XCTAssertEqual(shown, Set([0, 1, 3, 4].map { log[$0].id }), "every other entry of the session, and not that one")
+            XCTAssertEqual(report.signatures.filter { $0.entry?.statement == nil }.count, 1, "its hash")
+            XCTAssertEqual(report.problems, [])
+            if let made { try FileManager.default.removeItem(at: made) }
+        }
+    }
+
     func testARecordWithNoSignatureOfThisPhonesHasNoBundleAndSpendsNoSignature() async throws {
         let (signer, keys, _) = try makeSigner()
         let before = trip(1)
@@ -455,18 +479,24 @@ final class Item90ExportTests: XCTestCase {
         XCTAssertEqual(report.unshown, [])
     }
 
+    /// The evidence ZIP holds each file and trace the event's last signature names, byte for byte, the sound trace of an event
+    /// recorded with Sound on among them: with another trace in its place no ZIP is ever made of such an event (BACKLOG 290, the
+    /// audit's 312).
     func testTheAttachmentsAreTheLatestRevisionsFromTheFilesOnThePhone() async throws {
         let (signer, _, chain) = try makeSigner()
         await signer.certifyIfNeeded(records: [])
         try photo.write(to: media.appendingPathComponent("clip.MOV"))
-        var record = trip(1)
+        let start = TestApp.date(2026, 10, 31, 1, 1)
+        var record = Event(startDate: start, endDate: start.addingTimeInterval(5), triggeredSensors: [.motion],
+                           motionTrace: [0.5, 1.5], audioTrace: [-50, -20])
         record.mediaFilename = "clip.MOV"
         record.thumbnailData = thumbnail
         await signer.logWritten(generation: 1, events: [record])
         let made = try await exporter(signer).folder(of: record, log: [record], in: out.appendingPathComponent("whole"))
-        let whole = try XCTUnwrap(made)
+        let whole = try XCTUnwrap(made, "an evidence ZIP of an event recorded with Sound on")
         XCTAssertEqual(try check(whole, chain).attachments,
-                       [found("primary", .matches), found("thumbnail", .matches), found("motionTrace", .matches)])
+                       [found("primary", .matches), found("thumbnail", .matches), found("motionTrace", .matches),
+                        found("audioTrace", .matches)])
         XCTAssertEqual(try Data(contentsOf: whole.appendingPathComponent("attachments/primary.MOV")), photo, "the clip's own extension")
         XCTAssertEqual(try Data(contentsOf: whole.appendingPathComponent("attachments/thumbnail.jpg")), thumbnail)
         XCTAssertEqual(try Data(contentsOf: whole.appendingPathComponent("attachments/motionTrace.bin")),
@@ -491,7 +521,7 @@ final class Item90ExportTests: XCTestCase {
         await signer.logWritten(generation: 3, events: [bare, without])
         let signedWithout = try await exporter(signer).folder(of: without, log: [bare, without], in: out.appendingPathComponent("signed"))
         XCTAssertEqual(try check(try XCTUnwrap(signedWithout), chain).attachments,
-                       [found("thumbnail", .matches), found("motionTrace", .matches)])
+                       [found("thumbnail", .matches), found("motionTrace", .matches), found("audioTrace", .matches)])
     }
 
     /// Item 190's deepseek-2 (the owner's "go on the fixes"): a bundle holds only the bytes its record's latest revision

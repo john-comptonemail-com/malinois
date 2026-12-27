@@ -1,9 +1,9 @@
 # ADR 0086: A new install opens on a welcome screen, and Test sensors needs no PIN until one exists
 
 - **Status:** accepted. BACKLOG item 240, round one; the design `docs/design/onboarding.md`, APPROVED 2026-11-12 (the
-  owner: "D1-D3 and V1-V3 (a), wording approved"). Built in round one (red `dbed2847`, fix `9e5c84e8`); written down on
-  2026-11-13, when the round's documents were found missing before 1.13's review (the owner, 2026-11-13: "wording
-  approved").
+  developer). Built in round one (red `dbed2847`, fix `9e5c84e8`); written down on
+  2026-11-13, when the round's documents were found missing before 1.13's review (approved by the developer,
+  2026-11-13).
 - **Date:** 2026-11-13
 
 ## Context

@@ -14,12 +14,6 @@ final class Item140WordingTests: XCTestCase {
         return outcomeWords.contains { lower.contains($0) }
     }
 
-    func testThePaywallStatesAttemptsNotOutcomes() {
-        for benefit in PaywallView.benefits {
-            XCTAssertFalse(promisesAnOutcome(benefit.title + " " + benefit.detail), benefit.title)
-        }
-    }
-
     func testTheFirstRunProScreenStatesAttemptsNotOutcomes() {
         for row in TrialWelcomeView.proRows {
             XCTAssertFalse(promisesAnOutcome(row.1 + " " + row.2), row.1)
@@ -28,8 +22,6 @@ final class Item140WordingTests: XCTestCase {
 
     /// Vision runs whenever the camera is warm: on a charger in the default Auto readiness, always in Instant.
     func testVisionIsDescribedAsRunningWhileTheCameraIsReady() throws {
-        let paywall = try XCTUnwrap(PaywallView.benefits.first { $0.feature == .visionSensor })
-        XCTAssertTrue(paywall.detail.contains("camera is ready"), paywall.detail)
         let firstRun = try XCTUnwrap(TrialWelcomeView.proRows.first { $0.1 == "The Vision tripwire" })
         XCTAssertTrue(firstRun.2.contains("camera is ready"), firstRun.2)
     }
@@ -39,6 +31,8 @@ final class Item140WordingTests: XCTestCase {
     /// your iCloud" was not so.
     func testTheGuidedAccessScreenPromisesNoUninterruptedMonitoring() {
         XCTAssertFalse(GuidedAccessPromptView.callsAndSiri.contains("can interrupt monitoring"))
+        // Nor that the siren comes back after a call: past the alarm's end it does not (1.17; the developer, 2026-12-24).
+        XCTAssertEqual(GuidedAccessPromptView.callsAndSiri, "Calls and Siri are restricted")
         XCTAssertFalse(GuidedAccessPromptView.sessionNotice.contains("nothing would have reached your iCloud"))
     }
 
@@ -57,12 +51,12 @@ final class Item140WordingTests: XCTestCase {
 
     // MARK: - Item 162's B1 (1.8.2's step 7)
 
-    /// Stealth's caption promised an upload whatever the iCloud backup switch said; an upload needs the switch, Pro and
-    /// the install's verification. The owner's wording. Red at the step's red commit: "Evidence is still captured and
-    /// uploaded."
+    /// Stealth's caption promised an upload whatever the iCloud backup switch said; an upload needs the switch and
+    /// the install's verification. The developer's wording, without "(Pro)" since ADR 0128, names both since 2026-12-24 (BACKLOG 290;
+    /// astra-117c-10). Red at item 162's red commit: "Evidence is still captured and uploaded."
     func testStealthsCaptionSaysUploadsNeedICloudBackup() {
         let caption = SettingsView.responseHint(for: .stealth)
-        XCTAssertTrue(caption.hasSuffix("Evidence is still captured, and uploaded when iCloud backup is on (Pro)."), caption)
+        XCTAssertTrue(caption.hasSuffix("Evidence is still captured, and uploaded if iCloud is verified and backup is on."), caption)
         XCTAssertFalse(caption.contains("captured and uploaded."), caption)
     }
 }

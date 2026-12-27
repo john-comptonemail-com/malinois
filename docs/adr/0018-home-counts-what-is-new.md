@@ -9,7 +9,7 @@
 
 Home's "Event Log (N)" counted every record except the arm/disarm and other audit rows (item 10),
 so beside a full log the number read like a miscount ("It says 500 of 500 but the count shows
-173", the owner, 2026-09-25, item 81). Three options were put to the owner: count every row (it
+173", the developer, 2026-09-25, item 81). Three options were put to the developer: count every row (it
 climbs by two at every arm and disarm and sticks at the cap); keep the count and name it ("173
 alerts"); or count what is new since the owner last opened the log. Ruled: the third, for 1.4,
 and then, on two ways of remembering "seen", "remember what I've seen" (2026-09-26).
@@ -38,6 +38,13 @@ and then, on two ways of remembering "seen", "remember what I've seen" (2026-09-
    for everything the log can hold. Anything dated after the install, and every pull once the
    restore is settled, brings news. (Amended 2026-09-28 for the review's finding C1, item 89: the
    first version called a launch pull into an empty log a restore, and any other pull news.)
+   **Amended 2026-12-22** (1.17, BACKLOG 290's second round, full-188): only where there is no mark at all. One that is there and
+   can't be read says nothing of what was seen, so nothing counts as seen, and the count is too high for once.
+5. **The log says which they are** (added 2026-12-22, 1.17, BACKLOG 290's number 19). Home's count goes as the log opens, so in that
+   visit each record it counted says "New" in its row, and so does one that comes while the log is open. The rule is the count's own.
+   Nothing is saved for it: the next visit starts with what is new then.
+6. **News of iCloud and of the log itself counts too** (added 2026-12-22, 1.17, BACKLOG 290's second round), beside a wrong PIN's entry
+   (ADR 0109) and the unlock's (ADR 0056): the status entries of `Event.LogNews`, each of which can be the tampering.
 
 ## Consequences
 

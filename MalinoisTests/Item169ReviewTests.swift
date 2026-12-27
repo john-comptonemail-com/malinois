@@ -62,7 +62,7 @@ final class Item169ReviewTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: gate)
         cloud.accountIdentityForTesting = { nil }   // offline: no account answers
         cloud.saveAttemptForTesting = { _ in throw CKError(.networkUnavailable) }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
@@ -102,8 +102,9 @@ final class Item169ReviewTests: XCTestCase {
         XCTAssertTrue(phone.store.events.contains { $0.id == ended.id }, "the Guided Access record stays")
         XCTAssertTrue(phone.store.events.contains { $0.id == interruption.id }, "the interruption stays")
         XCTAssertTrue(phone.store.events.contains { $0.id == incident.id })
-        XCTAssertEqual(cancels(phone).count, 1, "one record for the run")
-        XCTAssertEqual(cancels(phone).first?.cancelCount, EventStore.maxAuditEvents + 1)
+        // Since 1.17 the first five each have a record and an alert of their own (BACKLOG 290, full-77); the rest count on the last.
+        XCTAssertEqual(cancels(phone).count, 5, "five records for the run")
+        XCTAssertEqual(cancels(phone).first?.cancelCount, EventStore.maxAuditEvents + 1 - 4)
         try await Task.sleep(for: .milliseconds(200))
         phone.store.drainIOForTesting()
         let reloaded = EventStore()
@@ -117,15 +118,17 @@ final class Item169ReviewTests: XCTestCase {
         let first = try await offlinePhone(store: store)
         for _ in 0..<3 { cancelACountdown(first) }
         let relaunched = try await offlinePhone(store: store, enrollment: first.enrollment)
-        for _ in 0..<2 { cancelACountdown(relaunched) }
-        XCTAssertEqual(cancels(relaunched).count, 1)
-        XCTAssertEqual(cancels(relaunched).first?.cancelCount, 5)
+        for _ in 0..<4 { cancelACountdown(relaunched) }
+        XCTAssertEqual(cancels(relaunched).count, 5, "two more of the first five, not five new ones")
+        XCTAssertEqual(cancels(relaunched).first?.cancelCount, 3, "and the last two on the fifth")
     }
 
     /// Ten quiet minutes end the run: a later cancel is a record of its own, and alerts as one.
     func testACancelAfterTenQuietMinutesIsARecordOfItsOwn() async throws {
         let phone = try await offlinePhone()
-        for _ in 0..<2 { cancelACountdown(phone) }
+        cancelACountdown(phone)
+        try markTheFirstFiveCancelsTold()   // BACKLOG 290, full-77
+        cancelACountdown(phone)
         let run = try XCTUnwrap(UserDefaults.standard.dictionary(forKey: MonitoringEngine.cancelRunKey))
         var aged = run
         aged["last"] = Date().addingTimeInterval(-11 * 60).timeIntervalSince1970
@@ -138,6 +141,7 @@ final class Item169ReviewTests: XCTestCase {
     func testAWatchGoingLiveEndsTheRun() async throws {
         let phone = try await offlinePhone()
         cancelACountdown(phone)
+        try markTheFirstFiveCancelsTold()   // BACKLOG 290, full-77
         phone.engine.settings.gracePeriodSeconds = 0
         phone.engine.beginArming()
         phone.engine.confirmGuidedAccessAndStartGrace()
@@ -184,10 +188,12 @@ final class Item169ReviewTests: XCTestCase {
         /// The watches the engine handed over for their heartbeat trim, and what a trim deleted.
         var handedOver: [[UUID]] = []
         var trailDeleted = 0
+        /// The number of the trail's last beat.
+        var lastBeatNumber = 1
     }
 
     private func rig(retention: CloudRetention = .months1) -> (MonitoringEngine, AppSettings, StandInCloud) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudRetention = retention
         let cloud = CloudExfiltrator()
         let stand = StandInCloud()
@@ -277,7 +283,8 @@ final class Item169ReviewTests: XCTestCase {
         XCTAssertEqual(stand.handedOver, [[old.id]])
     }
 
-    /// Inside the heartbeat trim the cloud asks before every batch as well; asked and wanted, it deletes.
+    /// Inside the heartbeat trim the cloud asks before every batch as well; asked and wanted, it deletes. Keep forever chosen once the
+    /// first of two batches has gone leaves the second where it is (BACKLOG 290, the audit's 187).
     func testTheHeartbeatTrimAsksBeforeEachBatch() async {
         let cloud = CloudExfiltrator()
         let server = Date()
@@ -289,7 +296,7 @@ final class Item169ReviewTests: XCTestCase {
             beatRecords: { names, _ in
                 Dictionary(uniqueKeysWithValues: names.map { name in
                     (name, name.hasPrefix("beat-latest-")
-                        ? .success(FetchedBeat(modified: lastBeat, sequence: 1))
+                        ? .success(FetchedBeat(modified: lastBeat, sequence: stand.lastBeatNumber))
                         : .failure(CKError(.unknownItem)))
                 })
             },
@@ -302,5 +309,9 @@ final class Item169ReviewTests: XCTestCase {
         XCTAssertEqual(stand.trailDeleted, 0, "not wanted: nothing deleted")
         _ = await cloud.trimBeatTrails([session], monthsOld: 1, stillWanted: { true })
         XCTAssertGreaterThan(stand.trailDeleted, 0, "control: wanted, the trail goes")
+        stand.lastBeatNumber = 300   // and twelve more that may exist: two batches
+        stand.trailDeleted = 0
+        _ = await cloud.trimBeatTrails([session], monthsOld: 1, stillWanted: { stand.trailDeleted == 0 })
+        XCTAssertEqual(stand.trailDeleted, 200, "the first batch alone")
     }
 }

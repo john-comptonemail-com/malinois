@@ -2,12 +2,14 @@
 
 - **Status:** accepted
 - **Date:** 2026-09-05
+- **Noted 2026-12-23** (whose idea it was; the decision is unchanged): the first proposal gave clips sound as soon as the
+  microphone was allowed for anything. The developer asked for a setting of its own, off by default.
 
 ## Context
 
 Through 1.3 (39) the app asked for the camera, the microphone and notifications at first
 launch, from the root view's task, before the user had even set a PIN: three system prompts on
-top of the PIN screen. The owner's 1.3 goal is reach (ADR 0009, ADR 0010), and those prompts
+top of the PIN screen. The developer's 1.3 goal is reach (ADR 0009, ADR 0010), and those prompts
 were the biggest remaining friction on a fresh install. Two facts bounded the change:
 
 - The Sound tripwire is off by default, but the default capture mode is a 3-second clip and
@@ -44,7 +46,7 @@ were the biggest remaining friction on a fresh install. Two facts bounded the ch
 5. **Notifications are asked in context on the receiving side**: Home shows "Cross-device
    alerts need notifications on this device" with Allow and Hide buttons while Pro is active,
    iCloud is ready, Cross-device alerts is on, iOS has never been asked, evidence from another
-   device on the account has arrived in this log (a mirrored record — since 1.3 (43), owner's
+   device on the account has arrived in this log (a mirrored record — since 1.3 (43), the developer's
    ask: most installs are single-device), and Hide has not been tapped (`notificationAskIsDue`,
    pure); Settings → iCloud shows the state with the same Allow; the Cross-device alerts switch
    asks when turned on.
@@ -63,7 +65,7 @@ were the biggest remaining friction on a fresh install. Two facts bounded the ch
   nothing to show. A second device on the same iCloud account is asked from its own Home.
 - Paths not taken: asking for the microphone at the first arm whenever the mode is a clip (two
   prompts in a row at the first arm, no change in what is recorded); keeping the launch prompts
-  (the friction the owner named); a private URL scheme to deep-link permission or
+  (the friction the developer named); a private URL scheme to deep-link permission or
   accessibility settings (App Review risk, and it breaks between iOS versions).
 
 ## Amendment (2026-09-05, 1.3 (41))
@@ -87,7 +89,7 @@ existing denied notice (iOS Settings, or a delete-and-reinstall, resets it).
 ## Amendment (2026-10-24, 1.8.2): the ask after a verification
 
 Decision 5 waited for a record stamped with another device's name, so two devices with one name, or an account with
-no events yet, never saw the ask on Home (BACKLOG 155's A11). The owner ruled (item 163's step 25) that Home also
+no events yet, never saw the ask on Home (BACKLOG 155's A11). The developer ruled (item 163's step 25) that Home also
 offers it once this installation has been verified for iCloud (its durable grant, `CloudEnrollment.enrolledAccount`),
 every other condition kept: Pro, iCloud ready, Cross-device alerts on, iOS never asked, Hide not tapped. A device that
 only arms is now asked too once it is verified, though it has nothing to show until another device sends an alert;

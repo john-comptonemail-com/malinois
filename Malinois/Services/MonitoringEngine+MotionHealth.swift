@@ -15,6 +15,14 @@ extension MonitoringEngine {
         let motion = MotionMonitor()
         motion.onStall = { [weak self] count, quietFor in self?.handleMotionStall(count: count, quietFor: quietFor) }
         motion.onReadingsBack = { [weak self] in self?.handleMotionReadingsBack() }
+        motion.onSilence = { [weak self] silence in self?.motionSilence = silence }   // the arming list's (BACKLOG 290)
         return motion
+    }
+
+    /// From the owner's ARM tap or the automatic re-arm: whether Device motion, on, gets readings, for the arming list
+    /// (BACKLOG 290). Its calibration or the arm's end stops it.
+    func lookForMotionReadings() {
+        guard settings.effectiveEnabledSensors(pro: entitlements.proActive).contains(.motion) else { return }
+        (monitors[.motion] as? MotionMonitor)?.startLooking()
     }
 }

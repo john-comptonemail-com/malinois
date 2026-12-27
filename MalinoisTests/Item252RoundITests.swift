@@ -552,7 +552,7 @@ final class Item252RoundITests: XCTestCase {
     /// A launch whose settings (backup as given) cannot be read yet, so they wait; the event log can be read, and the
     /// launch's recovery waits (UIKit says locked to the engine).
     private func sealedLaunch(backup: Bool, enrollment: CloudEnrollment) throws -> Rig {
-        let owner = AppSettings()
+        let owner = AppSettings(alarm: true)
         owner.cloudBackup = backup
         owner.gracePeriodSeconds = 0
         owner.requireGuidedAccess = false
@@ -575,7 +575,7 @@ final class Item252RoundITests: XCTestCase {
     /// A Pro engine, disarmed, its settings read (backup as given), the phone unlocked; what a sweep offers is recorded.
     private func proRig(backup: Bool, enrollment: CloudEnrollment, store given: EventStore? = nil)
         -> (engine: MonitoringEngine, settings: AppSettings, store: EventStore, offered: Offered) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.cloudBackup = backup
@@ -596,7 +596,7 @@ final class Item252RoundITests: XCTestCase {
     /// A Pro engine whose retention runs monthly against a stand-in iCloud with no media; what the heartbeat trim is
     /// handed is recorded.
     private func retentionRig() -> (MonitoringEngine, Names) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudRetention = .months1
         let cloud = CloudExfiltrator()
         let now = Date()

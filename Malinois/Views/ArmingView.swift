@@ -28,32 +28,54 @@ struct ArmingView: View {
     /// The setup steps folded into one line after the first armed session under Guided Access (item 240's D3 (a), the
     /// owner's words of 2026-11-12), with a button that opens them again.
     static let foldedSteps = "Triple-click the side (or Home) button, then tap Start."
+    /// Siren mode's own step, which stays under the folded line: the fold comes after a first armed session in any mode, and
+    /// Siren may be chosen later (full-34; BACKLOG 290).
+    static let volumeButtonsStep = "For Siren mode: in Guided Access → Options, turn OFF Volume Buttons - otherwise whoever picks up the phone can turn the siren down."
     static let showSetupSteps = "Show the setup steps"
+    /// Under "Guided Access: ON" (A1; full-50; the owner, 2026-12-22: "Approve all eight"): "Ready to arm." read as the end of it.
+    static let notArmedYet = "Not armed yet. Tap Start countdown."
+    /// What the Calibrated card's seal tells a test, never drawn.
+    static let cardSeal = "The Calibrated card's seal"
+    /// On the countdown (approved 2026-12-23): locked, the phone would not be armed until Malinois is opened again.
+    static let setItDown = "Set the device down and step away. Don't lock it: the screen goes dark by itself."
+    static let cardTriangle = "The Calibrated card's warning triangle"
+    /// What a test presses the arming screens' buttons by, and puts a finger down on the card by (BACKLOG 290). Never drawn.
+    static let cancelOnTheFirstScreen = "Cancel on the first arming screen"
+    static let startCountdown = "Start countdown"
+    static let cancelOnTheCountdown = "Cancel on the countdown"
+    static let withoutItThisArm = "Don't require it for this arm"
+    static let cardPress = "The Calibrated card's press"
+    /// The card's title, where everything calibrated and where something did not, and its last line: the sensors are live under it (A7;
+    /// full-51; the owner, 2026-12-22: "Approve all eight").
+    static let calibrated = "Calibrated"
+    static let notFullyCalibrated = "Not fully calibrated"
+    static let monitoringHasStarted = "Monitoring has started."
 
     /// Pure (unit-tested): the steps fold once an armed session has gone live under Guided Access on this install.
     static func foldsSetupSteps(hasArmedUnderGuidedAccess: Bool) -> Bool { hasArmedUnderGuidedAccess }
 
     /// Pure (unit-tested): the Guided Access setup steps, in order. The Volume Buttons step only in Siren mode (item 221's
-    /// ruling 3); without it, the Side Button step no longer opens with "Also", which pointed back at it.
+    /// ruling 3); without it, the Side Button step no longer opens with "Also", which pointed back at it. "Tap Start" last:
+    /// Guided Access comes on with it, and this list goes (full-34).
     static func guidedAccessSteps(siren: Bool) -> [String] {
         let sideButton = "in Guided Access → Options, turn OFF Side Button (Sleep/Wake Button on older phones). One press of it would otherwise lock the screen and suspend monitoring until you unlock; the lapse is recorded, but nothing is watched meanwhile. With it off, a press only shows the iOS banner that Guided Access is on, and the tripwires keep running."
         var steps = ["Open Settings → Accessibility → Guided Access and turn it on (one-time setup).",
                      passcodeStep,
-                     "Back in Malinois, triple-click the side (or Home) button to bring up Guided Access.",
-                     "Tap Start (top-right) to lock the device to Malinois.",
-                     FirstArmBriefing.voiceControlText]   // one wording with "Before you arm" (item 242's round q)
+                     FirstArmBriefing.voiceControlText,   // one wording with "Before you arm" (item 242's round q)
+                     "Back in Malinois, triple-click the side (or Home) button to bring up Guided Access."]
         if siren {
-            steps.append("For Siren mode: in Guided Access → Options, turn OFF Volume Buttons - otherwise whoever picks up the phone can turn the siren down.")
+            steps.append(volumeButtonsStep)
             steps.append("Also " + sideButton)
         } else {
             steps.append("In " + sideButton.dropFirst(3))
         }
-        return steps
+        return steps + ["Tap Start (top-right) to lock the device to Malinois."]
     }
 
     @EnvironmentObject private var engine: MonitoringEngine
     @EnvironmentObject private var entitlements: ProEntitlements
     @EnvironmentObject private var settings: AppSettings
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showCancelPIN = false
     /// "Show the setup steps" was tapped on the folded line (item 240's D3).
     @State private var showAllSetupSteps = false
@@ -98,7 +120,7 @@ struct ArmingView: View {
                     .touchTripwireLayer(press: $reviewPress, hold: nil)
             }
         }
-        .onChange(of: reviewPress) { _, down in if down { engine.reportTouch() } }
+        .onPress(reviewPress, reportedAs: Self.cardPress) { down in if down { engine.reportTouch() } }
         .onAppear {
             engine.refreshGuidedAccess()
             engine.refreshDevicePasscode()   // the no-passcode line (1.8.2's step 34)
@@ -121,16 +143,15 @@ struct ArmingView: View {
 
     /// The Vision tripwire's sentences on the arming screen. Never silently unprotected: say plainly when this tripwire
     /// won't be running, and which reason applies. The tap's own failure comes first: the device's answer, whether the
-    /// tap actually came up, beats predicting it from the camera setting. Then the lens Vision watches through with
-    /// Both, and whether the camera is kept warm for it, whatever the lens: with Both the caveat used to be left out,
-    /// though Battery saver and Auto on battery keep that camera cold too (item 165's A2). Pure (unit-tested).
-    nonisolated static func visionGuidance(tapUnavailable: Bool, both: Bool, readiness: CameraReadiness) -> [String] {
+    /// tap actually came up, beats predicting it from the camera setting. Then whether the camera is kept warm for it,
+    /// whatever the lens (item 165's A2). Which camera that is, the arm check's list says (`ArmCheck.visionLensLine`). Pure
+    /// (unit-tested).
+    nonisolated static func visionGuidance(tapUnavailable: Bool, readiness: CameraReadiness) -> [String] {
         if tapUnavailable { return [visionUnavailableNote] }
-        return (both ? [visionBothNote] : []) + (readiness != .instant ? [visionWarmOnlyNote] : [])
+        return readiness != .instant ? [visionWarmOnlyNote] : []
     }
 
     nonisolated static let visionUnavailableNote = "Vision detection isn't running on this device with the current camera setup - there wasn't capacity for it alongside the capture. The other tripwires still run."
-    nonisolated static let visionBothNote = "With the camera set to Both, vision detection watches through the front camera."
     nonisolated static let visionWarmOnlyNote = "Vision detection watches through the camera only while it's warm - on a charger (Auto) or in Instant mode. On battery it's off; the other tripwires still run."
 
     /// Battery/power guidance for the grace screen, accurate to the current camera-readiness
@@ -155,30 +176,27 @@ struct ArmingView: View {
         // With the camera not allowed the list says Vision won't monitor (item 258's round u, W1): nothing here says how
         // it watches (round v, GPT-6-u.8).
         if settings.isEnabled(.vision) && settings.isEnabled(.camera) && engine.camera.videoPermission == .authorized {
-            parts += Self.visionGuidance(tapUnavailable: engine.visionTapUnavailable,
-                                         both: settings.effectiveCameraPosition(pro: entitlements.proActive) == .both
-                                             && CameraController.supportsMultiCam,
-                                         readiness: settings.cameraReadiness)
+            parts += Self.visionGuidance(tapUnavailable: engine.visionTapUnavailable, readiness: settings.cameraReadiness)
         }
         // The capture-mode setting does not apply in Siren mode (F4), and until now nothing in
         // the app said so: Settings offered "3-second clip" while every trigger would in fact
         // be photographed. Same rule as the tripwire caveats above — a setting that won't take
         // effect has to be stated before arming, not discovered in the Event Log afterwards.
-        if settings.isEnabled(.camera), settings.responseMode == .siren,
+        if settings.isEnabled(.camera), !ResponseTable.takesClips(in: settings.responseMode),
            settings.effectiveCaptureMode(pro: entitlements.proActive).isClip {
-            parts.append("Siren mode photographs each trigger instead of filming it - recording a clip needs the microphone, and that would silence the alarm. Your clip setting applies again when the response is Alert.")
+            parts.append(SettingsView.sirenClipNote)   // one wording with Settings (1.17's S8)
         }
         // Both-camera clips are silent. Said before arming rather than discovered on playback
         // after an incident, when the setting can no longer be changed for that night.
         // Irrelevant under Siren, where nothing is filmed at all — the caveat above covers that.
-        if settings.isEnabled(.camera), settings.responseMode != .siren,
+        if settings.isEnabled(.camera), ResponseTable.takesClips(in: settings.responseMode),
            settings.effectiveCameraPosition(pro: entitlements.proActive) == .both,
            CameraController.supportsMultiCam,
            settings.effectiveCaptureMode(pro: entitlements.proActive).isClip {
             parts.append(Self.bothCaption)
         }
         // Clip audio is off by default (item 69); said before arming, like the Both caveat.
-        if settings.isEnabled(.camera), settings.responseMode != .siren,
+        if settings.isEnabled(.camera), ResponseTable.takesClips(in: settings.responseMode),
            settings.effectiveCaptureMode(pro: entitlements.proActive).isClip,
            !settings.clipAudio,
            !(settings.effectiveCameraPosition(pro: entitlements.proActive) == .both && CameraController.supportsMultiCam) {
@@ -220,6 +238,7 @@ struct ArmingView: View {
 
                 HStack {
                     Button("Cancel", role: .cancel) { cancelArming() }
+                        .reportedTap(Self.cancelOnTheFirstScreen)
                         .buttonStyle(.bordered)
                     Spacer()
                     Button {
@@ -227,6 +246,7 @@ struct ArmingView: View {
                     } label: {
                         Text("Start countdown").reportedOnScreen("Start countdown").frame(maxWidth: .infinity)
                     }
+                    .reportedTap(Self.startCountdown)
                     .buttonStyle(.borderedProminent)
                     .disabled(engine.armingBlockedByGuidedAccess)
                 }
@@ -259,6 +279,9 @@ struct ArmingView: View {
         })
     }
 
+    /// What `guidedAccessRequiredNotice` says under its heading.
+    static let guidedAccessRequiredText = "Malinois refuses to arm without it - it's the configuration the app is designed for. Follow the steps below to turn it on, or lift the requirement for this arm if you're just testing. The setting stays on; turn it off for good in Settings → Security → Require Guided Access."
+
     /// Shown when "Require Guided Access" — on by default since 1.3 — is on and Guided Access
     /// is currently off, so arming is refused. Offers BOTH remedies inline — turn Guided
     /// Access on (steps below), or lift the requirement for this one arm — so this never
@@ -268,9 +291,7 @@ struct ArmingView: View {
             Label("Guided Access is required to arm", systemImage: "lock.slash")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.orange)
-            Text("Malinois refuses to arm without it - it's the configuration the app is designed for. Follow the steps below to turn it on, or lift the requirement for this arm if you're just testing. The setting stays on; turn it off for good in Settings → Require Guided Access.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            ReportedCaption(text: Self.guidedAccessRequiredText)
             Button("Don't require it for this arm") {
                 // One-shot, logged, and the stored setting is untouched (eighth review, M2):
                 // the old action here flipped `settings.requireGuidedAccess` permanently —
@@ -279,6 +300,7 @@ struct ArmingView: View {
                 // Settings, behind its PIN.
                 engine.liftGuidedAccessRequirementForThisArm()
             }
+            .reportedTap(Self.withoutItThisArm)
             .font(.caption.weight(.semibold))
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -300,8 +322,10 @@ struct ArmingView: View {
                    subtitle: Self.guidedAccessOnSubtitle)
             guidedAccessIndicator
         } else {
-            header("Recommended: turn on Guided Access",
-                   subtitle: "It locks the device to Malinois so a snoop can't switch apps or use the power-off slider. Strongly recommended - but you can arm without it, for a first try or just to see how it works.")
+            let required = engine.armingBlockedByGuidedAccess   // arming is refused without it, until it is lifted for this arm (A17)
+            header(required ? "Turn on Guided Access" : "Recommended: turn on Guided Access",
+                   subtitle: "It locks the device to Malinois so a snoop can't switch apps or use the power-off slider."
+                       + (required ? "" : " Strongly recommended - but you can arm without it, for a first try or just to see how it works."))
 
             guidedAccessIndicator
 
@@ -310,6 +334,11 @@ struct ArmingView: View {
                     Text(Self.foldedSteps)
                         .font(.subheadline)
                         .reportedOnScreen(Self.foldedSteps)
+                    if settings.responseMode == .siren {
+                        Text(Self.volumeButtonsStep)
+                            .font(.subheadline)
+                            .reportedOnScreen(Self.volumeButtonsStep)
+                    }
                     Button(Self.showSetupSteps, action: unfoldSetupSteps)
                         .font(.footnote)
                         .reportedAction(Self.showSetupSteps) { unfoldSetupSteps() }   // for a test to press
@@ -375,11 +404,11 @@ struct ArmingView: View {
             VStack(alignment: .leading) {
                 Text(engine.guidedAccessEnabled ? "Guided Access: ON" : "Guided Access: OFF")
                     .font(.headline)
-                Text(engine.guidedAccessEnabled
-                     ? "Ready to arm."
-                     : "Turn it on before you leave the device.")
+                let next = engine.guidedAccessEnabled ? Self.notArmedYet : "Turn it on before you leave the device."
+                Text(next)
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .reportedOnScreen(next)
             }
             Spacer()
         }
@@ -398,10 +427,11 @@ struct ArmingView: View {
             Text("\(engine.graceRemaining)")
                 .font(.system(size: 96, weight: .bold, design: .rounded))
                 .monospacedDigit()
-            Text("Set the device down and step away. The screen will go dark.")
+            Text(Self.setItDown)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
+                .reportedOnScreen(Self.setItDown)
             // The last thing read before the screen goes dark (item 107), in red so it stands out
             // (owner, 2026-10-13): under Guided Access the hold and the PIN are the only way back in.
             Label(DisarmTip.countdownReminder, systemImage: "hand.tap.fill")
@@ -428,6 +458,7 @@ struct ArmingView: View {
                 .padding(.horizontal)
                 .reportedOnScreen(batteryGuidance)   // read as shown by item 258's round v tests
             Button("Cancel", role: .cancel) { cancelArming() }
+                .reportedTap(Self.cancelOnTheCountdown)
                 .buttonStyle(.bordered)
                 .padding(.top)
         }
@@ -472,24 +503,43 @@ struct ArmingView: View {
 
     // MARK: - Calibration
 
+    /// After a return, while it calibrates and on the card (approved 2026-12-23).
+    static func notMonitoredLine(since left: Date, now: Date, calendar: Calendar = .current) -> String {
+        "Nothing was monitored from \(left.clockWithItsDay(asOf: now, calendar: calendar)) until now: Malinois left the screen before it was armed."
+    }
+
+    @ViewBuilder private var notMonitoredNotice: some View {
+        if let left = engine.notMonitoredSince {
+            armTimeNotice(Self.notMonitoredLine(since: left, now: Date()), systemImage: "eye.slash", centered: true)
+        }
+    }
+
     private var calibrationStep: some View {
         VStack(spacing: 20) {
             if engine.showingCalibrationReview, let cal = engine.lastCalibration {
-                Image(systemName: "checkmark.seal.fill")
-                    .font(.system(size: 46))
-                    .foregroundStyle(.tint)
-                Text("Calibrated")
+                // From the largest standard text size on, the seal's room goes to the lines below (BACKLOG 290).
+                if typeSize < .xxxLarge {
+                    Image(systemName: cal.isWhole ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
+                        .font(.system(size: 46))
+                        .foregroundStyle(cal.isWhole ? AnyShapeStyle(.tint) : AnyShapeStyle(.orange))
+                        .reportedFact(cal.isWhole ? Self.cardSeal : Self.cardTriangle)
+                }
+                Text(cal.isWhole ? Self.calibrated : Self.notFullyCalibrated)
                     .font(.title2.weight(.semibold))
+                    .multilineTextAlignment(.center)
+                    .reportedOnScreen(cal.isWhole ? Self.calibrated : Self.notFullyCalibrated)
                 // What will not work this arm comes before the summary: a press on the card is a Touch trip, so the
                 // owner cannot scroll to what is below the screen. Up to the largest standard text size what falls
                 // below is the summary; from accessibility size 3 on the smallest phone a later notice can fall below
                 // too, in part or whole, a stated limit (gpt6.3-astra-f5b2, f5c1).
+                notMonitoredNotice
                 armTimeNotices(centered: true)
                 CalibrationSummaryView(summary: cal)
                     .padding(.horizontal, 24)
-                Text("Arming…")
+                Text(Self.monitoringHasStarted)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .reportedOnScreen(Self.monitoringHasStarted)
             } else {
                 ProgressView(value: engine.calibrationProgress)
                     .progressViewStyle(.linear)
@@ -502,6 +552,7 @@ struct ArmingView: View {
                     .multilineTextAlignment(.center)
                 // Codex's V2: a camera can fail after a short countdown (its warm-up has longer), and
                 // going live warms it again, so calibration and the Calibrated card show the notices too.
+                notMonitoredNotice
                 armTimeNotices(centered: true)
             }
         }
@@ -511,7 +562,7 @@ struct ArmingView: View {
 
     private func header(_ title: String, subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.title.weight(.bold))
+            Text(title).font(.title.weight(.bold)).reportedOnScreen(title)
             Text(subtitle).font(.subheadline).foregroundStyle(.secondary)
                 .reportedOnScreen(subtitle)   // read as shown by item 168's tests
         }
@@ -584,7 +635,7 @@ private struct ArmCheckList: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .reportedOnScreen(ArmCheck.iCloudCheckingLine)
-                } else if ArmCheck.showsNothingToFix(lines) && !engine.armingBlockedByGuidedAccess {
+                } else if ArmCheck.showsNothingToFix(lines) && input.motionSilence != .firstAwaited && !engine.armingBlockedByGuidedAccess {
                     // Not above a Start countdown greyed out for Guided Access, whose notice is below it (GPT-6-c.1).
                     Label(ArmCheck.nothingToFix, systemImage: "checkmark.circle.fill")
                         .font(.subheadline)

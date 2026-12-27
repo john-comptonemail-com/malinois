@@ -4,6 +4,12 @@
 - **Corrected** (round i, 2026-11-18; BACKLOG item 252, the documents sweep): a sentence names ADR 0097's decision 7.
 - **Corrected** (round j2, 2026-11-19; BACKLOG item 252, round j's documents sweep): that sentence names ADR 0098, which
   superseded ADR 0097's decision 7.
+- **Amended 2026-12-22** (1.17, BACKLOG 290; full-215 of the full review): how Home says that backup is off. 1.17 shows the
+  line plainly, as a choice of the owner's. Where a reset switched backup off because its switch could not be read, nobody
+  chose it, so Home keeps the line a warning, in this launch and later ones, until backup has been saved as on
+  (`AppSettings.backupOffByReset`). A switch the reset could still read as off was the owner's, and stays plain. Since
+  2026-12-23 (the developer) Settings says it in amber too: "Backup off" on its iCloud row, and the triangle beside the
+  page's switch.
 - **Date:** 2026-10-17
 
 ## Context
@@ -20,7 +26,7 @@ included, are still plain JSON.
 
 ## Decision
 
-The owner's ruling (2026-10-17, option B of three):
+The developer's ruling (2026-10-17, option B of three):
 
 - On a reset, the iCloud backup switch and the cross-device alerts switch are read from the damaged
   settings when they are still there as JSON booleans, and keep the owner's values.
@@ -68,3 +74,11 @@ What decides whether anything leaves the phone after a reset:
 - Since 1.8.1 (ADR 0055) the reset sets retention to Keep forever rather than the 12-month default, so a
   reset never starts deleting iCloud media; and a store that cannot be read before the phone's first
   unlock after a restart is not a reset: the settings wait for the unlock.
+
+## Amendment (2026-12-22, 1.17): the reset is said until the owner has been in Settings
+
+BACKLOG item 290's number 32, its first part (the developer, 2026-12-22). Home and the arming list
+said that the settings had been reset for one run of the app only, and that run can be one nobody saw: a silent push starts Malinois in the
+background. The note is saved now, and goes when Settings has been open, which is behind the PIN: had Home cleared it once shown, anybody
+could have used it up. The same words in the same places. The Event Log's entry on the reset is as before. Test:
+`Item290AfterSettingsTests.testASettingsResetIsSaidUntilTheOwnerHasBeenInSettings`.

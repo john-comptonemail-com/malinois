@@ -1,8 +1,8 @@
 # ADR 0051: The watch sums up old relayed alerts, and every relayed alert names its event's time
 
-- **Status:** accepted (the owner's ruling, 2026-10-18, BACKLOG 134: "1 a 2 a 3 b"); for 1.8 (73). Amends ADR 0043
+- **Status:** accepted (the developer's ruling, 2026-10-18, BACKLOG 134); for 1.8 (73). Amends ADR 0043
   (decision 3: the late-alert time becomes a time on every relayed alert, and old alerts are summed up). The wording
-  approved as drafted, with one change to how the summary arrives (the owner, 2026-10-18: "approved, and make the
+  approved as drafted, with one change to how the summary arrives (the developer, 2026-10-18: "make the
   screen light up/tap"; decision 2). Amended the same day after Codex's review of `c56952a`: decisions 3 and 5 (X1,
   each alert counted once whatever came after it; X2, one record), path 4 (X4), and the tap's TestFlight check (X3);
   and after its second look at `90b4251`: decisions 3 and 5 again (Y1, the summed-up alerts kept whichever summary
@@ -14,6 +14,7 @@
   old alert joining the summary removes iCloud's copy of its event from the list.
 - **Superseded in part by ADR 0079** (1.12): the wake of path 2 is no longer held until the alert is handled; it is
   given back after 10 seconds at the latest.
+- **Amended 2026-10-27 by ADR 0061** (1.8.2): the quiet alerts of a burst give no time.
 - **Amended 2026-11-20 by ADR 0100** (1.14): a relayed record of a restart or a forced quit carries the time it is
   sent, since the record itself is dated when monitoring last ran (found by the documents sweep at 1.14's candidate).
 - **Amended 2026-11-20 by ADR 0102** (1.14): a relayed test alert is shown with no time, never summed up and never held
@@ -22,8 +23,8 @@
 
 ## Context
 
-After TestFlight 1.8 (72) the owner turned on an Apple Watch that had been off for four days, and every tamper alert
-of those days came through, one by one: "which at that point isn't helpful". The owner also saw disarm alerts
+After TestFlight 1.8 (72) the developer turned on an Apple Watch that had been off for four days, and every tamper alert
+of those days came through, one by one: "which at that point isn't helpful". The developer also saw disarm alerts
 without a time.
 
 Both follow from ADR 0043. The armed iPhone queues every alert for its watch with WatchConnectivity's
@@ -32,7 +33,7 @@ one, once per event. A relayed alert named its event's time only when it arrived
 that arrived promptly, often a disarm, read without one. iCloud's alerts never carry a time: ADR 0046's attempt
 stopped iCloud's pushes and was removed in 1.6 (67).
 
-Options put to the owner (BACKLOG 134): for old alerts, one quiet summary with a fixed hour (A), the same with a
+Options put to the developer (BACKLOG 134): for old alerts, one quiet summary with a fixed hour (A), the same with a
 setting (B), or dropping them with no summary (C); for the time, on every relayed alert (A) or only when late (B);
 in the release after 1.8 (A) or in 1.8 as build 73 (B). Ruled: A, A and B.
 
@@ -66,7 +67,7 @@ countdowns, with Cross-device alerts on and Pro active), the outbox and the hist
    with sound, and Time Sensitive for a tamper (ADR 0045).
 2. **One summary, one tap.** Each old alert posts the summary again under the same identifier, with the new count and
    the latest event (by its time), which replaces the copy before it. The summary's first post lights the screen and
-   taps: the ordinary level with the alert sound, as the relayed disarm alert has, not Time Sensitive (the owner,
+   taps: the ordinary level with the alert sound, as the relayed disarm alert has, not Time Sensitive (the developer,
    2026-10-18: "make the screen light up/tap"; the draft had it silent). Each later post of it is passive and silent:
    the count changes in the notification list without lighting the screen, so a burst taps once. While the watch app
    is open, the first post shows as a banner, as other alerts do, and the quiet updates are listed only. An old alert
@@ -116,11 +117,11 @@ countdowns, with Cross-device alerts on and Pro active), the outbox and the hist
    the clock, the stored state and the notification centre passed in. `WatchAppDelegate` keeps the link, the wakes
    and the screen's record.
 
-## The wording (approved by the owner, 2026-10-18)
+## The wording (approved by the developer, 2026-10-18)
 
 - Tamper, shown on its own: "Tamper detected on your device at 9:04 PM."
 - Disarm or cancelled countdown, shown on its own: "Malinois was disarmed on one of your devices at 9:04 PM."
-  Since 1.8.2 (BACKLOG 156, the owner's sentence): "Malinois was disarmed, or arming was cancelled, on one of your
+  Since 1.8.2 (BACKLOG 156, the developer's sentence): "Malinois was disarmed, or arming was cancelled, on one of your
   devices at 9:04 PM.", with the disarm subscription's sentence.
 - The summary, title "Malinois": "While your watch was away: 5 Malinois alerts, the latest a tamper at Oct 15,
   3:42 PM. See your iPhone's Event Log." With one alert: "While your watch was away: 1 Malinois alert, a tamper at
@@ -132,7 +133,7 @@ countdowns, with Cross-device alerts on and Pro active), the outbox and the hist
 - After days off, the wrist shows the last hour's alerts as before, now with their times, and one summary for the
   rest, which taps once; the iPhone's Event Log holds the detail.
 - An alert that really did wait more than an hour (watchOS delayed its wake, or the watch was out of range) is summed
-  up too, and taps only if it starts a summary: the owner chose a fixed hour. While the watch was away from its
+  up too, and taps only if it starts a summary: the developer chose a fixed hour. While the watch was away from its
   iPhone, iCloud's copy, if the watch had its own connection, arrived earlier.
 - The summary's first post carries the alert sound, which is what makes the watch tap; like the other relayed alerts
   it sounds as well unless the watch is silenced. It is not Time Sensitive, so a Focus can hold it.
@@ -161,3 +162,8 @@ countdowns, with Cross-device alerts on and Pro active), the outbox and the hist
 - Not taken: a setting (option B); dropping old alerts without a word (option C); posting the summary once at the end
   of a wake (a wake can end early, and nothing says when the last of several wakes has come); one fixed summary
   identifier (a later absence's smaller count would replace an unread larger one).
+
+## Amendment (2026-12-22, 1.17): the summary says whose alerts it counts
+
+"While your watch was away: 5 Malinois alerts from your iPhone, the latest a tamper at ..." and "1 Malinois alert from your iPhone, a tamper at ..."
+(A18, the full review's full-146; the developer, 2026-12-22): another device's alerts come through iCloud and are not in the number.

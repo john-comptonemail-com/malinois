@@ -221,7 +221,7 @@ final class Item248RoundM7Tests: XCTestCase {
     /// The same with a Pro engine, for the sign-out test, which reads the arm check.
     private func makeRig() async throws -> (MonitoringEngine, CloudExfiltrator) {
         let cloud = try await makeCloud()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.notifyOtherDevices = true
         settings.cloudBackup = true
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: cloud,

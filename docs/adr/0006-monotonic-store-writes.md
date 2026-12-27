@@ -5,7 +5,7 @@
 
 ## Context
 
-Three findings from the sixth and eighth external reviews were one disease in three limbs:
+Three findings from the sixth and eighth reviews, by AI models, were one disease in three limbs:
 a **value copy of an event, held across an async gap, written back whole** over a stored
 copy that had learned something in the meantime.
 
@@ -73,7 +73,7 @@ out. Two completions of this ADR's principle:
 - **Mirrors evict first.** `countEvictionOrder` gains a mirror class ahead of every
   first-hand pass: a mirror is a copy — the capturing device and the cloud still hold
   it, and a re-fetch restores it — so shedding one loses nothing this device owns.
-  *(Amended 2026-08-31, post-1.2 external review #1: the newest-event exemption
+  *(Amended 2026-08-31, on finding 1 of an AI model's review after 1.2: the newest-event exemption
   (39.R1.6) now applies to first-hand passes only. Its rationale — the just-added
   record of an incident in progress must not self-evict — never described a mirror,
   and shielding a newest mirror let one merged record per sync slip past the mirror
@@ -106,25 +106,25 @@ Tests: `Item166ReviewTests` (through the store's real byte limit and the record'
 Codex's look at that change (codex-23): the mark covered the whole event, and the byte limit set it for any pending
 capture, though part of one can be in iCloud (a two-camera capture whose front photo landed and rear did not; a photo
 that landed while its record's save failed); learned on another device, it hid the download of a photo iCloud holds.
-The owner chose to record what landed (2026-10-26, option (a)): each file that reaches iCloud is noted on this phone's
+The developer chose to record what landed (2026-10-26, option (a)): each file that reaches iCloud is noted on this phone's
 event by its camera (`uploadedMedia`, kept on this phone and only ever growing, through the store's updates as the
 other monotonic facts; since 2026-10-27 its names also ride the record's list of its media, ADR 0002's amendment of
 that day), and the byte limit sets the mark only when none did. A partial upload keeps its download on
 every device; the camera whose file was lost is not named, as before. The capturing phone offers the download of
 a file it knows landed, the rest of the upload not finished (codex-25). Tests: `Item166ReviewTests`.
 
-Codex's full review of `8573b6c` (item 174's codex-1, the owner: "as recommended", 2026-10-28): after iCloud's copies are
+Codex's full review of `8573b6c` (item 174's codex-1, the developer, 2026-10-28): after iCloud's copies are
 found deleted or reset (`EventStore.requeuedForReupload`), `uploadedMedia` described an iCloud that no longer held those
 files, so the byte limit skipped its check, the capture's next upload read synced with nothing in iCloud, and its
 download stayed offered. The requeue now voids the receipts of every capture it picks, synced or partly up, and raises
 their generation (`Event.receiptEpoch`): receipts only grow within one generation, so an older copy brings none back, and
 a landing that an upload begun before the loss reports is not noted. Tests: `Item174ReviewTests`. Nor is an answer of
 iCloud's presence check asked for before the loss: the check stays owed for one asked for after (BACKLOG 176's codex-2,
-the owner: "as recommended"). Test: `Item166ReviewTests`.
+the developer's ruling). Test: `Item166ReviewTests`.
 
 Codex's look at that (codex-24): an event saved before this version has no record of what landed, and an older version
 writing the log drops it, so no record could not be read as none; a file can also land unrecorded (a kill at that
-instant, a reply lost). The owner chose to ask iCloud (2026-10-26, option (b)): the byte limit leaves a capture with no
+instant, a reply lost). The developer chose to ask iCloud (2026-10-26, option (b)): the byte limit leaves a capture with no
 record of a landed file unmarked and owing a check (`mediaDiscardUnchecked`), its download offered meanwhile; the
 engine's pending sweep asks iCloud which of its files it holds (the presence check of the iCloud copies, for this
 phone's captures bound to the verified account: one fetch a pass, under the pass's own lease, for up to 20 of them,

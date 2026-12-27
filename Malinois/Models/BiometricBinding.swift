@@ -47,6 +47,23 @@ enum BiometricBinding {
         return context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
     }
 
+    /// Whether no face or finger can be used now for a reason that lasts, for Settings (item 278's A13): none is enrolled,
+    /// Malinois may not use it, or the iPhone has no passcode.
+    nonisolated static var unusable: Bool {
+        #if DEBUG
+        if let injected = unusableForTesting { return injected }
+        #endif
+        var error: NSError?
+        guard !LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else { return false }
+        return lasts(error)
+    }
+
+    /// Pure (unit-tested): whether `error`, iOS's reason that no biometric can be used, lasts: a lock after failed tries
+    /// ends by itself, with the passcode.
+    nonisolated static func lasts(_ error: NSError?) -> Bool {
+        !(error?.domain == LAError.errorDomain && error?.code == LAError.Code.biometryLockout.rawValue)
+    }
+
     /// The state now, from a fresh context; nil when no biometric can be evaluated.
     nonisolated static func currentState() -> Data? {
         let context = LAContext()
@@ -100,7 +117,35 @@ enum BiometricBinding {
     #if DEBUG
     /// A test's answer to whether a biometric can be evaluated.
     nonisolated(unsafe) static var canEvaluateForTesting: Bool?
+    /// A test's answer to whether no biometric can be used, for a reason that lasts (item 278).
+    nonisolated(unsafe) static var unusableForTesting: Bool?
     #endif
+
+    /// How the unlock stands with the faces or fingers enrolled now, for Settings (item 278, full-18): the pad's comparison,
+    /// changing nothing. Nil while no biometric can be evaluated: none is enrolled (`unusable` says so), or it is locked after
+    /// failed tries, and then nothing can be compared.
+    @MainActor static func standing() -> Verdict? {
+        let context = LAContext()
+        guard canEvaluateBiometrics(context) else { return nil }
+        return compare(context)
+    }
+
+    /// The binding on record against the state `context` reports, after `canEvaluateBiometrics` succeeded on it.
+    @MainActor private static func compare(_ context: LAContext) -> Verdict {
+        switch readBinding() {
+        case .sealed: .sealed
+        case .lasting: .lasting
+        case .stored(let data): verdict(stored: data, current: state(of: context))
+        }
+    }
+
+    /// Whether a PIN screen turned the unlock off for changed faces or fingers, until the owner next moves its switch: Settings
+    /// goes on saying so, where turning it on again would take whatever is enrolled by then (item 278, W17).
+    nonisolated static var endedByNewFaces: Bool {
+        get { UserDefaults.standard.bool(forKey: endedByNewFacesKey) }
+        set { UserDefaults.standard.set(newValue, forKey: endedByNewFacesKey) }
+    }
+    nonisolated private static let endedByNewFacesKey = "com.malinois.unlock.endedByNewFaces"
 
     /// Settings' toggle (behind the PIN): on binds the unlock to the biometrics enrolled now; off clears the binding.
     /// With no state to read (nothing enrolled), or a Keychain write refused, the unlock turns on unbound, and the pad's
@@ -111,6 +156,7 @@ enum BiometricBinding {
         } else {
             KeychainService.clearEnrolledBiometricState()
         }
+        endedByNewFaces = false
         settings.biometricUnlock = on
     }
 
@@ -119,15 +165,10 @@ enum BiometricBinding {
     /// the PIN, turns it on again and binds it afresh. A read sealed for now, or failing for good, changes nothing: no
     /// offer, the setting on and the binding where it is (part 4 (b), (c)).
     @MainActor static func checkBeforeOffer(context: LAContext, settings: AppSettings) -> Verdict {
-        let stored: Data?
-        switch readBinding() {
-        case .sealed: return .sealed
-        case .lasting: return .lasting
-        case .stored(let data): stored = data
-        }
-        let verdict = verdict(stored: stored, current: state(of: context))
-        if verdict != .bound {
+        let verdict = compare(context)
+        if verdict == .changed || verdict == .unbound {
             settings.biometricUnlock = false   // off until Settings turns it on again (ADR 0056)
+            endedByNewFaces = verdict == .changed
             KeychainService.clearEnrolledBiometricState()
         }
         return verdict

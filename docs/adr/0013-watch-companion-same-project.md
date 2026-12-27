@@ -14,18 +14,18 @@ The alert push is already a visible notification with a title and a body
 notifications and shares the CloudKit container receives it over the watch's own connection,
 with the phone nowhere near.
 
-On 2026-09-07 the owner started the work and ruled on the project structure ("go, approach 1")
+On 2026-09-07 the developer started the work and ruled on the project structure (approach 1)
 from three options: (1) the existing Xcode project with a watch app target embedded in the
 iPhone app and shared source by target membership; (2) the same, with the shared core moved into
 a local Swift package now; (3) a separate project and App Store listing, an independent watch app
 talking to the phone only through iCloud.
 
-Constraints: the watch must never become a write path into the phone's session (owner ruling
+Constraints: the watch must never become a write path into the phone's session (the developer's ruling
 2026-09-01, item 57: no disarm, v1 or v2; remote arm is physically impossible, since arming needs
 the app in the foreground on an unlocked phone plus the Guided Access triple-click). Apple
 requires an embedded watch app's version and build number to equal the containing app's. The
 public mirror exports a fixed path list and strips the team ID from a known number of
-project-file lines (item 46). The owner runs the test suite as one command.
+project-file lines (item 46). The developer runs the test suite as one command.
 
 ## Decision
 

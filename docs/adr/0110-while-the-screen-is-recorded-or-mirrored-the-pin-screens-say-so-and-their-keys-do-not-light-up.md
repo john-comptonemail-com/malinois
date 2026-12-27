@@ -1,6 +1,6 @@
 # ADR 0110: While the screen is recorded or mirrored, the PIN screens say so and their keys do not light up
 
-- **Status:** accepted (the owner's ruling B on item 243's fable-4, 2026-11-24, and its words, approved 2026-12-02;
+- **Status:** accepted (the developer's ruling B on item 243's fable-4, 2026-11-24, and its words, approved 2026-12-02;
   BACKLOG items 243 and 265; the design `docs/design/pin-screens.md`)
 - **Date:** 2026-12-02
 

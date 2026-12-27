@@ -119,6 +119,27 @@ final class Item276AlertBurstLockTests: XCTestCase {
         }
     }
 
+    // MARK: - The watch's list of alerts still to be shown
+
+    /// On the watch, one alert is written down on the link's own thread at the very moment another is taken off the list on the main
+    /// one: the list then holds the new one. Without one lock around each read, change and write it could be forgotten, and one whose
+    /// wake ends before it is shown would never appear (BACKLOG 290, the audit's 145). Both read the list at the same moment, as above.
+    func testAnAlertWrittenDownWhileAnotherIsTakenOffStaysOwed() throws {
+        for takenOffFirst in [true, false] {
+            let defaults = try defaults()
+            let shown = WatchAlertMessage(kind: .tamper, eventID: UUID(), at: base)
+            let new = WatchAlertMessage(kind: .tamper, eventID: UUID(), at: base.addingTimeInterval(1))
+            WatchRelayOwed.note(shown, defaults: defaults)
+            XCTAssertEqual(WatchRelayOwed.all(defaults: defaults).map(\.eventID), [shown.eventID], "- a control: owed")
+            defaults.meet(next: 2)
+            let shared = Shared(defaults: defaults)
+            let takeOff: @Sendable () -> Void = { WatchRelayOwed.handled(shown.notificationIdentifier, defaults: shared.defaults) }
+            let writeDown: @Sendable () -> Void = { WatchRelayOwed.note(new, defaults: shared.defaults) }
+            XCTAssertTrue(Self.onThreads(takenOffFirst ? [takeOff, writeDown] : [writeDown, takeOff]), "- a control: both ended")
+            XCTAssertEqual(WatchRelayOwed.all(defaults: defaults).map(\.eventID), [new.eventID], "the new one alone is owed")
+        }
+    }
+
     // MARK: - Threads
 
     /// Runs each of `bodies` on a thread of its own, together, and answers whether all ended within `timeout`.
@@ -182,6 +203,25 @@ private final class ThreadedDefaults: UserDefaults {
     private let met = DispatchSemaphore(value: 0)
 
     override func dictionary(forKey defaultName: String) -> [String: Any]? {
+        meet()
+        return super.dictionary(forKey: defaultName)
+    }
+
+    /// The watch's list of alerts still to be shown is kept as data (BACKLOG 290).
+    override func data(forKey defaultName: String) -> Data? {
+        meet()
+        return super.data(forKey: defaultName)
+    }
+
+    /// The next `count` reads meet, whatever was read before.
+    func meet(next count: Int) {
+        lock.lock()
+        defer { lock.unlock() }
+        reads = 0
+        meetingReads = count
+    }
+
+    private func meet() {
         lock.lock()
         reads += 1
         let read = reads, meeting = meetingReads
@@ -193,7 +233,6 @@ private final class ThreadedDefaults: UserDefaults {
                 _ = met.wait(timeout: .now() + 0.5)
             }
         }
-        return super.dictionary(forKey: defaultName)
     }
 }
 

@@ -713,7 +713,7 @@ final class Item276ScreensWordsRoundTests: XCTestCase {
 
     /// An engine launched on fresh settings and `store`, the Pro check not yet answered (an owed re-arm waits for it).
     private func launch(store: EventStore = EventStore()) -> (MonitoringEngine, ProEntitlements) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         settings.enabledSensors = [.touch, .motion]
@@ -889,16 +889,7 @@ final class Item276ScreensWordsRoundTests: XCTestCase {
         UserDefaults.standard.set(value, forKey: MonitoringEngine.interruptedSessionNoticeKey)
     }
 
-    // MARK: - f5w14: the Pro, first-run and welcome rows, as drawn
-
-    /// The Pro screen's row for the other devices, read on the laid-out screen. Red: its words not drawn where a test can
-    /// read them.
-    func testTheProScreenDrawsTheOtherDevicesRow() throws {
-        let detail = try XCTUnwrap(PaywallView.benefits.first { $0.feature == .crossDevicePush }).detail
-        let shown = try shownOnScreen(PaywallView().environmentObject(ProEntitlements(resolvedAs: .trial)),
-                                      in: CGSize(width: 402, height: 2_000)).shown
-        XCTAssertTrue(shown.contains(detail), "\(shown)")
-    }
+    // MARK: - f5w14: the first-run and welcome rows, as drawn
 
     /// The first run's iCloud step, read on the laid-out screen. A guard: it is drawn where a test can read it already.
     func testTheFirstRunStepDrawsItsText() throws {

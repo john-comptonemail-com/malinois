@@ -1,7 +1,7 @@
 # ADR 0077: Evidence signing: a count that goes back
 
-- **Status:** accepted (the owner, 2026-11-05: "a"; BACKLOG 205, from TestFlight 84's forced restart).
-- **Amended 2026-11-06** (BACKLOG 206, Codex's look at 1.11 (85), the owner: "as you recommend, wording approved"): what a repeat costs a
+- **Status:** accepted (the developer, 2026-11-05; BACKLOG 205, from TestFlight 84's forced restart).
+- **Amended 2026-11-06** (BACKLOG 206, Codex's look at 1.11 (85), the developer's ruling): what a repeat costs a
   check, a stop that takes the count back over a signature it lost, and what was not taken. The three decisions stand.
 - **Date:** 2026-11-05
 - **Summary:** App Attest's count can go back after a forced restart. The phone throws away a signature on a counter its file

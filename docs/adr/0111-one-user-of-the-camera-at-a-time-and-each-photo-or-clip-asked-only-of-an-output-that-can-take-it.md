@@ -1,6 +1,6 @@
 # ADR 0111: One user of the camera at a time, and each photo or clip asked only of an output that can take it
 
-- **Status:** accepted (the owner's rulings on BACKLOG item 265's group 2, 2026-12-02: the crash B, a stuck camera A,
+- **Status:** accepted (the developer's rulings on BACKLOG item 265's group 2, 2026-12-02: the crash B, a stuck camera A,
   the arm's line approved; 2026-12-03: the engine fallback's notice (b), and A on gpt6.2-astra's end look at `91072ec6`
   (its fixes, tests and limits); BACKLOG items 259, 243 (glm-5.3-1), 247 (D6), 252 (glm53-3, mythos-B2) and 265; the
   design `docs/design/camera-capture.md`, revised for gpt6.2-astra's two looks)
@@ -12,6 +12,7 @@
   any other, under decisions 4, 5 and 10, so a photo or clip that has the camera is not disturbed and Vision pauses and re-anchors
   (in Test Sensors, whose calibration it can fall into, that starts over, in the time it has left). Three seconds, so that a phone being handled does not
   start the camera again and again. A phone still held steadily in a hand is on the front lens, as before.
+- **Corrected 2026-12-24** (1.17, BACKLOG 290): what the log says where the camera's recovery was skipped (the third of the limits from the end look).
 - **Date:** 2026-12-02
 
 ## Context
@@ -55,7 +56,7 @@ ADR 0038's relaunch decision stands: a capture's reservation ends only when its 
    down); during Test Sensors, as it sets it; on Home, down.
 7. **The Both fallback.** A two-camera start counts only if the setup runs afterwards. The engine's fallback warms the
    front camera alone under the same count, succeeds only with it running, and shows "Rear camera unavailable - photos
-   and clips may come from the front camera only." where no other notice shows (the owner's words, 2026-12-03;
+   and clips may come from the front camera only." where no other notice shows (the developer's words, 2026-12-03;
    `MonitoringEngine.bothFallbackNotice`); a failing front gives the warm-up failure notice. A capture's own fallback
    still says "Rear camera unavailable - see the event for capture details.", which points at the event it made. A start
    iOS has interrupted tries no fallback, as an interruption takes the front camera too: a capture's interrupted Both
@@ -95,7 +96,10 @@ ADR 0038's relaunch decision stands: a capture's reservation ends only when its 
     interruption ends (a disarm, or a release in Battery saver, during an interruption; suspected; 1.14's code);
   - an engine Both warm-up that outlasts its 8 s deadline and then fails gets no front fallback (1.14 had none);
   - a camera error, or an interruption's end, while a flood's, a blackout's or a retry's photo is still being saved
-    skips the camera's recovery, so Vision can stay down until the next camera event (suspected);
+    skips the camera's recovery, so Vision can stay down until the next camera event (suspected). Read again 2026-12-24, for 1.17: that is still
+    so, and the log tells of it in part. An interruption by iOS with Malinois in front is Vision's outage 30 seconds after it began, until
+    a picture comes (ADR 0112, decision 4; in 1.17 also before Vision's first picture). A camera error has its entry at once, but none
+    says then that Vision is down;
   - two cameras that iOS accepts one at a time but not together raise instead of falling back to the front (suspected;
     1.14's code; no shipping iPhone known);
   - a permission notice can replace the stuck-camera line at the same arm (nearly unreachable: iOS ends an app whose

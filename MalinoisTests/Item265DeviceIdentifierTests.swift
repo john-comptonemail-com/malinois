@@ -46,13 +46,14 @@ final class Item265DeviceIdentifierTests: XCTestCase {
     // MARK: - The identifier
 
     /// The identifier is made once, kept for this device only and readable after the first unlock, never synced, and
-    /// read the same each time. Red: none made.
+    /// read the same each time. Red: none made. A record's own question makes it: with none made, a new iPhone's clean-up
+    /// deletes photos from iCloud with no entry in the Event Log (BACKLOG 290, the audit's 342).
     func testTheIdentifierIsMadeOnceAndKeptForThisDeviceOnly() throws {
         KeychainService.deleteDeviceIdentifierForTesting()
         defer { KeychainService.deleteDeviceIdentifierForTesting() }
         XCTAssertNil(KeychainService.deviceIdentifier(create: false), "none until asked for")
         try KeychainTestEntitlement.require()
-        let made = try XCTUnwrap(KeychainService.deviceIdentifier(create: true))
+        let made = try XCTUnwrap(DeviceIdentity.current(), "made the first time a record asks for it")
         XCTAssertEqual(KeychainService.deviceIdentifier(create: true), made, "an add only: the same one again")
         XCTAssertEqual(DeviceIdentity.current(), made, "what a record sends")
         let kept = try XCTUnwrap(KeychainService.deviceIdentifierKeptForTesting())
@@ -215,6 +216,8 @@ final class Item265DeviceIdentifierTests: XCTestCase {
     /// (given the operation and how many status entries were sent before it) through the real save's reading.
     private final class Sends {
         var statusEntries: [(name: String, withID: Bool)] = []
+        /// What each says, as another device reads it.
+        var kinds: [String?] = []
         var answer: (CKModifyRecordsOperation, Int) -> Void = { _, _ in }
     }
 
@@ -226,6 +229,7 @@ final class Item265DeviceIdentifierTests: XCTestCase {
             let sentBefore = sends.statusEntries.count
             for record in operation.recordsToSave ?? [] where record.recordType == CloudExfiltrator.stateRecordTypeV2 {
                 sends.statusEntries.append((record.recordID.recordName, record.encryptedValues["deviceID"] != nil))
+                sends.kinds.append(CloudExfiltrator.stateEvent(from: record)?.stateChange)
             }
             sends.answer(operation, sentBefore)
         }
@@ -267,6 +271,7 @@ final class Item265DeviceIdentifierTests: XCTestCase {
             XCTAssertEqual(sends.statusEntries.map(\.name), [CloudExfiltrator.cloudRecordName(for: first),
                                                              CloudExfiltrator.cloudRecordName(for: first)], "the same record")
             XCTAssertEqual(sends.statusEntries.map(\.withID), [true, false])
+            XCTAssertEqual(sends.kinds, ["pinChanged", "pinChanged"], "each says what the entry says (BACKLOG 290, the audit's 17)")
             let next = await phone.cloud.pushStateChangeReportingAlert(entry(phone))
             XCTAssertTrue(next.landed)
             XCTAssertEqual(sends.statusEntries.last?.withID, false, "\(code): the next goes without it")

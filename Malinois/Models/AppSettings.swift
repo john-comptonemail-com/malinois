@@ -72,14 +72,17 @@ enum CameraChoice: String, Codable, CaseIterable, Identifiable {
         case .rear:
             return "Rear only, with one exception: a trigger that includes a screen touch captures from the front camera, because a screen being touched is facing whoever touches it. A touch after the capture has begun adds no front photo; Both uses the front and rear cameras at once."
         case .auto:
-            return "Rear while the phone lies face down, front in every other position, decided at each event. Both uses the front and rear cameras at once, so the screen side is photographed too."
+            return "Rear while the phone lies face down, front in every other position, decided at each event. If the phone is lifted during a clip, the clip goes on with the same camera, so it can show the floor. Both uses the front and rear cameras at once, so the screen side is photographed too."
         case .front, .both:
             return nil
         }
     }
 
     /// The Vision tripwire's hint in Settings, shown while it is on (ADR 0012; item 74 line 2).
-    static let faceDownVisionHint = "For a phone lying face down, set Capture → Camera to Rear, so that Vision watches the room. With Both, Vision watches through the front camera, which then faces the table."
+    /// Rear alone, as 1.16.1 has it with that version's name of the row: with Both, Vision sees through the front camera
+    /// (`CameraController`'s frame tap), which lies on the table then (full-1). Auto turns to the rear camera there too, since
+    /// 1.16.1 also under Portrait Orientation Lock (full-2); the owner's approved words name Rear.
+    static let faceDownVisionHint = "For a phone lying face down, set Capture → Which camera to Rear, so that Vision watches the room. With Both, Vision watches through the front camera, which then faces the table."
 }
 
 /// How the device reacts when a tamper is detected (after capturing evidence).
@@ -101,7 +104,7 @@ enum ResponseMode: String, Codable, CaseIterable, Identifiable {
 
 /// When to fire the capture flash / LED so evidence isn't black in low light.
 enum IlluminationMode: String, Codable, CaseIterable, Identifiable {
-    case off       // never — full stealth
+    case off       // never; REC and iOS's own light show all the same
     case auto      // only when the camera reports a dim scene
     case on        // always
 
@@ -315,6 +318,14 @@ final class AppSettings: ObservableObject, Codable {
     // "Recording" is named explicitly (2.5.14 — indication owed "to all parties"): the person
     // handling the device is told a recording exists, not just that access was noticed.
     static let defaultAlertMessage = "Recording in progress. This device is protected. Unauthorized access has been logged."
+    /// The same while Camera is off, when nothing is recorded (A14; the owner, 2026-12-22: "3 - 7 approved").
+    static let defaultAlertMessageWithoutCamera = "This device is protected. Unauthorized access has been logged."
+    /// The tamper warning as the armed screen shows it: `stored`, bounded and never blank (`MonitoringEngine.sanitizedAlertMessage`),
+    /// where the standard one claims no recording while Camera is off.
+    static func shownAlertMessage(_ stored: String, cameraOn: Bool) -> String {
+        let message = MonitoringEngine.sanitizedAlertMessage(stored, fallback: defaultAlertMessage)
+        return message == defaultAlertMessage && !cameraOn ? defaultAlertMessageWithoutCamera : message
+    }
 
     /// Auto-persist: any change is saved (debounced ~400 ms), so a kill while a settings
     /// screen is open loses at most the last moments of edits — not the session's worth the
@@ -322,7 +333,9 @@ final class AppSettings: ObservableObject, Codable {
     /// window is the only exposure (34 review).
     private var autosave: AnyCancellable?
 
-    init() {
+    /// The defaults. `alarm`: "Alarm on suspected attack", off on a new install since 1.17 (approved by the developer, 2026-12-21). A phone that had
+    /// Malinois before is given its own (`alarmWithNoneStored`).
+    init(alarm: Bool = false) {
         // Audio is off by default (it's the most false-positive-prone tripwire).
         enabledSensors = [.motion, .power, .camera, .touch]
         sensitivities = Dictionary(uniqueKeysWithValues:
@@ -345,7 +358,7 @@ final class AppSettings: ObservableObject, Codable {
         // Keep forever until the owner picks a period (ADR 0114): a new install, a reinstall or a second device deletes
         // nothing in iCloud by a setting nobody chose there.
         cloudRetention = .forever
-        jammingResponse = true
+        jammingResponse = alarm
         responseMode = .alert
         alertMessage = AppSettings.defaultAlertMessage
         requireGuidedAccess = true
@@ -365,7 +378,7 @@ final class AppSettings: ObservableObject, Codable {
     }
 
     func sensitivity(for sensor: SensorType) -> Sensitivity {
-        sensitivities[sensor] ?? .medium
+        sensitivities[sensor] ?? .whenNoneIsSaved
     }
 
     func isEnabled(_ sensor: SensorType) -> Bool {
@@ -543,7 +556,7 @@ final class AppSettings: ObservableObject, Codable {
             waitForTheNextSignal()
             return
         case .fresh:
-            loaded = AppSettings()
+            loaded = AppSettings(alarm: Self.alarmWithNoneStored)
             loaded.noneStoredAtLoad = true
         case .stored(let data): loaded = Self.decodeOrReset(data)
         }
@@ -602,6 +615,8 @@ final class AppSettings: ObservableObject, Codable {
     #if DEBUG
     /// A test's own canary file.
     nonisolated(unsafe) static var canaryURLOverrideForTesting: URL?
+    /// Run as the canary is about to be read: a test's unlock at that moment (BACKLOG 290).
+    nonisolated(unsafe) static var beforeCanaryReadForTesting: (() -> Void)?
     /// A test's answer to "is protected data available", in place of UIKit's.
     func useProtectedDataAnswerForTesting(_ answer: @escaping @MainActor () -> Bool) { protectedDataAvailable = answer }
     #endif
@@ -610,6 +625,9 @@ final class AppSettings: ObservableObject, Codable {
     /// look that follows no link, then a read; a file with first-unlock protection exists before the unlock but its
     /// bytes cannot be read, and a folder or a link in its place is a canary that cannot be read).
     nonisolated static func canaryState() -> CanaryState {
+        #if DEBUG
+        beforeCanaryReadForTesting?()
+        #endif
         switch ProtectedFile.find(canaryURL) {
         case .nothing: return .missing
         case .bytes: return .readable
@@ -639,6 +657,7 @@ final class AppSettings: ObservableObject, Codable {
         guard !awaitingUnlock else { return }   // the defaults are not the owner's choices (ADR 0055)
         if let data = try? JSONEncoder().encode(self) {
             UserDefaults.standard.set(data, forKey: Self.storeKey)
+            if cloudBackup { UserDefaults.standard.removeObject(forKey: Self.backupOffByResetKey) }
         }
     }
 
@@ -646,14 +665,17 @@ final class AppSettings: ObservableObject, Codable {
     /// defaults the owner never chose. Surfaced rather than silently accepted: the defaults
     /// include PIN-pad scrambling **off** and the Sound and Vision tripwires **off** (Guided
     /// Access enforcement is on by default since 1.3), so a silent reset can quietly reduce protection — the one thing
-    /// this app's settings must never do without saying so. Written only by the load, at launch
-    /// before any screen reads it, or at the unlock a sealed store waits for (ADR 0055; item 97: Swift 6 asks for the
-    /// promise in words).
-    nonisolated(unsafe) static private(set) var loadWasReset = false
+    /// this app's settings must never do without saying so. Written by the load, at launch
+    /// before any screen reads it, or at the unlock a sealed store waits for (ADR 0055). Saved, until the owner has been in
+    /// Settings (`noteResetSeen`): a start that nobody saw, a silent push's, used it up (BACKLOG 290's number 32).
+    nonisolated static var loadWasReset: Bool { UserDefaults.standard.bool(forKey: resetUnseenKey) }
+    nonisolated private static let resetUnseenKey = "com.malinois.recovery.settingsResetUnseen"
+    /// Settings has closed, which is behind the PIN: the reset has been said to its owner.
+    nonisolated static func noteResetSeen() { UserDefaults.standard.removeObject(forKey: resetUnseenKey) }
 
     /// Whether these settings are the defaults a damaged store was reset to at their load (codex-10 on 1.8.2; the owner's
     /// ruling (a)): the engine records the reset as such, once, and re-adopts the protection baseline from them, so the
-    /// defaults are not taken for edits in Settings. Per object, unlike `loadWasReset`, which the process keeps.
+    /// defaults are not taken for edits in Settings. Per object, unlike `loadWasReset`, which is kept until it was seen.
     private(set) var wasResetAtLoad = false
 
     /// Whether this load made the reset (round j2, the owner's "a" on the documents sweep's J4): the reset's record is
@@ -671,6 +693,11 @@ final class AppSettings: ObservableObject, Codable {
     /// defaults as the owner's. The note holds the record's identity (codex-17 on 1.8.2): only that record stands for
     /// the reset, never another device's copy or an earlier reset.
     static let resetPendingKey = "com.malinois.settings.resetPending"
+
+    /// Set while backup is off because a reset could not read its switch, not because the owner turned it off, for Home to
+    /// warn of it (full-215; BACKLOG 290): at that reset, kept across launches, and gone once backup is saved as on.
+    static let backupOffByResetKey = "com.malinois.settings.backupOffByReset"
+    static var backupOffByReset: Bool { UserDefaults.standard.bool(forKey: backupOffByResetKey) }
 
     /// The identity of the record the owed reset is to have.
     var pendingResetID: UUID? {
@@ -695,8 +722,11 @@ final class AppSettings: ObservableObject, Codable {
     /// The settings at launch: the stored ones, the defaults for a fresh install, or, before the first unlock after a
     /// restart, the defaults flagged as waiting (`awaitingUnlock`, ADR 0055) and loaded for real at the unlock.
     @MainActor static func load() -> AppSettings {
-        let stored = UserDefaults.standard.data(forKey: storeKey)
-        switch storeReading(canary: canaryState(), stored: stored) {
+        // The canary first, as at the unlock (`resolveIfReadable`): it is what the store's empty answer is read by. Read after
+        // the store, with the unlock between the two, it said "readable" of a store that had been sealed, and the owner's
+        // settings were taken for a new install's (BACKLOG 290).
+        let canary = canaryState()
+        switch storeReading(canary: canary, stored: UserDefaults.standard.data(forKey: storeKey)) {
         case .sealed:
             // Before the first unlock after a restart (a silent push, iOS's prewarming): the store reads as empty,
             // and the empty read is not a fresh install. The defaults stand in, flagged, until the unlock.
@@ -706,7 +736,7 @@ final class AppSettings: ObservableObject, Codable {
             return waiting
         case .fresh:
             finishLoad()
-            let fresh = AppSettings()
+            let fresh = AppSettings(alarm: alarmWithNoneStored)
             fresh.noneStoredAtLoad = true
             return fresh
         case .stored(let data):
@@ -757,16 +787,17 @@ final class AppSettings: ObservableObject, Codable {
             // next save lands on top.
             let stash = stashKey()   // a key not yet taken (item 220's defect 4, the settings' half)
             UserDefaults.standard.set(data, forKey: stash)
-            loadWasReset = true
+            UserDefaults.standard.set(true, forKey: resetUnseenKey)
             Log.store.fault("Settings could not be decoded; preserved as \(stash, privacy: .public) and reset to defaults: \(Log.ref(error), privacy: .public) \(error, privacy: .private)")
             // The owner's iCloud choices survive where the damaged settings still show them; where
             // backup's cannot be read it is off, failing closed for privacy (item 124's F12, the
             // owner's option B, ADR 0049). Home's backup-off notice says so.
-            let reset = AppSettings()
+            let reset = AppSettings(alarm: readableAlarmChoice(in: data) ?? alarmWithNoneStored)
             reset.wasResetAtLoad = true   // the log says so, not "in Settings" (codex-10)
             reset.resetInThisRun = true   // its record's first writing is this run's
             let kept = Self.readableICloudChoices(in: data)
             reset.cloudBackup = kept.backup ?? false
+            if kept.backup == nil { UserDefaults.standard.set(true, forKey: backupOffByResetKey) }
             if let alerts = kept.alerts { reset.notifyOtherDevices = alerts }
             // Retention falls back to Keep forever, not the 12-month default: nothing in iCloud is deleted on the
             // strength of a setting the owner never chose (item 152's hardening note (a), ADR 0055).
@@ -781,18 +812,25 @@ final class AppSettings: ObservableObject, Codable {
         }
     }
 
+    /// Alarm on suspected attack where no stored setting says it: as the log last recorded the protection settings; and with nothing recorded either, on for
+    /// a phone that has armed before, as every version before 1.17 had it. Otherwise it is a new install, where it starts off. A PIN alone does not tell,
+    /// since one outlives a reinstall.
+    private static var alarmWithNoneStored: Bool { MonitoringEngine.recordedProtection()?.jammingResponse ?? OnboardingState.hasArmedOnce }
+
     /// Pure (unit-tested; item 124's F12): the iCloud backup and cross-device alerts switches in
     /// settings that failed to decode, each where it is still a JSON boolean, nil otherwise (the data
     /// is not JSON, the key is missing, or the value is a number or text).
     static func readableICloudChoices(in data: Data) -> (backup: Bool?, alerts: Bool?) {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return (nil, nil) }
-        func boolean(_ key: CodingKeys) -> Bool? {
-            guard let value = object[key.rawValue] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else {
-                return nil
-            }
-            return value.boolValue
-        }
-        return (boolean(.cloudBackup), boolean(.notifyOtherDevices))
+        (readableSwitch(.cloudBackup, in: data), readableSwitch(.notifyOtherDevices, in: data))
+    }
+
+    /// The same for Alarm on suspected attack (BACKLOG 290).
+    static func readableAlarmChoice(in data: Data) -> Bool? { readableSwitch(.jammingResponse, in: data) }
+
+    private static func readableSwitch(_ key: CodingKeys, in data: Data) -> Bool? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let value = object[key.rawValue] as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+        return value.boolValue
     }
 
     /// Seventh-review #6: every corrupt load writes a preservation stash, and nothing ever

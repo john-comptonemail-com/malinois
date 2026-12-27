@@ -161,7 +161,7 @@ final class Item252RoundJ4Tests: XCTestCase {
         let file = try await aVerifiedEnrollmentsFile()
         try Data("{ not the enrollment".utf8).write(to: file)   // opens, and does not decode
         let enrollment = CloudEnrollment(file: file, authenticate: { _ in true }, protectedDataAvailable: { false })
-        let owner = AppSettings()
+        let owner = AppSettings(alarm: true)
         owner.cloudBackup = true
         owner.save()
         let id = UUID()
@@ -199,7 +199,7 @@ final class Item252RoundJ4Tests: XCTestCase {
     /// A Pro engine, disarmed, its settings read (backup as given), the phone unlocked.
     private func engine(backup: Bool, enrollment: CloudEnrollment, store given: EventStore? = nil)
         -> (engine: MonitoringEngine, store: EventStore) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.cloudBackup = backup

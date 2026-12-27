@@ -96,7 +96,7 @@ final class Item211MarkerWatchTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString).appendingPathComponent("state.json"), authenticate: { _ in true })
         let enrolled = await gate.enroll(account: "account-a", resolve: { "account-a" })
         XCTAssertTrue(enrolled)
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let store = EventStore()

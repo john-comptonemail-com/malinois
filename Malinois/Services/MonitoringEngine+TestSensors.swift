@@ -14,23 +14,31 @@ import UIKit
 import AVFoundation
 import UserNotifications
 
+/// What one visit of Test Sensors has to itself, from its opening to its close, and no armed session (BACKLOG 290; ADR 0122).
+struct TestSensorsVisit: Equatable, Sendable {
+    /// Pro as it answered at the opening, so that a Pro row does not go out under an owner's hands. For the sensors and the
+    /// camera alone: what goes to iCloud goes by an armed session's Pro, or by Pro as it is now.
+    let pro: Bool
+    /// A two-camera start failed in this visit (BACKLOG 265's group 2, B's rule 5): it warms the front camera alone from then on.
+    var bothCamerasFailed = false
+}
+
 extension MonitoringEngine {
 
     /// Starts a live sensor test: calibrate, run the enabled monitors, and publish
     /// their readings — but create no events and never engage the covert screen, so
     /// the user can tune sensitivity and confirm placement without polluting the log.
     func startDryRun() {
-        guard state == .disarmed, !dryRunActive else { return }
-        // Snapshot Pro for the dry run, exactly as beginArming does — otherwise `armedPro`
-        // is still false from launch and `effectiveSensors` would silently disable the
-        // (Pro) audio monitor for an in-trial user testing their sensors (P-03).
-        armedPro = entitlements.proActive
+        guard !isUnderWay, !dryRunActive else { return }
+        // Pro as it answers now, for this visit, as an arm takes it for its session — without it
+        // `effectiveSensors` would silently disable the (Pro) audio monitor for an in-trial user testing
+        // their sensors (P-03). And both cameras are tried again, as each arm does (BACKLOG 265's group 2, B's rule 5).
+        testSensorsVisit = TestSensorsVisit(pro: entitlements.proActive)
         dryRunActive = true
         readHowThePhoneLies()   // for Auto; Vision's first lens comes before any reading, the settled one after (full-2, full-8)
         #if DEBUG
         MotionReadingsRecorder.testSensorsRunning = true   // its readings are no armed session's (the end look's astra-13)
         #endif
-        bothCamerasFailedThisArm = false   // each test tries both cameras again, as each arm does (BACKLOG 265's group 2, B's rule 5)
         dryRunReadings = [:]
         dryRunTrips = [:]
         dryRunCounts = [:]
@@ -62,7 +70,12 @@ extension MonitoringEngine {
         guard dryRunActive, dryRunCountdown == nil else { return }
         dryRunGeneration += 1   // a calibration in flight is abandoned: its completion must not fire
         for (_, m) in monitors { m.stop() }
+        // Power's stop, whether that tripwire is on or not, ends iOS's reports of the charger, which the camera's Auto mode
+        // follows for Vision's row: on again for the rest of the visit (1.16's astra-10).
+        UIDevice.current.isBatteryMonitoringEnabled = true
         dryRunTimer?.invalidate(); dryRunTimer = nil
+        dryRunReadings = [:]     // no row shows the test before (f3f5)
+        clearMonitorReadings()
         dryRunTrips = [:]
         lastCalibration = nil
         startDryRunSettle()
@@ -73,16 +86,14 @@ extension MonitoringEngine {
     private func startDryRunSettle() {
         dryRunCountdown = Self.dryRunSettleSeconds
         dryRunSettleTimer?.invalidate()
-        dryRunSettleTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                guard let self, self.dryRunActive, let remaining = self.dryRunCountdown else { return }
-                if remaining > 1 {
-                    self.dryRunCountdown = remaining - 1
-                } else {
-                    self.dryRunSettleTimer?.invalidate(); self.dryRunSettleTimer = nil
-                    self.dryRunCountdown = nil
-                    self.beginDryRunCalibration()
-                }
+        dryRunSettleTimer = Timer.commonMode(interval: 1, repeats: true) { [weak self] in
+            guard let self, self.dryRunActive, let remaining = self.dryRunCountdown else { return }
+            if remaining > 1 {
+                self.dryRunCountdown = remaining - 1
+            } else {
+                self.dryRunSettleTimer?.invalidate(); self.dryRunSettleTimer = nil
+                self.dryRunCountdown = nil
+                self.beginDryRunCalibration()
             }
         }
     }
@@ -99,9 +110,7 @@ extension MonitoringEngine {
             for (_, m) in self.monitors where m.isEnabled && m.requiresCalibration { m.endCalibration() }
             self.lastCalibration = self.makeCalibrationSummary()
             for (_, m) in self.monitors where m.isEnabled { m.start() }
-            self.dryRunTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.sampleDryRun() }
-            }
+            self.dryRunTimer = Timer.commonMode(interval: 0.15, repeats: true) { [weak self] in self?.sampleDryRun() }
         }
     }
 
@@ -116,8 +125,8 @@ extension MonitoringEngine {
 
     func stopDryRun() {
         // Only a dry run that is running (items 242 (c) and 243's fable-6, BACKLOG item 247): arming ends it itself,
-        // and the sheet's close that follows, as the screen changes, must not stop the session's monitors, stand its
-        // camera down or take its Pro snapshot.
+        // and the sheet's close that follows, as the screen changes, must not stop the session's monitors or stand its
+        // camera down.
         guard dryRunActive else { return }
         dryRunActive = false
         #if DEBUG
@@ -136,12 +145,8 @@ extension MonitoringEngine {
         dryRunReadings = [:]
         dryRunTrips = [:]
         dryRunCounts = [:]
-        // Release the dry run's Pro snapshot (32.R3). A dry run requires being disarmed, so
-        // no disarm() follows to clear it — and left set, `cloudAllowed` stayed true after a
-        // trial lapsed, letting a connectivity flap re-establish the push subscription for a
-        // now-free user: the same leak the disarm path already closed (P-01), reintroduced
-        // through the side door. Arming re-snapshots, so nothing else reads this stale.
-        armedPro = false
+        // The visit is over, its Pro answer with it (32.R3): no disarm follows a dry run to let go of it.
+        testSensorsVisit = nil
     }
 
     /// The test view's touch pad reports here. Touch has no switch (item 83), so every tap counts.

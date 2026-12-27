@@ -45,7 +45,7 @@ final class Item85RegressionTests: XCTestCase {
     /// injected. A grace period keeps the recovery's countdown open for the tests that need it.
     private func makeRig(protectedDataAvailable: @escaping @MainActor () -> Bool,
                          gracePeriodSeconds: Int = 0) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = gracePeriodSeconds
         settings.requireGuidedAccess = false
         let store = EventStore()

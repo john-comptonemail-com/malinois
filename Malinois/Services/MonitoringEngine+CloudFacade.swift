@@ -16,7 +16,6 @@ extension MonitoringEngine {
     typealias CloudWipeResponse = MonitoringCloudCoordinator.CloudWipeResponse
     typealias LaunchPullKind = MonitoringCloudCoordinator.LaunchPullKind
     typealias SweepUploadOutcome = MonitoringCloudCoordinator.SweepUploadOutcome
-    typealias PushFailureResponse = MonitoringCloudCoordinator.PushFailureResponse
     typealias MediaPlacement = MonitoringCloudCoordinator.MediaPlacement
     typealias EvidenceDownload = MonitoringCloudCoordinator.EvidenceDownload
 
@@ -356,7 +355,14 @@ extension MonitoringEngine {
     /// answered as soon as the grant and the last lookup are known; what a verification starts, when the outcome allows
     /// it, goes on after the answer, so a slow pull keeps neither screen on "Verifying…".
     func verifyCloudAccess() async -> CloudExfiltrator.VerificationOutcome {
-        let outcome = await cloud.enrollCloudAccess()
+        let before = cloud.enrollment.enrolledAccount
+        // Whoever has the PIN can verify another account, where the evidence goes from now on: on the record at once, before any
+        // further wait, and in that account's hands too, who knows it (BACKLOG 290's number 24).
+        let outcome = await cloud.enrollCloudAccess(granted: {
+            if let before, let now = cloud.enrollment.enrolledAccount, now != before {
+                logStateChange(Event.LogNews.accountChanged(backupOn: settings.cloudBackup).kind)
+            }
+        })
         if outcome == .verified(followUp: true) { Task { await self.cloudAccessVerified() } }
         return outcome
     }
@@ -367,7 +373,7 @@ extension MonitoringEngine {
         FirstRunVerification.stepWanted(pro: entitlements.hasResolved ? entitlements.proActive : nil,
                                         backupOn: settings.cloudBackup,
                                         noAccountEverGranted: cloud.enrollment.noAccountEverGranted,
-                                        guidedAccess: guidedAccessEnabled, disarmed: state == .disarmed)
+                                        guidedAccess: guidedAccessEnabled, disarmed: !isUnderWay)
     }
 
     /// Verify iCloud access just succeeded (item 143): run what a relaunch would have. The upload retry, then the launch
@@ -473,8 +479,9 @@ extension MonitoringEngine {
     /// Returns when the FIRST pass is done, as it always has: the Event Log and the launch
     /// both follow it with a pull, which must not sit behind a throttle's waits. When a pass
     /// ends on a transient failure with records left, the sweep carries on by itself (item
-    /// 79): follow-up passes on the engine's own task, each after the wait
-    /// `sweepFollowUpDelay` names, until nothing is left or that rule says stop.
+    /// 79): follow-up passes, each after the wait `sweepFollowUpDelay` names, until nothing is
+    /// left or that rule says stop. Every pass, the first included, is on the engine's own task:
+    /// a caller that is cancelled, as the Event Log's is when it closes, stops none (1.17).
     /// `pendingSweepActive` covers the whole of it, `pendingSweepWaiting` the waits.
     func retryPendingSync() async {
         await withCloudLifetime { coordinator in
@@ -505,8 +512,8 @@ extension MonitoringEngine {
     /// Hands `event` to a full upload on a task, its binding in use from now until the upload ends: the upload's own
     /// pin (`EventStore.beginUpload`) starts only when the task runs, and the prune can run first (codex-6 on
     /// `0ed887f`). The event limit's choices are unchanged: this keeps the binding, not the row.
-    func exfiltrateInBackground(_ event: Event, cloudAllowedOverride: Bool? = nil) {
-        cloudCoordinator.exfiltrateInBackground(event, cloudAllowedOverride: cloudAllowedOverride)
+    func exfiltrateInBackground(_ event: Event, as whose: FullSend, cloudAllowedOverride: Bool? = nil) {
+        cloudCoordinator.exfiltrateInBackground(event, as: whose, cloudAllowedOverride: cloudAllowedOverride)
     }
 
     /// Hands the uploader the log's copy of each event (item 162's A10), at init: a push reads it when its turn comes in
@@ -515,12 +522,6 @@ extension MonitoringEngine {
     /// (BACKLOG 176's codex-5).
     func handTheUploaderTheLog() {
         cloudCoordinator.handTheUploaderTheLog()
-    }
-
-    /// Pure (unit-tested): the order the pending sweep hands records out in: incidents (anything that is not a status
-    /// entry, interruption records included) before status entries, each group in the order given (newest first).
-    nonisolated static func sweepOrder(_ pending: [Event]) -> [Event] {
-        MonitoringCloudCoordinator.sweepOrder(pending)
     }
 
     /// The launch-time pull (owner, 2026-09-04): the log used to fill from iCloud only on the
@@ -578,33 +579,13 @@ extension MonitoringEngine {
     /// receives the completion's sync state and failure UI; newer evidence keeps its own state. Answers whether the
     /// upload's record reached iCloud, whether or not its copy could mark the row (item 170's codex-3).
     @discardableResult
-    func exfiltrate(_ event: Event, cloudAllowedOverride: Bool? = nil, disarmSignal: Bool = true) async -> Bool {
+    func exfiltrate(_ event: Event, as whose: FullSend, cloudAllowedOverride: Bool? = nil, disarmSignal: Bool = true) async -> Bool {
         #if DEBUG
         statusUploadForTesting?(event)   // the copy the upload is handed, whoever hands it (round i's h.2)
         #endif
         return await withCloudLifetime { coordinator in
-            await coordinator.exfiltrate(event, cloudAllowedOverride: cloudAllowedOverride, disarmSignal: disarmSignal)
+            await coordinator.exfiltrate(event, as: whose, cloudAllowedOverride: cloudAllowedOverride, disarmSignal: disarmSignal)
         }
-    }
-
-    /// Go loud only on evidence of interference — a terminal network-class failure, under
-    /// the same canary conditions as before. A refusal is surfaced whatever the state (a
-    /// disarmed retry that discovers a full iCloud is still worth telling the owner about).
-    /// An unclassified failure stays quiet: only evidence may escalate.
-    nonisolated static func pushFailureResponse(syncState: CloudSyncState, isStateChange: Bool,
-                                                interference: Bool?, jammingResponse: Bool,
-                                                connectionSeenWhileArmed: Bool, online: Bool,
-                                                watching: Bool, ofTheLiveSession: Bool = true) -> PushFailureResponse {
-        MonitoringCloudCoordinator.pushFailureResponse(
-            syncState: syncState,
-            isStateChange: isStateChange,
-            interference: interference,
-            jammingResponse: jammingResponse,
-            connectionSeenWhileArmed: connectionSeenWhileArmed,
-            online: online,
-            watching: watching,
-            ofTheLiveSession: ofTheLiveSession
-        )
     }
 
     /// Pure (unit-tested; BACKLOG 37): the sync state an arm/disarm audit record lands in
@@ -641,6 +622,11 @@ extension MonitoringEngine {
 
     func eventLogPullDown() async {
         await withCloudLifetime { coordinator in await coordinator.eventLogPullDown() }
+    }
+
+    /// The Event Log's own read, at its opening and at each pull-down or Retry: whether it ran to its end (full-22).
+    func readForTheOpenEventLog() async -> Bool {
+        await withCloudLifetime { coordinator in await coordinator.readForTheOpenEventLog() }
     }
 
     #if DEBUG

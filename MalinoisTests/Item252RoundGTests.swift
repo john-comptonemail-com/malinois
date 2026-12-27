@@ -285,7 +285,9 @@ final class Item252RoundGTests: XCTestCase {
         XCTAssertEqual(EvidenceExporter.watch(around: copy, in: [row, arm]), [arm.id], "by the saved row's name")
     }
 
-    /// Guard (f.12c): a ZIP larger than one piece of the copy is copied whole: its size, and its closing record.
+    /// Guard (f.12c): a ZIP larger than one piece of the copy is copied whole: its size, and its closing record. One that iOS
+    /// can't make, or whose bytes can't all be written, as on a full iPhone, is an error, never an empty or cut-off file sent as
+    /// evidence with nothing said (BACKLOG 290, the audit's 313 and 314).
     func testAZipLargerThanOnePieceOfTheCopyIsCopiedWhole() throws {
         EvidenceExporter.shareProtectionForTesting = { _ in }
         let folder = scratch.appendingPathComponent("Bundle", isDirectory: true)
@@ -299,6 +301,18 @@ final class Item252RoundGTests: XCTestCase {
         let zipped = try Data(contentsOf: destination)
         XCTAssertGreaterThan(zipped.count, 3 << 20, "all of it")
         XCTAssertNotNil(zipped.suffix(66_000).range(of: Data([0x50, 0x4B, 0x05, 0x06])), "with the ZIP's closing record")
+        let missing = scratch.appendingPathComponent("No such folder", isDirectory: true)
+        XCTAssertThrowsError(try EvidenceExporter.zip(missing, to: scratch.appendingPathComponent("None.zip")),
+                             "iOS could make no ZIP, and nothing said so")
+        // The ZIP's place can't be written once it is there, so the copy into it fails.
+        EvidenceExporter.shareProtectionForTesting = { place in
+            try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: place.path)
+        }
+        let small = scratch.appendingPathComponent("Small", isDirectory: true)
+        try FileManager.default.createDirectory(at: small, withIntermediateDirectories: true)
+        try Data("a photo".utf8).write(to: small.appendingPathComponent("photo.jpg"))
+        XCTAssertThrowsError(try EvidenceExporter.zip(small, to: scratch.appendingPathComponent("Refused.zip")),
+                             "the ZIP's bytes weren't written, and nothing said so")
     }
 
     // MARK: - Helpers
@@ -329,7 +343,7 @@ final class Item252RoundGTests: XCTestCase {
     /// A Pro engine, disarmed, its settings read (backup as given), the phone unlocked; what a sweep offers is recorded.
     private func proRig(backup: Bool, enrollment: CloudEnrollment)
         -> (engine: MonitoringEngine, settings: AppSettings, store: EventStore, offered: Offered) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.cloudBackup = backup
@@ -349,7 +363,7 @@ final class Item252RoundGTests: XCTestCase {
 
     /// An engine of its own on the free tier, its settings read, the phone unlocked.
     private func plainRig(grace: Int = 0) -> (engine: MonitoringEngine, settings: AppSettings, store: EventStore) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = grace
         settings.requireGuidedAccess = false
         settings.triggerMode = .any

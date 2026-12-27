@@ -1,6 +1,6 @@
 # ADR 0073: Evidence signing: signatures made and not kept
 
-- **Status:** accepted (the owner, 2026-11-04: "ADR 0073 approved, A"; BACKLOG 188, item 192's step 1), approved
+- **Status:** accepted (the developer, 2026-11-04; BACKLOG 188, item 192's step 1), approved
   before any code, since it changes the evidence format and bundles already shared cannot be changed back. The format
   is decision 6's A.
 - **Date:** 2026-11-04
@@ -50,7 +50,7 @@ a trip's revisions. 1.10 states it in SECURITY.md and in ADR 0066's consequences
    and only below the statement's own counter. It reports them as information, not as a problem: counters N to M of
    the key were made by App Attest and not kept by the phone (its statement at counter K). A bundle whose only gaps are
    named so passes.
-6. **The format: A** (the owner, 2026-11-04).
+6. **The format: A** (the developer, 2026-11-04).
    - **A, taken.** A bundle that holds an unkept statement names the bundle format
      `malinois-evidence-bundle/2`; every other bundle stays `/1`. 1.10's verifier refuses a `/2` bundle as "in another
      format", meaning a newer verifier is needed, rather than "not in its fixed form", which reads like damage. Most
@@ -69,7 +69,7 @@ a trip's revisions. 1.10 states it in SECURITY.md and in ADR 0066's consequences
   the crash passes; if that statement cannot be made then, Share leaves the ZIP out, and the next share names the gap
   first.
 - Each gap costs one more signature, and an export that reveals one costs two (decision 4).
-- A downgrade (TestFlight allows installing an older build over a newer one, on the owner's own devices): 1.10's app
+- A downgrade (TestFlight allows installing an older build over a newer one, on the developer's own devices): 1.10's app
   keeps the statement's line, since it ignores a statement it cannot read. What its own export then shows is checked
   before the release, with 1.10's code, and stated if it fails.
 - Tests, red first: a kill between the assertion and the line (the key's mock counting the assertion); a full disk at

@@ -1,7 +1,7 @@
 # ADR 0045: Tamper alerts are Time Sensitive again, on the iPhone and the watch
 
-- **Status:** accepted (owner's ruling, 2026-10-12, "B, go ahead", on the 1.6 independent review's
-  finding 3); in 1.6 from build 63. Restores the Time Sensitive tamper alerts of the owner's
+- **Status:** accepted (the developer's ruling, 2026-10-12, on finding 3 of an
+  AI model's review of 1.6); in 1.6 from build 63. Restores the Time Sensitive tamper alerts of the developer's
   2026-09-28 ruling (ADR 0017), lost when 1.5.1's alerts went generic. Amends ADR 0039 (the
   extension now sets the level from the push, still reading no record) and ADR 0043 (the relayed
   tamper alert asks for Time Sensitive).
@@ -16,7 +16,7 @@
 ## Context
 
 In 1.4 and 1.5 the receiving iPhone's alert extension fetched each record and set the level: Time
-Sensitive for every tamper alert but a Vision-only trip (the owner's ruling, 2026-09-28; on
+Sensitive for every tamper alert but a Vision-only trip (the developer's ruling, 2026-09-28; on
 TestFlight on 2026-09-30 a Touch alert came through Do Not Disturb, with only the app holding the
 capability). 1.5.1 made the extension pass alerts through without reading records (ADR 0039). An
 iCloud subscription cannot ask for an interruption level, so from then on every alert arrived at

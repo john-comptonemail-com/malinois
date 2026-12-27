@@ -33,7 +33,9 @@ final class Item114UnsyncedRemovalTests: XCTestCase {
 
     // MARK: - Uploads in flight
 
-    /// The event limit leaves an uploading event alone, and takes no newer one in its place.
+    /// The event limit leaves an uploading event alone, and takes no newer one in its place. Over the limit by one more than that,
+    /// it takes the oldest that is not uploading: the record being uploaded, with its photo or clip, is never the one to go
+    /// (BACKLOG 290, the audit's 225).
     func testTheEventLimitWaitsForAnUploadInsteadOfTakingANewerEvent() {
         let newest = UUID(), newer = UUID(), uploading = UUID()
         let rows = [EventStore.EvictionRow(id: newest),
@@ -44,6 +46,10 @@ final class Item114UnsyncedRemovalTests: XCTestCase {
         let idle = rows.map { EventStore.EvictionRow(id: $0.id) }
         XCTAssertEqual(EventStore.countEvictionOrder(events: idle, incidentCap: 2, auditCap: 100), [uploading],
                        "without an upload the oldest goes, as before")
+        let older = UUID()
+        let twoOver = rows.dropLast() + [EventStore.EvictionRow(id: older), EventStore.EvictionRow(id: uploading, inFlight: true)]
+        XCTAssertEqual(EventStore.countEvictionOrder(events: Array(twoOver), incidentCap: 2, auditCap: 100), [older],
+                       "two over: the oldest that is not uploading")
     }
 
     /// The storage cap neither counts nor takes an uploading event's media, so a newer pending
@@ -185,7 +191,7 @@ final class Item114UnsyncedRemovalTests: XCTestCase {
     }
 
     private func makeRig(_ status: ProEntitlements.Status, cloud: CloudExfiltrator = CloudExfiltrator()) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let store = EventStore()

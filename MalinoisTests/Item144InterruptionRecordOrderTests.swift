@@ -32,7 +32,7 @@ final class Item144InterruptionRecordOrderTests: XCTestCase {
 
     /// The interruption record reaches the store before the lapse flag is set.
     func testTheInterruptionRecordIsWrittenBeforeTheLapseFlag() {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let store = EventStore()

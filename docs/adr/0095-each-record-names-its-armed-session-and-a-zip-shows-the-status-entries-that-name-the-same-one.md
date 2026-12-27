@@ -1,28 +1,28 @@
 # ADR 0095: Each record names its armed session, and a ZIP shows the status entries that name the same one
 
-- **Status:** accepted (the owner, 2026-11-17: "ADRs 0094 and 0095 approved, wording approved", SECURITY.md's sentence
-  on the ZIP among the wording; proposed the same day on the owner's "a" to gpt6.2-astra's look at round e, its findings
+- **Status:** accepted (the developer, 2026-11-17, SECURITY.md's sentence
+  on the ZIP included; proposed the same day on the developer's ruling on gpt6.2-astra's look at round e, its findings
   e.3, e.4 and e.9; BACKLOG item 252, round f). It states the window of a shared record's ZIP for records made from 1.14
   on, in the place of ADR 0093's rule, which stands for records made before, with two kinds added (decision 5). ADR
   0070's other sections stand.
-  **Amended 2026-11-18** (the owner: "ADR amendments approved, wording approved"; proposed the same day on the owner's
-  "a" to gpt6.2-astra's look at round f,
+  **Amended 2026-11-18** (the developer; proposed the same day on the developer's
+  ruling on gpt6.2-astra's look at round f,
   its findings f.6, f.7 and f.10, and a second path inventory; BACKLOG item 252, round g): decision 4 says where a
   session's entries end; decision 3 gains the entry for something iOS reports a step before it is written; the first
   consequence restated by what happened, not by when it was written; the limit's entry named at the removal; two
-  limits added. Corrected after a documents sweep of the code (Claude, told to the owner): decision 4 said one writer
+  limits added. Corrected after a documents sweep of the code (Claude, told to the developer): decision 4 said one writer
   can write an entry that names a session after its "disarmed" entry, and there are two (the limit's entry is the
   second); decisions 1, 2 and 4 and the first consequence say so; the last limit said a late entry "names none" where
   the one such entry, a camera error, is not recorded at all; one limit added (a "disarmed" entry the limit has
   removed).
-- **Corrected** (1.14's round h; the owner, 2026-11-18: "ADR 0097 approved, wording approved"; gpt6.2-astra-g.8, BACKLOG
+- **Corrected** (1.14's round h; the developer, 2026-11-18; gpt6.2-astra-g.8, BACKLOG
   item 252): decision 3's entry for something iOS reports a step before Malinois writes it is named by the session
   the report carries. Before, it was worked out from two times of the phone's clock, which can be set back. The three
   tests of round g that this record's Tests name for the camera's report went with the times; `Item252RoundHTests` has
   the session's.
-- **Corrected** (round i; the owner, 2026-11-18: "ADR amendments approved"; gpt6.2-astra-h.9, BACKLOG item 252):
+- **Corrected** (round i; the developer, 2026-11-18; gpt6.2-astra-h.9, BACKLOG item 252):
   decision 2 says when a session's name is published, and that a report the camera hears in that moment names it.
-- **Corrected** (round j4; the owner, 2026-11-19: "wording approved"; gpt6.2-astra-j.13, BACKLOG item 252): decisions 1
+- **Corrected** (round j4; the developer, 2026-11-19; gpt6.2-astra-j.13, BACKLOG item 252): decisions 1
   and 3 say that since round j a removal reported at a later launch names the armed session its report owed saved (ADR
   0099's decision 2). Before, they said it names none.
 - **Date:** 2026-11-17
@@ -59,7 +59,7 @@ that write late.
    The writers that write later state the name themselves (decision 3). Records made before 1.14 have no such field.
 2. **When a session is live.** From its "armed" entry, which names itself, to its "disarmed" entry, which names it and
    ends it. Its name is published the moment before its entry is written, so that the entry names itself; a report the
-   camera hears in that moment names the session too (round i; the owner, 2026-11-18: "ADR amendments approved";
+   camera hears in that moment names the session too (round i; the developer, 2026-11-18;
    gpt6.2-astra-h.9). So the countdown, the calibration before the sensors go live, the Guided Access waiver, a
    cancelled countdown and what is written while disarmed name none, but for the records decision 3 gives a session
    though they are written after it: the next launch's record of an interruption, an incident whose trip was in the
@@ -70,8 +70,8 @@ that write late.
    true of an armed session's first five lapses: past the fifth no lapse's record is written, and the next launch
    records the kill.)
 3. **The writers that write later than what they record state the name:**
-   - an incident (a trip, a flood's still, a wrong PIN), whose record is written a step after its trip: the session live
-     at the trip, so that a disarm in that step does not leave the record outside its session;
+   - a flood's still, whose record is written a step after its trip: the session live at the trip. (A trip's and a wrong PIN's
+     records were written so too. Since 2026-12-24 they are written in the trip's own step: ADR 0122, decision 13.);
    - the next launch's record of an interruption: the session the interruption ended (decision 2);
    - an entry written under a time of its own (the signer's line, an owed Delete's entry), and the entry of work begun
      while disarmed and finished later (iCloud space freed, a set-aside log's Delete): none;

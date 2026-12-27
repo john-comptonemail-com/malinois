@@ -81,7 +81,10 @@ final class Item152LockedSaveTests: XCTestCase {
     }
 
     /// A photo whose save starts on a sealed phone is kept: the store flushes its files through the handles that wrote
-    /// them. Red at the red commit: it reopened its manifest by path to flush it, and the save failed.
+    /// them. Red at the red commit: it reopened its manifest by path to flush it, and the save failed. It is saved under a name a
+    /// set-aside log takes for the store's: otherwise that log's screen and its Share leave the photo out (BACKLOG 290, the
+    /// audit's 215). And the note that ties it to its event stays until the log that names it has reached the storage: gone
+    /// before, a power cut leaves a photo no event has (218).
     func testAPhotoSavedOnASealedPhoneIsKept() async throws {
         let store = makeStore()
         let event = capture(in: store)
@@ -89,9 +92,24 @@ final class Item152LockedSaveTests: XCTestCase {
         let stored = await store.store(.still(Data([0xFF, 0xD8, 0xFF, 0xD9])), ext: "jpg", attachingTo: event, camera: "front")
         let saved = try XCTUnwrap(stored, "the photo is saved")
         XCTAssertEqual(savedSize(store, saved), 4)
+        XCTAssertTrue(EventStore.isStoredMediaName(saved.filename), "a name of the store's own form: \(saved.filename)")
+
+        let note = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent("MediaAttachments")
+            .appendingPathComponent(String(saved.filename.dropLast(4)) + ".json")
+        var named = event
+        named.mediaFilename = saved.filename
+        named.primaryCamera = "front"
+        store.update(named)
+        store.drainIOForTesting()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: note.path), "the log that names it could not be flushed: the note stays")
+        switches.sealed = false
+        store.flush()
+        store.drainIOForTesting()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: note.path), "flushed, the note has done its work - a control")
     }
 
-    /// The same for a clip: saved, and gone from where it waited. Red at the red commit: not saved.
+    /// The same for a clip: saved, and gone from where it waited. Red at the red commit: not saved. Under a name of the store's
+    /// own form too (BACKLOG 290, the audit's 215).
     func testAClipSavedOnASealedPhoneIsKept() async throws {
         let store = makeStore()
         let event = capture(in: store)
@@ -101,6 +119,7 @@ final class Item152LockedSaveTests: XCTestCase {
         let saved = try XCTUnwrap(stored, "the clip is saved")
         XCTAssertEqual(savedSize(store, saved), 4_096)
         XCTAssertFalse(FileManager.default.fileExists(atPath: source.path), "the store took it")
+        XCTAssertTrue(EventStore.isStoredMediaName(saved.filename), "a name of the store's own form: \(saved.filename)")
     }
 
     /// Staging left by an earlier save counts by its size, without opening it, which a sealed phone refuses. Red at the red
@@ -117,7 +136,9 @@ final class Item152LockedSaveTests: XCTestCase {
     }
 
     /// iOS refuses to raise a waiting clip to the store's protection: the clip stays where it waits, untouched, never
-    /// deleted. Red at the red commit: the clip had been moved into staging, and was deleted when the raise failed.
+    /// deleted. Red at the red commit: the clip had been moved into staging, and was deleted when the raise failed. The same for a
+    /// clip that cannot be flushed to the storage: reported as saved all the same, a power cut loses it (BACKLOG 290, the audit's
+    /// 216).
     func testAClipWhoseProtectionIsRefusedStaysWhereItWaits() async throws {
         let store = makeStore()
         let event = capture(in: store)
@@ -126,6 +147,27 @@ final class Item152LockedSaveTests: XCTestCase {
         let stored = await store.store(.clip(source), ext: "mov", attachingTo: event, camera: "rear", duration: 1)
         XCTAssertNil(stored, "not saved yet")
         XCTAssertEqual(try? Data(contentsOf: source).count, 4_096, "the clip waits where it was, whole")
+
+        switches.clipProtectionRefused = false
+        let unflushed = try waitingClip()
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: unflushed.path)   // not opened to flush it
+        let second = await store.store(.clip(unflushed), ext: "mov", attachingTo: event, camera: "rear", duration: 1)
+        XCTAssertNil(second, "a clip that could not be flushed is not reported as saved")
+        XCTAssertEqual(try? Data(contentsOf: unflushed).count, 4_096, "it waits where it was, whole")
+    }
+
+    /// A clip downloaded from iCloud is kept only under the evidence's own protection: with the temporary file's weaker one it
+    /// could be read off the iPhone while it is locked (BACKLOG 290, the audit's 362). Refused here, it is not kept at all.
+    func testADownloadedClipWhoseProtectionIsRefusedIsNotKept() async throws {
+        let store = makeStore()
+        let refused = try waitingClip(), taken = try waitingClip()   // a download's temporary file is a clip like any other
+        switches.clipProtectionRefused = true
+        let first = await store.store(.clip(refused), ext: "mov")
+        XCTAssertNil(first, "not kept without its protection")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.mediaDirectory.path), [], "and nothing of it is left")
+        switches.clipProtectionRefused = false
+        let second = await store.store(.clip(taken), ext: "mov")
+        XCTAssertNotNil(second, "kept with it - a control")
     }
 
     /// A clip left waiting is not saved again at an unlock, when a capture may be saving: only at the next launch or
@@ -217,7 +259,7 @@ final class Item152LockedSaveTests: XCTestCase {
         let gate = DispatchSemaphore(value: 0)
         switches.stagedCopy = { _ in _ = gate.wait(timeout: .now() + 5) }   // the retry waits for the launch's pass
         let store = makeStore()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
@@ -339,17 +381,18 @@ final class Item152LockedSaveTests: XCTestCase {
     }
 
     /// A manifest naming a source outside the waiting folder is not followed: only a recording's own name, in the folder
-    /// the camera uses, is taken. Not red at the red commit (nothing is retried there); its undo check shows it can fail.
+    /// the camera uses, is taken. Not red at the red commit (nothing is retried there); its undo check shows it can fail. The
+    /// file outside has a recording's own kind of name, so that only its folder keeps it out (BACKLOG 290, the audit's 217).
     func testASourceOutsideTheWaitingFolderIsNotTaken() async throws {
         let store = makeStore()
         let event = capture(in: store)
-        let outside = waiting.deletingLastPathComponent().appendingPathComponent("outside.mov")
+        let outside = waiting.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".mov")
         try Data(count: 4_096).write(to: outside)
         let stem = UUID().uuidString
         let intent: [String: Any] = ["version": 1, "eventID": event.id.uuidString,
                                      "startDate": event.startDate.timeIntervalSinceReferenceDate, "secondary": false,
                                      "camera": "rear", "duration": 1.0, "filename": stem + ".mov", "byteCount": 4_096,
-                                     "source": "../outside.mov"]
+                                     "source": "../" + outside.lastPathComponent]
         let attachments = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent("MediaAttachments")
         try FileManager.default.createDirectory(at: attachments, withIntermediateDirectories: true)
         try JSONSerialization.data(withJSONObject: intent).write(to: attachments.appendingPathComponent(stem + ".json"))

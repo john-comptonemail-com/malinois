@@ -18,11 +18,16 @@ struct SetAsideLogRow: View {
     let log: SetAsideLog
     @State private var reading: SetAsideLog.Reading?
 
+    private var words: String {
+        reading.map { SetAsideLogWords.row(setAsideAt: log.setAsideAt, records: $0.records.count, unreadable: $0.unreadable) }
+            ?? SetAsideLogWords.title
+    }
+
     var body: some View {
         Label {
-            Text(reading.map { SetAsideLogWords.row(setAsideAt: log.setAsideAt, records: $0.records.count, unreadable: $0.unreadable) }
-                 ?? SetAsideLogWords.title)
+            Text(words)
                 .font(.subheadline)
+                .reportedOnScreen(words)
         } icon: {
             Image(systemName: "externaldrive.badge.exclamationmark").foregroundStyle(.orange)
         }
@@ -89,8 +94,8 @@ struct SetAsideLogView: View {
             Section {
                 if engine.setAsideLogsCanBeDeleted {
                     Button(SetAsideLogWords.deleteButton, role: .destructive) { deleteSteps.deletePressed() }
+                        .reportedTap(SetAsideLogWords.deleteButton)
                         .disabled(deleting)
-                        .reportedAction(SetAsideLogWords.deleteButton) { deleteSteps.deletePressed() }
                 } else {
                     // No Delete while its note could not be saved (ADR 0099's decision 4; the owner's words, W-j1).
                     Text(SetAsideLogWords.deleteUnavailable)

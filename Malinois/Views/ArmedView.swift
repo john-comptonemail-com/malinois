@@ -37,6 +37,8 @@ struct ArmedView: View {
     private let holdSeconds: Double = 5
     /// What a test finds the Touch layer's shape by: where a finger is a touch (BACKLOG 290).
     static let touchArea = "Touch tripwire's area"
+    /// What a test puts a finger down on the Touch layer by, and lifts it (`onPress`; BACKLOG 290).
+    static let touchPress = "Touch tripwire's press"
 
     var body: some View {
         ZStack {
@@ -79,7 +81,18 @@ struct ArmedView: View {
                                         hold: (holdSeconds, { withAnimation { engine.beginDisarmEntry() } }))
             }
         }
-        .onChange(of: fingerDown) { _, down in down ? notePressDown() : notePressUp() }
+        .onPress(fingerDown, reportedAs: Self.touchPress) { down in down ? notePressDown() : notePressUp() }
+        .overlay {
+            // Capture flash: white screen that lights the scene for the front
+            // camera, then disappears. Non-interactive so it never blocks the
+            // disarm hold. Under the warning, which stands on it in black. Suppressed
+            // while the PIN pad is up — during a lit clip
+            // the flash persists for the whole recording, and it would otherwise
+            // cover the pad with an un-enterable white screen.
+            if engine.captureFlash && !engine.disarmEntryActive {
+                Color.white.ignoresSafeArea().allowsHitTesting(false)
+            }
+        }
         .overlay {
             // Tamper warning (alert / siren modes). Non-interactive so the
             // press-and-hold to disarm still works underneath it. An escalation
@@ -90,19 +103,10 @@ struct ArmedView: View {
             if engine.alertActive && !engine.disarmEntryActive {
                 AlertMessageView(
                     message: alertMessage,
-                    disarmTip: DisarmTip.alertTip(hasDisarmedOnce: OnboardingState.hasDisarmedOnce))
+                    disarmTip: DisarmTip.alertTip(hasDisarmedOnce: OnboardingState.hasDisarmedOnce),
+                    lit: engine.captureFlash)
                     .allowsHitTesting(false)
                     .transition(.opacity)
-            }
-        }
-        .overlay {
-            // Capture flash: white screen that lights the scene for the front
-            // camera, then disappears. Non-interactive so it never blocks the
-            // disarm hold. Suppressed while the PIN pad is up — during a lit clip
-            // the flash persists for the whole recording, and it would otherwise
-            // cover the pad with an un-enterable white screen.
-            if engine.captureFlash && !engine.disarmEntryActive {
-                Color.white.ignoresSafeArea().allowsHitTesting(false)
             }
         }
         .overlay(alignment: .topTrailing) {
@@ -161,8 +165,7 @@ struct ArmedView: View {
     /// The warning's message, as both its views show it: an escalation's own, or the owner's. Clamped at the render
     /// (R1-L4, the deviceLabel rule): bounded and never blank, whatever the stored value or decode admitted.
     private var alertMessage: String {
-        MonitoringEngine.sanitizedAlertMessage(engine.escalation?.message ?? settings.alertMessage,
-                                               fallback: AppSettings.defaultAlertMessage)
+        AppSettings.shownAlertMessage(engine.escalation?.message ?? settings.alertMessage, cameraOn: settings.isEnabled(.camera))
     }
 
     /// The tamper warning while the disarm pad is open (codex-4 on 0920241, the owner's option 1, the armed time kept):
@@ -353,6 +356,14 @@ struct AlertMessageView: View {
     /// alarm stays up until a correct PIN, and a wrong one is recorded and counts toward the
     /// lockout. Still, after the first disarm the owner knows it and a later intruder is not shown it.
     var disarmTip: String?
+    /// Whether it stands on the white screen that lights a photo or clip (BACKLOG 290): then in black, or it could not be read,
+    /// and on white, so that the screen goes on lighting the scene.
+    var lit = false
+
+    private var ink: Color { lit ? .black : .white }
+
+    /// What it tells a test of its colours. Never drawn.
+    static func colours(lit: Bool) -> String { lit ? "Warning: black on white" : "Warning: white on black" }
 
     var body: some View {
         VStack(spacing: 18) {
@@ -361,7 +372,7 @@ struct AlertMessageView: View {
                 .foregroundStyle(.red)
             Text(message)
                 .font(.title3.weight(.bold))
-                .foregroundStyle(.white)
+                .foregroundStyle(ink)
                 .multilineTextAlignment(.center)
                 .minimumScaleFactor(0.5)   // a long message of the owner's own still fits a small screen
                 .reportedOnScreen(message)
@@ -374,14 +385,14 @@ struct AlertMessageView: View {
                         .reportedOnScreen(disarmTip)
                     Text(DisarmTip.alertTipFootnote)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(ink.opacity(0.6))
                         .reportedOnScreen(DisarmTip.alertTipFootnote)
                 }
-                .foregroundStyle(.white.opacity(0.9))
+                .foregroundStyle(ink.opacity(0.9))
                 .multilineTextAlignment(.center)
                 .padding(16)
                 .frame(maxWidth: .infinity)
-                .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.1)))
+                .background(RoundedRectangle(cornerRadius: 14).fill(ink.opacity(0.1)))
                 .padding(.top, 10)
                 // Laid out before the message, which can shrink to fit: a stack offers its parts equal shares of the
                 // room, and at the capped size on a short screen the box's share was a line short of 1.13's longer tip
@@ -396,10 +407,11 @@ struct AlertMessageView: View {
         // sizes they were cut off, BACKLOG 128).
         .dynamicTypeSize(...Self.largestTextSize)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color.black.ignoresSafeArea())
+        .background((lit ? Color.white : Color.black).ignoresSafeArea())
         .overlay(
             Rectangle().stroke(Color.red.opacity(0.85), lineWidth: 4).ignoresSafeArea()
         )
+        .reportedFact(Self.colours(lit: lit))
     }
 
     /// The largest text size the warning uses, whatever the owner's setting.

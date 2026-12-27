@@ -29,7 +29,7 @@ checkpoint hops the persisted snapshot's ids back to the main actor, coalesced b
 short debounce); entries born after that snapshot keep their lines. The journal has
 exactly one writer — everything runs on the main actor — so nothing races.
 
-*(Amended 2026-08-31, post-1.2 external review #3: "the newest snapshot supersedes every
+*(Amended 2026-08-31, on finding 3 of an AI model's review after 1.2: "the newest snapshot supersedes every
 earlier one, and retiring late is always safe" turned out false once EVICTION entered the
 picture — an event persisted, then evicted by the count cap, is deliberately absent from
 every later snapshot, so replacing the pending checkpoint set with the newest snapshot

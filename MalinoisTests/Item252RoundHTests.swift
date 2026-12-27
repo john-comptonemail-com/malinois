@@ -211,7 +211,7 @@ final class Item252RoundHTests: XCTestCase {
         let log = try root().appendingPathComponent("events.json")
         try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path)   // sealed
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path) }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudBackup = false
         settings.requireGuidedAccess = false
         let phone = LockState()
@@ -224,11 +224,15 @@ final class Item252RoundHTests: XCTestCase {
                                                           protectedDataAvailable: { phone.unlocked }))
         XCTAssertTrue(engine.setCloudBackup(true), "nothing waits for the log's reading")
         XCTAssertTrue(settings.cloudBackup, "the switch is on")
+        // Off again: records would go on to iCloud although the owner wants none there (BACKLOG 290, the audit's 367).
+        XCTAssertTrue(engine.setCloudBackup(false), "nor does turning it off")
+        XCTAssertFalse(settings.cloudBackup, "the switch is off")
     }
 
     /// A record was written while the settings waited; they have since been read, backup off. With the storage full, so
     /// that the log cannot be saved, the owner can still change the switch: nothing was decided later, so nothing is
-    /// unsaved. At the red commit the change was refused until a write of the log landed.
+    /// unsaved. At the red commit the change was refused until a write of the log landed. A save has failed by then, as on such a phone,
+    /// and the switch can be turned off too (BACKLOG 290, the audit's 366).
     func testTheSwitchChangesThoughTheLogCannotBeSaved() async throws {
         let enrollment = try await verifiedEnrollment()
         let rig = try sealedLaunch(backup: false, enrollment: enrollment)
@@ -238,8 +242,13 @@ final class Item252RoundHTests: XCTestCase {
         XCTAssertFalse(rig.settings.awaitingUnlock, "the settings read")
         rig.store.drainIOForTesting()
         switches.logSaveFails = true   // the storage is full
+        rig.store.flush()
+        let known = await waitUntil(timeout: 5) { rig.store.persistDegraded }
+        XCTAssertTrue(known, "a control: a save has failed, and Malinois knows it")
         XCTAssertTrue(rig.engine.setCloudBackup(true), "a log that cannot be saved does not stop a change")
         XCTAssertTrue(rig.settings.cloudBackup, "the switch is on")
+        XCTAssertTrue(rig.engine.setCloudBackup(false), "nor turning it off")
+        XCTAssertFalse(rig.settings.cloudBackup, "the switch is off")
     }
 
     /// A log that takes no writes (damaged, and not set aside), with a record its journal brought back that an earlier
@@ -255,7 +264,7 @@ final class Item252RoundHTests: XCTestCase {
         try Data("not json".utf8).write(to: root.appendingPathComponent("events.json"))
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)   // no set-aside
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         settings.cloudBackup = false
         let store = EventStore(protectedDataAvailable: { true }, switchesForTesting: switches)
@@ -270,6 +279,8 @@ final class Item252RoundHTests: XCTestCase {
         XCTAssertEqual(read.keptLocal, true, "read as a record that stays")
         XCTAssertTrue(engine.setCloudBackup(true), "a log that takes no writes does not stop a change")
         XCTAssertTrue(settings.cloudBackup, "the switch is on")
+        XCTAssertTrue(engine.setCloudBackup(false), "nor turning it off (BACKLOG 290, the audit's 367)")
+        XCTAssertFalse(settings.cloudBackup, "the switch is off")
     }
 
     // MARK: - ADR 0097's decision 5: a row saved with the old mark is read as one that stays
@@ -595,7 +606,7 @@ final class Item252RoundHTests: XCTestCase {
     /// says locked to the settings. To the engine it says locked too, so the launch's recovery waits, unless
     /// `enginesPhoneUnlocked`: then the launch's own recovery runs at once.
     private func sealedLaunch(backup: Bool, enrollment: CloudEnrollment, enginesPhoneUnlocked: Bool = false) throws -> Rig {
-        let owner = AppSettings()
+        let owner = AppSettings(alarm: true)
         owner.cloudBackup = backup
         owner.gracePeriodSeconds = 0
         owner.requireGuidedAccess = false
@@ -632,7 +643,7 @@ final class Item252RoundHTests: XCTestCase {
     /// A Pro engine, disarmed, its settings read (backup as given), the phone unlocked; what a sweep offers is recorded.
     private func proRig(backup: Bool, enrollment: CloudEnrollment, store given: EventStore? = nil)
         -> (engine: MonitoringEngine, settings: AppSettings, store: EventStore, offered: Offered) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.cloudBackup = backup
@@ -652,7 +663,7 @@ final class Item252RoundHTests: XCTestCase {
 
     /// An engine of its own on the free tier, its settings read, the phone unlocked, and its camera.
     private func plainRig() -> (engine: MonitoringEngine, store: EventStore, camera: FakeCamera) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.triggerMode = .any

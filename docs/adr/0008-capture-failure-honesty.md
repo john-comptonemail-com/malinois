@@ -1,6 +1,19 @@
 # ADR 0008: A capture that produces nothing says why, and gets one bounded retry
 
 - **Status:** accepted
+- **Amended 2026-12-22** (1.17, BACKLOG 290; the test audit of 1.17's code so far): decision 3's camera that fails again
+  within the 60 seconds. It stayed down until the next capture, with the Vision tripwire blind and nothing in the log. It
+  still adds no record and no re-warm of its own, but the camera is now started again when the 60 seconds are over, if it
+  should run and does not, and once per 60 seconds for as long as it goes on failing. Those starts write no further
+  `cameraError` record, since the log keeps few status entries and a night of failures must not push the others out.
+  Vision's stop counts from the second failure, so its own outage (ADR 0112's decision 4) is in the log 30 seconds later and
+  ends when Vision sees again. The 60 seconds end with their armed session: the next one's first failure is a first.
+- **Amended 2026-12-22** (1.17, BACKLOG 290's second round, number 12): decisions 3 and 4 on the first arming screen, where the camera
+  runs from the ARM tap on. An interruption, or a session that fails, was told nowhere there. Either now shows its Home notice's words
+  on that screen. Neither leaves a record: nothing is armed yet, and the record says "while armed". The camera is not started again there;
+  that happens as the armed session begins, or at its next capture.
+- **Corrected 2026-12-23** (1.17, BACKLOG 290; the developer, that day): decision 4 on a longer stop of Vision, which
+  has had a record of its own since 1.15 (ADR 0112).
 - **Date:** 2026-09-02
 
 ## Context
@@ -9,7 +22,7 @@ The evidence log's honesty had been built fetch-side: a record without media sai
 capture the storage cap discarded said so, a mirrored copy said whose device it came from.
 The capture side said nothing. A capture that failed left a record with metadata and traces
 and no explanation, a Home notice that outlived the event, and a log line — and on the Air
-(BACKLOG 53's afternoon, 2026-09-02) the owner could not tell from the log whether the event
+(BACKLOG 53's afternoon, 2026-09-02) the developer could not tell from the log whether the event
 existed at all. `AVCaptureSession` reports *why* it interrupts a session (the app left the
 foreground, another app took the camera or the microphone, iOS shed the camera under
 pressure) and when the interruption ends; a session killed by a runtime error stayed down
@@ -49,9 +62,8 @@ unknown keys older builds ignore).
    `cameraErrorDebounce` (60 s), because a session that cannot start emits one error per
    attempt and the re-warm must not feed the storm it reports.
 4. **An interruption is surfaced while it lasts.** The Home notice names the system's
-   reason and clears when the interruption ends; it never overwrites a capture-failure
-   notice, and it never becomes a record of its own — the failed capture, if any, is the
-   record.
+   reason and clears when the interruption ends. The failed capture, if any, is the
+   record; since 1.15 a longer stop of Vision has one of its own.
 5. **Until-clear trips are on the record.** A trip that extends an until-clear recording is
    folded into the record's sensor list, not only into the clip's length.
 

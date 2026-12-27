@@ -1,9 +1,9 @@
 # ADR 0106: Each armed device's last word, shown on the owner's other devices
 
-- **Status:** accepted (the owner, 2026-11-21: "b, wording approved": the section on Home, in plain view, with the words
+- **Status:** accepted (the developer, 2026-11-21: the section on Home, in plain view, with the words
   below; round n of ADR 0100's plan; BACKLOG item 248's (1b), from item 255's M1 and M11). It amends ADR 0020's decision
   4 (where the reader is and what it shows); ADR 0020's decision 5 (a beat never alerts) stands. **Amended 2026-11-22**
-  (round o; the owner: "a, wording approved"; BACKLOG item 248, the look at rounds m10 and n): Home pulls when it
+  (round o; the developer's ruling; BACKLOG item 248, the look at rounds m10 and n): Home pulls when it
   appears and when the app comes forward; a re-arm stopped or skipped ends a row; only the verified account's devices;
   "plugged in"; no reads in the background; the reads' cost and words, and a limit, corrected (the amendment below).
   **Superseded by ADR 0107** (2026-11-22, round p): its decisions as of round o, kept here as decided; ADR 0107 restates
@@ -20,7 +20,7 @@ decision 3); and the beat's only reader is one row on the "armed" record's detai
 0020's decision 4). Item 255's M1 (High in effect, everyday) and M11 (each beat carries the battery level and charging
 state, which nothing reads). The plan approved on 2026-11-20 (item 248's (1b)): the other devices show when each armed
 device was last heard from, with its battery, from the reader that exists, and no alert; an alert after a silence stays
-the owner's open decision for 1.15, after a measurement on devices.
+the developer's open decision for 1.15, after a measurement on devices.
 
 Three facts shape it:
 
@@ -35,12 +35,12 @@ Three facts shape it:
 
 ## Decision
 
-1. **Where: on Home, in plain view** (the owner's choice), below the status lines: a section, "Armed on your other
+1. **Where: on Home, in plain view** (the developer's choice), below the status lines: a section, "Armed on your other
    devices", with one row for each other device armed as this device knows it: the newest of its arm and disarm records
    here says armed (as amended: a re-arm stopped or skipped ends a row as a disarm does, and only the verified
    account's devices are listed). No section when none is. A record with this device's own name is this device's
    own, come back after a reinstall, as Home's notifications line already takes it.
-2. **What a row says, in the owner's words:** the device's name; "Last heard 4 min. ago, at 14:05" (iOS's words for the
+2. **What a row says, in the developer's words:** the device's name; "Last heard 4 min. ago, at 14:05" (iOS's words for the
    time gone by, then the time, the day before it when it is not today: "at Nov 18, 9:52 PM"); "Battery 64%, plugged
    in" ("charging" until the amendment) or "Battery 64%", as of that beat, and no battery line when the beat carried
    no level. Until a device's first answer, "Checking iCloud", and at a later read its last answer stays until the new
@@ -67,18 +67,18 @@ Three facts shape it:
   keeps its row until it arms or disarms again (the retention setting never removes arm and disarm records, and since
   the amendment neither does the budget of other devices' status entries, ADR 0088); two devices with the same name
   (no label set in Settings) show as one, the newer, and a device with this device's own name shows none; anyone who
-  sees this device unlocked sees which devices are armed (the owner's choice of plain view); nothing tells the owner
+  sees this device unlocked sees which devices are armed (the developer's choice of plain view); nothing tells the owner
   when the beats stop; the battery is as of the last beat.
 - **Cost:** at each refresh, one read per armed device, of two iCloud requests; and since the amendment, Home's pulls
   (below).
 - **Public text:** README.md's "Heartbeat silence sends no alarm" stays true; its sentences and SECURITY.md's on where
-  the beat is read change, drafted with the TestFlight candidate's wording (the owner's rule of 2026-11-20).
+  the beat is read change, drafted with the TestFlight candidate's wording (the developer's rule of 2026-11-20).
 - **Device checks on 1.14's TestFlight:** with the iPhone armed, the iPad's Home shows it with its battery when the
   iPad's Malinois comes forward after the arm (as amended: a pull, not five minutes), and the line's time moves on;
   the iPhone switched off or put out of reach of any network keeps its row with the time it went quiet; disarmed, its
   row goes once the disarm record reaches the iPad.
 - **Not chosen:** the section at the top of the Event Log, behind the PIN (Claude's recommendation (a): whoever holds
-  this device unlocked without the PIN would learn nothing of the armed one; the owner chose plain view, seen at a
+  this device unlocked without the PIN would learn nothing of the armed one; the developer chose plain view, seen at a
   glance); an alert after a silence (ADR 0020's decision 5; 1.15's open decision, after a measurement); the watch (ADR
   0042); a device told apart by an identifier of its own (records carry only a name: a new field is a schema step); a
   stronger look once three beats are missed (a notice in all but name, which the plan leaves out).
@@ -89,8 +89,7 @@ The look at rounds m10 and n (gpt6.2-astra; BACKLOG item 248, every finding chec
 ordinary case missed: another device's arm and disarm records are silent, no subscription announcing them (an
 interruption record, a disarm signal and a test alert each push), and records came in only at a launch, at Verify iCloud
 access, at an alert's push or when the Event Log opened; coming forward pulled nothing. So a device armed after this
-device's Malinois started was not listed until one of those happened (GPT-6-n.1). The owner ruled (a) (2026-11-22: "a,
-wording approved"):
+device's Malinois started was not listed until one of those happened (GPT-6-n.1). The developer ruled (a) (2026-11-22):
 
 1. **Home pulls** (n.1): on Pro, when Home appears and when the app comes forward from the background, one page of each
    record type, as a push's pull: up to a hundred of the newest records of each type, thumbnails included. One at a
@@ -107,7 +106,7 @@ wording approved"):
 4. **This device's name** (n.5): read again when Settings closes, so a label given there takes effect on Home at once,
    in this list and in the notifications line, not at the next relaunch or arm.
 5. **The words** (n.6): "Battery 64%, plugged in" in place of "Battery 64%, charging": iOS's flag is true on a charger,
-   charging or full, so a full phone on a charger read "charging" (the owner: "wording approved"; the app's word for the
+   charging or full, so a full phone on a charger read "charging" (approved by the developer; the app's word for the
    same flag elsewhere). A level that is not a finite number is read as none, and no battery line shows (n.12, an
    adversarial finding fixed against the rule's default: one line in this feature's new code, the failure a crash).
 6. **No reads in the background** (n.7): the section's reads end when the app goes to the background and start again

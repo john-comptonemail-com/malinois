@@ -1,20 +1,20 @@
 # ADR 0098: A record written again goes only where its first writing went
 
-- **Status:** accepted (the owner, 2026-11-19: "ADR 0098 and 0099 approved, wording approved"; proposed the same day
-  on the owner's "b, Mythos now" to gpt6.2-astra's look at round i, then "a" on the pruning; BACKLOG item 252). It
+- **Status:** accepted (the developer, 2026-11-19; proposed the same day
+  on the developer's rulings on gpt6.2-astra's look at round i, then on the pruning; BACKLOG item 252). It
   takes the place of ADR 0097's decision 7, which it supersedes; ADR 0097's other decisions stand. It amends ADR
   0076's pruning of the bindings (decision 5 here) and states, for a record written again, ADR 0076's rule that a
   record uploads only to the account it was bound to when it was made.
-- **Corrected** (round j2, 2026-11-19; the owner: "a, a, wording approved" on round j's documents sweep, BACKLOG item
+- **Corrected** (round j2, 2026-11-19; the developer's rulings on round j's documents sweep, BACKLOG item
   252): a record written once goes by the backup rule, as it always has (decision 7, new); decision 5 names the
   Keychain's list of the signer's keys beside its file, and the consequences the limit decision 7 leaves. Round j had
   sent every signer's line through decisions 1 and 2, new ones too, so each new line, which nothing ties to an account
   yet, was held on the phone and never uploaded (the sweep's J1); a settings reset's record owed from an earlier launch
   went by the backup rule (J4), and one made while the enrollment file was damaged was not marked (J5). A second sweep
-  (the owner: "a, a, wording approved" again): a statement whose line the file refused at first is the signer's own
+  (the developer's rulings again): a statement whose line the file refused at first is the signer's own
   too (K1), and a settings reset's binding is registered when the reset is recorded, as a Delete's is with its note
   (K5).
-- **Corrected** (round j4, 2026-11-19; the owner: "a" on the look at rounds j to j3, and "wording approved", BACKLOG
+- **Corrected** (round j4, 2026-11-19; the developer's ruling on the look at rounds j to j3, BACKLOG
   item 252): decision 5 says the pruning runs as soon as the signer has named its lines, and at the end of the unlock's
   wait, where before it waited for the app's next foreground (gemini-4-neon-j.1, gpt6.2-astra-j.2), and that the signer
   names its lines only once it has dealt with any keys its file lost (gemini-4-neon-j.4); the consequences state one
@@ -102,7 +102,7 @@ lost line on the phone, where today, with one account and backup on, it rightly 
   the backup's. A reason only: it is never sent either way.
 - No released version's record changes: each of these writings happens only after a stop, a failed save or a restore,
   and a record written once is untouched (decision 7).
-- Stated limit (round j4, under the owner's rule of 2026-11-19): a settings reset's entry already on disk can be written
+- Stated limit (round j4, under the developer's rule of 2026-11-19): a settings reset's entry already on disk can be written
   a second time, with a later launch's time, if it was the oldest status entry in a full log and that launch's journal
   recovery pushed it out while its note was still owed. The second copy takes another status entry's place. It needs a
   reset still owed, a full log and a journal line to recover, all at one launch (gpt6.2-astra-j.8).
@@ -122,8 +122,8 @@ lost line on the phone, where today, with one account and backup on, it rightly 
   backup off; a reset's entry from its note is held where nothing names an account, and one made in this run, at the
   launch or by the load at the unlock, goes by the backup rule, marked with backup off though the enrollment file
   cannot be read.
-- Not chosen: keeping the pruning's order and accepting that a lost line stays on the phone (the owner's (b));
+- Not chosen: keeping the pruning's order and accepting that a lost line stays on the phone (the developer's (b));
   following the binding or the copy where there is one and the account verified now where there is neither, which
-  leaves a line bound to an account it never went to after an account change (the owner's (c)); recording the
+  leaves a line bound to an account it never went to after an account change (the developer's (c)); recording the
   account in the signer's own file with each line it owes (new saved state, where the binding already says it once
   the pruning waits).

@@ -32,7 +32,7 @@ final class Item265ReArmNoticeTests: XCTestCase {
     /// An engine launched on `settings` (fresh ones when nil), the Pro check resolved as on the phone.
     private func launch(settings given: AppSettings? = nil) -> MonitoringEngine {
         let entitlements = ProEntitlements.unresolvedForTesting()
-        let settings = given ?? AppSettings()
+        let settings = given ?? AppSettings(alarm: true)
         if given == nil {
             settings.gracePeriodSeconds = 60
             settings.requireGuidedAccess = false   // the countdown starts with Guided Access off
@@ -71,7 +71,7 @@ final class Item265ReArmNoticeTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: MonitoringEngine.pendingReArmKey)
         UserDefaults.standard.set(Date().timeIntervalSince1970 - 10, forKey: Self.lastReArmAttemptKey)
         let entitlements = ProEntitlements.unresolvedForTesting()   // the re-arm waits for the Pro check: the hook first
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),

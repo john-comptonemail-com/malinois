@@ -15,9 +15,11 @@ enum TestAlert {
 
     /// T1, the button.
     static let buttonTitle = "Send a test alert"
-    /// T2, its caption in Settings.
+    /// T2, its caption in Settings; since 1.17 also when to send one again, for alerts that stopped look like a quiet night (A3,
+    /// field-19; the owner, 2026-12-22: "Approve all eight").
     static let captionText = "Sends a test to your other devices and this iPhone's paired Apple Watch, to show that alerts "
-        + "from this iPhone reach them."
+        + "from this iPhone reach them. "
+        + "It shows that they arrive now. Send one again after a new iPhone, Apple Account password or Wi-Fi."
     /// T3, the alert itself, on the other devices and the watch, under the title "Malinois".
     static let alertBody = "Test alert: Malinois alerts reach this device."
     /// From T6: neither part went.
@@ -47,7 +49,7 @@ enum TestAlert {
         let time = at.formatted(date: .omitted, time: .shortened)
         let places = watch ? "on your other devices and on this iPhone's paired Apple Watch" : "on your other devices"
         return "Sent at \(time). Within a minute it should show \(places), but not on this iPhone itself. Where it doesn't "
-            + "show, check that device's notification settings for Malinois."
+            + "show, check that device's notification settings for Malinois and for any Focus that is on."
     }
 
     // MARK: - What a test came to
@@ -152,7 +154,7 @@ enum TestAlert {
             return ArmCheck.staysOnThisPhone(input) ? ArmCheck.iCloudUnavailableUnverifiedLine : ArmCheck.iCloudUnavailableLine
         }
         if ArmCheck.staysOnThisPhone(input) {
-            return input.enrollmentDamaged ? CloudEnrollment.damagedRecordLine : ArmCheck.iCloudNotVerifiedLine
+            return input.enrollmentDamaged ? CloudEnrollment.damagedRecordLine : ArmCheck.notVerifiedLine(input)
         }
         if !input.online {
             return input.uploadRefused && input.refusedForQuota ? ArmCheck.iCloudFullLine : ArmCheck.noNetworkUploadsLine

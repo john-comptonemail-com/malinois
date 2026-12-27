@@ -1,13 +1,15 @@
 # ADR 0072: The one-time screen before an arm, and its four parts
 
-- **Status:** accepted: the owner's word for each part (BACKLOG 131, 2026-10-18; item 144 (e), 2026-10-21; item 153,
-  2026-11-04: "approved, b") and for the screen's minute (item 152's hardening note (b), the owner's option A). It
+- **Status:** accepted: the developer's word for each part (BACKLOG 131, 2026-10-18; item 144 (e), 2026-10-21; item 153,
+  2026-11-04) and for the screen's minute (item 152's hardening note (b), the developer's option A). It
   states ADR 0050's design with that record's three amendments and the Side Button part (item 153, item 192's step
   5), as it stands in 1.11; ADR 0050 keeps its decision. Built on `claude/1.11` (red `aca8c5ed`, `14223498`).
   Corrected 2026-12-19 (BACKLOG 276, feature 8's part A): the context's two settings are not the only ones Malinois
   cannot read that decide how far Guided Access holds; AssistiveTouch, if on, keeps working under it and can lock the
   phone (SECURITY.md). The screen's parts stand as decided; the documents advise leaving accessibility settings at
-  their defaults while armed.
+  their defaults while armed. Corrected 2026-12-22 (BACKLOG 290's second round, full-85): Malinois can read AssistiveTouch after
+  all, while Guided Access is on (`UIAccessibility.h`), and since 1.17 the arming list warns of it (ADR 0101). Voice Control it
+  cannot.
 - **Date:** 2026-11-04
 
 ## Context
@@ -20,7 +22,7 @@ the app short of a forced restart, with Face ID and Touch ID off for ending Guid
 them allowed, an enrolled face or finger ends it too, ADR 0057). Two settings Malinois cannot read decide how far
 Guided Access holds: Voice Control keeps working under Guided Access and can be told to close Malinois, and with the
 Side Button option on, one press locks the screen and the watch stops until the owner unlocks (recorded as a lock;
-nothing is watched meanwhile). The owner asked for a screen to acknowledge before the first arm, and then for these
+nothing is watched meanwhile). The developer asked for a screen to acknowledge before the first arm, and then for these
 two settings on it.
 
 ## Decision
@@ -35,7 +37,7 @@ two settings on it.
    (it is set before arming), until acknowledged. Every part due is on the one screen.
 3. Never in front of an arm the owner did not start: the automatic re-arm after a crash calls the countdown directly,
    with nobody watching, and never reaches the screen.
-4. Who sees which part. How to disarm and how to end Guided Access: new installs only (the owner's choice, as ADR
+4. Who sees which part. How to disarm and how to end Guided Access: new installs only (the developer's choice, as ADR
    0044); their acknowledgments' starting values are written once, at launch, before anything can arm, and an install
    that armed before starts with both acknowledged. Voice Control (from 1.8.1) and the Side Button (from 1.11): never
    seeded, so every install sees each once, updated ones included; the Side Button part at its first arm under Guided
@@ -50,7 +52,7 @@ two settings on it.
    the arm back to Home, disarmed, with the parts still due and no record (the countdown never started); any touch, a
    scroll included, starts the minute afresh, and "I understand" ends it with the countdown. The screen comes again at
    the next arm.
-8. The words are the owner's approved ones (`FirstArmBriefing`): the first two parts' of 2026-10-18, Voice Control's
+8. The words are the developer's approved ones (`FirstArmBriefing`): the first two parts' of 2026-10-18, Voice Control's
    of 2026-10-21, the Side Button's of 2026-11-04.
 
 ## Consequences
@@ -67,9 +69,18 @@ two settings on it.
   cancelled after a minute untouched. A slow reader who does not scroll for a minute meets the cancel and taps ARM
   again; the minute is a timing constant (`EngineTiming.firstArmBriefingTimeout`).
 - The arming screen itself (the Guided Access step with Start countdown, before this screen) keeps auto-lock off with
-  no time limit: the owner is expected to be holding the phone there (the owner's ruling, 2026-10-23, BACKLOG 157);
+  no time limit: the owner is expected to be holding the phone there (the developer's ruling, 2026-10-23, BACKLOG 157);
   SECURITY.md (Covert operation) and the README's arming steps say so.
-- Not taken: the first two parts once to everyone, updates included (the owner chose new installs only); an alert
+- Not taken: the first two parts once to everyone, updates included (the developer chose new installs only); an alert
   instead of a screen (an alert cannot scroll at the largest text sizes); keeping the screen's hold on auto-lock with
   only a timeout (option B, 2026-10-23); the Side Button line inside the Guided Access part, for new installs only
   (option (a), 2026-11-04).
+
+## Amendment (2026-12-22, 1.17): emergency calls and alarms
+
+BACKLOG item 290's W1, from the full review's field-32 and field-37; the developer's approved words (2026-12-22, and again after the
+developer's own test of an alarm and a timer). A part of its own, "Emergency calls and alarms": while Guided Access is on, this
+iPhone can't call emergency services, Crash Detection doesn't work, and alarms and timers may make no sound. To call for help Guided Access
+has to end first. Due as the Side Button part is: with Guided Access on for the arm, until it is acknowledged, never for an
+automatic re-arm, and never seeded, so an owner who armed before 1.17 sees it once too. It stands right after the way to end Guided
+Access. The cost: one more tap, once, for every owner who arms under Guided Access. Tests: `Item290SecondRoundTests`.

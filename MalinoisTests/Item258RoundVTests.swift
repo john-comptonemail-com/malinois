@@ -81,7 +81,7 @@ final class Item258RoundVTests: XCTestCase {
         cloud.subscriptionSaveForTesting = { _ in true }
         cloud.readSubmitForTesting = { _ in }
         cloud.readDeadlineForTesting = 0.2
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = true
         settings.responseMode = .siren

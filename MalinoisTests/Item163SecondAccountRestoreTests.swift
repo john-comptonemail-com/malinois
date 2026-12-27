@@ -79,7 +79,7 @@ final class Item163SecondAccountRestoreTests: XCTestCase {
         -> (enrollment: CloudEnrollment, file: URL, engine: MonitoringEngine) {
         let restored = try installation()
         let exfiltrator = cloud?(restored.enrollment) ?? CloudExfiltrator(enrollment: restored.enrollment)
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: try storeReadFromDisk(events),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: try storeReadFromDisk(events),
                                                           cloud: exfiltrator, camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))

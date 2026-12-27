@@ -15,8 +15,8 @@
 //  253's T4 (each pad offers Face ID or Touch ID only as its caller lets it) and T9 (the armed pad's wrong PIN, through
 //  the armed screen). Each pad is opened as the app opens it: Home's gates by their buttons, the resume screen through
 //  the launch's own screen (RootView). Two stand-ins, each said where it is used: the entry a set-aside log's Delete pad
-//  writes during a visit to the log, written by the engine call that pad makes; and Forgot PIN?'s device
-//  authentication, which a unit test cannot give. Written before the change, red at that commit.
+//  writes during a visit to the log, written by the engine call that pad makes; and iOS's yes to Forgot PIN?'s device
+//  authentication. Written before the change, red at that commit.
 //
 //  The end look's fixes (gpt6.2-astra's look at the feature, the owner's ruling of 2026-12-02): finding 1, the keys
 //  stay where they are when a retry's first digit takes a red line off, on the entry pad and on setup, with finding
@@ -51,7 +51,9 @@ final class Item265PINScreensTests: XCTestCase {
     // MARK: - Part 1: the red lines (item 234's A6)
 
     /// After a wrong PIN, "Incorrect PIN" stays on the pad until the next digit is typed. Red: the change that emptied
-    /// the entry took it off in the same moment, so it never showed.
+    /// the entry took it off in the same moment, so it never showed. Since 1.17 it says that the next one waits for ✓, as it does on
+    /// every pad after a wrong PIN, one that had submitted by itself before included (A12, field-38; the owner, 2026-12-22: "Approve
+    /// all eight"). Red for that: "Incorrect PIN", and the right PIN typed next did nothing.
     func testAWrongPINSaysIncorrectPINUntilTheNextDigit() async throws {
         try XCTSkipUnless(KeychainService.setPIN(Self.pin), "Keychain unavailable in this build")
         defer { KeychainService.wipeStalePINData() }   // the PIN, and the count the wrong PIN left
@@ -59,8 +61,9 @@ final class Item265PINScreensTests: XCTestCase {
         defer { screen.close() }
         await submit("1357", on: screen)
         try await Task.sleep(for: .milliseconds(500))
-        XCTAssertTrue(screen.recorder.shown.contains(PINEntryView.incorrectPINLine),
+        XCTAssertTrue(screen.recorder.shown.contains("Incorrect PIN. Type it again, then tap ✓."),
                       "after a wrong PIN: \(screen.recorder.shown)")
+        XCTAssertNotNil(screen.recorder.actions["PIN key ✓"], "a control: the key it names")
         await press("PIN key 2", on: screen)
         let gone = await settles { !screen.recorder.shown.contains(PINEntryView.incorrectPINLine) }
         XCTAssertTrue(gone, "the next digit takes it off: \(screen.recorder.shown)")
@@ -98,10 +101,26 @@ final class Item265PINScreensTests: XCTestCase {
         XCTAssertTrue(gone, "the next digit takes it off: \(screen.recorder.shown)")
     }
 
+    /// A PIN that is easy to guess is warned of before setup goes on: with iOS's alert over the pad, the same four digits typed again
+    /// save nothing. Otherwise setup takes 1234 or a year without a word, and they are among the first that an intruder tries (BACKLOG
+    /// 290, the audit's 378).
+    func testAnEasyPINIsWarnedOfBeforeItIsTaken() async throws {
+        let saved = Saved()
+        let screen = try layOut(PINSetupView(savePIN: { saved.pins.append($0); return true }, onDone: {}))
+        defer { screen.close() }
+        await enter("1234", on: screen)
+        let warned = await settles(within: 2) { screen.host.presentedViewController != nil }
+        XCTAssertTrue(warned, "the alert is up")
+        await enter("1234", on: screen)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(saved.pins, [], "nothing is saved")
+    }
+
     // MARK: - Part 2: a recorded or mirrored screen (item 243's fable-4)
 
     /// The entry pad says so while the screen is captured, from the moment iOS says so to the moment it stops, with
-    /// the pad on screen throughout; never otherwise. Red: it never said so.
+    /// the pad on screen throughout; never otherwise. Red: it never said so. Its own keys stay unlit in that time, as the line says:
+    /// otherwise whoever has the recording reads the PIN off it (BACKLOG 290, the audit's 377).
     func testTheEntryPadSaysWhileTheScreenIsRecordedOrMirrored() async throws {
         let capture = Capture()
         let screen = try layOut(CaptureHost(capture: capture, content: entryPad()))
@@ -109,9 +128,15 @@ final class Item265PINScreensTests: XCTestCase {
         let padUp = await settles { screen.recorder.actions["PIN key 1"] != nil }
         XCTAssertTrue(padUp, "the pad: \(screen.recorder.actions.keys.sorted())")
         XCTAssertFalse(screen.recorder.shown.contains(ScreenCapture.line), "not while the screen is not captured")
+        XCTAssertTrue(screen.recorder.shown.contains(ScreenCapture.keyReport(lightsUp: true)), "the keys light up then")
         capture.captured = true
         let said = await settles { screen.recorder.shown.contains(ScreenCapture.line) }
         XCTAssertTrue(said, "while it is: \(screen.recorder.shown)")
+        let unlit = await settles(within: 2) {
+            screen.recorder.shown.contains(ScreenCapture.keyReport(lightsUp: false))
+                && !screen.recorder.shown.contains(ScreenCapture.keyReport(lightsUp: true))
+        }
+        XCTAssertTrue(unlit, "and no key of the pad lights up: \(screen.recorder.shown)")
         capture.captured = false
         let unsaid = await settles { !screen.recorder.shown.contains(ScreenCapture.line) }
         XCTAssertTrue(unsaid, "and not after: \(screen.recorder.shown)")
@@ -237,6 +262,27 @@ final class Item265PINScreensTests: XCTestCase {
         }
     }
 
+    /// A new PIN typed twice on Change PIN's own screen is saved, and the log says that the PIN was changed. Otherwise someone who
+    /// knows the PIN changes it, the owner is locked out, and the Event Log has no word of it (BACKLOG 290, the audit's 97).
+    func testANewPINTypedAtChangePINIsSavedAndOnTheRecord() async throws {
+        try usePIN()
+        defer { KeychainService.wipeStalePINData() }
+        let rig = makeAppRig()
+        let screen = try layOut(ChangePINView().environmentObject(rig.engine).environmentObject(rig.settings))
+        defer { screen.close() }
+        guard await padUp("Enter current PIN", on: screen) else { return }
+        await submit(Self.pin, on: screen)
+        let onwards = await settles { !screen.recorder.shown.contains("Enter current PIN") }
+        XCTAssertTrue(onwards, "the current PIN leads on to the new one - a control: \(screen.recorder.shown)")
+        await enter("7394", on: screen)
+        try await Task.sleep(for: .seconds(1))   // the move to "Confirm your PIN", and its animation
+        await enter("7394", on: screen)
+        let recorded = await settles { self.kinds(in: rig).contains("pinChanged") }
+        XCTAssertTrue(KeychainService.verify("7394"), "the new PIN is the PIN - a control")   // once: each wrong try counts
+        XCTAssertTrue(recorded, "the log says that the PIN was changed: \(kinds(in: rig))")
+        XCTAssertEqual(kinds(in: rig).filter { $0 == "pinChanged" }.count, 1, "in one entry")
+    }
+
     /// A set-aside log's Delete: a wrong PIN on its pad writes one entry of its kind; the right one opens the
     /// confirmation and writes none. PIN only (T4). Red: nothing was written.
     func testAWrongPINAtASetAsideLogsDeleteWritesItsEntry() async throws {
@@ -354,12 +400,19 @@ final class Item265PINScreensTests: XCTestCase {
         XCTAssertEqual(kinds(in: second).filter { $0 == "reinstalled" }.count, 1, "the reinstall's entry: \(kinds(in: second))")
     }
 
-    /// Forgot PIN? after a wrong PIN: the reset's finish owes the reinstall's entry as the existing PIN's does. The
-    /// device authentication and the new PIN after it cannot be given in a unit test: the finish is RootView's call,
-    /// made here as RootView makes it once the new PIN is saved. Red: no wrong-PIN entry.
+    /// Forgot PIN? after a wrong PIN: the reset's finish owes the reinstall's entry as the existing PIN's does. Red: no
+    /// wrong-PIN entry. The whole way since 1.17: the device owner's yes, stood in for iOS's, the new PIN typed twice, and Home. Otherwise
+    /// the screen goes back to asking, and the log never says that Malinois was reinstalled and its earlier events are gone (BACKLOG 290,
+    /// the audit's 305).
     func testForgotPINAfterAWrongPINStillOwesTheReinstallRecord() async throws {
         try theReinstallKeptThePIN()
-        defer { KeychainService.wipeStalePINData() }
+        PINScreenAuthentication.canEvaluateDeviceOwnerForTesting = true
+        PINScreenAuthentication.evaluateForTesting = { _, reply in reply(true) }
+        defer {
+            PINScreenAuthentication.evaluateForTesting = nil
+            PINScreenAuthentication.canEvaluateDeviceOwnerForTesting = nil
+            KeychainService.wipeStalePINData()
+        }
         let rig = makeAppRig()
         let screen = try layOut(root(rig))
         defer { screen.close() }
@@ -368,13 +421,16 @@ final class Item265PINScreensTests: XCTestCase {
         let written = await settles(within: 3) { !self.wrongPINEntries(in: rig).isEmpty }
         XCTAssertTrue(written, "the wrong PIN's entry: \(kinds(in: rig))")
         await cancel(Self.resumePad, on: screen)
-        await press(PINContinuityView.forgotPIN, on: screen)
-        let resetting = await settles { screen.recorder.actions[PINContinuityView.useExistingPIN] == nil }
-        XCTAssertTrue(resetting, "on to the device authentication")
-        screen.close()
         rig.store.drainIOForTesting()   // the wrong PIN's entry on disk, as on a phone by then
-        XCTAssertTrue(KeychainService.setPIN("2468"), "the new PIN, saved")
-        rig.engine.noteRecoveryFinished(.lostSetupFlag)   // RootView's finishRecovery, after the save
+        await press(PINContinuityView.forgotPIN, on: screen)
+        let granted = await settles { screen.recorder.actions[PINContinuityView.cancelReset] != nil }
+        XCTAssertTrue(granted, "the device owner is asked, and a new PIN can be chosen - a control")
+        await enter("7394", on: screen)
+        try await Task.sleep(for: .seconds(1))   // the move to "Confirm your PIN", and its animation
+        await enter("7394", on: screen)
+        let home = await settles { screen.recorder.shown.contains("Settings") }
+        XCTAssertTrue(home, "Home, the recovery finished: \(screen.recorder.shown)")
+        screen.close()
         await verify(rig)
         XCTAssertEqual(kinds(in: rig).filter { $0 == "reinstalled" }.count, 1, "the reinstall's entry: \(kinds(in: rig))")
     }
@@ -542,6 +598,111 @@ final class Item265PINScreensTests: XCTestCase {
         let recorded = await settles { rig.store.events.contains { $0.wrongPINCount == 1 } }
         XCTAssertTrue(recorded, "the attempt's own record, with its count: \(kinds(in: rig))")
         XCTAssertTrue(wrongPINEntries(in: rig).isEmpty, "and no status entry: \(kinds(in: rig))")
+    }
+
+    // MARK: - The armed screen's and the countdown's own controls (BACKLOG 290, the audit of the tests, 2026-12-22)
+
+    /// Cancel on the armed screen's PIN pad closes the pad and nothing else: Malinois stays armed, with no disarm in the log. The
+    /// right PIN typed on it disarms. Otherwise anyone who holds the black screen for five seconds and taps Cancel turns Malinois
+    /// off without the PIN (BACKLOG 290, the audit's 151).
+    func testCancelOnTheArmedScreensPadLeavesItArmedAndTheRightPINDisarms() async throws {
+        try usePIN()
+        defer { KeychainService.wipeStalePINData() }
+        let (rig, screen) = try await armedScreen()
+        defer {
+            screen.close()
+            rig.engine.disarm()
+        }
+        rig.engine.beginDisarmEntry()
+        guard await padUp(Self.disarmPad, on: screen) else { return }
+        await cancel(Self.disarmPad, on: screen)
+        XCTAssertFalse(rig.engine.disarmEntryActive, "back to the black screen - a control")
+        XCTAssertEqual(rig.engine.state, .armed, "Cancel leaves it armed")
+        XCTAssertFalse(kinds(in: rig).contains("disarmed"), "and the log has no disarm: \(kinds(in: rig))")
+        guard rig.engine.state == .armed else { return }
+        rig.engine.beginDisarmEntry()
+        guard await padUp(Self.disarmPad, on: screen) else { return }
+        await submit(Self.pin, on: screen)
+        let disarmed = await settles { rig.engine.state == .disarmed }
+        XCTAssertTrue(disarmed, "the right PIN disarms - a control")
+        XCTAssertEqual(kinds(in: rig).filter { $0 == "disarmed" }.count, 1, "and is in the log - a control")
+    }
+
+    /// A finger on the black armed screen is a Touch trip, with its photo. Lifted again it was a tap, and a disarm with the right PIN
+    /// later on leaves its entry as it is; where the same press opened the PIN pad, the entry is marked as the owner's. Otherwise a
+    /// stranger's touch leaves no entry, or one that stands faded in the log as the owner's own (BACKLOG 290, the audit's 153, 154).
+    func testATapOnTheArmedScreenIsATouchTripAndNotTheOwnersUnlessItOpensThePad() async throws {
+        try usePIN()
+        defer { KeychainService.wipeStalePINData() }
+        for lifted in [true, false] {
+            let what = lifted ? "a tap" : "the press that opens the pad"
+            let (rig, screen) = try await armedScreen()
+            defer {
+                screen.close()
+                rig.engine.disarm()
+            }
+            let before = Set(rig.store.events.map(\.id))   // the first round's entries: one log for the test
+            func touches() -> [Event] { rig.store.events.filter { $0.triggeredSensors == [.touch] && !before.contains($0.id) } }
+            await press(ArmedView.touchPress + ": down", on: screen)
+            let caught = await settles { rig.engine.state == .armed && touches().contains { $0.mediaFilename != nil } }
+            XCTAssertTrue(caught, "\(what): a Touch trip with its photo: \(touches().count)")
+            guard let trip = touches().first else { continue }
+            if lifted {
+                await press(ArmedView.touchPress + ": up", on: screen)
+                _ = await settles(within: 3) { !rig.engine.disarmEntry.inFlow }   // the screen has heard it before the pad opens
+            }
+            rig.engine.beginDisarmEntry()
+            guard await padUp(Self.disarmPad, on: screen) else { continue }
+            await submit(Self.pin, on: screen)
+            let disarmed = await settles { rig.engine.state == .disarmed }
+            XCTAssertTrue(disarmed, "\(what): the right PIN disarms - a control")
+            let marked = rig.store.events.first { $0.id == trip.id }?.ownerAttributed == true
+            XCTAssertEqual(marked, !lifted, "\(what): marked as the owner's")
+        }
+    }
+
+    /// Cancel on the countdown of an automatic re-arm asks for the PIN, and the countdown runs on, under the pad and once the pad is
+    /// cancelled. Otherwise whoever restarted the phone stops it from protecting itself with one tap (BACKLOG 290, the audit's 157).
+    func testCancelOnAReArmsCountdownAsksForThePIN() async throws {
+        try usePIN()
+        defer { KeychainService.wipeStalePINData() }
+        let rig = launchOwingAReArm(grace: 60)
+        let counting = await settles { rig.engine.state == .arming && rig.engine.armWasAutoRecovered }
+        XCTAssertTrue(counting, "the owed re-arm counts down - a control")
+        let screen = try layOut(arming(rig))
+        defer {
+            screen.close()
+            rig.engine.disarm()
+        }
+        await press(ArmingView.cancelOnTheCountdown, on: screen)
+        XCTAssertEqual(rig.engine.state, .arming, "Cancel alone stops nothing")
+        guard await padUp(Self.stopReArmPad, on: screen) else { return }
+        await cancel(Self.stopReArmPad, on: screen)
+        XCTAssertEqual(rig.engine.state, .arming, "nor does the pad's Cancel")
+    }
+
+    /// Cancel on the owner's own countdown needs no PIN, and the log says that the arming was cancelled; on the first arming screen
+    /// nothing was counting down yet, and it says nothing. Otherwise someone cancels the countdown the owner walked away from, and
+    /// neither the log nor the owner's other devices say so (BACKLOG 290, the audit's 158).
+    func testCancelOnTheOwnersCountdownIsOnTheRecord() async throws {
+        let rig = makeAppRig(grace: 60)
+        rig.engine.beginArming()
+        let screen = try layOut(arming(rig))
+        defer {
+            screen.close()
+            rig.engine.disarm()
+        }
+        await press(ArmingView.cancelOnTheFirstScreen, on: screen)
+        let back = await settles { rig.engine.state == .disarmed }
+        XCTAssertTrue(back, "the first arming screen's Cancel leads back - a control")
+        XCTAssertFalse(kinds(in: rig).contains("armingCancelled"), "nothing was counting down - a control: \(kinds(in: rig))")
+        rig.engine.beginArming()
+        rig.engine.confirmGuidedAccessAndStartGrace()
+        XCTAssertEqual(rig.engine.state, .arming, "counting down - a control")
+        await press(ArmingView.cancelOnTheCountdown, on: screen)
+        let stopped = await settles { rig.engine.state == .disarmed }
+        XCTAssertTrue(stopped, "the countdown is stopped, with no PIN - a control")
+        XCTAssertEqual(kinds(in: rig).filter { $0 == "armingCancelled" }.count, 1, "and the log says so: \(kinds(in: rig))")
     }
 
     // MARK: - The end look's finding 1: the keys stay put during a retry (and finding 8's gaps)
@@ -749,12 +910,69 @@ final class Item265PINScreensTests: XCTestCase {
         XCTAssertEqual(rig.engine.state, .disarmed)
     }
 
+    /// Malinois is launched while the iPhone is still locked, after a reinstall that kept the PIN: once the phone is unlocked it asks for
+    /// that PIN. Otherwise it opens Home without it; and where the PIN is lost it opens an ordinary first setup, in which anyone chooses a
+    /// new PIN and reads the events. A link that an edited backup left in the signature file's place stays while the PIN is owed, so that
+    /// the next launch asks again, and goes once nothing is owed, at an ordinary launch too: otherwise this iPhone never signs an event
+    /// again, and nothing says so (BACKLOG 290, the audit's 352, 394 and 395).
+    func testAKeptPINIsAskedForAtTheUnlockAndALinkGoesOnlyOnceNoRecoveryIsOwed() async throws {
+        defer {
+            KeychainService.readStatusForTesting = nil
+            KeychainService.wipeStalePINData()
+            EvidenceSignatureFile.resetLaunchQuestionForTesting()
+        }
+        try usePIN()
+        let ordinary = try linkInTheSignatureFilesPlace()
+        XCTAssertFalse(ordinary.removeLinkIfAnswered(), "a launch that has not looked yet - a control")
+        let usual = try layOut(root(makeAppRig()))
+        let home = await settles { usual.recorder.shown.contains("Settings") }
+        XCTAssertTrue(home, "an ordinary launch, on Home - a control: \(usual.recorder.shown)")
+        XCTAssertTrue(ordinary.removeLinkIfAnswered(), "nothing is owed: the link goes")
+        usual.close()
+
+        try theReinstallKeptThePIN()
+        let rig = makeAppRig()
+        let owed = try linkInTheSignatureFilesPlace()
+        KeychainService.readStatusForTesting = errSecInteractionNotAllowed   // the iPhone locked
+        let screen = try layOut(root(rig))
+        defer { screen.close() }
+        try await Task.sleep(for: .milliseconds(200))   // laid out, so that it hears iOS's notice
+        KeychainService.readStatusForTesting = nil
+        var asked = false
+        for _ in 1...5 where !asked {   // the notice once more, should the screen not have been listening yet
+            NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+            asked = await settles(within: 1) { screen.recorder.shown.contains("Your Malinois PIN was kept") }
+        }
+        XCTAssertTrue(asked, "unlocked, it asks for the PIN: \(screen.recorder.shown)")
+        XCTAssertFalse(owed.removeLinkIfAnswered(), "the PIN is owed: the link stays")
+        guard asked, await openTheResumePad(on: screen) else { return }
+        await submit(Self.pin, on: screen)
+        let resumed = await settles { screen.recorder.shown.contains("Settings") }
+        XCTAssertTrue(resumed, "Home, the recovery finished - a control: \(screen.recorder.shown)")
+        XCTAssertTrue(owed.removeLinkIfAnswered(), "nothing is owed now: the link goes")
+    }
+
     // MARK: - Rigs and helpers
+
+    /// The PINs setup saved.
+    @MainActor
+    private final class Saved { var pins: [String] = [] }
+
+    /// A signature file with a link in its place, as an edited backup can leave one, and a launch that has not looked at it yet.
+    private func linkInTheSignatureFilesPlace() throws -> EvidenceSignatureFile {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Item265PINLink-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let file = EvidenceSignatureFile(url: folder.appendingPathComponent(EvidenceSignatureFile.name))
+        try FileManager.default.createSymbolicLink(at: file.url, withDestinationURL: folder.appendingPathComponent("elsewhere"))
+        EvidenceSignatureFile.resetLaunchQuestionForTesting()
+        return file
+    }
 
     /// The entry pad as Home's log gate shows it; a wrong PIN does nothing more here than the pad itself does.
     private func entryPad() -> some View {
         PINEntryView(title: "Enter PIN to view log", onSuccess: {}, onCancel: {}, onFailure: {})
-            .environmentObject(AppSettings())
+            .environmentObject(AppSettings(alarm: true))
     }
 
     /// The screen's capture, as iOS reports it, set by the test.
@@ -777,7 +995,7 @@ final class Item265PINScreensTests: XCTestCase {
 
     /// An engine that holds its countdown (a minute), with no Guided Access requirement, on the trial.
     private func makeRig() -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let entitlements = ProEntitlements(resolvedAs: .trial)
@@ -795,6 +1013,7 @@ final class Item265PINScreensTests: XCTestCase {
     private static let settingsPad = "Enter PIN for Settings"
     private static let stopReArmPad = "Enter PIN to stop re-arming"
     private static let resumePad = "Enter your existing Malinois PIN"
+    private static let disarmPad = "Enter PIN to disarm"
 
     /// The eight kinds, each with the Event Log's sentence the owner approved (2026-12-02).
     private static let wrongPINWords: KeyValuePairs<String, String> = [
@@ -836,7 +1055,7 @@ final class Item265PINScreensTests: XCTestCase {
                                          authenticate: { _ in true })
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "account-A" }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = grace
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
@@ -877,6 +1096,26 @@ final class Item265PINScreensTests: XCTestCase {
         RootView()
             .environmentObject(rig.engine).environmentObject(rig.settings).environmentObject(rig.cloud)
             .environmentObject(rig.store).environmentObject(rig.entitlements)
+    }
+
+    /// The arming screens, with what the app hands them.
+    private func arming(_ rig: AppRig) -> some View {
+        ArmingView().environmentObject(rig.engine).environmentObject(rig.entitlements).environmentObject(rig.settings)
+    }
+
+    /// The armed screen of a phone that is armed. Its PIN pad stays up for as long as the app's own would, so that only a test closes
+    /// it, and a press stays the owner's for as long as in the app.
+    private func armedScreen() async throws -> (AppRig, Screen) {
+        var timing = EngineCharacterizationTests.fastTiming
+        timing.disarmEntryTimeout = EngineTiming.production.disarmEntryTimeout
+        timing.disarmEntryCeiling = EngineTiming.production.disarmEntryCeiling
+        timing.disarmCandidateWindow = EngineTiming.production.disarmCandidateWindow
+        let rig = makeAppRig(entitlements: ProEntitlements(resolvedAs: .trial), timing: timing)
+        rig.settings.captureMode = .photo
+        rig.settings.cameraPosition = .front
+        await arm(rig)
+        return (rig, try layOut(ArmedView()
+            .environmentObject(rig.engine).environmentObject(rig.settings).environmentObject(CameraController())))
     }
 
     /// The PIN, as after setup, with the ARM tap's check due (no correct entry on record, ADR 0054).

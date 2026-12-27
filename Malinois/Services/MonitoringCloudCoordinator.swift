@@ -9,11 +9,12 @@ protocol MonitoringCloudHost: AnyObject {
     var cloudHostAllowsUpload: Bool { get }
     var cloudHostArmedPro: Bool { get }
     var cloudHostArmedSince: Date? { get }
-    var cloudHostConnectionSeenWhileArmed: Bool { get }
     var cloudHostIsCharging: Bool { get }
     var cloudHostLiveFloodAnchorID: UUID? { get }
     func cloudEventCountDidChange(to count: Int)
-    func cloudUploadInterferenceDetected()
+    /// A full send failed on the network: what that shows and sounds; and doing it.
+    func cloudShown(_ send: FailedSend) -> Shown
+    func cloudCarryOut(_ shown: Shown)
     /// The armed session live now, by the name its records carry (ADR 0095); nil while none is (item 258's mythos-7).
     var cloudHostLiveArmedSessionName: String? { get }
     func cloudRefreshNotificationHealth() async
@@ -45,7 +46,6 @@ final class MonitoringCloudCoordinator {
     var onCloudRestoreInProgressChange: @MainActor (Bool) -> Void = { _ in }
     var onCurrentLaunchPullChange: @MainActor (LaunchPullKind) -> Void = { _ in }
     var onLastCloudPullChange: @MainActor (CloudPullOutcome?) -> Void = { _ in }
-    var onLogReadForChange: @MainActor (String?) -> Void = { _ in }
     var onPendingSweepActiveChange: @MainActor (Bool) -> Void = { _ in }
     var onPendingSweepWaitingChange: @MainActor (Bool) -> Void = { _ in }
 
@@ -64,7 +64,7 @@ final class MonitoringCloudCoordinator {
         didSet { if refusedFileEvents.isEmpty != oldValue.isEmpty { onFileRefusalsChange(!refusedFileEvents.isEmpty) } }
     }
     var onFileRefusalsChange: @MainActor (Bool) -> Void = { _ in }
-    /// The log's changes, which take a refused file's event off the list (part 1).
+    /// The log's changes, which take a refused file's event off the list (part 1), and a mark off what failed.
     var refusedFilesWatch: AnyCancellable?
     /// Losing the verification clears the orange line and its count at once (1.16's feature 1).
     var verificationWatch: AnyCancellable?
@@ -94,9 +94,6 @@ final class MonitoringCloudCoordinator {
     /// read's failure is not shown over a later one that finished as deep (1.16's feature 1, s10).
     var pullSequence = 0
     var finishedReads: [Int: Int] = [:]
-    /// The verified account a read of iCloud ran to the end for since the launch (Q7): failures, notices and another
-    /// account named leave it; only that account's log counts as read (the end look's c1).
-    var logReadFor: String? { willSet { onLogReadForChange(newValue) } }
     var pendingSweepActive = false { willSet { onPendingSweepActiveChange(newValue) } }
     var pendingSweepWaiting = false { willSet { onPendingSweepWaitingChange(newValue) } }
 
@@ -109,6 +106,8 @@ final class MonitoringCloudCoordinator {
     var bindingsInUse: [UUID: Int] = [:]
     var retryingSync = false
     var sweepRerunOwed = false
+    /// What failed in this launch's upload runs, which decides their order (`UploadRules`). In memory, across runs.
+    var uploadMarks = UploadRules.Marks()
     /// The launch's check of iCloud's copies ran while the event log's reading waited, and had none of the log's records
     /// to look for: it is made again once a reload has read the log (`theReadingsWaitEnded`; round d4).
     var cloudCopiesCheckOwedAfterTheReading = false
@@ -150,7 +149,10 @@ final class MonitoringCloudCoordinator {
         // The bindings' pruning waits for the evidence signer's naming of its lines (ADR 0098's decision 5), and runs then
         // (item 252's round j4: gemini-4-neon-j.1, gpt6.2-astra-j.2).
         eventStore.onSignerNamedItsLines = { [weak self] in self?.pruneCloudBindingsIfReadable() }
-        refusedFilesWatch = eventStore.$events.sink { [weak self] events in self?.pruneRefusedFiles(in: events) }
+        refusedFilesWatch = eventStore.$events.sink { [weak self] events in
+            self?.pruneRefusedFiles(in: events)
+            self?.pruneUploadMarks(in: events)
+        }
         // A change from verified to not, not each "not verified" set again on an installation never verified.
         verificationWatch = cloud.enrollment.$verified.removeDuplicates().dropFirst().sink { [weak self] verified in
             if !verified { self?.verificationLost() }
@@ -174,7 +176,6 @@ final class MonitoringCloudCoordinator {
     var cloudAllowed: Bool { host?.cloudHostAllowsUpload ?? false }
     var armedPro: Bool { host?.cloudHostArmedPro ?? false }
     var armedSince: Date? { host?.cloudHostArmedSince }
-    var connectionSeenWhileArmed: Bool { host?.cloudHostConnectionSeenWhileArmed ?? false }
     var isCharging: Bool { host?.cloudHostIsCharging ?? true }
     var liveFloodAnchorID: UUID? { host?.cloudHostLiveFloodAnchorID }
 

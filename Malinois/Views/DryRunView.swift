@@ -124,9 +124,11 @@ struct DryRunView: View {
                     .background(Capsule().fill(Brand.blue.opacity(0.15)))
                     .foregroundStyle(Brand.blue)
             }
-            Text("The \(sensor.displayName.lowercased()) tripwire is a Pro feature. It stays off on the free tier, so it won't react here.")
+            let why = "The \(sensor.displayName.lowercased()) tripwire is a Pro feature. It stays off on the free tier, so it won't react here."
+            Text(why)
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                .reportedOnScreen(why)
         }
         .padding()
         .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))

@@ -1,10 +1,10 @@
 # ADR 0088: Other devices' status entries have a budget of their own
 
-- **Status:** accepted (the owner, 2026-11-14: "as you recommend", on TestFlight 88's step 8, BACKLOG item 242).
+- **Status:** accepted (the developer, 2026-11-14, on TestFlight 88's step 8, BACKLOG item 242).
   Amends ADR 0035's budgets, where mirrored copies went first within either budget. **Amended 2026-11-22** (1.14's
-  round o; the owner: "a, wording approved"; BACKLOG item 248): the arm record of a device Home lists as armed is never
+  round o; the developer's ruling; BACKLOG item 248): the arm record of a device Home lists as armed is never
   taken by other devices' budget (the amendment below; Home's own list since round p, ADR 0107).
-- **Corrected 2026-11-23** (1.14's round r; gpt6.2-astra's GPT-6-q.1; the owner: "a"): the consequence on what a pull
+- **Corrected 2026-11-23** (1.14's round r; gpt6.2-astra's GPT-6-q.1; the developer's ruling): the consequence on what a pull
   asks for said "up to 600 records of each type"; Home's pulls and a push's ask for a hundred, and every pull counts
   only the records it can read. The decisions are unchanged.
 - **Date:** 2026-11-14

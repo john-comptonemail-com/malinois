@@ -1,17 +1,17 @@
 # ADR 0075: Uploads: the chain per event, the pending sweep and their deadlines
 
-- **Status:** accepted: the owner's rulings on ADR 0003 (1.2, 2026-08-27) and on its twelve amendments (1.3.2 to
+- **Status:** accepted: the developer's rulings on ADR 0003 (1.2, 2026-08-27) and on its twelve amendments (1.3.2 to
   1.10, 2026-09-20 to 2026-10-30), as they stand in 1.11 (83), with the pending sweep's rules from other items. It
-  states the upload design those amendments built one review at a time (BACKLOG item 186; the owner, 2026-11-01: "a,
-  rule approved"); ADR 0003 keeps its decision, and its capture decision is stated there only. Each defect, the review
+  states the upload design those amendments built one review at a time (BACKLOG item 186; the developer, 2026-11-01);
+  ADR 0003 keeps its decision, and its capture decision is stated there only. Each defect, the review
   that found it and the ruling: the BACKLOG items named below. Amended 2026-11-17 (BACKLOG item 248's round d2,
-  GPT-6-d.2; the owner: "a"): an encrypted-data reset's re-queue is owed a sweep too (section 5). Amended again the
-  same day (round d3, GPT-6-d2.1; the owner: "a"): the end of the event log's wait for the unlock asks for a sweep
+  GPT-6-d.2; the developer's ruling): an encrypted-data reset's re-queue is owed a sweep too (section 5). Amended again the
+  same day (round d3, GPT-6-d2.1; the developer's ruling): the end of the event log's wait for the unlock asks for a sweep
   when anything is waiting to go up, and the iCloud-copies check's re-queue is owed a sweep too (section 5).
   Since 1.14's round f (ADR 0095) the check that the log's copy still matches the copy an upload sent also passes over
   the armed session's name, which is the store's own: the two places below that list what the check leaves out are
   short by it. (Rounds f and g also had it pass over a backup mark, ADR 0094; the mark went in round h, ADR 0097.)
-- **Superseded in part by ADR 0092** (1.14's round d4; the owner: "a"; the owner's rule makes a third amendment a new
+- **Superseded in part by ADR 0092** (1.14's round d4; ruled by the developer, whose rule makes a third amendment a new
   ADR): section 5's first two bullets, as amended in rounds d2 and d3, when the pending sweep is asked for and what a
   request that comes while one runs is owed. Any request is owed one more sweep now, run only when something still
   waits.
@@ -24,7 +24,7 @@
 ADR 0003 put every iCloud write for one event in a chain of its own, each write starting only after the one before it
 had finished, so that a stale write could no longer land after a richer one; it made the pending sweep single-flight;
 and it gave the trigger's capture the camera outright. Twelve amendments followed, each from a review, an audit or the
-owner's report: the sweep's waits and follow-up passes, a stall deadline for a save that carries a file, a
+developer's report: the sweep's waits and follow-up passes, a stall deadline for a save that carries a file, a
 background-task assertion from a push's first step, attachments that reopen the upload, one order for the pushes of
 one incident, the files an upload sends, a thumbnail still owed, and deadlines on every read, the watch's included.
 This record states the design they built, as it stands; ADR 0003 lists them, each with the section here that states it
@@ -133,17 +133,23 @@ states.
   (`transientFailures(in:)`), and a wait iCloud names there closes the pass's door before any upload (item 166's
   codex-28 and codex-30).
 - It hands out, three at a time, the records not yet synced that the backup rules allow and the pass's lease may
-  upload, incidents before status entries (`sweepOrder`; item 148). Each upload makes its own lookup at its turn in
-  its event's chain.
+  upload. Until 1.17 incidents went before status entries (item 148), each pass starting again from the newest. Since
+  1.17 (BACKLOG item 290; `docs/design/1.17/icloud.md`, Appendix A, 1; `UploadRules`) what failed goes behind what was
+  not yet tried, and disarms and cancelled countdowns, the five newest at most, go before the evidence. A pass that
+  lands nothing hands out five and ends, so behind the newest failed disarm and the newest failed incident there is a
+  turn for what failed longest ago, one for the oldest status entry never tried, and then the failed ends: nothing waits
+  for good behind five that cannot get through, but for an arm whose end still waits. Each upload makes its own lookup at
+  its turn in its event's chain.
 - A pass stops handing out records when its door closes (`sweepDoorClosed`): at once when the server named a wait,
   which is about this device, not one record; when it named none, after three failures in a row with none landing
-  between, which is what an outage looks like. A refusal never closes it.
+  between, which is what an outage looks like. A refusal never closes it, and since 1.17 it does not count among the three:
+  it is an answer. Nor does it begin the count again.
 - Follow-up passes (`sweepFollowUpDelay`) come only after a transient failure, with records left (discard checks
   still owed included) and a network path up: after the server's wait, else 2 s doubling per pass that landed
   nothing, either one clamped to 2 to 120 s; at most 20 passes, at most 3 in a row that land nothing. A refusal is
   an answer the next trigger can ask again, and an offline phone has the reconnect. `retryPendingSync()` returns
   after the first pass, since the Event Log and the launch follow it with a pull; the follow-ups run on a task the
-  engine owns, which no screen's closing cancels (item 79).
+  engine owns, which no screen's closing cancels (item 79), and since 1.17 the first pass does too (item 290).
 - A backlog of late disarms raises one "disarmed" alert: a disarm or a cancelled countdown sent more than ten minutes
   after it happened is late, and of a pass's late ones only the newest alerts; when its alert did not go out, the
   newest whose record landed carries it (`lateDisarmAlertStandIn`; item 74's line 9, item 162's ds4f1-1017-6, item

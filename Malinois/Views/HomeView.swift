@@ -27,18 +27,33 @@ struct HomeView: View {
     /// Home's ARM button and its three gates' buttons, as a test presses them (`reportedAction`; BACKLOG item 265's
     /// A10). Each button reports the function it runs.
     static let armAction = "ARM"
+    static let armFrame = "Home's ARM button"
     static let eventLogAction = "Event Log"
     static let settingsAction = "Settings"
     static let testSensorsAction = "Test sensors"
+    /// At the large text sizes, the line under DISARMED that says how many events are new, and its tap (full-14).
+    static let newEventsLine = "Home's line on new events"
+    /// Home's own part in `gate`'s right answer, as a test gives it past the pad's own checks (BACKLOG 290). A wrong PIN's is the
+    /// pad's to hand over (`PINEntryView.failureAction`).
+    static func answerAction(_ gate: Gate) -> String { "Home's answer: " + gate.prompt }
+    /// The colour a line on Home is drawn in, as a test reads it: orange for a fault, plain for a choice (BACKLOG 290).
+    static func tintReport(_ line: String, warns: Bool) -> String { (warns ? "Orange: " : "Plain: ") + line }
+    /// What VoiceOver reads for a line that is drawn in orange or plainly: the colour in a word, where it warns (full-115; approved by the
+    /// owner for both such lines, 2026-12-22).
+    static func spoken(_ line: String, warns: Bool) -> String { warns ? "Warning: " + line : line }
     /// Where Home's middle part is laid out, as a test reads it (`reportedFrame`; item 271's B): never shown.
     static let middlePartFrame = "Home's middle part"
 
     /// Home's orange line while what this installation records stays on this iPhone until it verifies iCloud access:
     /// before its first verification, or after another account was seen (item 140 pins its words).
     /// Said when the crash-loop guard declined an automatic re-arm (fable-3 on Fable's review of 75; item 132).
-    static let reArmSkippedNotice = "Not re-armed automatically: Malinois was closed again within 90 seconds of re-arming "
-        + "itself. Arm it again when you're ready."
+    static let reArmSkippedNotice = "Not re-armed automatically: Malinois was closed again too soon. Arm it again when you're ready."
     static let iCloudPausedNotice = "iCloud is paused. Verify iCloud access in Settings to back up new events; Malinois won't upload events recorded before then."
+    /// The same while another account than the verified one is signed in: "Verify" alone would send everything there (BACKLOG 290's
+    /// number 24; the owner, 2026-12-22: "Approve all").
+    static let iCloudOtherAccountNotice = "iCloud is paused: this iPhone is signed in to another iCloud account than the one you verified. Sign in to your own again, or verify this one in Settings."
+    /// The same with iCloud backup off, when nothing is paused and nothing would go there (W10; the owner, 2026-12-22: "Approve all 4").
+    static let iCloudOtherAccountBackupOffNotice = "This iPhone is signed in to another iCloud account than the one you verified."
     /// The iCloud row while a verified installation waits for iCloud, offline or after a relaunch: what it records
     /// uploads once iCloud names the verified account again (item 140's codex-1).
     static let iCloudWaitingRow = "Waiting for iCloud"
@@ -51,13 +66,27 @@ struct HomeView: View {
         return newEventsBound ? iCloudWaitingRow : "iCloud verification needed"
     }
 
+    /// With iCloud backup off: what keeps the other devices' alerts from this iPhone, for a row under that line, in the words above;
+    /// nil for nothing, with the alerts off, or while no other device has been seen (BACKLOG 290's number 26). A verified iPhone
+    /// that only waits for iCloud (`grantStands`) is not one: with backup off nothing asks for the account's name. Nor, with
+    /// `anotherAccount` signed in, is there a row: Home's orange line says that (`iCloudPauseLine`).
+    static func iCloudRowWithBackupOff(_ account: CloudExfiltrator.AccountState, verified: Bool, grantStands: Bool, alertsOn: Bool,
+                                       otherDeviceSeen: Bool, anotherAccount: Bool = false) -> String? {
+        guard !anotherAccount, alertsOn, otherDeviceSeen, account != .unknown, !(account.isReady && (verified || grantStands)) else { return nil }
+        return iCloudRow(account, verified: verified, newEventsBound: false)
+    }
+
     /// Home's orange iCloud line, or nil for none (item 140's codex-1): on Pro, with iCloud backup on (off, the
     /// backup-off line says new events stay here), in a build with iCloud, while this installation's access is not
-    /// current and new events are tied to no verified account (`newEventsBound` false): only a verification helps.
+    /// current and new events are tied to no verified account (`newEventsBound` false): only a verification helps, or, with
+    /// `anotherAccount` signed in than the verified one, one's own account again (BACKLOG 290's number 24). With backup off, that other
+    /// account alone is said (W10): it can be somebody's doing, and turning backup on would lead to it.
     static func iCloudPauseLine(proActive: Bool, backupOn: Bool, verified: Bool, newEventsBound: Bool,
-                                cloudUnavailable: Bool, enrollmentDamaged: Bool = false) -> String? {
-        guard proActive, backupOn, !verified, !newEventsBound, !cloudUnavailable else { return nil }
-        return enrollmentDamaged ? CloudEnrollment.damagedRecordLine : iCloudPausedNotice
+                                cloudUnavailable: Bool, enrollmentDamaged: Bool = false, anotherAccount: Bool = false) -> String? {
+        guard proActive, !verified, !newEventsBound, !cloudUnavailable else { return nil }
+        guard backupOn else { return anotherAccount ? iCloudOtherAccountBackupOffNotice : nil }
+        if enrollmentDamaged { return CloudEnrollment.damagedRecordLine }
+        return anotherAccount ? iCloudOtherAccountNotice : iCloudPausedNotice
     }
 
     @EnvironmentObject private var engine: MonitoringEngine
@@ -110,6 +139,13 @@ struct HomeView: View {
         }
     }
 
+    /// One opening of a gate's PIN pad (BACKLOG 290): its answer and its Cancel count only while it is the one up, not
+    /// another opening of the same gate, and each press asks iOS for a pad anew.
+    struct GateOpening: Identifiable {
+        let id = UUID()
+        let gate: Gate
+    }
+
     /// Pure (unit-tested; ADR 0054): the gate the ARM tap's outcome opens, if any: the PIN pad when the engine asks for
     /// the PIN first (`MonitoringEngine.armTapped`), otherwise none, the arming having begun.
     static func armTapGate(_ outcome: MonitoringEngine.ArmTapOutcome) -> Gate? { outcome == .askForPIN ? .arm : nil }
@@ -119,8 +155,8 @@ struct HomeView: View {
     static let notificationAskLine = "Cross-device alerts need notifications on this device. You can also allow it later in Settings → iCloud."
     /// Home's line while iCloud has refused an upload that has not gone through since (32.R1): the arm check shows it
     /// too (ADR 0101).
-    static let uploadRefusedNotice = "iCloud refused an evidence upload - evidence is kept on this device and will "
-        + "retry. Check your iCloud storage."
+    static let uploadRefusedNotice = "iCloud refused an evidence upload. It stays on this iPhone, and Malinois will try again. "
+        + "If this line stays, check your iCloud storage."   // A20, full-167; the owner, 2026-12-22
     /// The refusal's line on Home and in the arm check: a full iCloud named plainly (item 255's M4; the owner's N7).
     static func uploadRefusedLine(quota: Bool) -> String { quota ? ArmCheck.iCloudFullLine : uploadRefusedNotice }
     /// Whether Home shows the refusal: since 1.14 it outlasts the arm (ADR 0101), so only while an upload can still go
@@ -159,22 +195,26 @@ struct HomeView: View {
         + "Close Malinois and open it again to retry. Reinstalling starts a new log, but deletes every photo, clip and "
         + "set-aside log on this iPhone."
 
-    /// asked for it (`MonitoringEngine.ratingRequestPending`), with no PIN pad up and Guided Access off; otherwise it
-    /// waits for the next chance on Home.
+    /// asked for it (`MonitoringEngine.ratingRequestPending`), with no PIN pad or anything else over Home
+    /// (`askForRatingIfDue`) and Guided Access off; otherwise it waits for the next chance on Home.
     static func mayAskForRating(pending: Bool, pinGateOpen: Bool, guidedAccessOn: Bool) -> Bool {
         pending && !pinGateOpen && !guidedAccessOn
     }
 
-    @State private var pinGate: Gate?      // PIN prompt currently showing
+    @State private var pinGate: GateOpening?   // PIN prompt currently showing
     @State private var unlocked: Gate?     // area to open once the PIN clears
     @State private var showSettings = false
     @State private var showLog = false
     @State private var showTest = false
-    @State private var showPaywall = false
     @State private var showFirstSessionCard = false   // item 240's D1
+    /// Whether Malinois is in front, kept here from the scene phase: a screen's `onDismiss` reads the scene phase as it was
+    /// when that screen came up, but this as it is now (BACKLOG 290).
+    @State private var inFront = false
     /// Each listed device's latest answer, the last one shown while the next read runs: read by Home's own task, outside
     /// Home's scroll view, so each device is read once a round (round p, GPT-6-o.8).
     @State private var otherDevicesHeard: [UUID: LastHeard] = [:]
+    /// Those already old as they were read (field-15).
+    @State private var otherDevicesSilent: Set<UUID> = []
 
     /// The other devices armed now, as Home lists them, on Pro (ADR 0107).
     private var otherArmedDevices: [Heartbeat.ArmedDevice] {
@@ -194,59 +234,52 @@ struct HomeView: View {
                 // `bottomButtons`).
                 MainActorGeometryReader { room in   // built on the main thread (item 246)
                     ScrollView {
-                        VStack(spacing: 18) {
+                        // The armed session before, and what the log says of it until it is opened, with ARM on the screen (ADR 0125).
+                        let story = HomeAfterDisarm(of: eventStore, reArmNotice: engine.reArmSkipped)
+                        HomeMiddleLayout(room: room.height, hasLines: !story.lines.isEmpty) {
                             statusBadge
+                            HomeAfterDisarmLines(story: story)
+                            VStack(spacing: HomeMiddleLayout.gap) {
+                                notices
 
-                            if showFirstSessionCard { firstSessionCard }
+                                if showFirstSessionCard { firstSessionCard }
 
-                            // The owner's other devices armed now, when each was last heard from and its battery,
-                            // in plain view (ADR 0107); on Pro, where beats are. Their reads run outside this scroll
-                            // view (round p, GPT-6-o.8).
-                            let others = otherArmedDevices
-                            if !others.isEmpty {
-                                OtherDevicesSection(devices: others, heard: otherDevicesHeard, online: engine.isOnline)
-                            }
-
-                            Button(action: armTapped) {
-                                VStack(spacing: 6) {
-                                    Image("MalinoisEmblem")
-                                        .resizable()
-                                        .scaledToFit()
-                                        .frame(height: 118)
-                                    Text("ARM")
-                                        .font(.largeTitle.weight(.bold))
-                                        .tracking(4)
-                                        .foregroundStyle(Brand.blueDeep)   // matches the logo blue on the dark ground
+                                // The owner's other devices armed now, when each was last heard from and its battery,
+                                // in plain view (ADR 0107); on Pro, where beats are. Their reads run outside this scroll
+                                // view (round p, GPT-6-o.8).
+                                let others = otherArmedDevices
+                                if !others.isEmpty {
+                                    OtherDevicesSection(devices: others, heard: otherDevicesHeard, silent: otherDevicesSilent,
+                                                        online: engine.isOnline)
                                 }
-                                .frame(width: 220, height: 220)
-                                .background(
-                                    Circle().fill(Brand.emblemGround)
-                                        .overlay(Circle().strokeBorder(Brand.blue, lineWidth: 3))
-                                )
                             }
-                            .buttonStyle(.plain)
-                            // Arming is held until the entitlement check completes, so a session can't be
-                            // snapshotted as free-tier while StoreKit is still answering. The wait is a
-                            // local cache read, and the status row above says "Checking Pro status…"
-                            // throughout — a visible pause rather than a silently degraded watch.
-                            .disabled(engine.armingBlockedByEntitlementCheck)
-                            .opacity(engine.armingBlockedByEntitlementCheck ? 0.5 : 1)
-                            .reportedAction(Self.armAction) { armTapped() }
 
-                            // PIN-gated like the log and Settings: the test view lists exactly which
-                            // tripwires are enabled and shows their live thresholds, which is the same
-                            // reconnaissance the Settings gate exists to deny.
-                            Button {
-                                ask(.test)
-                            } label: {
-                                Label("Test sensors", systemImage: "dot.radiowaves.left.and.right")
-                                    .font(.subheadline)
+                            Button(action: armTapped) { HomeARMFace() }
+                                .buttonStyle(.plain)
+                                // Arming is held until the entitlement check completes, so a session can't be
+                                // snapshotted as free-tier while StoreKit is still answering. While every install
+                                // has Pro the check does not wait for StoreKit, so this is over at once (ADR 0128).
+                                .disabled(engine.armingBlockedByEntitlementCheck)
+                                .opacity(engine.armingBlockedByEntitlementCheck ? 0.5 : 1)
+                                .reportedAction(Self.armAction) { armTapped() }
+                                .reportedFrame(Self.armFrame)
+
+                            VStack(spacing: HomeMiddleLayout.gap) {
+                                // PIN-gated like the log and Settings: the test view lists exactly which
+                                // tripwires are enabled and shows their live thresholds, which is the same
+                                // reconnaissance the Settings gate exists to deny.
+                                Button {
+                                    ask(.test)
+                                } label: {
+                                    Label("Test sensors", systemImage: "dot.radiowaves.left.and.right")
+                                        .font(.subheadline)
+                                }
+                                .reportedTap(Self.testSensorsAction)
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+
+                                if typeSize.isAccessibilitySize { bottomButtons }
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .reportedAction(Self.testSensorsAction) { ask(.test) }
-
-                            if typeSize.isAccessibilitySize { bottomButtons }
                         }
                         .reportedFrame(Self.middlePartFrame)   // its natural size, for a test of the centring
                         .frame(maxWidth: .infinity, minHeight: room.height)
@@ -261,35 +294,43 @@ struct HomeView: View {
             }
             .padding()
             .navigationBarTitleDisplayMode(.inline)
-            .fullScreenCover(item: $pinGate, onDismiss: openUnlocked) { gate in
-                PINEntryView(title: gate.prompt, allowBiometrics: gate.allowsBiometrics) {
-                    unlocked = gate     // open it after the PIN cover dismisses
-                    pinGate = nil
+            .fullScreenCover(item: $pinGate, onDismiss: openUnlocked) { opening in
+                let gate = opening.gate
+                PINEntryView(title: gate.prompt, allowBiometrics: gate.allowsBiometrics,
+                             onUnlockTurnedOff: engine.noteUnlockTurnedOff) {
+                    answered(opening)
                 } onCancel: {
-                    pinGate = nil
+                    if pinGate?.id == opening.id { pinGate = nil }
                 } onFailure: {
-                    engine.noteWrongPIN(on: gate.wrongPINPad)   // a status entry naming the gate (ADR 0109)
+                    engine.noteWrongPIN(on: gate.wrongPINPad)   // a status entry naming the gate, up or not (ADR 0109)
                 }
                 // Over Home, which a queued alert's gate covers at a disarm, the camera may still be stopping: its own
                 // badge (gpt6.3-astra-f5e2). A gate that replaces another starts afresh (f5e4).
                 .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher, reportedAs: Self.gateBadgePlace)
-                .id(gate)
+                .reportedAction(Self.answerAction(gate)) { answered(opening) }
+                .id(opening.id)
             }
             .sheet(isPresented: $showSettings, onDismiss: {
                 engine.recordProtectionChanges()   // item 91
                 Task { await engine.refreshNotificationHealth() }   // an answer given in Settings (gemini-4-neon-m2.4)
                 engine.refreshDeviceName()   // a label given there, at once (GPT-6-n.5)
                 engine.refreshUnansweredPermissions()   // an answer or a switch there: Home's lines (the end look's astra-2)
+                showSettings = false   // gone, whatever the binding still says
+                takeWhatWaits()
             },
                    content: { SettingsView() })
-            .sheet(isPresented: $showTest) { DryRunView() }
-            .sheet(isPresented: $showPaywall) { PaywallView() }
+            .sheet(isPresented: $showTest, onDismiss: { showTest = false; takeWhatWaits() }, content: { DryRunView() })
             .navigationDestination(isPresented: eventLogPresentation) {
                 // Back is drawn by iOS, so a unit test cannot press it: this lets a test close the log as Back does
                 // (round p). Nothing in Release.
                 EventLogView().reportedAction(Self.eventLogBack) { eventLogPresentation.wrappedValue = false }
             }
             .task { await cloud.refreshAccountState() }
+            // Home could be read: a second with nothing over it, so not the moment before a tapped alert's PIN pad comes (full-180).
+            .task(id: canBeRead && eventStore.journalNotReadInFull) {
+                guard canBeRead, (try? await Task.sleep(for: .seconds(1))) != nil else { return }
+                eventStore.homeCouldBeRead()
+            }
             // A PIN-opened area must not outlive the foreground session. Without this the gate
             // is first-open only: unlock the log, background the app for an hour, come back,
             // and it is still open with no PIN asked — a formality for anyone who picks the
@@ -303,8 +344,11 @@ struct HomeView: View {
                 // Come forward from the background: pull, for another device armed meanwhile, whose arm record no push
                 // announces (ADR 0106, as amended; round o, GPT-6-n.1).
                 if old == .background { Task { await engine.pullForHome() } }
+                inFront = phase == .active
+                if inFront { takeWhatWaits() }
                 guard phase == .background else { return }
                 eventLogPresentation.wrappedValue = false
+                engine.settingsToldToClose()   // a change that fails before Settings has gone waits for the next time (item 278)
                 showSettings = false
                 showTest = false
                 pinGate = nil
@@ -313,24 +357,23 @@ struct HomeView: View {
             // A tapped tamper alert deep-links here (behind the same PIN gate as the log
             // button — the tap saves a hop, never a credential). Both hooks are needed: the
             // cold-launch tap sets the flag before Home exists (`onAppear` picks it up), and
-            // a tap while Home is already showing arrives as a change.
-            .onChange(of: engine.eventLogOpenRequested) { _, requested in
-                if requested { openLogFromNotification() }
-            }
+            // a tap while Home is already showing arrives as a change, a second one too: the engine counts them.
+            .onChange(of: engine.eventLogOpenRequests) { _, _ in takeWhatWaits() }
             .onAppear {
                 showFirstSessionCard = FirstSessionCard.shows(hasDisarmedOnce: OnboardingState.hasDisarmedOnce,
                                                               dismissed: OnboardingState.firstSessionCardDismissed)
-                if engine.eventLogOpenRequested { openLogFromNotification() }
                 Task { await engine.refreshNotificationHealth() }   // a pull-to-refresh or Settings may have changed the picture (item 69)
                 // Another device armed meanwhile (round o, GPT-6-n.1); not in the background: coming forward pulls then
                 // (round p, GPT-6-o.10).
                 if scenePhase != .background { Task { await engine.pullForHome() } }
-                askForRatingIfDue()
+                inFront = scenePhase == .active
+                takeWhatWaits()
             }
             // The Event Log closed: pull, for a device armed while it was open; its own pull ran when it opened. Not
             // when Home's background hook closes it (round p, GPT-6-o.1).
             .onChange(of: showLog) { _, shown in
                 if !shown, scenePhase != .background { Task { await engine.pullForHome() } }
+                if !shown { takeWhatWaits() }
             }
             // The connection back: the pull owed since one was asked for offline (round p, GPT-6-o.2).
             .onChange(of: engine.isOnline) { _, online in
@@ -343,13 +386,17 @@ struct HomeView: View {
                                                   foreground: scenePhase != .background, online: engine.isOnline)) {
                 let devices = otherArmedDevices
                 guard scenePhase != .background, engine.isOnline, !devices.isEmpty else { return }
-                await OtherDevicesSection.read(devices, engine: engine) { otherDevicesHeard[$0] = $1 }
+                await OtherDevicesSection.read(devices, engine: engine) { session, heard in
+                    otherDevicesHeard[session] = heard
+                    if Heartbeat.isSilent(heard, readAt: Date()) { otherDevicesSilent.insert(session) }
+                    else { otherDevicesSilent.remove(session) }
+                }
             }
-            // Apple's rating request after a calm disarm (item 137): when Home is back, or once Guided Access ends or
-            // the PIN pad closes, whichever comes last.
-            .onChange(of: engine.ratingRequestPending) { _, _ in askForRatingIfDue() }
-            .onChange(of: engine.guidedAccessEnabled) { _, _ in askForRatingIfDue() }
-            .onChange(of: pinGate) { _, _ in askForRatingIfDue() }
+            // Apple's rating request after a calm disarm (item 137): when Home is back, or once Guided Access ends, the
+            // walkthrough has been read or a screen over Home closes, whichever comes last.
+            .onChange(of: engine.ratingRequestPending) { _, _ in takeWhatWaits() }
+            .onChange(of: engine.guidedAccessEnabled) { _, _ in takeWhatWaits() }
+            .onChange(of: engine.guidedAccessWalkthroughDue) { _, _ in takeWhatWaits() }
         }
         // The REC badge while a camera session runs, for the moment the camera takes to stop after a disarm (BACKLOG
         // 276's mythos-6): above the whole stack, so Home, the Event Log and every screen pushed on it show it, above
@@ -390,12 +437,30 @@ struct HomeView: View {
     /// it on) a face or finger, as Home's own Event Log button.
     private func openLogFromFirstSessionCard() {
         dismissFirstSessionCard()
-        pinGate = .log
+        ask(.log)
     }
 
-    /// Apple's rating request at a calm moment (item 137, ADR 0058): iOS decides whether to show it.
+    /// Whether Home is in front with nothing over it, and nothing about to be.
+    private var canBeRead: Bool {
+        inFront && pinGate == nil && unlocked == nil && !showLog && !showSettings && !showTest
+            && !engine.guidedAccessWalkthroughDue && !engine.eventLogOpenRequested
+    }
+
+    /// Takes what waits for Home, once Home is free (BACKLOG 290): a tapped alert's log first, otherwise Apple's rating
+    /// request. Nothing here remembers a wait: the engine keeps both, and each event that can free Home asks again, so a
+    /// wait cannot hang on a report that never comes.
+    private func takeWhatWaits() {
+        // Not under the Guided Access walkthrough either, which is `RootView`'s screen over Home (full-217, f5d4): its button asks
+        // again (`guidedAccessWalkthroughDue`).
+        guard inFront, !showSettings, !showTest, !engine.guidedAccessWalkthroughDue else { return }
+        if engine.eventLogOpenRequested { openLogFromNotification() } else { askForRatingIfDue() }
+    }
+
+    /// Apple's rating request at a calm moment (item 137, ADR 0058): iOS decides whether to show it. Not with a PIN pad, an
+    /// answer about to open something, the Event Log or the Guided Access walkthrough on Home.
     private func askForRatingIfDue() {
-        guard Self.mayAskForRating(pending: engine.ratingRequestPending, pinGateOpen: pinGate != nil,
+        let somethingUp = pinGate != nil || unlocked != nil || showLog || engine.guidedAccessWalkthroughDue
+        guard Self.mayAskForRating(pending: engine.ratingRequestPending, pinGateOpen: somethingUp,
                                    guidedAccessOn: engine.guidedAccessEnabled) else { return }
         engine.ratingRequestHandled()
         requestReview()
@@ -404,21 +469,34 @@ struct HomeView: View {
     /// The ARM tap: the engine decides (ADR 0054; item 162's G1). After 14 days without a correct PIN, or with none on
     /// record, the PIN first, Cancel staying on Home; otherwise the camera question when due, then the arming screen.
     private func armTapped() {
-        if let gate = Self.armTapGate(engine.armTapped()) { pinGate = gate }
+        if let gate = Self.armTapGate(engine.armTapped()) { ask(gate) }
     }
 
-    /// A gate's button: its PIN pad (ADR 0014).
-    private func ask(_ gate: Gate) { pinGate = gate }
+    /// A gate's button: its PIN pad (ADR 0014), a new opening each time. What an earlier answer was still to open goes with
+    /// it, so no later Cancel can open it, whatever iOS reports of the earlier pad (full-25).
+    private func ask(_ gate: Gate) {
+        unlocked = nil
+        pinGate = GateOpening(gate: gate)
+    }
+
+    /// The right answer on `opening`'s pad, in front or not: the pad goes, and its area opens once it has. Nothing for an
+    /// opening no longer up, whose answer comes late (BACKLOG 290).
+    private func answered(_ opening: GateOpening) {
+        guard pinGate?.id == opening.id else { return }
+        unlocked = opening.gate
+        pinGate = nil
+    }
 
     /// A tapped tamper alert wants the log: consume the request and act on it in EVERY
     /// branch (eighth review, L8 — the old order consumed first and then dropped the
     /// request if any PIN gate happened to be up, losing the one notification the owner
-    /// most wants). Already-open log: nothing to do. A different gate mid-prompt: retarget
-    /// it to the log — the tapped alert's intent wins; the PIN still gates as always.
+    /// most wants). The log open, about to open, or its pad up already: nothing to do. A different gate mid-prompt, or
+    /// an area an answer is about to open: the log's gate in its place — the tapped alert's intent wins; the PIN still
+    /// gates as always.
     private func openLogFromNotification() {
         engine.consumeEventLogOpenRequest()
-        guard !showLog else { return }
-        pinGate = .log
+        guard !showLog, unlocked != .log, pinGate?.gate != .log else { return }
+        ask(.log)
     }
 
     private var eventLogPresentation: Binding<Bool> {
@@ -433,15 +511,17 @@ struct HomeView: View {
     static func eventLogPresentation(_ destination: Binding<Bool>, store: EventStore) -> Binding<Bool> {
         Binding(get: { destination.wrappedValue }, set: { presented in
             guard presented != destination.wrappedValue else { return }
-            store.markAllSeen()
+            store.markAllSeen(opening: presented)
             destination.wrappedValue = presented
         })
     }
 
-    /// Opens the area unlocked by a successful PIN, once the prompt has dismissed.
+    /// Opens the area unlocked by a successful PIN, once the prompt has dismissed. An alert tapped meanwhile wins over any
+    /// area but the log, though it can be taken only once Malinois is in front (BACKLOG 290).
     private func openUnlocked() {
-        guard let dest = unlocked else { return }
+        let area = unlocked
         unlocked = nil
+        guard let dest = area, dest == .log || !engine.eventLogOpenRequested else { return takeWhatWaits() }
         switch dest {
         case .log:      eventLogPresentation.wrappedValue = true
         case .settings: showSettings = true
@@ -477,8 +557,8 @@ struct HomeView: View {
                       icon: { Image(systemName: "list.bullet.rectangle") }
                     .frame(maxWidth: .infinity)
             }
+            .reportedTap(Self.eventLogAction)
             .buttonStyle(.bordered)
-            .reportedAction(Self.eventLogAction) { ask(.log) }
 
             Button {
                 ask(.settings)
@@ -487,18 +567,10 @@ struct HomeView: View {
                       icon: { Image(systemName: "gearshape") }
                     .frame(maxWidth: .infinity)
             }
+            .reportedTap(Self.settingsAction)
             .buttonStyle(.bordered)
-            .reportedAction(Self.settingsAction) { ask(.settings) }
         }
         .padding(.horizontal)
-    }
-
-    /// "Last armed 2:15 PM – 3:42 PM · 1:23:45" when the wall-clock window is known;
-    /// falls back to duration-only for a session recorded before the interval was tracked.
-    private func lastArmedText(duration: TimeInterval, interval: (start: Date, end: Date)?) -> String {
-        guard let interval else { return "Last armed for \(duration.clockString)" }
-        let hm = Date.FormatStyle.dateTime.hour().minute()
-        return "Last armed \(interval.start.formatted(hm)) – \(interval.end.formatted(hm)) · \(duration.clockString)"
     }
 
     private var wordmark: some View {
@@ -510,23 +582,44 @@ struct HomeView: View {
             Text("DISARMED")
                 .font(.headline)
                 .foregroundStyle(.secondary)
-            // Cloud backup is Pro. Only show real iCloud account status when it's actually in
-            // use; on the free tier say so plainly instead of a green "iCloud ready" the free
-            // user never benefits from (P-05).
-            if !entitlements.hasResolved {
-                // Same discipline as the iCloud row's own "Checking iCloud…": say we don't
-                // know yet rather than guessing a tier and correcting it a moment later.
-                statusRow(ready: false, text: "Checking Pro status…")
-            } else if entitlements.proActive, !settings.cloudBackup {
+            // At the large text sizes the Event Log's button ends the part that scrolls, below the first screen: the number of new
+            // events stands here too, and a tap asks for the PIN as the button does (full-14; BACKLOG 290).
+            if typeSize.isAccessibilitySize && eventStore.newRecordCount > 0 {
+                Button { ask(.log) } label: {
+                    Text(eventLogTitle)
+                        .font(.headline)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .reportedFrame(Self.newEventsLine)
+                }
+                .reportedTap(Self.newEventsLine)
+                .buttonStyle(.bordered)
+            }
+            // The account's real state, on every install, since each has all of Malinois (ADR 0128); so too in the moment before the
+            // check for Pro has answered. Without Pro, which no install is, the row would say so plainly instead of a green
+            // "iCloud ready" (P-05).
+            let backsUp = entitlements.proActive || !entitlements.hasResolved
+            if backsUp, !settings.cloudBackup {
                 // Item 120, F1: with iCloud backup off Malinois uploads nothing new, and the
                 // green "iCloud ready" said the opposite. The arming screens say it too.
+                // Plain: the owner's choice, not a fault (the owner, 2026-12-21). A warning where a settings reset made it, not
+                // the owner (full-215). The arming list warns of it in orange either way.
+                let warns = AppSettings.backupOffByReset
                 Label(MonitoringEngine.backupOffNotice, systemImage: "icloud.slash")
                     .font(.caption2)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(warns ? Color.orange : Color.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
                     .reportedOnScreen(MonitoringEngine.backupOffNotice)
-            } else if entitlements.proActive {
+                    .read(as: Self.spoken(MonitoringEngine.backupOffNotice, warns: warns))
+                    .reportedFact(Self.tintReport(MonitoringEngine.backupOffNotice, warns: warns))
+                if let fault = Self.iCloudRowWithBackupOff(cloud.accountState, verified: enrollment.verified,
+                                                           grantStands: enrollment.grantStands, alertsOn: settings.notifyOtherDevices,
+                                                           otherDeviceSeen: engine.otherDeviceKnown,
+                                                           anotherAccount: engine.anotherAccountSignedIn) {
+                    statusRow(ready: false, text: fault)
+                }
+            } else if backsUp {
                 statusRow(ready: cloud.accountState.isReady && enrollment.verified,
                           text: Self.iCloudRow(cloud.accountState, verified: enrollment.verified,
                                                newEventsBound: enrollment.newEventsBindToVerifiedAccount))
@@ -536,13 +629,12 @@ struct HomeView: View {
             }
             statusRow(dot: Self.guidedAccessDot(enabled: engine.guidedAccessEnabled),
                       text: engine.guidedAccessEnabled ? "Guided Access ready" : "Guided Access off")
-            if let last = engine.lastArmedDuration {
-                Label(lastArmedText(duration: last, interval: engine.lastArmedInterval),
-                      systemImage: "clock.arrow.circlepath")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
+        }
+    }
+
+    /// What Home has to say besides, under the lines on the armed session before.
+    private var notices: some View {
+        VStack(spacing: 6) {
             // A camera or microphone the last arm needed and iOS has not been asked about, with Home's step (W5, W6;
             // BACKLOG 265's group 6, part 1 (d)).
             if engine.cameraUnanswered {
@@ -582,11 +674,15 @@ struct HomeView: View {
                     .padding(.horizontal)
             }
             if let notice = engine.notificationNotice {
+                // A warning once another device has been seen: before that there is no alert to miss (the owner, 2026-12-21).
+                let warns = engine.otherDeviceKnown
                 Label(notice, systemImage: "bell.slash")
                     .font(.caption2)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(warns ? Color.orange : Color.secondary)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
+                    .read(as: Self.spoken(notice, warns: warns))
+                    .reportedFact(Self.tintReport(notice, warns: warns))
             }
             // Never under Guided Access, where iOS shows no permission question (ADR 0011: the camera's blocked
             // question was taken as a refusal; Codex's note on 1.8.2): the line waits until it ends. The engine's rule
@@ -694,6 +790,7 @@ struct HomeView: View {
                     .foregroundStyle(.orange)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
+                    .reportedOnScreen(Self.settingsResetNotice)
             }
             if eventStore.loadFailed {
                 Label(Self.logUnreadableNotice, systemImage: "externaldrive.badge.exclamationmark")
@@ -723,13 +820,13 @@ struct HomeView: View {
             }
             // While any set-aside log is kept, not only at the launch that set it aside (item 122's decision 4 (a)).
             if !eventStore.setAsideLogs.isEmpty {
-                Label(SetAsideLogWords.home,
-                      systemImage: "externaldrive.badge.exclamationmark")
+                let words = SetAsideLogWords.home(of: eventStore.setAsideLogs.count)
+                Label(words, systemImage: "externaldrive.badge.exclamationmark")
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
-                    .reportedOnScreen(SetAsideLogWords.home)
+                    .reportedOnScreen(words)
             }
             // Only while the log is saving: the notice says it is. When the log's write fails too (a full disk fails
             // both; an event that cannot be encoded does), the notice above says new events are not being saved, and
@@ -742,7 +839,8 @@ struct HomeView: View {
                     .padding(.horizontal)
                     .reportedOnScreen(Self.journalNotice)
             }
-            // From a launch that could not read the journal in full, until Malinois closes (item 224's point 12; ADR 0090).
+            // From a launch that could not read the journal in full, until the Event Log was opened after Home could show this
+            // (item 224's point 12; ADR 0090, as amended).
             if eventStore.journalNotReadInFull {
                 Label(Self.journalNotReadInFullNotice, systemImage: "externaldrive.badge.exclamationmark")
                     .font(.caption2)
@@ -757,6 +855,7 @@ struct HomeView: View {
                     .foregroundStyle(.orange)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
+                    .reportedOnScreen(notice)
             }
             if Self.showsUploadRefused(refused: engine.cloudRefusalShown, pro: entitlements.proActive,
                                        backupOn: settings.cloudBackup) {   // not a full iCloud while signed out (GPT-6-m4.5)
@@ -771,7 +870,8 @@ struct HomeView: View {
                                                verified: enrollment.verified,
                                                newEventsBound: enrollment.newEventsBindToVerifiedAccount,
                                                cloudUnavailable: cloud.cloudUnavailable,
-                                               enrollmentDamaged: enrollment.isDamaged) {
+                                               enrollmentDamaged: enrollment.isDamaged,
+                                               anotherAccount: engine.anotherAccountSignedIn) {
                 Label(line, systemImage: "icloud.slash")
                     .font(.caption2)
                     .foregroundStyle(.orange)
@@ -787,43 +887,6 @@ struct HomeView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal)
             }
-            proBanner
-        }
-    }
-
-    /// Pro status line. Purchased and Early-Access Pro share the collar badge; only
-    /// Early-Access links to the support screen. Otherwise: the 30-day trial
-    /// starts at first launch, so a new install shows a low-key "Pro trial active — N days
-    /// left" indicator (a positive status, not an upsell nag); once the trial lapses it makes
-    /// the reduced protection explicit.
-    @ViewBuilder
-    private var proBanner: some View {
-        HomeProBadge(status: entitlements.status) { showPaywall = true }
-        if entitlements.trialEnded {
-            VStack(spacing: 6) {
-                Label("Pro trial ended - your device is still protected. Local detection and evidence keep working; cloud backup and cross-device alerts are off.",
-                      systemImage: "lock.circle")
-                    .font(.caption2)
-                    .foregroundStyle(.orange)
-                    .multilineTextAlignment(.center)
-                Button(PaywallView.priced("Restore protection", displayPrice: entitlements.product?.displayPrice)) { showPaywall = true }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-            }
-            .padding(.horizontal)
-        } else if entitlements.status == .trial, let days = entitlements.trialDaysRemaining {
-            Button { showPaywall = true } label: {
-                Label {
-                    Text(days <= 3 ? "\(days) day\(days == 1 ? "" : "s") of Pro left - tap to keep it"
-                                   : "Pro trial active - \(days) days left")
-                } icon: {
-                    CollarIcon(height: 12)
-                }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
         }
     }
 
@@ -847,32 +910,7 @@ struct HomeView: View {
 
 }
 
-/// The same permanent Pro branding for purchasers and Early-Access members. Only
-/// Early-Access opens the support sheet; purchasers are not offered another upgrade.
-struct HomeProBadge: View {
-    let status: ProEntitlements.Status
-    var showSupport: @MainActor () -> Void
-    /// The badge's way to the support screen, as a test presses it (gpt6.3-astra-f5b9: a real route to it).
-    static let supportAction = "Pro badge: the support screen"
-
-    @ViewBuilder
-    var body: some View {
-        if status == .pro {
-            badge
-        } else if status == .earlyAccess {
-            Button(action: showSupport) { badge }
-                .buttonStyle(.plain)
-                .reportedAction(Self.supportAction, showSupport)   // the closure the button runs
-        }
-    }
-
-    private var badge: some View {
-        Label {
-            Text("Pro")
-        } icon: {
-            CollarIcon(height: 12)
-        }
-        .font(.caption2)
-        .foregroundStyle(.secondary)
-    }
+extension View {
+    /// Read so by VoiceOver, and told to a test, which has no accessibility elements to ask (full-115).
+    func read(as words: String) -> some View { accessibilityLabel(words).reportedFact("Spoken: " + words) }
 }

@@ -194,7 +194,7 @@ final class Item237ThumbnailCameraTests: XCTestCase {
     private func makeRig() -> Rig {
         let store = EventStore()
         let entitlements = ProEntitlements(resolvedAs: .trial)
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
                                                           entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))

@@ -1,6 +1,6 @@
 # ADR 0056: Face ID or Touch ID unlock is bound to the faces or fingers enrolled when it is turned on
 
-- **Status:** accepted (the owner's ruling on BACKLOG 152, 2026-10-22: 1.8.1 takes the audit's recommended fixes;
+- **Status:** accepted (the developer's ruling on BACKLOG 152, 2026-10-22: 1.8.1 takes the audit's recommended fixes;
   lead 4). In 1.8.1 (78), BACKLOG 145 step 13.
 - **Date:** 2026-10-22
 
@@ -42,7 +42,7 @@ can change between major iOS versions even when nothing was enrolled or removed.
 4. **An install updating with the unlock on is asked once.** Nothing is on record at the update, so the first offer
    turns the unlock off with the second caption, and the owner turns it on again in Settings. The alternative, seeding
    the record at the update's first launch, would trust whatever is enrolled then without the owner's word; the
-   owner's precedent (ADR 0054, option A over B) prefers the explicit step. The toggle's caption says the unlock is
+   developer's precedent (ADR 0054, option A over B) prefers the explicit step. The toggle's caption says the unlock is
    tied to the enrolled set and turns off when it changes.
 
 ## Path inventory
@@ -92,3 +92,28 @@ The state comparison, Keychain item, PIN fallback and explicit re-enrolment rema
 that differs after an operating-system upgrade still turns biometric unlock off and leaves the PIN available;
 it is never silently rebound. The existing tests inject the same state and evaluation seams on both supported
 simulator runtimes; real biometric enrolment and major-OS-upgrade behavior still require device checks.
+
+## Amendment (2026-12-22, 1.17): Settings says that the set changed, and the log says why the unlock went off
+
+The full review of 1.17 (full-18) found that Settings showed the unlock as working after the enrolled faces had changed, and that
+the pad which then turned it off told only whoever stood there. Turned on again before anything was recorded, the unlock took the
+new set, a stranger's face included, with nothing in the log.
+
+- **Settings compares as it opens** (`BiometricBinding.standing`), and changes nothing by looking. Changed faces or fingers are said
+  in amber on the Security row and under the switch, with what that may mean: whoever added one knows the iPhone's passcode. An
+  unlock that is on but was never tied to this iPhone (a move to a new iPhone: the binding stays on the old one), or whose binding
+  can't be read, is said to be not set up. Where no biometric can be evaluated, as after failed tries, nothing is compared.
+- **The unlock's going off is an entry at once** (`MonitoringEngine.noteUnlockTurnedOff`), from the pad or from Settings' own switch.
+  For a changed set it is a kind of its own, `settingOff.biometricUnlock.changed`, which gives the reason. Otherwise it is the kind
+  there was: from the pad for an unlock that was never set up here, and from Settings' switch wherever nothing vouches for the faces
+  enrolled (a lock after failed tries, a binding that can't be read or is not there). Off and on in one visit with the faces unchanged
+  leaves none, as for every other setting (ADR 0019). The settings last recorded have the unlock off with the entry, so an unlock
+  turned on again is an entry too.
+- **The owner is to hear of it.** In the Event Log's list the entry shows every word, since its reason ends its sentence, and Home counts
+  it as new, as it does a wrong PIN (ADR 0109): the PIN screen's one sentence may have been read only by whoever added the face. And
+  Settings goes on saying it, plainly, under the switch that is off then, until the owner next moves it (`endedByNewFaces`): turned on
+  again without a word, the unlock would take the new face too.
+- **A limit:** a major iOS update may change the state iOS reports with no face added (the amendment of 2026-10-29). The screens and
+  the entry then say that a face or finger was added or removed, as the pad's caption always has. Apple warns of it as exceptional, and
+  nobody has seen it happen, so no screen says so (the developer, 2026-12-22; reason corrected 2026-12-23).
+- Tests: `Item278UnlockTests`. The amendment of 2026-10-25 is superseded on when the pad's "off" is recorded.

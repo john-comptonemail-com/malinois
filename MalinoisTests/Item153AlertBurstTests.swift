@@ -44,9 +44,14 @@ final class Item153AlertBurstTests: XCTestCase {
         XCTAssertTrue(AlertBurst.isQuiet(earlierArrivals: ago([30, 20, 10]), now: now))
     }
 
-    /// Three spread wider than a minute start no burst, though each follows the last within the gap.
+    /// Three spread wider than a minute start no burst, though each follows the last within the gap. A minute is the limit itself: 61
+    /// seconds start none, 60 do. With the gap's two and a half minutes in its place, an iPhone handled three times in two minutes would
+    /// make no sound the fourth time, when someone takes it (BACKLOG 290, the audit's 121; 190 seconds are too wide for either).
     func testThreeSpreadWiderThanAMinuteStartNoBurst() {
-        XCTAssertFalse(AlertBurst.isQuiet(earlierArrivals: ago([200, 100, 10]), now: now))
+        XCTAssertFalse(AlertBurst.isQuiet(earlierArrivals: ago([200, 100, 10]), now: now), "- a control: 190 seconds")
+        XCTAssertFalse(AlertBurst.isQuiet(earlierArrivals: ago([130, 70, 10]), now: now), "two minutes")
+        XCTAssertFalse(AlertBurst.isQuiet(earlierArrivals: ago([71, 40, 10]), now: now), "61 seconds")
+        XCTAssertTrue(AlertBurst.isQuiet(earlierArrivals: ago([70, 40, 10]), now: now), "- a control: 60 seconds are a burst")
     }
 
     /// A burst goes on while each alert follows the one before by less than two and a half minutes, as a re-upload's
@@ -81,14 +86,14 @@ final class Item153AlertBurstTests: XCTestCase {
     // MARK: - The iPhone's and iPad's alert extension
 
     /// A tamper alert that is one of many arrives passive, without sound, saying so; a lone one is Time Sensitive with
-    /// its words as sent.
+    /// its words as sent. Not that the Event Log has each one: a full log makes way, and one that was never uploaded comes nowhere
+    /// (full-176, BACKLOG 290's W8; the owner, 2026-12-22: "8 approved"). Red: it said so.
     func testTheIPhonesExtensionShowsABurstsTamperAlertQuietly() {
         let push = Self.push(subscriptionID: NotificationService.tamperSubscriptionID, body: Self.tamperBody)
         let quiet = NotificationService.leveled(push, earlierTamperArrivals: ago([30, 20, 10]), now: now)
         XCTAssertEqual(quiet.interruptionLevel, .passive)
         XCTAssertNil(quiet.sound)
-        XCTAssertEqual(quiet.body, "Tamper detected on your device - one of many alerts arriving at once. The Event Log "
-                       + "has each one.")
+        XCTAssertEqual(quiet.body, "Tamper detected on your device - one of many alerts arriving at once.")
         let lone = NotificationService.leveled(push, earlierTamperArrivals: [], now: now)
         XCTAssertEqual(lone.interruptionLevel, .timeSensitive)
         XCTAssertEqual(lone.body, Self.tamperBody)
@@ -173,6 +178,32 @@ final class Item153AlertBurstTests: XCTestCase {
             await fulfillment(of: [answered], timeout: 5)
         }
         XCTAssertEqual(answers.levels, [.timeSensitive, .timeSensitive, .timeSensitive, .passive])
+    }
+
+    /// The watch's record counts tamper alerts alone: after disarm and test alerts within the same minute, the next real tamper alert
+    /// still taps. Counted too, three of them would make it the fourth of a burst, without a tap and saying that it is one of many.
+    /// Through what watchOS calls; the rule for which alert is one is asked above (BACKLOG 290, the audit's 146).
+    func testTheWatchsExtensionCountsNoDisarmOrTestAlert() async {
+        let keys = [AlertBurst.arrivalsKey, AlertBurst.burstKey(AlertBurst.arrivalsKey)]
+        for key in keys { UserDefaults.standard.removeObject(forKey: key) }
+        defer { for key in keys { UserDefaults.standard.removeObject(forKey: key) } }
+        let answers = Answers()
+        let disarm = (WatchAlertPairing.disarmSubscriptionID, "disarm-v2-", Self.disarmBody)
+        let test = (WatchAlertPairing.testSubscriptionID, "test-v2-", "A test alert.")
+        let tamper = (WatchAlertPairing.tamperSubscriptionID, "meta-v2-", Self.tamperBody)
+        for (subscription, record, body) in [disarm, test, disarm, tamper] {
+            let push = Self.push(subscriptionID: subscription, body: body, recordName: record + UUID().uuidString)
+            let answered = expectation(description: "answered")
+            WatchNotificationService().didReceive(UNNotificationRequest(identifier: UUID().uuidString, content: push,
+                                                                        trigger: nil)) { content in
+                answers.levels.append(content.interruptionLevel)
+                answered.fulfill()
+            }
+            await fulfillment(of: [answered], timeout: 5)
+        }
+        XCTAssertEqual(answers.levels.count, 4, "- a control: each was shown")
+        XCTAssertEqual(answers.levels.last, .timeSensitive, "the tamper alert taps")
+        XCTAssertEqual(AlertBurst.record(defaults: .standard, key: AlertBurst.arrivalsKey).arrivals.count, 1, "it alone is counted")
     }
 
     /// Codex's probe: a 20-minute backlog of relayed tamper alerts, each under an hour old, taps three times, then

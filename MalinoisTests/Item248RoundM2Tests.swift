@@ -112,7 +112,7 @@ final class Item248RoundM2Tests: XCTestCase {
         store.drainIOForTesting()
         let read = try XCTUnwrap(EventStore().events.first { $0.id == old.id }, "read back")
         XCTAssertGreaterThan(read.endDate, read.startDate, "the old writer's two reads, kept through the save")
-        XCTAssertEqual(read.sensorSummary, "Monitoring interrupted: the device restarted while armed")
+        XCTAssertEqual(read.sensorSummary, "Monitoring interrupted: the device restarted")
         XCTAssertFalse(Event.isStopRecordWithItsTimes(read), "not one of round k's records")
     }
 
@@ -155,7 +155,7 @@ final class Item248RoundM2Tests: XCTestCase {
         let phone = LockState()
         let store = EventStore(protectedDataAvailable: { phone.unlocked })
         XCTAssertTrue(store.isWaitingForUnlock, "the event log's reading waits")
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: CloudExfiltrator(),
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(), entitlements: ProEntitlements.unresolvedForTesting(),
                                                           protectedDataAvailable: { true }))
         XCTAssertEqual(engine.state, .disarmed)
@@ -496,7 +496,7 @@ final class Item248RoundM2Tests: XCTestCase {
 
     /// Round l's rig: no camera or microphone tripwire, the volume and passcode stood in, a minute's countdown.
     private func makeArmRig(cloud: CloudExfiltrator = CloudExfiltrator(), configure: (AppSettings) -> Void = { _ in }) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         settings.responseMode = .alert
@@ -566,7 +566,7 @@ final class Item248RoundM2Tests: XCTestCase {
 
     /// A new launch's engine, on the same phone's stored state.
     private func relaunch() -> MonitoringEngine {
-        TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: EventStore(), cloud: CloudExfiltrator(),
+        TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(), cloud: CloudExfiltrator(),
                                              camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
                                              timing: EngineCharacterizationTests.fastTiming, thermalState: { .nominal }))
     }

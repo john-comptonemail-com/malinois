@@ -180,7 +180,7 @@ final class Item120ReviewTests: XCTestCase {
     /// Arms an engine, trips Motion and returns its store and the name of the photo the capture
     /// attached, with the log written, as after an ordinary watch. `prepare` sees the store first.
     private func capturePhoto(prepare: (EventStore) -> Void = { _ in }) throws -> (store: EventStore, photo: String) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.enabledSensors.insert(.camera)

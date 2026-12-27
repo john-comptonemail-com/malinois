@@ -55,7 +55,14 @@ final class MonitoringCloudCoordinatorTests: XCTestCase {
         var backupRecords: [String] = []
         var reinstallWrites = 0
         func cloudEventCountDidChange(to count: Int) { mergedCount = count }
-        func cloudUploadInterferenceDetected() { escalations += 1 }
+        func cloudShown(_ send: FailedSend) -> Shown {   // as the engine asks, with the switch on and a network showing
+            var now = Situation()
+            now.switchIsOn = true
+            now.isPastTheCard = cloudHostSessionPhase.covert
+            now.aNetworkWasSeen = cloudHostConnectionSeenWhileArmed
+            return ResponseTable.shown(.aSendFailed(send), now)
+        }
+        func cloudCarryOut(_ shown: Shown) { escalations += 1 }
         var cloudHostLiveArmedSessionName: String?   // item 258's mythos-7: these tests' records name no session
         func cloudRefreshNotificationHealth() async { notificationRefreshes += 1 }
         func cloudRecordBackupChange(_ kind: String) { backupRecords.append(kind) }
@@ -149,7 +156,7 @@ final class MonitoringCloudCoordinatorTests: XCTestCase {
 
     private func component(named name: String) throws -> ComponentRig {
         let (store, root) = try store(named: name)
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudBackup = true
         let cloud = CloudExfiltrator(enrollment: CloudEnrollment(file: root.appendingPathComponent("binding.json"),
                                                                authenticate: { _ in false }))
@@ -174,7 +181,7 @@ final class MonitoringCloudCoordinatorTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: policy)
         let observations = Observations()
         cloud.accountIdentityForTesting = { observations.lookups += 1; return nil }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudBackup = true
         settings.requireGuidedAccess = false
         // Deliberately NOT TestIsolation.track: that static array retains engines strongly.

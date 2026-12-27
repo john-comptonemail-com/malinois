@@ -1,7 +1,7 @@
 # ADR 0065: Evidence signing's format and its shared core
 
-- **Status:** accepted (the design: the owner, 2026-09-28, refined 2026-10-21 and 2026-10-30; the shared folder: the
-  owner, 2026-10-30). Phase 1 built on `claude/1.10`: the format and the verifier's rules. Phase 2, the signer, built
+- **Status:** accepted (the design: the developer, 2026-09-28, refined 2026-10-21 and 2026-10-30; the shared folder: the
+  developer, 2026-10-30). Phase 1 built on `claude/1.10`: the format and the verifier's rules. Phase 2, the signer, built
   there 2026-10-31 (ADR 0066). Amended by ADR 0067 (2026-10-31, phase 4): a fourth statement, the export statement;
   and a retention statement retires a key's counters only when signed by the key itself or a key that follows it.
   Amended by ADR 0068 (2026-10-31, phase 5): the verifier's rules take the App ID's SHA-256, as every attestation
@@ -19,7 +19,7 @@ Evidence signing (BACKLOG item 90) has the phone sign each record seconds after 
 certifies once per install (App Attest), so that someone given an exported record can check, without trusting the owner
 or the developer, that it came from Malinois on a genuine iPhone, unchanged since it was signed, with nothing removed
 from the middle of the sequence. The phone signs a hash, so the bytes it hashes must have exactly one spelling, and a
-verifier outside the phone must read them the same way the phone wrote them. Phase 0 (item 78, the owner's iPhone Air,
+verifier outside the phone must read them the same way the phone wrote them. Phase 0 (item 78, the developer's iPhone Air,
 iOS 27.0.1) showed three things Apple's documents do not: the certificate Apple issues lives three days; every signature
 on iOS 27 sets the "credential follows" flag with no credential after it; and iOS 27's build channel is four bytes,
 little-endian.
@@ -68,8 +68,7 @@ little-endian.
 
 ## Amendment (2026-10-31, item 182): an absence statement, and the export names what its bundle shows
 
-Two changes to `malinois-evidence/1` before its first release (the owner, 2026-10-31: "a" and "b" in a side session,
-then "1 - a, 2 - a, 3 - wording approved" and "B"):
+Two changes to `malinois-evidence/1` before its first release (the developer, 2026-10-31):
 
 - A fifth statement, `absence`: format, type, signedAt, app, records (`[{id, revision, startDate}]`, the IDs in
   ascending order, each once; the revision last signed; the record's start, or null). The phone's signed word that

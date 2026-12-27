@@ -19,37 +19,39 @@ import XCTest
 
 @MainActor
 final class Item276AlarmWordsTests: XCTestCase {
-    /// Settings' caption, in a build with iCloud (the owner, 2026-12-15: "yes, words approved").
-    static let settingsCaption = "Abandon covert mode when the pattern looks like a sophisticated attack. Once this "
-        + "iPhone has had a network while armed, the siren can sound, even in Stealth, when the network stays gone or when "
-        + "a trip is handled with the network gone. With Pro and iCloud backup on, a network failure while sending to "
-        + "iCloud can sound it too, a check of your iCloud account or a later retry included. Your PIN ends it, and so does "
-        + "a lost network's return; after a failed send, it lasts until your PIN while a network still shows. A sensor "
-        + "flood shows the on-screen warning - it sirens only if your response is Siren."
+    /// Settings' caption, in a build with iCloud (the owner, 2026-12-15: "yes, words approved"; its beginning, true whichever
+    /// way the switch is, 2026-12-21: "wording approved", A9 of 1.17's Settings); since ADR 0128 it no longer names Pro.
+    static let settingsCaption = "Off: losing the network won't sound the siren, and a flood of triggers won't escalate. On: "
+        + "abandon covert mode when the pattern looks like a sophisticated attack. Once this iPhone has had a network while "
+        + "armed, the siren can sound, even in Stealth, when the network stays gone or when a trip is handled with the network gone. With iCloud backup on, a network failure while sending "
+        + "a trip to iCloud can sound it too, a check of your iCloud account included. It stops after two minutes, at your PIN, "
+        + "or when a lost network returns; another trip can start it again. A sensor flood shows the on-screen warning - it sirens "
+        + "only if your response is Siren."
     /// The same in a build with no iCloud: no failed send, and nothing on how long one lasts.
-    static let settingsCaptionWithoutICloud = "Abandon covert mode when the pattern looks like a sophisticated attack. "
+    static let settingsCaptionWithoutICloud = "Off: losing the network won't sound the siren, and a flood of triggers won't "
+        + "escalate. On: abandon covert mode when the pattern looks like a sophisticated attack. "
         + "Once this iPhone has had a network while armed, the siren can sound, even in Stealth, when the network stays gone "
-        + "or when a trip is handled with the network gone. Your PIN ends it, and so does a lost network's return. A sensor "
-        + "flood shows the on-screen warning - it sirens only if your response is Siren."
+        + "or when a trip is handled with the network gone. It stops after two minutes, at your PIN, or when a lost network returns; "
+        + "another trip can start it again. A sensor flood shows the on-screen warning - it sirens only if your response is Siren."
     /// The arming list's line in Alert and Stealth (2a).
     static let armingLine = "In this mode too, the siren can sound (Alarm on suspected attack) once this iPhone has had a "
-        + "network while armed: when the network stays gone, or when a trip is handled with the network gone."
+        + "network while armed: when the network stays gone, or when a trip is handled with the network gone. It stops after two "
+        + "minutes, at your PIN, or when a lost network returns; another trip can start it again."
     /// Siren mode's own line (2c), reworded in the follow-up look's last round so it no longer promises the attack alarm
     /// for every trip (gpt6.3-astra-f4x1; the owner, 2026-12-15: "A, and i, as you recommend, except put the setting name
     /// in quotes").
     static let sirenModeLine = "With “Alarm on suspected attack” on, losing the network can also sound the siren, with or "
-        + "without a trip, once this iPhone has had a network while armed. That alarm starts at full volume and lasts until "
-        + "your PIN or until the network comes back."
+        + "without a trip, once this iPhone has had a network while armed. That alarm starts at full volume. It stops after two "
+        + "minutes, at your PIN, or when a lost network returns; another trip can start it again."
     /// The failed send's sentence, after either line on Pro with iCloud backup on in a build with iCloud (2b).
-    static let failedSendSentence = "A network failure while checking your iCloud account or sending to iCloud can sound "
-        + "it too, even on a later retry or for a record that stays on this iPhone; it then lasts until your PIN while a "
-        + "network still shows."
-    /// The response hints and the ramp's caption, as they stand (unchanged by the round).
+    static let failedSendSentence = "A network failure while sending a trip to iCloud can sound it too, a check of your "
+        + "iCloud account included."
+    /// The response hints and the ramp's caption, as they stand (unchanged by the round; Stealth's last sentence is of 2026-12-24).
     static let alertHint = "Evidence is captured silently, then a warning appears on screen - a deterrent that also "
         + "serves as the disarm prompt."
     static let stealthHint = "Covert: no warning appears and the screen stays dark, apart from the REC badge and the iOS "
-        + "recording indicator while the camera records. Evidence is still captured, and uploaded when iCloud backup is on "
-        + "(Pro)."
+        + "recording indicator while the camera or the microphone is on and, in dim light, the light for the photo or clip "
+        + "(Capture → Illumination). Evidence is still captured, and uploaded if iCloud is verified and backup is on."
     static let sirenHint = "Captures evidence, shows the warning, and sounds a loud alarm (plays even on silent) until "
         + "the tamper stops or you disarm."
     static let rampCaption = "The alarm opens quietly and rises to full over about 20 seconds, so disarming your own "
@@ -59,8 +61,8 @@ final class Item276AlarmWordsTests: XCTestCase {
     static let alertNote = "With “Alarm on suspected attack” on, a suspected attack also sounds the siren."
     static let stealthNote = "With “Alarm on suspected attack” on, a suspected attack still lights the screen with a "
         + "warning and sounds the siren, and a flood of triggers shows a warning."
-    static let sirenNote = "With “Alarm on suspected attack” on, a suspected attack sounds it at full volume until your "
-        + "PIN or a lost network's return."
+    static let sirenNote = "With “Alarm on suspected attack” on, a suspected attack sounds it at full volume for up to "
+        + "two minutes; your PIN or a lost network's return ends it sooner."
     static let rampNote = "With “Alarm on suspected attack” on, a suspected attack or a flood of triggers sounds it at "
         + "full volume at once."
 
@@ -124,6 +126,7 @@ final class Item276AlarmWordsTests: XCTestCase {
         let phone = try await Item265Rig.phone(pro: pro, configure: configure)
         let screen = try layOut(settingsScreen(phone))
         defer { screen.close() }
+        try await openSettingsPage(.response, in: screen.recorder)
         let shown = await Item265Rig.waitUntil(timeout: 5) { screen.recorder.shown.contains(text) }
         return (shown, screen.recorder.shown)
     }
@@ -151,6 +154,7 @@ final class Item276AlarmWordsTests: XCTestCase {
         XCTAssertTrue(noICloud.cloudUnavailable, "a build with no iCloud")
         let screen = try layOut(settingsScreen(phone, cloud: noICloud))
         defer { screen.close() }
+        try await openSettingsPage(.response, in: screen.recorder)
         let shown = await Item265Rig.waitUntil(timeout: 5) {
             screen.recorder.shown.contains(Self.settingsCaptionWithoutICloud)
         }
@@ -165,6 +169,7 @@ final class Item276AlarmWordsTests: XCTestCase {
         let phone = try await Item265Rig.phone()
         let screen = try layOut(settingsScreen(phone))
         defer { screen.close() }
+        try await openSettingsPage(.response, in: screen.recorder)
         let placed = await Item265Rig.waitUntil(timeout: 5) {
             screen.recorder.frames[SettingsView.alarmSwitchFrame] != nil
                 && screen.recorder.frames[SettingsView.alarmCaptionFrame] != nil
@@ -313,14 +318,12 @@ final class Item276AlarmWordsTests: XCTestCase {
         }
     }
 
-    /// Control: with Alarm on suspected attack off, no mode has the alarm's lines; the list says the switch is off, as
-    /// before.
+    /// Control: with Alarm on suspected attack off, no mode has the alarm's lines, nor since 1.17 one on the switch (Item290SwitchDefaultTests).
     func testWithTheAlarmOffNoModeHasTheLines() async throws {
         for mode in ResponseMode.allCases {
             let phone = try await Item265Rig.phone { $0.responseMode = mode; $0.jammingResponse = false }
             let lines = ArmCheck.lines(phone.engine.armCheckInput)
             XCTAssertEqual(lines.filter { $0.systemImage == "speaker.wave.2" }, [], "\(mode)")
-            XCTAssertTrue(lines.map(\.text).contains(ArmCheck.alarmOffLine), "\(mode): the switch's own line")
         }
     }
 }

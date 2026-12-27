@@ -14,19 +14,19 @@ saved until the unlock, and is lost if iOS ends the app first.
 The engine is built inside `MalinoisApp.init`, and there UIKit answers false even on an
 unlocked phone. An unlocked phone sends no unlock notice, so the recovery waited for the next
 lock and unlock with the app open. Item 84's test-isolation work found it: in the simulator,
-the test app's own engine sat waiting for an unlock notice. The owner confirmed it on a phone
+the test app's own engine sat waiting for an unlock notice. The developer confirmed it on a phone
 with the App Store 1.3.2 on 2026-09-26: reopening Malinois after it was killed while armed
 started no countdown, and a lock and unlock then did. With Guided Access, the way the app is
 meant to be used, a crash while armed brought the app back disarmed with no record, and after
 a force-restart the "restarted while armed" record and the re-arm waited.
 
-Three options were put to the owner:
+Three options were put to the developer:
 1. end the wait when the app becomes active;
 2. also let the event log answer at startup, since it can read its file only when the phone is
    unlocked;
 3. go back to 1.3.1's recovery at startup.
 
-The owner ruled that arming without Guided Access is not proper use. The options were
+The developer ruled that arming without Guided Access is not proper use. The options were
 therefore compared on Guided Access cases, where they differ in only one case: a notification
 waking the app in the background after the owner unlocks a restarted phone, before opening
 Malinois. Ruling: option 1 ("Check when on screen").

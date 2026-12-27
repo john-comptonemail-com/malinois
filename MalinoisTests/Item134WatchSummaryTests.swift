@@ -188,24 +188,26 @@ final class Item134WatchSummaryTests: XCTestCase {
     }
 
     /// The summary's words: the count, the latest event's kind and time, and where the detail is.
+    /// Since 1.17 whose alerts they are, for another device's come through iCloud and are not in the number (A18, full-146; the owner,
+    /// 2026-12-22). Red: "5 Malinois alerts".
     func testTheSummarysWording() throws {
         let now = try local(10, 19, 9, 0)
         let latest = try local(10, 15, 15, 42)
         let one = WatchRelaySummary(identifier: WatchRelaySummary.identifierPrefix + "a", count: 1, latestKind: .tamper,
                                     latestAt: latest, changedAt: now)
         XCTAssertEqual(one.body(at: now),
-                       "While your watch was away: 1 Malinois alert, a tamper at \(dated(latest)). See your iPhone's Event Log.")
+                       "While your watch was away: 1 Malinois alert from your iPhone, a tamper at \(dated(latest)). See your iPhone's Event Log.")
         var five = one
         five.count = 5
         five.latestKind = .disarm
         XCTAssertEqual(five.body(at: now),
-                       "While your watch was away: 5 Malinois alerts, the latest a disarm at \(dated(latest)). See your iPhone's Event Log.")
+                       "While your watch was away: 5 Malinois alerts from your iPhone, the latest a disarm at \(dated(latest)). See your iPhone's Event Log.")
         let thisMorning = try local(10, 19, 7, 30)
         var today = five
         today.latestKind = .tamper
         today.latestAt = thisMorning
         XCTAssertEqual(today.body(at: now),
-                       "While your watch was away: 5 Malinois alerts, the latest a tamper at \(time(thisMorning)). See your iPhone's Event Log.",
+                       "While your watch was away: 5 Malinois alerts from your iPhone, the latest a tamper at \(time(thisMorning)). See your iPhone's Event Log.",
                        "the same day: the time alone")
         XCTAssertEqual(one.request(now: now).content.title, "Malinois")
         XCTAssertFalse(five.body(at: now).contains("\u{2014}"))
@@ -339,7 +341,7 @@ final class Item134WatchSummaryTests: XCTestCase {
         XCTAssertNotNil(summaries[0].content.sound)
         XCTAssertTrue(summaries.dropFirst().allSatisfy { $0.content.sound == nil })
         XCTAssertEqual(summaries.last?.content.body,
-                       "While your watch was away: 5 Malinois alerts, the latest a tamper at \(time(old[4].at)). See your iPhone's Event Log.")
+                       "While your watch was away: 5 Malinois alerts from your iPhone, the latest a tamper at \(time(old[4].at)). See your iPhone's Event Log.")
 
         let shown = Array(rig.posted.suffix(2))
         XCTAssertEqual(shown.map(\.identifier), lastHour.map(\.notificationIdentifier))
@@ -354,7 +356,7 @@ final class Item134WatchSummaryTests: XCTestCase {
     /// up; an alert the relay sends on the day the watch is back shows on its own, with its time.
     func testTheIPhonesQueuedAlertsReachTheWatchDaysLaterAsOneSummary() async throws {
         let store = EventStore()
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.notifyOtherDevices = true
         var payloads: [[String: Any]] = []
         let relay = WatchAlertRelay(store: store, settings: settings, entitlements: ProEntitlements(resolvedAs: .trial),
@@ -376,7 +378,7 @@ final class Item134WatchSummaryTests: XCTestCase {
         XCTAssertEqual(rig.posted.count, 3)
         XCTAssertEqual(Set(rig.posted.map(\.identifier)).count, 1, "one summary")
         XCTAssertEqual(rig.posted.last?.content.body,
-                       "While your watch was away: 3 Malinois alerts, the latest a disarm at \(dated(disarmed)). See your iPhone's Event Log.")
+                       "While your watch was away: 3 Malinois alerts from your iPhone, the latest a disarm at \(dated(disarmed)). See your iPhone's Event Log.")
 
         let tripped = try local(10, 19, 8, 59)
         store.add(Event(startDate: tripped, endDate: tripped, triggeredSensors: [.motion]))
@@ -403,14 +405,14 @@ final class Item134WatchSummaryTests: XCTestCase {
         XCTAssertEqual(Set(rig.posted.map(\.identifier)).count, 1, "the summary the watch kept")
         XCTAssertEqual(rig.posted.map(\.content.interruptionLevel), [.active, .passive, .passive])
         XCTAssertEqual(rig.posted.last?.content.body,
-                       "While your watch was away: 3 Malinois alerts, the latest a tamper at \(dated(start.addingTimeInterval(-86_400))). See your iPhone's Event Log.")
+                       "While your watch was away: 3 Malinois alerts from your iPhone, the latest a tamper at \(dated(start.addingTimeInterval(-86_400))). See your iPhone's Event Log.")
 
         rig.now = rig.now.addingTimeInterval(2 * 3600)   // the watch was away again
         await rig.inbox().receive(alert(.disarm, at: rig.now.addingTimeInterval(-5 * 3600)))
         let next = try XCTUnwrap(rig.posted.last)
         XCTAssertNotEqual(next.identifier, rig.posted[0].identifier, "a new summary")
         XCTAssertEqual(next.content.interruptionLevel, .active, "which taps again")
-        XCTAssertTrue(next.content.body.hasPrefix("While your watch was away: 1 Malinois alert, a disarm at "), next.content.body)
+        XCTAssertTrue(next.content.body.hasPrefix("While your watch was away: 1 Malinois alert from your iPhone, a disarm at "), next.content.body)
     }
 
     /// Each event once: a second copy of an old alert is not counted again, the late queued copy of an alert
@@ -435,7 +437,7 @@ final class Item134WatchSummaryTests: XCTestCase {
         let afterRelaunch = await rig.inbox().receive(old)
         XCTAssertFalse(afterRelaunch, "remembered across launches")
         XCTAssertEqual(rig.posted.count, 2)
-        XCTAssertTrue(rig.posted[0].content.body.hasPrefix("While your watch was away: 1 Malinois alert, "), rig.posted[0].content.body)
+        XCTAssertTrue(rig.posted[0].content.body.hasPrefix("While your watch was away: 1 Malinois alert from your iPhone, "), rig.posted[0].content.body)
 
         XCTAssertEqual(WatchRelayInbox.shownRelayIDsKey, "com.malinois.watch.shownRelayIDs", "1.6's key")
         let shownByAnEarlierBuild = alert(at: now.addingTimeInterval(-3 * 86_400))
@@ -464,7 +466,7 @@ final class Item134WatchSummaryTests: XCTestCase {
         }
         XCTAssertEqual(rig.posted.count, old.count, "nothing more was posted")
         let body = rig.posted.last?.content.body ?? ""
-        XCTAssertTrue(body.hasPrefix("While your watch was away: \(old.count.formatted()) Malinois alerts,"), body)
+        XCTAssertTrue(body.hasPrefix("While your watch was away: \(old.count.formatted()) Malinois alerts from your iPhone,"), body)
     }
 
     /// X1: the late queued copies of alerts shown live are not counted, more than the 50 the watch remembered
@@ -580,7 +582,7 @@ final class Item134WatchSummaryTests: XCTestCase {
         XCTAssertTrue(retried, "a later copy tries again")
         let started = try XCTUnwrap(rig.posted.last)
         XCTAssertEqual(started.content.interruptionLevel, .active)
-        XCTAssertTrue(started.content.body.hasPrefix("While your watch was away: 1 Malinois alert, "), started.content.body)
+        XCTAssertTrue(started.content.body.hasPrefix("While your watch was away: 1 Malinois alert from your iPhone, "), started.content.body)
 
         rig.failing = true
         await inbox.receive(alert(at: now.addingTimeInterval(-86_400)))
@@ -588,7 +590,7 @@ final class Item134WatchSummaryTests: XCTestCase {
         await inbox.receive(alert(at: now.addingTimeInterval(-7200)))
         let updated = try XCTUnwrap(rig.posted.last)
         XCTAssertEqual(updated.identifier, started.identifier)
-        XCTAssertTrue(updated.content.body.hasPrefix("While your watch was away: 2 Malinois alerts, "), updated.content.body)
+        XCTAssertTrue(updated.content.body.hasPrefix("While your watch was away: 2 Malinois alerts from your iPhone, "), updated.content.body)
         XCTAssertEqual(updated.content.interruptionLevel, .passive)
     }
 
@@ -611,7 +613,7 @@ final class Item134WatchSummaryTests: XCTestCase {
         let results = [await first.value, await second.value]
         XCTAssertEqual(results, [true, true])
         XCTAssertEqual(rig.posted.map(\.content.interruptionLevel), [.active, .passive], "one tap")
-        XCTAssertTrue(rig.posted.last?.content.body.hasPrefix("While your watch was away: 2 Malinois alerts, the latest a disarm") ?? false,
+        XCTAssertTrue(rig.posted.last?.content.body.hasPrefix("While your watch was away: 2 Malinois alerts from your iPhone, the latest a disarm") ?? false,
                       rig.posted.last?.content.body ?? "nothing posted")
     }
 

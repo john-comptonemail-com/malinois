@@ -1,12 +1,14 @@
 # ADR 0054: The ARM tap asks for the PIN when it has not been entered correctly for 14 days
 
-- **Status:** accepted (the owner's ruling, 2026-10-22: "options as recommended": 14 days, and option A). BACKLOG
-  144: the owner's idea of 2026-10-21 and the ruling "agree": a PIN check at ARM when the PIN has not been entered
+- **Status:** accepted (the developer's ruling, 2026-10-22: 14 days, and option A). BACKLOG
+  144: the developer's idea of 2026-10-21 and the ruling: a PIN check at ARM when the PIN has not been entered
   correctly for a while, no Face ID. In 1.8.1 (78), BACKLOG 145 step 8. Decision 6 amended 2026-10-23 (BACKLOG
   162's F1, from TestFlight 78's step 2): a correct PIN entered after the update records a time first.
 - **Amended by ADR 0109** (1.15, BACKLOG items 242 and 265): decision 2's last sentence ("A wrong entry here is not
   a log record") is replaced: a wrong PIN at this pad is a status entry, "Wrong PIN entered to arm", with no photo
   and no alert.
+- **Qualified in 1.17** (BACKLOG 290): decision 1's correct PIN starts no arm when a tamper alert is tapped before the pad has
+  gone. The Event Log's gate comes instead, the later wish, and the owner arms again.
 - **Date:** 2026-10-21
 
 ## Context
@@ -15,7 +17,7 @@ A forgotten Malinois PIN has one remedy: delete and reinstall the app, which del
 is deliberate: an in-app reset behind the device passcode would hand the PIN to anyone who knows that passcode, and
 ADR 0040 keeps a PIN across a reinstall only where it can still be verified. Nothing asks for the PIN between one
 disarm and the next, so an owner who arms after weeks without using Malinois locks the phone under Guided Access
-behind a PIN they may no longer remember, and finds out at the disarm pad. The owner asked for a PIN, or Face ID,
+behind a PIN they may no longer remember, and finds out at the disarm pad. The developer asked for a PIN, or Face ID,
 check before arming, "both for security and to ensure the user recalls the pin", and named the cost: a PIN typed at
 arm time is typed in front of whoever the phone is about to be left with.
 
@@ -30,7 +32,7 @@ no way to see the PIN or to arm without it.
    entry is on record. A correct PIN continues as the tap does today (the camera permission's ask, then the arming
    screen); Cancel leaves the phone disarmed on Home. Otherwise the tap opens the arming screen at once, so most arms
    stay one tap.
-2. The pad is PIN-only (the owner's word: no Face ID), under the same lockout as every pad: five wrong entries lock
+2. The pad is PIN-only (the developer's word: no Face ID), under the same lockout as every pad: five wrong entries lock
    it, and a locked pad means no arm until the wait passes. A wrong entry here is not a log record: the phone is
    disarmed and in the owner's hands, so the armed pad's rule (ADR 0014) does not apply.
 3. "Entered correctly" is every successful check by `KeychainService.verify` (the disarm pad, Home's gates when they
@@ -53,7 +55,7 @@ no way to see the PIN or to arm without it.
   Guided Access. A forgotten PIN still ends in a reinstall, but found before the watch, not at the disarm pad.
 - One more pad, at most once a fortnight for an owner who arms and disarms regularly: every disarm is a correct entry.
 - The PIN is typed where someone may watch, at most once a fortnight. The concealed digits and the "scramble the PIN
-  pad" setting apply as on every pad. The owner accepted this cost for a rare ask.
+  pad" setting apply as on every pad. The developer accepted this cost for a rare ask.
 - Nothing about the stored time leaves the phone. Like the PIN, it survives a reinstall (ADR 0040), and the recovery
   writes it afresh: entering the existing PIN, or the new PIN chosen after "Forgot PIN?".
 - Not taken: asking at every arm (the observation cost at every arm, for a recall check that needs only an occasional

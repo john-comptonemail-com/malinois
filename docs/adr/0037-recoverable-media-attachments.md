@@ -7,7 +7,7 @@
 
 The event fact is journaled before capture, but previously a saved media file and its
 later event update were independent. A process interruption between them left an
-unreferenced file eligible for the 24-hour orphan sweep. The owner authorized fixing
+unreferenced file eligible for the 24-hour orphan sweep. The developer authorized fixing
 this evidence-preservation gap. Existing files do not encode enough information to
 safely infer their event, camera or primary/secondary slot.
 
@@ -62,13 +62,13 @@ uncertain evidence.
 - Abrupt power loss during directory renames remains outside the durability guarantee.
 - Already orphaned legacy files cannot be safely attached retroactively.
 - Manifests are not signatures. Local hostile write access remains a separate threat;
-  producer authentication will be presented to the owner before any implementation.
+  producer authentication will be presented to the developer before any implementation.
 - The existing retention limits remain. An event deliberately evicted by those limits
   is not resurrected from an attachment intent.
 
 ## Amendment (2026-10-28, 1.8.2): the class a sealed phone will not change, and Codex's look
 
-The device test on the owner's iPhone Air with the amendment below (BACKLOG 176) found the photo still not saved. A
+The device test on the developer's iPhone Air with the amendment below (BACKLOG 176) found the photo still not saved. A
 file the writer creates in one of the store's folders has `completeUnlessOpen` already, from the folder, and the
 writer set that class again through its descriptor, which a sealed phone refuses (EPERM), even for the same class. A
 diagnostic run on the Air found the rest allowed while sealed: create, write, full sync and rename, over an existing
@@ -76,7 +76,7 @@ manifest too; a class C file set to `completeUnlessOpen`; a class C clip raised 
 only when the new file lacks it (`protects`, step 64). Tests: `Item152LockedSaveTests`' writer tests, and the device
 test on the Air.
 
-Codex's look at the amendment below (the owner: "as recommended"). The waiting-clip retry runs at launch and at the
+Codex's look at the amendment below (ruled on by the developer). The waiting-clip retry runs at launch and at the
 deferred load only, no longer at an unlock (step 65): there a capture could be saving, and the retry's recovery could
 attach that capture's own file first, after which the save found its slot filled, reported a failure, and the
 capture's response wrote its copy back without the file (codex-1); or a capture's response could still hold the event
@@ -93,12 +93,12 @@ entries past its limit, so one left over it under the earlier rule is still reco
 
 ## Amendment (2026-10-28, 1.8.2): a save on a sealed phone
 
-The security audit's lead 7, reproduced on the owner's iPhone Air (iOS 27.0.1; BACKLOG 163's step 28, the device test
+Lead 7 of an AI model's security audit, reproduced on the developer's iPhone Air (iOS 27.0.1; BACKLOG 163's step 28, the device test
 on `wip/1.8.2-step28-device-test`): a photo or clip whose save started after the lock's grace period (iOS seals about
 10 seconds after a lock, and posts its notice at the lock) was not saved. The save wrote its manifest and staging file
 under `completeUnlessOpen` and then reopened them by path to flush them, which iOS refuses once sealed; the failed save
-left a stray manifest, and the clip stayed in PendingCameraEvidence, which nothing read. The owner's ruling (option 1,
-"as recommended"): the protection stays. Each of the store's files is now written and flushed through the descriptor
+left a stray manifest, and the clip stayed in PendingCameraEvidence, which nothing read. The developer's ruling (option 1):
+the protection stays. Each of the store's files is now written and flushed through the descriptor
 that wrote it (`writeSealed`), never reopened; the staging admission measures files without opening them; a recorded
 clip is flushed and raised to `completeUnlessOpen` while it still waits in PendingCameraEvidence, so a refusal leaves
 it there, whole, never deleted (the move used to come first, and `applyClipProtectionOrRemove` deleted it); its intent

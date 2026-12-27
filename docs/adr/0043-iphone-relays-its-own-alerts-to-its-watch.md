@@ -1,10 +1,10 @@
 # ADR 0043: The armed iPhone relays its own alerts to its paired watch
 
-- **Status:** accepted (owner's ruling, 2026-10-12, "A, go ahead"); for 1.6 (60). Amends ADR 0042:
+- **Status:** accepted (the developer's ruling, 2026-10-12); for 1.6 (60). Amends ADR 0042:
   the watch now hears its own iPhone's alerts over a direct link, and makes one iCloud server call.
   Amended for 1.6 (61) after TestFlight 1.6 (60): decision 3's wake rule and late-alert time, the
   screen's path line, and what the TestFlight showed about reach (Consequences). Amended for 1.6
-  (62) after the independent review: decision 1's terms stated exactly and the history read at
+  (62) after an AI model's review: decision 1's terms stated exactly and the history read at
   unlock, decision 2's wait for activation, decision 3's lasting memory and wake expiration. Amended
   by ADR 0045 (63): the relayed tamper alert is Time Sensitive. Amended for 1.6 (65) after the
   1.6 reviews (BACKLOG 108, CE-03): decision 3 remembers an alert only once it was posted.
@@ -30,6 +30,8 @@
 - **Amended 2026-11-20 by ADR 0102** (1.14): the relay carries a third kind, the test alert, which the owner's Send a
   test alert sends after iCloud's answer, whenever a real alert would reach the watch; decision 1's first-hand incidents
   and disarms are unchanged.
+- **Corrected 2026-12-23** (1.17, BACKLOG 290; the developer, that day): decision 3 on the quiet alerts of a burst,
+  which name no time (ADR 0061).
 
 ## Context
 
@@ -78,7 +80,7 @@ out: Malinois has none by design.
    handler, and a failed activation ends it (62). A relayed alert arriving more than a minute after
    its event names the event's time,
    so a copy that waited for the watch to come back in range does not read as a new event (61);
-   since 1.8 (73) every relayed alert names its time, and one more than an hour old joins one
+   since 1.8 (73) every relayed alert but a burst's quiet ones (ADR 0061) names its time, and one more than an hour old joins one
    summary instead, which taps once (ADR 0051). Its
    screen shows the iPhone link, the last alert seen and, when known, which path brought it (61).
 4. **One iCloud server call.** When the watch app opens it lists the account's subscriptions,
@@ -87,15 +89,15 @@ out: Malinois has none by design.
 
 ## Consequences
 
-- Reach, as TestFlight showed it (owner, 2026-10-12). On 60: with the watch nearby the relay
+- Reach, as TestFlight showed it (the developer, 2026-10-12). On 60: with the watch nearby the relay
   brought both alerts; with the phone on cellular and the watch on Wi-Fi with its Bluetooth off,
   both arrived almost at once, so iCloud's rule appears to drop a watch's alerts only while the
-  watch is connected through its own iPhone. With both on the owner's guest Wi-Fi and the watch's
+  watch is connected through its own iPhone. With both on the developer's guest Wi-Fi and the watch's
   Bluetooth off, 60 lost the tamper alert and brought the disarm alert about 15 s late; 61, with
   decision 3's wake rule, delivered there, so the lost alert was the wake bug, not the network. A
   home Wi-Fi was not available to test; it is expected to behave at least as well. Alerts from the
   owner's other devices still arrive through iCloud wherever the watch has a connection.
-- watchOS decides when to wake the watch app for a queued message: on the owner's watch, seconds
+- watchOS decides when to wake the watch app for a queued message: on the developer's watch, seconds
   to minutes over Bluetooth (1.6 (65) to (67)). A watch-face complication was to get priority
   delivery, but Apple's engineers say that channel does not work with today's (WidgetKit)
   complications, and the older ClockKit kind is deprecated. A Live Activity on the armed iPhone,

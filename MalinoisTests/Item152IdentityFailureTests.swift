@@ -13,6 +13,7 @@
 //
 
 import CloudKit
+import Combine
 import XCTest
 @testable import Malinois
 
@@ -144,7 +145,8 @@ final class Item152IdentityFailureTests: XCTestCase {
     }
 
     /// A save under way when another caller's lookup fails transiently still lands; one under way when iCloud answers
-    /// no account is cancelled, as before.
+    /// no account is cancelled, as before: the operation itself, which would else go on sending for up to ten minutes (BACKLOG 290, the
+    /// audit's 361).
     func testAnInFlightSaveSurvivesAnotherCallersTransientLookup() async throws {
         let rig = try await verifiedRig()
         defer { try? FileManager.default.removeItem(at: rig.directory) }
@@ -166,13 +168,18 @@ final class Item152IdentityFailureTests: XCTestCase {
         rig.cloud.accountIdentityForTesting = { "account-A" }
         let second = statusEvent()
         rig.policy.registerLocalEvent(second)
+        rig.cloud.saveAttemptForTesting = nil   // the real operation, held
+        var sent: [CKModifyRecordsOperation] = []
+        rig.cloud.submitForTesting = { sent.append($0) }
         let push2 = Task { await rig.cloud.pushStateChange(second) }
-        let secondUnderWay = await waitFor({ hold.waiting == 2 }, timeout: 3)
+        let secondUnderWay = await waitFor({ sent.count == 1 }, timeout: 3)
         XCTAssertTrue(secondUnderWay, "the second save is under way")
         rig.cloud.accountIdentityForTesting = { nil }
         let noAccountLease = await rig.cloud.acquireCloudLease()
         XCTAssertNil(noAccountLease, "iCloud: no account")
-        hold.release()
+        let operation = try XCTUnwrap(sent.first)
+        XCTAssertTrue(operation.isCancelled, "the upload itself is stopped")
+        operation.modifyRecordsResultBlock?(.failure(CKError(.operationCancelled)))   // as CloudKit ends one that was cancelled
         let cancelled = await push2.value
         XCTAssertFalse(cancelled, "no account cancels the save under way, as before")
     }
@@ -206,7 +213,7 @@ final class Item152IdentityFailureTests: XCTestCase {
         func makeEngine() async throws -> (engine: MonitoringEngine, cloud: CloudExfiltrator, store: EventStore) {
             let rig = try await verifiedRig()
             let store = EventStore(switchesForTesting: switches)
-            let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store, cloud: rig.cloud,
+            let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: rig.cloud,
                                                               camera: FakeCamera(),
                                                               entitlements: ProEntitlements(resolvedAs: .trial),
                                                               timing: timing))
@@ -225,9 +232,14 @@ final class Item152IdentityFailureTests: XCTestCase {
 
         let noAccount = try await makeEngine()
         noAccount.cloud.accountIdentityForTesting = { nil }
+        var waited = false
+        let waits = noAccount.engine.$pendingSweepWaiting.sink { if $0 { waited = true } }
         await noAccount.engine.retryPendingSync()
-        XCTAssertFalse(noAccount.engine.pendingSweepActive, "no account: the sweep ends at once, as before")
-        XCTAssertFalse(noAccount.engine.pendingSweepWaiting)
+        // The launch asks for a sweep too; one asked for during this one may have begun by now (1.17), and ends as well.
+        let over = await waitFor({ !noAccount.engine.pendingSweepActive }, timeout: 5)
+        XCTAssertTrue(over, "no account: the sweep ends, as before")
+        XCTAssertFalse(waited, "and waits for no follow-up pass")
+        waits.cancel()
     }
 
     // MARK: - Item 155's A1 (step 20): a sweep during a capture is not the event's last word
@@ -240,7 +252,7 @@ final class Item152IdentityFailureTests: XCTestCase {
     func testASweepDuringACaptureDoesNotMarkTheEventSyncedForGood() async throws {
         let rig = try await verifiedRig()
         defer { try? FileManager.default.removeItem(at: rig.directory) }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.enabledSensors = [.touch, .camera]
         settings.captureMode = .photo
         settings.cameraPosition = .front
@@ -322,6 +334,15 @@ final class Item152IdentityFailureTests: XCTestCase {
         await rig.cloud.refreshAccountState()
         XCTAssertTrue(rig.policy.verified, "a temporary status failure preserves the verification")
         XCTAssertTrue(rig.policy.isCurrent(lease), "a temporary status failure preserves the lease in flight")
+        // The same from iOS itself, as while the network changes: it can't tell which account there is, or doesn't answer (BACKLOG 290,
+        // the audit's 201 and 202).
+        rig.cloud.accountStatusForTesting = nil
+        let answers: [@MainActor () async throws -> CKAccountStatus] = [{ .couldNotDetermine }, { throw CKError(.networkFailure) }]
+        for (number, answer) in answers.enumerated() {
+            rig.cloud.accountStatusAnswerForTesting = answer
+            await rig.cloud.refreshAccountState()
+            XCTAssertTrue(rig.policy.isCurrent(lease), "iOS's answer \(number) preserves the lease in flight")
+        }
         XCTAssertEqual(rig.cloud.lastTransientFailure, CloudExfiltrator.TransientFailure(retryAfter: nil),
                        "on record for the sweep's follow-up")
         hold.release()
@@ -405,7 +426,7 @@ final class Item152IdentityFailureTests: XCTestCase {
     func testTheFirstSnapshotWithTheMediaCarriesTheUploadObligation() async throws {
         let rig = try await verifiedRig()
         defer { try? FileManager.default.removeItem(at: rig.directory) }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.enabledSensors = [.touch, .camera]
         settings.captureMode = .photo
         settings.cameraPosition = .front
@@ -540,7 +561,7 @@ final class Item152IdentityFailureTests: XCTestCase {
     func testTheSweepKeepsTheFirstLookupsWait() async throws {
         let rig = try await verifiedRig()
         defer { try? FileManager.default.removeItem(at: rig.directory) }
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.cloudBackup = true
         let store = EventStore(switchesForTesting: switches)
         var timing = EngineCharacterizationTests.fastTiming

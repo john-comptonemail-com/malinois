@@ -12,13 +12,13 @@ then, but its REC badge, the warning and iOS's camera dot cannot be seen until t
 said the screen is never blank while the camera is active and that recording is always indicated (BACKLOG 180's A4,
 DeepSeek-2 on `296bab0`; D3 and F5).
 
-The owner checked it on an iPhone 17 Pro with the App Store's 1.8.2 (2026-10-30): armed on a charger with the default
+The developer checked it on an iPhone 17 Pro with the App Store's 1.8.2 (2026-10-30): armed on a charger with the default
 tripwires, a tap to record, then the top edge covered: "whole screen went off, event log has the recording".
 
 ## Decision
 
 The Proximity tripwire keeps running during a capture, and the documents say what iOS does meanwhile: the README,
-SECURITY.md, the privacy policy and both copies of the review notes (the owner: "Say in the docs"). The app still
+SECURITY.md, the privacy policy and both copies of the review notes (the developer's ruling). The app still
 never blanks the screen itself while a camera runs, and no setting hides the indicators.
 
 ## Consequences

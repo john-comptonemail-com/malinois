@@ -2,18 +2,18 @@
 
 - **Superseded** by ADR 0104 (2026-11-21), which states the test alert, a full iCloud's refusal and the account state
   the screens read as they stand after round m7: round m7's change would have been this record's third amendment (the
-  owner's rule of 2026-11-01). This record keeps its decision as of round m6; the history is in BACKLOG item 252.
-- **Status:** accepted: the owner's rulings of 2026-11-20 on the test alert (ADR 0102's) and of 2026-11-21 ("a, wording
-  approved", on the look at round m3; BACKLOG item 252), as they stand after round m4. It replaces ADR 0102's two
-  amendments and the change round m4 would have made a third (the owner's rule of 2026-11-01); ADR 0102 keeps its
+  developer's rule of 2026-11-01). This record keeps its decision as of round m6; the history is in BACKLOG item 252.
+- **Status:** accepted: the developer's rulings of 2026-11-20 on the test alert (ADR 0102's) and of 2026-11-21
+  (on the look at round m3; BACKLOG item 252), as they stand after round m4. It replaces ADR 0102's two
+  amendments and the change round m4 would have made a third (the developer's rule of 2026-11-01); ADR 0102 keeps its
   decision as of round m3. How an iCloud refusal goes, which ADR 0101's decision 4 began, is stated here too. Each
   defect, the review that found it and the ruling: BACKLOG item 252 and `docs/verification/1.14-development.md`.
 - **Date:** 2026-11-21
-- **Amended:** 2026-11-21, round m5 (the owner: "a, wording approved" on the look at round m4; BACKLOG item 252): the
+- **Amended:** 2026-11-21, round m5 (the developer's ruling on the look at round m4; BACKLOG item 252): the
   button greyed wherever it is shown while the switch's change runs (decision 1); with no answer from iCloud, the line
-  claims nothing of iCloud's part, in the owner's words (decision 4); what clears and forgets a full iCloud's refusal,
+  claims nothing of iCloud's part, in the developer's words (decision 4); what clears and forgets a full iCloud's refusal,
   and its line while signed out (decision 5); an ended test's late record, and a record that got no answer (decision 6);
-  three stated limits. Again by round m6 (the owner: "a" on the look at round m5): iCloud's part alone among the
+  three stated limits. Again by round m6 (the developer's ruling on the look at round m5): iCloud's part alone among the
   outcomes (decision 4); the test's line too while signed out, the account state read again, and a failed lookup not
   counted (decision 5); a test ended with no newer test (decision 6); the same account's warning on its return; three
   stated limits.
@@ -23,7 +23,7 @@
 ## Context
 
 Nothing let the owner confirm that an alert from this iPhone reaches their other devices, and how each one shows it
-(item 252: the owner's proposal, from Mythos's advice). The alerts are the account's query subscriptions, one per record
+(item 252: the developer's proposal, from Mythos's advice). The alerts are the account's query subscriptions, one per record
 type, each with one fixed sentence (`CloudExfiltrator.makeSubscription`). Apple pushes them to every device on the
 account that has Malinois, whatever its version, and never to the device that wrote the record (Apple's QA1917; ADR
 0043); since 1.8 (74) that device's paired watch gets iCloud's copy too, beside the relay's, and keeps one entry for the
@@ -49,7 +49,7 @@ newer one.
    test's ID. `malinois-test-v2-sub`: every such record, the sentence "Test alert: Malinois alerts reach this device.",
    and a real alert's title, sound, wake and extension. The subscription is saved only by a test, after the alert setup
    (the tamper and disarm subscriptions, as an arm makes them), never by the setup itself, so its failure never reads as
-   the setup's; the switch's off removes it with the others, in the same operation, without counting it. The owner
+   the setup's; the switch's off removes it with the others, in the same operation, without counting it. The developer
    deploys the record type to CloudKit's Production schema before the release (`store/CLOUDKIT_SCHEMA_1_1.md`, Part 7);
    a deployed type cannot be removed.
 3. **As a real alert.** Both alert extensions, the iPhone's and the watch's, show a test Time Sensitive and never count
@@ -59,7 +59,7 @@ newer one.
    record type. The iPhone that sends it saves its last test's time, its last test record's name and the names of up to
    20 earlier ones not yet removed, and whether a test last found iCloud full; the watch saves the test's ID among the
    alerts it showed, to pair its two copies.
-4. **Each part where a real alert's would go** (the owner's (2)). The watch's part, through the relay, whenever a real
+4. **Each part where a real alert's would go** (the developer's (2)). The watch's part, through the relay, whenever a real
    alert would reach the watch: Pro, the switch on, a paired watch running Malinois; sent after iCloud's answer, by the
    link as it is then. iCloud's part when Pro, the switch on, backup on, iCloud available, the installation verified (or
    new events bound to the verified account, as the arm check has it) and a network; otherwise it is not tried, and the
@@ -67,7 +67,7 @@ newer one.
    the last test's line as it begins; once it has gone, the line says what went (both, iCloud's only, the watch's only,
    or neither), then why the rest did not, and "Sent at" names the time it went, not the tap's; when iCloud did not
    answer, it claims nothing of iCloud's part, which may have gone: "iCloud didn't answer. Try again in a minute.",
-   after "Sent to this iPhone's paired Apple Watch." when the watch's part went (the owner's words, 2026-11-21). The
+   after "Sent to this iPhone's paired Apple Watch." when the watch's part went (the developer's words, 2026-11-21). The
    watch shows the test's sentence with no time, never holds a test as owed, never sums one up, and drops one that is
    ten minutes stale.
 5. **A full iCloud's refusal.**
@@ -123,7 +123,7 @@ newer one.
   while this device's switch is on; Apple sees that a test was sent and when, as it does for a disarm; a test that
   arrives shows that the path works then, and Apple does not promise that every push is delivered; a reinstall, or a
   change to another iCloud account, leaves the last test record in the account it was written to (GPT-6-m4.6).
-- **Rare compound limits** (under the owner's rule of 2026-11-19; here and in BACKLOG item 252): a clock set back
+- **Rare compound limits** (under the developer's rule of 2026-11-19; here and in BACKLOG item 252): a clock set back
   between launches allows another test within the minute (gpt-6.2-astra-m.25); Apple keeps only the latest notification
   for an app while a device is offline, so a test sent then can take the place of a real alert not yet delivered (m.22,
   not observed); a paired watch running a version before 1.14 drops a test sent to it alone (m.16); a test counts among
@@ -145,7 +145,7 @@ newer one.
   in Settings only, or on the arming screen only; the test at the ordinary level; a test that wakes nothing (the watch
   would keep a quiet second entry); nothing sent when iCloud cannot take the test (real alerts still reach the watch);
   the test's subscription in the alert setup (its failure would fail the switch's on and show "not set up yet"); a
-  test's refusal not saved across a launch (the simpler rule, put to the owner on 2026-11-21 and not chosen: after a
+  test's refusal not saved across a launch (the simpler rule, put to the developer on 2026-11-21 and not chosen: after a
   relaunch a full iCloud that only a test met would be off the arm check); the account's name saved beside the refusal
   (it would then be in the iPhone's settings, which a device backup carries; the verified account is the only one a
   refusal can come from).

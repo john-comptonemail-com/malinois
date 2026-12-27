@@ -72,6 +72,12 @@ final class ClockWatch {
         }
     }
 
+    #if DEBUG
+    /// The device clock has moved by `seconds` since the last look, as iOS Settings or false network time moves it: the engine's own
+    /// watch runs on the real clocks, which no test can move (BACKLOG 290).
+    func clockMovedForTesting(by seconds: TimeInterval) { reference?.wall -= seconds }
+    #endif
+
     /// Pure (unit-tested): the jump in whole seconds, or nil under `threshold`.
     nonisolated static func jump(wallElapsed: TimeInterval, steadyElapsed: TimeInterval) -> Int? {
         let drift = wallElapsed - steadyElapsed

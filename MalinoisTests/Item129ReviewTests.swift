@@ -113,21 +113,18 @@ final class Item129ReviewTests: XCTestCase {
         return relaunched.events
     }
 
-    // MARK: - F2: a calibration tick queued before a disarm
+    // MARK: - F2: a calibration that ends as the phone is disarmed
 
-    /// The calibration timer's tick hands its work to the main actor, and a disarm can come in between: the PIN that
-    /// stops a crash-recovery re-arm, entered as calibration ends. The tick used to finish calibration after the
-    /// disarm: the sensors and the heartbeat started, an "armed" record went into the log, the camera warmed, and the
-    /// armed marker the disarm had removed was planted again, so the next launch would have recorded an interruption
-    /// and re-armed by itself. Now a tick queued before a disarm does nothing. Driven through the engine's real timer,
-    /// read by reflection; the disarm runs before the tick's queued work gets a turn.
-    func testATickQueuedBeforeADisarmStartsNoWatch() throws {
+    /// The PIN that stops a crash-recovery re-arm, entered as calibration ends. The timer's tick handed its work on once, and a disarm could come in between:
+    /// it finished calibration after the disarm. The sensors and the heartbeat started, an "armed" record went into the log, the camera warmed, and the
+    /// armed marker the disarm had removed was planted again, so the next launch would have recorded an interruption and re-armed by itself. Since BACKLOG
+    /// 290's stage 6 a tick does its work itself, so a timer that the disarm has stopped, its time run out, starts nothing.
+    func testATimerThatTheDisarmStoppedStartsNoWatch() throws {
         let rig = calibratingRig()
         let timer = try calibrationTimer(of: rig.engine)
         let recordsBefore = Set(rig.store.events.map(\.id))
         Thread.sleep(forTimeInterval: 0.35)   // calibration's time runs out while the main actor is held
-        timer.fire()          // the real tick: its work is queued for the main actor
-        rig.engine.disarm()   // before that work gets a turn
+        rig.engine.disarm()   // before the tick
         XCTAssertFalse(timer.isValid, "disarm invalidates the actual calibration timer synchronously")
         let warmUpsAtDisarm = rig.camera.warmUps.count
         pump(until: { false }, timeout: 0.5)
@@ -141,8 +138,8 @@ final class Item129ReviewTests: XCTestCase {
                      "no armed marker, which would make the next launch re-arm by itself")
     }
 
-    /// The guard, and the second half of the fix: a calibration finishes its watch once. Two ticks queued past the
-    /// end, with the main actor held across both, used to finish it twice, the second warming the camera again.
+    /// A calibration finishes its watch once. Two ticks past the end, with the main actor held across both, used to finish it twice, the second warming the
+    /// camera again.
     func testACalibrationFinishesItsWatchOnce() throws {
         let rig = calibratingRig()
         let timer = try calibrationTimer(of: rig.engine)
@@ -187,7 +184,7 @@ final class Item129ReviewTests: XCTestCase {
     }
 
     private func makeRig(timing: EngineTiming, _ configure: (AppSettings) -> Void) -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         configure(settings)

@@ -35,7 +35,7 @@ final class Item144MotionStallTests: XCTestCase {
     }
 
     private func makeRig() -> Rig {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.responseMode = .alert

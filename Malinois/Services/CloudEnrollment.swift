@@ -57,7 +57,7 @@ final class CloudEnrollment: ObservableObject {
 
     /// Explains a local upload hold using already-known state, without prompting or resolving iCloud.
     func uploadHoldReason(for event: Event) -> UploadHoldReason? {
-        guard !event.isMirrored, event.cloudSyncState != .synced else { return nil }
+        guard !event.isMirrored, event.cloudSyncState != .synced, !event.staysByItsKind else { return nil }
         if event.keptLocal == true { return .backupOff }   // item 115, ADR 0097: marked to stay on this phone
         guard let state else { return isDamaged ? .damaged : .unavailable }
         guard let owner = state.owners[event.id.uuidString], !owner.isEmpty else { return .unknownAccount }
@@ -87,7 +87,13 @@ final class CloudEnrollment: ObservableObject {
     }
 
     @Published private(set) var verified = false
-    @Published private(set) var notice = "Verify this installation in Settings before using iCloud. Local monitoring remains available."
+    /// The line above Verify on Settings' iCloud page; before a first verification, what it is for (A16; the owner, 2026-12-22).
+    @Published private(set) var notice = CloudEnrollment.notVerifiedYetNotice
+    static let notVerifiedYetNotice = "Verify iCloud access before anything can upload. Monitoring works without it."
+    /// The same while iCloud names another account than the verified one: "Verify" alone would send everything there (W9; the owner,
+    /// 2026-12-22: "Approve both").
+    static let otherAccountNotice = "iCloud is paused: this iPhone is signed in to another iCloud account than the one you verified. "
+        + "Sign in to your own again, or verify this one."
     private let file: URL
     private let authenticate: @MainActor (String) async -> Bool
     private let guidedAccess: @MainActor () -> Bool
@@ -154,7 +160,7 @@ final class CloudEnrollment: ObservableObject {
         guard noteAccount(account) else { return nil }
         verified = state?.account == account
         guard verified else {
-            notice = "iCloud is paused. Verify this installation and account in Settings; your local evidence is kept."
+            notice = state?.account?.isEmpty == false ? Self.otherAccountNotice : Self.notVerifiedYetNotice
             return nil
         }
         notice = Self.verifiedNotice
@@ -222,6 +228,9 @@ final class CloudEnrollment: ObservableObject {
     /// until Guided Access ends (BACKLOG 44), so `deviceAuthentication` refuses at once.
     static let guidedAccessNotice = "Verification did not complete: Guided Access was on. Local monitoring remains available."
 
+    /// The device-owner check on its own, for a change that is not this file's: turning iCloud backup off (item 115).
+    func ownerConfirms(_ reason: String) async -> Bool { await authenticate(reason) }
+
     /// Explicit foreground enrollment. A changed account, cancellation, or failed durable write grants nothing.
     func enroll(account: String, resolve: @escaping @MainActor () async -> String?) async -> Bool {
         guard !Task.isCancelled, !authenticating, !account.isEmpty, load() else { return false }
@@ -277,21 +286,24 @@ final class CloudEnrollment: ObservableObject {
     /// `Event.keptLocal`, still never uploads it.
     var holdsNewEventsLocal: () -> Bool = { false }
 
-    /// Whether an event recorded now is held on this device, tied to no account (`newEventsBindToVerifiedAccount`): a
-    /// different account was seen since the grant, or iCloud backup is off or not known.
-    private var holdsNewEvents: Bool {
-        captureHeld || state?.observedDifferentAccount != nil || holdsNewEventsLocal()
+    /// Whether this installation was verified, and no other account has been seen since: while iCloud has not named the
+    /// account again (`verified` false), it only waits, offline or after a relaunch, with nothing to verify (item 278's
+    /// A5). Whatever iCloud backup is. Presentation only; it grants nothing.
+    var grantStands: Bool {
+        guard let account = state?.account, !account.isEmpty else { return false }
+        return !captureHeld && state?.observedDifferentAccount == nil
     }
+
+    /// Whether iCloud has named another account than the one verified here, and not that one again since: new events are tied to
+    /// no account. Presentation only.
+    var anotherAccountSeen: Bool { state?.account?.isEmpty == false && !grantStands }
 
     /// Whether an event recorded now is tied to this installation's verified account, so it uploads once iCloud names
     /// that account again, with no new verification (item 140's codex-1): true while a verified installation waits
     /// for iCloud, offline or after a relaunch. False before the first verification, after another account was seen,
     /// and while iCloud backup is off or its switch cannot be read: Malinois does not upload those events. Presentation
     /// only; it grants nothing.
-    var newEventsBindToVerifiedAccount: Bool {
-        guard let account = state?.account, !account.isEmpty else { return false }
-        return !holdsNewEvents
-    }
+    var newEventsBindToVerifiedAccount: Bool { grantStands && !holdsNewEventsLocal() }
 
     /// Registers ownership at capture time, never opportunistically when an upload is attempted. A binding that cannot be
     /// written then (a full disk) or read (before the first unlock) is owed, and written later to the account in force at
@@ -415,18 +427,22 @@ final class CloudEnrollment: ObservableObject {
     /// its upload history unknown (`restoredHolds`; item 166's codex-29), in the same write as its binding, so no kill
     /// can leave one without the other (codex-31). A record whose binding is owed (`owedBindings`: its write failed) is
     /// this phone's, bound at capture, not restored: this write carries its binding to the account in force then
-    /// (GPT-6-d.5).
-    func holdRestoredEvents(_ events: [Event]) {
-        guard load(), var next = state, !next.migrationSeeded else { return }
+    /// (GPT-6-d.5). Answers the time of the newest record it held, once it is saved and where no account was verified: what a log
+    /// put back by a restore has (BACKLOG 290's number 31); nil otherwise.
+    @discardableResult
+    func holdRestoredEvents(_ events: [Event]) -> Date? {
+        guard load(), var next = state, !next.migrationSeeded else { return nil }
         var restored = next.restoredHolds ?? []
+        var newest: Date?
         for event in events where !event.isMirrored && next.owners[event.id.uuidString] == nil
             && owedBindings[event.id] == nil {
             next.owners[event.id.uuidString] = ""
             restored.insert(event.id.uuidString)
+            newest = max(newest ?? .distantPast, max(event.startDate, event.endDate))
         }
         next.restoredHolds = restored.isEmpty ? nil : restored
         next.migrationSeeded = true
-        _ = commit(next)
+        return commit(next) && next.account == nil ? newest : nil
     }
 
     /// Whether this phone cannot know where its own record `event` went (item 166's codex-29): one the restore's rebuild

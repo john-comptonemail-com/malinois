@@ -35,7 +35,7 @@ final class Item152DisarmFoldTests: XCTestCase {
 
     /// Touch, Power and the camera; one still per trigger; no delay before the watch goes live.
     private func sensorRig() -> (engine: MonitoringEngine, camera: FakeCamera, store: EventStore) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.enabledSensors = [.touch, .camera, .power]
         settings.captureMode = .photo
         settings.cameraPosition = .front

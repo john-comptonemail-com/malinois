@@ -11,14 +11,14 @@ The owner's other devices learn of a trip from a CloudKit subscription push. The
 fixed when the subscription is made ("Tamper detected on your device."; "Malinois was disarmed on
 one of your devices."), because every custom field of the records is encrypted (`encryptedValues`,
 item 19): no push can carry them and no subscription predicate can split on them. So a Vision trip
-that may be a shadow or a cat sounded like a touch (the owner, 2026-09-08, item 76), and no alert
+that may be a shadow or a cat sounded like a touch (the developer, 2026-09-08, item 76), and no alert
 said which phone or which tripwire.
 
-Three options were put to the owner on 2026-09-13 (item 77's thinking-through): (a) a plaintext
+Three options were put to the developer on 2026-09-13 (item 77's thinking-through): (a) a plaintext
 alert-class field and a second subscription, which leaks one bit per event to the platform; (b) a
 Notification Service Extension on the receiving iPhone that fetches the encrypted record and words
-the alert; (c) leave it. Ruled: (b). On 2026-09-28 the owner ruled its details "all as
-recommended": a Vision-only trip is a banner without sound, every other tamper alert is Time
+the alert; (c) leave it. Ruled: (b). On 2026-09-28 the developer ruled its details:
+a Vision-only trip is a banner without sound, every other tamper alert is Time
 Sensitive, the disarm alert names the device, the drafts are the wording, and it ships once a
 second iPhone on the account has run one real trip of each kind.
 
@@ -39,7 +39,7 @@ second iPhone on the account has run one real trip of each kind.
    "The camera saw movement." without sound at the ordinary level; every other tamper alert (a
    trip, an interruption, a wrong PIN) keeps its sound and is Time Sensitive; the disarm alert names
    the device; every title names the device (so the disarm body says it once, "Malinois was disarmed.":
-   the owner's ruling of 2026-09-28).
+   the developer's ruling of 2026-09-28).
 4. **Fail loud.** No record in the push, a failed or slow fetch (20 seconds of the extension's
    30), a record type it does not know, or iOS ending the extension: the alert shows as sent. A
    failure never silences an alert, and a receiver without the extension (1.3.x) shows the push as

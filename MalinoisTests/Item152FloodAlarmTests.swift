@@ -27,8 +27,8 @@ final class Item152FloodAlarmTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// The alarm's window in these tests (`alertDuration`, no siren ramp).
-    private let window = EngineCharacterizationTests.fastTiming.alertDuration
+    /// The alarm's window in these tests (`alertDuration`, no siren ramp): long enough that no trip of `keepTripping` comes after it on a slow Mac.
+    private let window: TimeInterval = 1
 
     private func waitFor(_ condition: () -> Bool, timeout: TimeInterval) async -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
@@ -45,7 +45,8 @@ final class Item152FloodAlarmTests: XCTestCase {
     private func floodUnderWay(alarmOnSuspectedAttack: Bool, response: ResponseMode) async -> MonitoringEngine {
         var timing = EngineCharacterizationTests.fastTiming
         timing.sustainedIdleClear = 30
-        let settings = AppSettings()
+        timing.alertDuration = window
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.jammingResponse = alarmOnSuspectedAttack
@@ -83,27 +84,27 @@ final class Item152FloodAlarmTests: XCTestCase {
 
     // MARK: - Lead 5
 
-    /// The setting off: the alarm the onset raised stays up while the flood goes on, and fades once the trips stop.
-    func testCoalescedFloodTripsKeepARunningAlarmUp() async {
+    /// The setting off: the alarm the onset raised stays up while the flood goes on, and fades once the trips stop. The same one, by its number: since a faded one
+    /// comes back with the next trip, one that is up says nothing of whether it stayed.
+    func testCoalescedFloodTripsKeepARunningAlarmUp() async throws {
         let engine = await floodUnderWay(alarmOnSuspectedAttack: false, response: .alert)
         engine.handleTrip(.motion)   // coalesced
-        XCTAssertTrue(engine.alertActive, "the alarm is up")
-        await keepTripping(engine, for: window * 4)
-        XCTAssertTrue(engine.alertActive, "still up while the flood goes on")
+        let first = try XCTUnwrap(engine.alarm.up?.number, "the alarm is up")
+        await keepTripping(engine, for: window * 2.5)
+        XCTAssertEqual(engine.alarm.up?.number, first, "still up while the flood goes on")
         let faded = await waitFor({ !engine.alertActive }, timeout: window * 4)
         XCTAssertTrue(faded, "it fades once the trips stop")
         engine.disarm()
     }
 
-    /// A coalesced trip extends a running alarm only: once it has faded, another does not start it again (the
-    /// owner's ruling: "they extend the running alarm").
-    func testACoalescedTripDoesNotRestartAFadedAlarm() async {
+    /// An alarm that has faded comes back with the next coalesced trip: the phone was put down for a moment, and is handled again (BACKLOG 290, the response page's
+    /// change 7; from 1.8.2 to 1.16 it stayed off). Red: it did.
+    func testACoalescedTripBringsAFadedAlarmBack() async {
         let engine = await floodUnderWay(alarmOnSuspectedAttack: false, response: .alert)
         let faded = await waitFor({ !engine.alertActive }, timeout: window * 4)
         XCTAssertTrue(faded, "faded with no trip")
         engine.handleTrip(.motion)   // coalesced
-        await pause(window / 2)
-        XCTAssertFalse(engine.alertActive, "not started again")
+        XCTAssertTrue(engine.alertActive, "back")
         engine.disarm()
     }
 
@@ -115,11 +116,16 @@ final class Item152FloodAlarmTests: XCTestCase {
         engine.disarm()
     }
 
-    /// Control: with "Alarm on suspected attack" on, the flood's escalation already kept the warning up (unchanged).
-    func testWithTheSettingOnTheEscalationKeepsItUp() async {
-        let engine = await floodUnderWay(alarmOnSuspectedAttack: true, response: .alert)
-        await keepTripping(engine, for: window * 4)
-        XCTAssertTrue(engine.alertActive, "kept up by the flood's escalation")
-        engine.disarm()
+    /// With "Alarm on suspected attack" on, the flood's escalation keeps the warning up, the same one, in Alert and in Stealth, where only an attack shows one.
+    func testWithTheSettingOnTheEscalationKeepsItUp() async throws {
+        for response in [ResponseMode.alert, .stealth] {
+            let engine = await floodUnderWay(alarmOnSuspectedAttack: true, response: response)
+            engine.handleTrip(.motion)   // coalesced
+            XCTAssertEqual(engine.escalation, .flood, "\(response): a flood's - a control")
+            let first = try XCTUnwrap(engine.alarm.up?.number)
+            await keepTripping(engine, for: window * 2.5)
+            XCTAssertEqual(engine.alarm.up?.number, first, "\(response): kept up by the flood's escalation")
+            engine.disarm()
+        }
     }
 }

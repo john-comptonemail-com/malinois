@@ -12,8 +12,7 @@
 //  every install has Pro — free, permanently. A first launch writes a membership marker (a
 //  synchronizable Keychain item, so it follows the owner to a new phone) and the trial below is
 //  dormant. The build that closes the program flips the flag; members keep Pro for good, and
-//  only installs after that see the trial and the paywall. Buying during Early-Access adds
-//  nothing — it is support, and the screen says so. `proActive` is the single boolean the rest
+//  only installs after that see the trial. `proActive` is the single boolean the rest
 //  of the app consults; the
 //  `AppSettings` extension at the bottom turns it into the
 //  "effective" (Pro-aware) config used at arm time — the "store intent, clamp at use" rule
@@ -24,14 +23,15 @@
 //  only whether evidence survives (cloud), travels (cross-device), and is richer (multi-cam,
 //  longer clips, audio sensor) is gated — and every downgrade is surfaced by the UI.
 //
+//  Malinois has no paid part any more (ADR 0128): no screen names Pro, sells it or opens a purchase,
+//  and every install has all of it. The check stays here, with the program open, until a later release
+//  takes it out with the gates that ask it. People did buy Pro, and their purchase still counts; nothing
+//  waits for the App Store's answer on it. `purchase()`, `restore()` and `product` have no caller on a screen.
+//
 
 import Foundation
 import StoreKit
 import UserNotifications
-
-/// The Pro capabilities — all unlocked together by the single purchase. Used for messaging
-/// and to lead the paywall with whichever feature the user tapped (no per-feature purchases).
-enum ProFeature { case cloudBackup, crossDevicePush, multiCam, extendedVideo, audioSensor, visionSensor }
 
 @MainActor
 final class ProEntitlements: ObservableObject {
@@ -43,7 +43,7 @@ final class ProEntitlements: ObservableObject {
     nonisolated static let trialDays = 30
 
     /// `.earlyAccess`: Pro, free, permanently — an install made while the program was open
-    /// (BACKLOG 66). Distinct from `.pro` (a purchase) so the screens can say which it is.
+    /// (BACKLOG 66). Distinct from `.pro` (a purchase).
     enum Status: Equatable { case free, trial, pro, earlyAccess }
 
     /// Whether Early-Access is admitting new installs. Ships `true` in 1.3 (owner ruling
@@ -158,7 +158,7 @@ final class ProEntitlements: ObservableObject {
 
     // MARK: - Public API
 
-    /// Load product metadata for the paywall sheet.
+    /// Load product metadata, which no screen shows any more (ADR 0128).
     func loadProduct() async {
         product = try? await Product.products(for: [Self.productID]).first
     }
@@ -291,7 +291,7 @@ final class ProEntitlements: ObservableObject {
         }
     }
 
-    /// Backs the required "Restore Purchases" button. StoreKit 2 restores automatically via
+    /// Backed the purchase screen's Restore button, gone with it (ADR 0128). StoreKit 2 restores automatically via
     /// `currentEntitlements`; `AppStore.sync()` forces a refresh from the App Store.
     func restore() async {
         try? await AppStore.sync()

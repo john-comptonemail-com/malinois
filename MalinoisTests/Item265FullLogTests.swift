@@ -60,8 +60,9 @@ final class Item265FullLogTests: XCTestCase {
     }
 
     /// -2 and question 4: a long flood on a full log takes the owner's disarm records first, then other devices' copies,
-    /// then older flood rows, then its own later photos; no other older row goes. Red: copies, then flood rows, then its
-    /// own photos, the owner's records never.
+    /// then flood rows, older ones and its own later photos; no other older row goes. Red: copies, then flood rows, then its
+    /// own photos, the owner's records never. Since 1.17 the flood rows are thinned out together over their time, where the oldest went first
+    /// (BACKLOG 290): each flood's first and last stay longest.
     func testALongFloodTakesTheOwnersRecordsThenCopiesThenFloodRows() throws {
         let owners = (0..<30).map { row($0, owner: true) }
         let copies = (30..<60).map { row($0, copyFrom: "iPad") }
@@ -74,10 +75,12 @@ final class Item265FullLogTests: XCTestCase {
         XCTAssertEqual(ids(store, of: copies), Set(copies.map(\.id)), "the copies still there")
         for n in 30..<120 { flood.append(store.add(row(1_000 + n, session: session, flood: true))) }
         XCTAssertEqual(ids(store, of: copies), [], "then the copies")
-        XCTAssertEqual(ids(store, of: floods), [], "then older flood rows")
         XCTAssertEqual(ids(store, of: others), Set(others.map(\.id)), "no other older row")
-        XCTAssertEqual(ids(store, of: flood), Set((flood.prefix(50) + flood.suffix(40)).map(\.id)),
-                       "its first 50, and its later photos replacing one another once the cheaper rows were gone")
+        XCTAssertEqual(ids(store, of: floods).count + ids(store, of: flood).count, 90, "then flood rows alone, sixty of them")
+        XCTAssertTrue(ids(store, of: flood).isSuperset(of: (flood.prefix(50) + flood.suffix(1)).map(\.id)), "its first 50 stay, and its newest")
+        XCTAssertTrue(ids(store, of: floods).isSuperset(of: [floods[0].id, floods[29].id]), "and the older flood's ends")
+        XCTAssertLessThan(ids(store, of: floods).count, 20, "thinned out")
+        XCTAssertLessThan(ids(store, of: Array(flood.dropFirst(50))).count, 60, "and so are its own later photos")
         XCTAssertEqual(incidents(store).count, 500)
     }
 
@@ -236,13 +239,14 @@ final class Item265FullLogTests: XCTestCase {
         XCTAssertNil(store.events.first { $0.id == ended[0].id })
     }
 
-    /// A control: disarmed, the order is today's but for owner records: flood rows first.
+    /// A control: disarmed, the order is today's but for owner records: flood rows first, since 1.17 one with the closest neighbours, and neither end.
     func testDisarmedTheOrderIsTodays() throws {
         let synced = (0..<400).map { row($0) }
         let floods = (400..<500).map { row($0, flood: true) }
         let store = try makeStore(oldestFirst: synced + floods)
         store.add(row(2_000))
-        XCTAssertNil(store.events.first { $0.id == floods[0].id }, "the oldest flood row")
+        XCTAssertEqual(ids(store, of: floods).count, 99, "one flood row")
+        XCTAssertTrue(ids(store, of: floods).isSuperset(of: [floods[0].id, floods[99].id]), "and no end")
         XCTAssertEqual(ids(store, of: synced), Set(synced.map(\.id)))
     }
 
@@ -429,7 +433,7 @@ final class Item265FullLogTests: XCTestCase {
     }
 
     private func makeEngine(store: EventStore, pro: Bool) -> MonitoringEngine {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         settings.enabledSensors = [.touch]

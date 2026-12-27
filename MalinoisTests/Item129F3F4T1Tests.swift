@@ -42,7 +42,7 @@ final class Item129F3F4T1Tests: XCTestCase {
     /// Touch, Power and the camera; one still per trigger; no delay before the watch goes live;
     /// the camera cold between captures.
     private func sensorRig() -> (engine: MonitoringEngine, camera: FakeCamera, store: EventStore) {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.enabledSensors = [.touch, .camera, .power]
         settings.captureMode = .photo
         settings.cameraPosition = .front
@@ -178,7 +178,7 @@ final class Item129F3F4T1Tests: XCTestCase {
     func testDownloadedEvidenceIsHeldToTheMediaByteLimit() async throws {
         let store = EventStore()
         store.mediaBudgetForTesting = 8
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(), eventStore: store,
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
                                                           entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
@@ -230,10 +230,11 @@ final class Item129F3F4T1Tests: XCTestCase {
         let cases: [(permission: AVAuthorizationStatus, notice: String?, warms: Bool)] = [
             (.notDetermined, nil, false),
             (.denied, "Camera access is denied", true),
+            (.restricted, "Camera access is denied", true),   // Screen Time or a company profile (BACKLOG 290, the audit's 28)
             (.authorized, nil, true),
         ]
         for (permission, notice, warms) in cases {
-            let settings = AppSettings()
+            let settings = AppSettings(alarm: true)
             settings.gracePeriodSeconds = 0
             settings.requireGuidedAccess = false
             settings.enabledSensors.insert(.camera)

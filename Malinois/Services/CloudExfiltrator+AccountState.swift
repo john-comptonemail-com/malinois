@@ -115,17 +115,34 @@ extension CloudExfiltrator {
         #if DEBUG
         if let accountStatusAnswerForTesting { return try await accountStatusAnswerForTesting() }
         #endif
-        guard let container else { return nil }
+        guard let ask = accountStatusQuestion() else { return nil }
         return try await Self.awaitWithDeadline(
             Self.accountStatusDeadline,
             onDeadline: { Log.cloud.error("accountStatus stalled past \(Self.accountStatusDeadline, privacy: .public)s — treating as an error state") },
             timeoutError: CKError(.networkFailure),
-            start: { resume in
-                container.accountStatus { status, error in
-                    if let error { resume(.failure(error)) } else { resume(.success(status)) }
-                }
-            })
+            start: ask)
     }
+
+    /// The question to iOS, or a test's in its place; nil with no container.
+    private func accountStatusQuestion() -> ((@escaping @Sendable (Result<CKAccountStatus, Error>) -> Void) -> Void)? {
+        #if DEBUG
+        if let accountStatusAskForTesting { return accountStatusAskForTesting }
+        #endif
+        guard let container else { return nil }
+        return { resume in
+            container.accountStatus { status, error in
+                if let error { resume(.failure(error)) } else { resume(.success(status)) }
+            }
+        }
+    }
+
+    #if DEBUG
+    /// Test-only (BACKLOG 290, the audit's 13, 16, 18 and 195): what every limit that `awaitWithDeadline` waits is multiplied by, and
+    /// both of `awaitWithStallDeadline`'s. At 0.05 a limit of 20 s is 1 s and one of 600 s is 30 s, so a test need not wait the real
+    /// time and still tells one limit from another, which it couldn't if it put a limit of its own in their place. Set on the main
+    /// thread only, and back to 1 in tearDown.
+    nonisolated(unsafe) static var deadlineScaleForTesting: Double = 1
+    #endif
 
     /// Whether one test alert's iCloud part met error 36 at any step (Q8 A): read before each reply is reduced to a yes or
     /// a no. CloudKit's blocks can note it on their own queue: behind a lock.

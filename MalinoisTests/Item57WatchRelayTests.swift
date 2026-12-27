@@ -11,6 +11,7 @@
 //  the change, red at that commit (against compile-only stubs).
 //
 
+import WatchConnectivity
 import XCTest
 @testable import Malinois
 
@@ -59,7 +60,7 @@ final class Item57WatchRelayTests: XCTestCase {
     func testTheRelaySendsEachNewEventOnce() {
         let store = EventStore()
         store.add(event())
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.notifyOtherDevices = true
         var sent: [WatchAlertMessage] = []
         let relay = WatchAlertRelay(store: store, settings: settings,
@@ -79,7 +80,7 @@ final class Item57WatchRelayTests: XCTestCase {
 
     private func makeRelay(_ entitlements: ProEntitlements, store: EventStore,
                            into sent: @escaping (WatchAlertMessage) -> Void) -> WatchAlertRelay {
-        let settings = AppSettings()
+        let settings = AppSettings(alarm: true)
         settings.notifyOtherDevices = true
         let relay = WatchAlertRelay(store: store, settings: settings, entitlements: entitlements, send: sent)
         relay.start()
@@ -102,6 +103,25 @@ final class Item57WatchRelayTests: XCTestCase {
         let trip = event()
         store.add(trip)
         XCTAssertEqual(sent.map(\.eventID), [record.id, trip.id], "and the relay goes on as before")
+        withExtendedLifetime(relay) {}
+    }
+
+    /// Malinois was closed while armed, and its next start puts the interruption on the record before the Pro check has answered: the
+    /// alert for the watch waits, and goes out once the app's own check says that Pro is on. The check has to know the answer before it
+    /// says that it has one; the other way round the alert would be thrown away as if this iPhone had no Pro. The tests above answer
+    /// the check themselves (BACKLOG 290, the audit's 108).
+    func testAnInterruptionHeldForTheAppsOwnProCheckIsSentWhenItSettles() async {
+        defer { KeychainService.clearEarlyAccessMemberForTesting() }
+        let store = EventStore()
+        let entitlements = ProEntitlements.unresolvedForTesting()
+        entitlements.purchaseCheckForTesting = { false }   // StoreKit's walk finds no purchase: Early-Access alone
+        var sent: [WatchAlertMessage] = []
+        let relay = makeRelay(entitlements, store: store) { sent.append($0) }
+        let record = Event(startDate: Date(), endDate: Date(), triggeredSensors: [], interrupted: true)
+        store.add(record)
+        XCTAssertTrue(sent.isEmpty, "- a control: not before the check has answered")
+        await entitlements.refresh()
+        XCTAssertEqual(sent.map(\.eventID), [record.id], "sent once the app's own check has settled")
         withExtendedLifetime(relay) {}
     }
 
@@ -158,12 +178,36 @@ final class Item57WatchRelayTests: XCTestCase {
     func testTheAppStartsTheRelayBeforeTheEngine() throws {
         UserDefaults.standard.set(0.5, forKey: "com.malinois.armedSession.brightness")   // armed, never disarmed
         var sent: [WatchAlertMessage] = []
-        let services = MalinoisApp.makeServices(settings: AppSettings(), entitlements: ProEntitlements(resolvedAs: .trial),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .trial),
                                                 relaySend: { sent.append($0) })
         TestIsolation.track(services.engine)
         let interruption = try XCTUnwrap(services.eventStore.events.first { $0.interrupted == true },
                                          "the engine records the interruption at launch")
         XCTAssertTrue(sent.contains { $0.eventID == interruption.id && $0.kind == .tamper },
                       "and the relay, already listening, sends it to the watch")
+    }
+
+    /// The installed app's launch gives the relay no sender: the relay switches the link to the watch on, as the one that
+    /// WatchConnectivity answers to, and each alert goes into that link. Without any of it the owner's watch hears nothing from an
+    /// iPhone that has no internet, and nothing says so. Every other test puts a sender of its own in the link's place (BACKLOG 290,
+    /// the audit's 110, 111, 114 and 115).
+    func testTheLaunchsOwnRelaySwitchesTheWatchLinkOnAndSendsThroughIt() throws {
+        let activations = try WatchActivations()
+        WatchLink.shared.becameInactive()   // it holds what it is given, whatever ran before
+        defer {
+            WatchLink.shared.becameInactive()
+            activations.end()
+        }
+        UserDefaults.standard.set(0.5, forKey: "com.malinois.armedSession.brightness")   // armed, never disarmed
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .trial))
+        TestIsolation.track(services.engine)
+        XCTAssertEqual(activations.asks, 1, "the launch switches the link to the watch on")
+        XCTAssertTrue(WCSession.default.delegate === WatchLink.shared, "and WatchConnectivity answers to that link")
+        let interruption = try XCTUnwrap(services.eventStore.events.first { $0.interrupted == true },
+                                         "- a control: the engine records the interruption at launch")
+        let session = StandInWatchSession()
+        session.ready = true
+        WatchLink.shared.activationCompleted(.activated, on: session)   // the link is up, a watch with Malinois at its other end
+        XCTAssertTrue(session.queued.contains(interruption.id), "the alert about the interruption goes to the watch")
     }
 }

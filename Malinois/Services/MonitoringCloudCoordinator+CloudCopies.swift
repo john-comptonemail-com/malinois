@@ -130,6 +130,8 @@ extension MonitoringCloudCoordinator {
             }
             cloudReuploadCount = requeued
             refreshCloudReuploadNotice()
+            // On the record too, for Home's line goes at the next ARM (BACKLOG 290's number 25).
+            logStateChange(Event.LogNews.copiesMissing(requeued, backupOn: settings.cloudBackup).kind)
             Log.engine.warning("Cloud copies missing (\(gone.count, privacy: .public) of \(sample.count + rest.count, privacy: .public)); requeued \(requeued, privacy: .public)")
             sweepAfterTheRunningOne()   // a sweep running now chose its records before these (round d3, as GPT-6-d.2)
         case .differentAccount where found:

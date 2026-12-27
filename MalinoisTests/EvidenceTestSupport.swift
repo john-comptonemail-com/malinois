@@ -270,6 +270,8 @@ struct TestAttestationShape {
     var coseKey: ((Data) -> EvidenceCBOR)?
     /// Entries after the intermediate in the certificate list.
     var extraCertificates: [EvidenceCBOR] = []
+    /// Apple's receipt beside the certificates, which no check reads: Apple's own has some 4,000 bytes.
+    var receipt = Data()
 }
 
 extension TestAttestationChain {
@@ -286,7 +288,7 @@ extension TestAttestationChain {
         let object = TestCBOR.map([
             ("fmt", .text(shape.format)),
             ("attStmt", TestCBOR.map([("x5c", .array([.bytes(leafDER), .bytes(intermediateDER)] + shape.extraCertificates)),
-                                      ("receipt", .bytes(Data()))])),
+                                      ("receipt", .bytes(shape.receipt))])),
             ("authData", .bytes(authData)),
         ])
         return TestCertifiedKey(key: key, keyID: keyID, statement: statementBytes, attestation: TestCBOR.encode(object))

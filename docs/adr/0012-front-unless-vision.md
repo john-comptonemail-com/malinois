@@ -18,11 +18,11 @@ From 1.2 to 1.3 (40) the default camera was Auto: rear while the phone lay face 
 otherwise, re-resolved at each capture. It was chosen so a face-down phone did not photograph
 the desk and so the Vision tripwire had a lens that saw the room. 1.3 (40) added a cue for
 Rear — a screen touch among the triggering sensors switches to the front lens — and the
-owner's device leg showed it to be a toss-up: a tap that jostles the phone trips motion first,
+developer's device leg showed it to be a toss-up: a tap that jostles the phone trips motion first,
 the trigger fires on that instant's sensors, and the touch folds into the running capture with
 no lens change.
 
-The owner's ruling (2026-09-05): "In most use cases, the front camera is going to have the
+The developer's ruling (2026-09-05): "In most use cases, the front camera is going to have the
 most utility. Anyone proactively enabling Vision will also encounter the capture modes. Rear
 capture is really only ever useful with vision on, used as a Haven-type security cam setup.
 Overall, I want the defaults to cover the majority of use cases."
@@ -45,7 +45,7 @@ Overall, I want the defaults to cover the majority of use cases."
 - A new install captures whoever handles the phone. With the default 3-second clip, a
   face-down phone still gets the face: the front lens sweeps up as the phone is flipped. In
   photo mode a face-down lift is a black frame where Auto's rear shot might have shown a torso;
-  photo is the low-data option and the owner accepted that.
+  photo is the low-data option and the developer accepted that.
 - A Vision-less owner who props the phone screen-to-wall loses Rear; the README says so.
 - Existing installs on Auto without Vision migrate to Front at the first launch of 41.
 - Not done: the "second look" (a front photo after a rear capture that a touch folded into)

@@ -1,23 +1,23 @@
 # ADR 0055: Settings that cannot be read yet are not the owner's choices
 
-- **Status:** accepted (the owner's ruling on BACKLOG 152, 2026-10-22: 1.8.1 takes the audit's recommended fixes;
+- **Status:** accepted (the developer's ruling on BACKLOG 152, 2026-10-22: 1.8.1 takes the audit's recommended fixes;
   lead 3 with lead 17 and hardening note (a)). In 1.8.1 (78), BACKLOG 145 step 12. Decision 4 extended in 1.13 to a
-  retention value that alone cannot be read (BACKLOG item 224's point 3; the owner, 2026-11-12: "as you recommend").
+  retention value that alone cannot be read (BACKLOG item 224's point 3; the developer, 2026-11-12).
   Since 1.14 the canary is read through the event log's look, which follows no link (a folder or a link in its place
   is a canary that cannot be read), and the wait is the event log's (ADR 0090); the decisions are unchanged.
-- **Corrected 2026-11-17** (1.14's round e, BACKLOG item 252's gpt6.2-astra-3; Claude, told to the owner): the path
+- **Corrected 2026-11-17** (1.14's round e, BACKLOG item 252's gpt6.2-astra-3; Claude, told to the developer): the path
   inventory's "Not covered" paragraph expected no record while the settings wait, since the launch recovery waits for
   the unlock; it waits on its own signal, and could write its record a turn before the settings' own wait ended. The
   recovery now reads the settings first, and the paragraph says so.
 - **Superseded in part by ADR 0092** (1.14's round d4): decision 3's sweep at the settings' resolution, asked with
   backup on only; it is asked now whenever something waits that the switch's answer allows, the "backup turned off"
   entry with backup off among it, by the condition the end of the event log's wait asks with.
-- **Amended by ADR 0094, since superseded with it by ADR 0097 (the next note)** (1.14's round f, gpt6.2-astra's look at round e, e.1 and e.2; the owner, 2026-11-17: "ADRs
-  0094 and 0095 approved"): decision 2's "uploads wait without marking anything" and the "Not covered" paragraph.
+- **Amended by ADR 0094, since superseded with it by ADR 0097 (the next note)** (1.14's round f, gpt6.2-astra's look at round e, e.1 and e.2; the developer, 2026-11-17):
+  decision 2's "uploads wait without marking anything" and the "Not covered" paragraph.
   Records are written while the settings wait, by more writers and in more orders than round e's correction above
   allowed for; each is now marked as waiting for the switch, sends nothing, and is decided when the settings are read.
   Nothing is marked to stay on the phone, held or sent on the strength of a default, as before; the consequences' "nothing is marked" now has this one exception, the store's mark that a record waits for the switch.
-- **Amended by ADR 0097** (1.14's round h; the owner, 2026-11-18: "ADR 0097 approved, wording approved"), in ADR
+- **Amended by ADR 0097** (1.14's round h; the developer, 2026-11-18), in ADR
   0094's place: a record the store takes while the settings wait is marked to stay on the phone and registered to no
   account, as one taken with backup off is, because nothing says backup is on; what was recorded before that launch
   is as it was, and still waits. Decision 2's last sentence and the "Not covered" paragraph's end say so.
@@ -25,6 +25,11 @@
   7.
 - **Corrected** (round j2, 2026-11-19; BACKLOG item 252, round j's documents sweep): those sentences name ADR 0098,
   which superseded ADR 0097's decision 7.
+- **Corrected 2026-12-22** (1.17, BACKLOG 290; the test audit of 1.17's code so far): decision 1's reading at a launch. It
+  read the store first and the canary after, so an unlock that fell between the two gave an empty store and a readable canary,
+  and the owner's settings were taken for a new install's, which could then be saved over them. The canary is now read first,
+  as decision 3's reading at the unlock always did: an unlock after it leaves the settings waiting for the next signal.
+  This does not cover every such launch.
 - **Date:** 2026-10-22
 
 ## Context
@@ -120,7 +125,7 @@ Every reader of the settings at launch, and what it does while they are unresolv
   canary yet and reads as fresh. The canary exists from the first unlocked launch on.
 - The simulator cannot seal a file by Data Protection, so the tests plant a canary the process cannot read by its
   permissions, the one way the simulator gives "exists but cannot be read"; the rule and the wait are tested through
-  the real load and the real notices. A real pre-first-unlock launch is the owner's check on a spare device, if one
+  the real load and the real notices. A real pre-first-unlock launch is the developer's check on a spare device, if one
   is available (BACKLOG 152's device run).
 - A damaged settings store no longer starts deleting iCloud media; the owner sees the reset notice and chooses the
   policy again. ADR 0049's decision on the iCloud switches stands.
