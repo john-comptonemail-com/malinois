@@ -28,7 +28,7 @@
 <body>
 <main>
 <h1>Malinois</h1>
-<nav aria-label="On this page"><a href="#what-it-catches">What it catches</a> · <a href="#what-it-cannot-do">What it cannot do</a> · <a href="#setup-and-use">Setup and use</a></nav>
+<nav aria-label="On this page"><a href="#what-it-catches">What it catches</a> · <a href="#setup-and-use">Setup and use</a> · <a href="#what-it-cannot-do">What it cannot do</a></nav>
 <p>Malinois notices when somebody handles an iPhone you have left alone, even if they know its passcode. It has a PIN of its own, and its Event Log shows what it noticed, and when.</p>
 <p>It is for your own iPhone, with iOS 18 or later.</p>
 <p><a href="https://apps.apple.com/us/app/malinois-device-anti-tampering/id6797636246">Download on the App Store</a></p>
@@ -48,6 +48,15 @@
 <p>Malinois also tries to take a photo or short video. If the camera fails, the entry says why. You choose the response: an on-screen warning, a siren, or neither.</p>
 <p>Once you verify iCloud access, and while iCloud backup is on, Malinois can back up entries, photos and videos to your own iCloud and send alerts to your other Apple devices.</p>
 <p>Malinois is free, with nothing to buy in it. There is no Malinois account or server. The developer can't see your log.</p>
+<h2 id="setup-and-use">Setup and use</h2>
+<ol>
+<li>Set an iPhone passcode if there is none. Install Malinois and choose a different code as its PIN.</li>
+<li>In iOS Settings, under Accessibility, turn on Guided Access. Give it a passcode different from both.</li>
+<li>To arm, tap ARM in Malinois. Start Guided Access: click the side (or Home) button three times, tap Options, turn Side Button off, and tap Start. While Guided Access is on, the iPhone can't call emergency services.</li>
+<li>Tap Start countdown and put the iPhone down. Stay until Malinois darkens the screen: from then on it watches.</li>
+<li>When you come back, hold the screen for five seconds and type your Malinois PIN. To end Guided Access, click the same button three times, type its passcode, and tap End. On iOS 18, double-click instead. Read every Event Log entry since you left.</li>
+</ol>
+<p>For alerts on another iPhone or iPad, install Malinois there, verify iCloud access on both, and allow notifications. Then send a test alert.</p>
 <h2 id="what-it-cannot-do">What it cannot do</h2>
 <ul>
 <li><strong>Stop anybody.</strong> Somebody can still carry the iPhone away.</li>
@@ -58,15 +67,6 @@
 <li><strong>Call for help.</strong> While Apple's Guided Access keeps the iPhone in Malinois, the iPhone can't call emergency services. End Guided Access first (step 5). Don't count on the iPhone's alarm clock either.</li>
 <li><strong>Keep out somebody who has your Malinois PIN.</strong> They can stop Malinois and open the log. Choose a PIN only you know.</li>
 </ul>
-<h2 id="setup-and-use">Setup and use</h2>
-<ol>
-<li>Set an iPhone passcode if there is none. Install Malinois and choose a different code as its PIN.</li>
-<li>In iOS Settings, under Accessibility, turn on Guided Access. Give it a passcode different from both.</li>
-<li>To arm, tap ARM in Malinois. Start Guided Access: click the side (or Home) button three times, tap Options, turn Side Button off, and tap Start.</li>
-<li>Tap Start countdown and put the iPhone down. Stay until Malinois darkens the screen: from then on it watches.</li>
-<li>When you come back, hold the screen for five seconds and type your Malinois PIN. To end Guided Access, click the same button three times, type its passcode, and tap End. On iOS 18, double-click instead. Read every Event Log entry since you left.</li>
-</ol>
-<p>For alerts on another iPhone or iPad, install Malinois there, verify iCloud access on both, and allow notifications. Then send a test alert.</p>
 <p class=links><a href="support/">Help</a> · <a href="https://github.com/john-comptonemail-com/malinois/blob/main/SECURITY.md">Every limit, in detail</a> · <a href="privacy-policy/">Privacy</a> · <a href="https://github.com/john-comptonemail-com/malinois">Source code</a></p>
 </main>
 </body>

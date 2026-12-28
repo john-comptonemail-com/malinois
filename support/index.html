@@ -270,7 +270,8 @@
   December 2026, an alarm and a timer made no sound while Guided Access was on.</p>
 
   <h3>Guided Access says it is unavailable.</h3>
-  <p>Wait 3 to 5 minutes, or restart the iPhone. The cause is an iOS bug, not Malinois: after a Guided
+  <p>Wait 3 to 5 minutes, or restart the iPhone. If it keeps happening, update iOS: we saw this on iOS 26, and not in
+  our tests on iOS 27.3.1. The cause is an iOS bug, not Malinois: after a Guided
   Access session ends, iOS can refuse to start a new one for a few minutes (“Guided Access is unavailable”).
   It seems to happen more often when Face ID or Touch ID is set as a way to end Guided Access.</p>
 
@@ -293,10 +294,10 @@
 
   <h3>Alerts do not arrive on my other device.</h3>
   <ol>
-    <li>On the armed device, tap <strong>Send a test alert</strong> (in <strong>Settings → iCloud</strong>, or on the
+    <li>On the device you arm, tap <strong>Send a test alert</strong> (in <strong>Settings → iCloud</strong>, or on the
     arming screen before the countdown), then check that the test shows on your other devices and your
     Apple Watch.</li>
-    <li>On the armed device, open <strong>Settings → iCloud</strong>. <strong>iCloud
+    <li>On the device you arm, open <strong>Settings → iCloud</strong>. <strong>iCloud
     backup</strong> and <strong>Cross-device alerts</strong> should be on, iCloud access verified (tap
     <strong>Verify iCloud access</strong> if it is shown), and your iCloud storage not full.</li>
     <li>On another iPhone or iPad, open Malinois, set a PIN and verify iCloud access (Malinois
