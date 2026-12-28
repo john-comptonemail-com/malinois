@@ -94,8 +94,8 @@
     screen first, with how to disarm and, under Guided Access, how to end it: tap <strong>I
     understand</strong>.) When the countdown ends, Malinois calibrates for a few seconds and the screen
     goes dark: it is watching. If the iPhone locks before that, Malinois stays disarmed and Home says
-    so. With <strong>Side Button</strong> off in Guided Access's <strong>Options</strong>, a press can't
-    lock it.</li>
+    so. With <strong>Side Button</strong> off in Guided Access's <strong>Session Settings</strong>
+    (<strong>Options</strong> on iOS 18), a press can't lock it.</li>
     <li><strong>Disarm.</strong> Press and hold the screen for 5 seconds and enter your PIN. Then
     triple-click the side (or Home) button, enter your Guided Access passcode and tap
     <strong>End</strong>. If that does nothing on iOS 18, double-click.</li>
@@ -240,13 +240,15 @@
     <strong>Face ID</strong> (or Touch ID) off there as a way to end Guided Access: anyone who knows your
     iPhone passcode can add their own face or fingerprint and end Guided Access with it.</li>
     <li>In Malinois, triple-click the side button (or the Home button). Before you tap
-    <strong>Start</strong>, tap <strong>Options</strong> and turn off <strong>Side Button</strong>
-    (one press would otherwise lock the screen and pause monitoring) and <strong>Volume
+    <strong>Start</strong>, tap <strong>Session Settings</strong> (<strong>Options</strong> on iOS 18) and
+    turn off <strong>Side Button</strong> (one press would otherwise lock the screen and pause monitoring) and <strong>Volume
     Buttons</strong> (so nobody can turn the alarm down). Leave its other options as they are: Malinois
     is not tested with them changed.</li>
-    <li>Guided Access keeps these choices and starts at once the next time. To check them, triple-click,
-    enter its passcode and tap <strong>Session Settings</strong>: Touch and Motion on, Time Limit off (once it
-    runs out, Malinois can't see anything until you enter the passcode).</li>
+    <li>To check or change these settings later, triple-click while Guided Access is on, enter its passcode,
+    and tap <strong>Session Settings</strong> (<strong>Options</strong> on iOS 18) instead of
+    <strong>End</strong>. Side Button and Volume Buttons should be off, Touch and Motion on, Time Limit off
+    (once it runs out, Malinois can't see anything until you enter the passcode). Then tap
+    <strong>Resume</strong>. Guided Access keeps your choices and starts at once the next time.</li>
     <li>Leave the other accessibility features at their defaults while Malinois is armed: some, such as
     Voice Control and AssistiveTouch, keep working under Guided Access and can close Malinois or lock the
     phone.</li>
@@ -478,7 +480,8 @@
   <h3>The Event Log says “Network lost while armed”.</h3>
   <p>Read every entry from that time. The loss may only be the router restarting, but someone may also have
   caused it, and Malinois can't tell which. Arm under Guided Access with <strong>Side Button</strong> off in
-  its <strong>Options</strong>, so that a press can't lock the iPhone and pause monitoring.</p>
+  its <strong>Session Settings</strong> (<strong>Options</strong> on iOS 18), so that a press can't lock the
+  iPhone and pause monitoring.</p>
   <p>Since version 1.17 Malinois normally records when an armed iPhone loses its network for a while, and
   <strong>Network back after…</strong> when it returns. These entries take no photo and send no alert; Home
   asks you to read the Event Log. A short loss may not be recorded. Alerts through iCloud can't go out
@@ -506,8 +509,8 @@
   for ever. Arm it again when you are ready.</p>
 
   <h3>The alarm is not loud enough.</h3>
-  <p>Turn the volume up before you arm, and in Guided Access <strong>Options</strong> turn off
-  <strong>Volume Buttons</strong> so nobody can turn it down: no app can control the volume buttons, and the
+  <p>Turn the volume up before you arm, and in Guided Access's <strong>Session Settings</strong>
+  (<strong>Options</strong> on iOS 18) turn off <strong>Volume Buttons</strong> so nobody can turn it down: no app can control the volume buttons, and the
   alarm plays at your media volume.</p>
   <p>If a trip should sound the alarm, choose Siren mode: in Alert, which Malinois starts with, and in
   Stealth a trip makes no sound. If <strong>Alarm on suspected attack</strong> is on, a lost network can
