@@ -140,8 +140,8 @@
     <strong>Unknown</strong> means that the log was opened and Malinois can't say when. Unless you know why, do the
     same.</li>
   </ol>
-  <p>Your own disarm normally leaves an event too, because holding the screen counts as a touch. Read the log after
-  every disarm, even when you expect nothing.</p>
+  <p>Read the log after every disarm, even when you expect nothing. Your own disarm normally leaves an event
+  too, because holding the screen counts as a touch.</p>
 
   <h3>What can happen without an entry?</h3>
   <p>No entry doesn't prove that nothing happened. For example:</p>
@@ -164,13 +164,13 @@
   <p>If the iPhone is charging, the screen is dimmed rather than black, with a red
   <strong>REC</strong> badge, and iOS shows its own camera indicator. Malinois keeps the camera
   ready while charging, so a photo is taken instantly. The badge shows whenever the camera is on,
-  and it cannot be turned off. On battery the camera stays off until something trips, so the
-  screen is fully black.</p>
+  and it cannot be turned off. On battery the camera stays off until something trips, so the screen is
+  fully black, except for iOS’s orange dot if the Sound tripwire is on.</p>
   <p>You choose this under <strong>Settings → Capture → Battery mode</strong>:</p>
   <ul>
     <li><strong>Auto</strong> (the default): the camera is ready while charging and off on battery.</li>
     <li><strong>Battery saver</strong>: the camera is off until something trips, so the screen stays
-    fully black. The first photo takes a moment longer.</li>
+    black. The first photo takes a moment longer.</li>
     <li><strong>Instant</strong>: the camera is always ready, so the badge always shows.</li>
   </ul>
 
@@ -202,8 +202,9 @@
   your first ARM asks once, unless you have entered your PIN in the app since updating.</p>
 
   <h3>I have forgotten my PIN.</h3>
-  <p>Malinois never stores your PIN, only a scrambled check of it, so nobody can look it up. To
-  choose a new one:</p>
+  <p>Choose a new one in the three steps below. Step 2 deletes the evidence kept on this iPhone. Only your
+  iCloud copies come back, after you tap <strong>Verify iCloud access</strong> in <strong>Settings →
+  iCloud</strong>.</p>
   <ol>
     <li>If Malinois is armed, end Guided Access first: triple-click the side (or Home) button, enter its
     passcode and tap <strong>End</strong>. On iOS 18, double-click instead.</li>
@@ -211,24 +212,24 @@
     <li>Malinois says <strong>Your Malinois PIN was kept</strong>. Tap <strong>Forgot PIN?</strong>,
     verify with Face ID, Touch ID or your iPhone passcode, and choose a new PIN.</li>
   </ol>
-  <p>Deleting Malinois deletes the evidence kept on this iPhone. Your iCloud copies come
-  back after you tap <strong>Verify iCloud access</strong> in <strong>Settings → iCloud</strong>.</p>
+  <p>Nobody can look up the old PIN: Malinois never stores it, only a scrambled check of it.</p>
 
   <h2 id="guided-access">Guided Access</h2>
 
   <h3>Why does Malinois need Guided Access?</h3>
-  <p>Guided Access is an iOS feature that locks the iPhone to one app. While Malinois is armed under
-  it, nobody can go to the Home Screen, switch apps or close Malinois without your Guided Access
-  passcode, as long as other accessibility features are off and Face ID and Touch ID are off for ending Guided Access. Holding the buttons to force a restart still ends
-  Guided Access and the armed session; Malinois normally records the handling first and, with iCloud
-  access verified, iCloud backup on and a connection, sends it. On an iPhone without a passcode a forced restart also
-  leaves the phone open; the arming screen says so.</p>
-  <p>Without it, the armed iPhone is unlocked behind a dark screen: anyone who picks it up can leave
-  Malinois and use it. Malinois records the touch and tries to take a photo, but it cannot stop them.
-  That is why Malinois requires Guided Access to arm. For a quick test you can skip it for one arm
-  on the arming screen (the very first arm on a new install skips it by itself), and Malinois warns
-  you to stay nearby. To turn the requirement off for good, use
-  <strong>Settings → Security → Require Guided Access</strong>.</p>
+  <p>Without Guided Access, the armed iPhone is unlocked behind a dark screen: anyone who picks it up can
+  leave Malinois and use it. Malinois records the touch and tries to take a photo, but it cannot stop them.
+  That is why Malinois requires Guided Access to arm.</p>
+  <p>Guided Access is an iOS feature that locks the iPhone to one app. While Malinois is armed under it,
+  nobody can go to the Home Screen, switch apps or close Malinois without your Guided Access passcode, as
+  long as other accessibility features are off and Face ID and Touch ID are off for ending Guided Access.
+  Holding the buttons to force a restart still ends Guided Access and the armed session; Malinois normally
+  records the handling first and, with iCloud access verified, iCloud backup on and a connection, sends it.
+  Set an iPhone passcode too: without one, a forced restart also leaves the phone open; the arming screen
+  says so.</p>
+  <p>For a quick test you can skip Guided Access for one arm on the arming screen (the very first arm on a
+  new install skips it by itself), and Malinois warns you to stay nearby. To turn the requirement off for
+  good, use <strong>Settings → Security → Require Guided Access</strong>.</p>
 
   <h3 id="guided-access-setup">How do I set it up?</h3>
   <ol>
@@ -257,21 +258,21 @@
   the interruption when you next open it.</p>
 
   <h3>Can I make an emergency call while Guided Access is on?</h3>
-  <p>No. While Guided Access is on, your iPhone can't call emergency services, and Crash Detection
-  doesn't work. This is how Apple designed Guided Access, whatever app you use. To call for help, end
-  Guided Access first: triple-click the side (or Home) button, enter your Guided Access passcode and
-  tap <strong>End</strong>. On iOS 18, double-click instead.
-  If this is the iPhone you'd use to call for help, keep that in mind before you arm it.</p>
+  <p>No. To call for help, end Guided Access first: triple-click the side (or Home) button, enter your
+  Guided Access passcode and tap <strong>End</strong>. On iOS 18, double-click instead. If you have
+  forgotten that passcode, force a restart: press volume up, press volume down, then hold the side button
+  until the Apple logo shows. While Guided Access is on, your iPhone can’t call emergency services, and
+  Crash Detection doesn’t work. This is how Apple designed Guided Access, whatever app you use. If this is
+  the iPhone you’d use to call for help, keep that in mind before you arm it.</p>
 
   <h3>Will my alarm clock ring while Malinois is armed?</h3>
-  <p>Don't count on it. In our test in December 2026, an alarm and a timer made no sound while Guided Access
-  was on. Use another device for anything that has to wake or warn you.</p>
+  <p>Don’t count on it: use another device for anything that has to wake or warn you. In our test in
+  December 2026, an alarm and a timer made no sound while Guided Access was on.</p>
 
   <h3>Guided Access says it is unavailable.</h3>
-  <p>This is an iOS bug, not Malinois: after a Guided Access session ends, iOS can refuse to start
-  a new one for a few minutes (“Guided Access is unavailable”). Wait 3 to 5 minutes, or restart the
-  iPhone. It seems to happen more often when Face ID or Touch ID is set as a way to end Guided
-  Access.</p>
+  <p>Wait 3 to 5 minutes, or restart the iPhone. The cause is an iOS bug, not Malinois: after a Guided
+  Access session ends, iOS can refuse to start a new one for a few minutes (“Guided Access is unavailable”).
+  It seems to happen more often when Face ID or Touch ID is set as a way to end Guided Access.</p>
 
   <h2 id="alerts">Alerts and Apple Watch</h2>
 
@@ -306,36 +307,40 @@
     Apple Watch, open Malinois once.</li>
     <li>Check that both devices use the same Apple Account and are online.</li>
     <li>Check that iCloud is on for Malinois in iOS Settings, under your name → iCloud.</li>
-    <li>A Focus can hold a disarm alert. Tamper alerts get through unless Time Sensitive
-    notifications are turned off for Malinois or for that Focus (<strong>iOS Settings → Focus → the Focus →
-    Apps</strong>). Home says when they are off for Malinois; it can’t tell when they are off for a Focus.</li>
+    <li>Check that Time Sensitive notifications are on for Malinois and for the Focus you use (<strong>iOS
+    Settings → Focus → the Focus → Apps</strong>): if either is off, a Focus can hold tamper alerts too.
+    Home says when they are off for Malinois; it can’t tell when they are off for a Focus. A Focus can hold
+    a disarm alert in any case.</li>
   </ol>
 
   <h3>Does no alert mean that nothing happened?</h3>
-  <p>No. An alert can fail to arrive, and Malinois can't see that. After a new iPhone, a new Apple Account
-  password or a new Wi-Fi, open Malinois on each device and send a test alert. And read the Event Log on
-  the armed iPhone, not only the alerts. If an alert came and the event isn't in this device's Event Log, look on
-  the iPhone that was armed.</p>
+  <p>No. Read the Event Log on the armed iPhone, not only the alerts: an alert can fail to arrive, and
+  Malinois can’t see that. If an alert came and the event isn’t in this device’s Event Log, look on the
+  iPhone that was armed. After a new iPhone, a new Apple Account password or a new Wi-Fi, open Malinois on
+  each device and send a test alert.</p>
 
   <h3>Home doesn’t list my other armed device.</h3>
-  <p>Home lists your other armed devices. Since 1.15 a device’s records carry an identifier it
-  makes for itself, so two devices with the same name are two rows; a record without one, such as one
-  made on an earlier version, is told apart by its Device label in Settings, or the model when
-  the label is blank, so give each device its own label. A device is listed once its arm reaches
-  iCloud and Home next checks: when Home appears, when Malinois comes forward, when you close the
-  Event Log, or when you pull Home down. A device whose armed session was interrupted leaves the list once that device’s record of it reaches
-  iCloud (after a restart or a forced quit, only when Malinois next runs there), until it arms again. Sometimes it stays listed until a later check. When
-  more than ten are armed, Home lists the ten armed most recently.</p>
+  <p>Pull Home down to check again. If a device that you armed still isn’t listed, go and look at it. Home
+  lists your other armed devices, each once its arm reaches iCloud and Home next checks: when Home appears,
+  when Malinois comes forward, when you close the Event Log, or when you pull Home down.</p>
+  <p>Give each device its own Device label in Settings. Since 1.15 a device’s records carry an identifier it
+  makes for itself, so two devices with the same name are two rows; a record without one, such as one made
+  on an earlier version, is told apart by its Device label, or the model when the label is blank.</p>
+  <p>A device whose armed session was interrupted leaves the list once that device’s record of it reaches
+  iCloud (after a restart or a forced quit, only when Malinois next runs there), until it arms again.
+  Sometimes it stays listed until a later check. When more than ten are armed, Home lists the ten armed most
+  recently.</p>
 
   <h3>Home says “Not heard from since…”.</h3>
-  <p>An armed device that Home lists reports to iCloud every five minutes. Home says this when the last report is
-  more than 15 minutes old. The device may only have lost its connection or be in Low Power Mode, but it may also
-  be switched off or no longer watching: go and look.</p>
+  <p>Go and look: the device may only have lost its connection or be in Low Power Mode, but it may also be
+  switched off, no longer watching, or disarmed by someone who has your PIN. An armed device that Home lists
+  reports to iCloud every five minutes. Home says “Not heard from since…” when the last report is more than
+  15 minutes old.</p>
 
   <h3>Home says that records in iCloud can’t be read by this version of Malinois.</h3>
-  <p>Another of your devices normally has a newer version and recorded something this one doesn't know, such as
-  <strong>Network lost while armed</strong> from version 1.17. Update Malinois here too, while this device isn't armed.
-  Until then, read the Event Log on the device that recorded it.</p>
+  <p>Update Malinois on this device, while it isn’t armed. Until then, read the Event Log on the device that
+  made the records. That is normally another of your devices with a newer version, which recorded something
+  this one doesn’t know, such as <strong>Network lost while armed</strong> from version 1.17.</p>
 
   <h3>Should I use Low Power Mode while Malinois is armed?</h3>
   <p>No. Turn it off on the iPhone before you arm. Apple says an iPhone in Low Power Mode pauses some
@@ -351,12 +356,12 @@
   App Updates</strong>.</p>
 
   <h3>Apple Watch</h3>
-  <p>Malinois on Apple Watch shows tamper and disarm alerts on your wrist, including those from the
-  iPhone it is paired with (with Cross-device alerts on). Open Malinois on the watch once: it
-  signs up, asks to show alerts, and its screen says whether it is ready for alerts. Alerts from its
-  iPhone can come over the link between them; any device's can come through iCloud, sent when that
-  device can reach iCloud and received when the watch has a connection, through its iPhone's
-  internet or its own Wi-Fi or cellular; watchOS decides when one shows.</p>
+  <p>Open Malinois on the watch once: it signs up, asks to show alerts, and its screen says whether it is
+  ready for alerts. Malinois on Apple Watch shows tamper and disarm alerts on your wrist, including those
+  from the iPhone it is paired with (with Cross-device alerts on). Alerts from its iPhone can come over the
+  link between them; any device’s can come through iCloud, sent when that device can reach iCloud and
+  received when the watch has a connection, through its iPhone’s internet or its own Wi-Fi or cellular;
+  watchOS decides when one shows.</p>
   <p>When the watch is near its iPhone, the iPhone sends its own alerts straight to the watch.
   watchOS decides when to wake the watch app for them, so they can take a little while. Each says
   when it happened, except a test alert and the quiet ones in a run of alerts, which show no time, and the alert for a restart or a
@@ -371,27 +376,30 @@
   <h2 id="evidence">Evidence, iCloud and privacy</h2>
 
   <h3>Where does my evidence go? Can you see it?</h3>
-  <p>There is no Malinois server, and I cannot see any of it. Once per install, Malinois asks Apple’s App
-  Attest service to certify the key it signs your records with; Apple receives that public key and a
-  fingerprint of a short statement, never your evidence. Evidence stays on your iPhone, and is
-  included in the iPhone’s own backups when you use them (iCloud Backup, or a backup made with a
-  computer); Malinois’s <strong>iCloud backup</strong> switch does not change that. With
-  iCloud access verified and that switch on, new evidence is also saved to your own private iCloud, so what
-  has uploaded is still there if the iPhone is switched off or lost. See the
+  <p>Evidence stays on your iPhone, and I cannot see any of it: there is no Malinois server. The evidence is
+  included in the iPhone’s own backups when you use them (iCloud Backup, or a backup made with a computer);
+  Malinois’s <strong>iCloud backup</strong> switch does not change that. With iCloud access verified and
+  that switch on, new evidence is also saved to your own private iCloud, so what has uploaded is still there
+  if the iPhone is switched off or lost.</p>
+  <p>Once per install (and again after the iPhone is restored from a backup or moved to a new one), Malinois
+  asks Apple’s App Attest service to certify the key it signs your records with; Apple receives that public
+  key and a fingerprint of a short statement, never your evidence. See the
   <a href="../privacy-policy/">privacy policy</a>.</p>
   <p>You do not have to take my word for it: the app’s source code is public, so anyone can check
   that there is no server to send anything to.
   <a href="https://github.com/john-comptonemail-com/malinois">Read the source</a>.</p>
 
   <h3>What is “Verify iCloud access”?</h3>
-  <p>Before a newly installed copy of Malinois uploads anything, you confirm with Face ID, Touch ID
-  or your iPhone passcode that it is your iPhone: with iCloud backup on, Malinois offers
-  this once, right after you set your PIN or recover it after a reinstall, and <strong>Settings →
-  iCloud → Verify iCloud access</strong> has it any time. This stops someone who reinstalls Malinois on your iPhone from reaching your
-  iCloud evidence, unless they can also pass Face ID, Touch ID or your iPhone passcode. Until you
-  verify, detection and capture work as usual, and what Malinois records stays on the iPhone, even
-  after you verify: verify before you rely on iCloud. While Guided Access is on, the button is greyed out: iOS holds Face ID and passcode
-  prompts until Guided Access ends.</p>
+  <p>You confirm with Face ID, Touch ID or your iPhone passcode that it is your iPhone. Do this before you
+  rely on iCloud: until you verify, detection and capture work as usual, but nothing uploads, and what
+  Malinois records in that time stays on the iPhone, even after you verify.</p>
+  <p>With iCloud backup on, Malinois offers it once, right after you set your PIN or recover it after a
+  reinstall, and <strong>Settings → iCloud → Verify iCloud access</strong> has it any time. While Guided
+  Access is on, the button is greyed out: iOS holds Face ID and passcode prompts until Guided Access
+  ends.</p>
+  <p>Every newly installed copy of Malinois has to be verified. That stops someone who reinstalls it on your
+  iPhone from reaching your iCloud evidence, unless they can also pass Face ID, Touch ID or your iPhone
+  passcode.</p>
 
   <h3>How do I stop uploads to iCloud?</h3>
   <p>Turn off <strong>iCloud backup</strong> in Settings → iCloud; it asks for Face ID, Touch ID or
@@ -432,7 +440,9 @@
   <h3>What should I do before I sell or erase an iPhone?</h3>
   <p>Look through its Event Log first. An event marked <strong>Local only</strong>,
   <strong>Record synced</strong> or <strong>Syncing…</strong> may have its photo or clip on this iPhone alone.
-  Open it, tap the share button and save it to Files. A new iPhone set up from a backup gets your log and settings, but not your PIN.</p>
+  Open it, tap the share button and save it outside this iPhone, for example to iCloud Drive in Files: a
+  file saved under “On My iPhone” is erased with it. A new iPhone set up from a backup gets your log and
+  settings, but not your PIN.</p>
 
   <h3>How do I share a photo or clip?</h3>
   <p>Open the event in the Event Log and tap the share button at the top right. If the event is signed,
@@ -449,41 +459,44 @@
   then the share button.</p>
 
   <h3>It went off when nothing happened.</h3>
-  <p>If the siren sounded and the Event Log shows <strong>Signal loss</strong>, Malinois lost
-  its connection or couldn't reach iCloud, for example because the router restarted. Since version 1.17 that siren
-  stops after two minutes, at your PIN, or when a lost network returns; another trip can start it again. A silent
-  iPhone may still have no network, so read the Event Log. Turn off <strong>Alarm on suspected attack</strong> under
-  <strong>Settings → Tripwire Response</strong> if you'd rather have silence than a false alarm: since version 1.17 a
-  lost network is normally in the Event Log all the same. On a new install the setting is off since version 1.17; an
-  update keeps yours.</p>
-  <p>Otherwise, lower the sensitivity for the tripwire that fired, or turn it off, under <strong>Settings →
-  Tripwires</strong>. A surface that vibrates is the usual cause for
-  Device motion. A lamp switched on or off can trip Vision. Sound is the most likely to go off by mistake, which is why it is off by default.
-  <strong>Test sensors</strong> on the main screen (behind your PIN) shows each tripwire reacting
-  live, without recording anything.</p>
-  <p>Two armed iPhones in one room can set each other off when both use Siren mode and the Sound tripwire. Turn
-  Sound off on one of them.</p>
+  <p>Read the Event Log first, even if the siren has stopped: a silent iPhone may still have no network. If
+  the siren sounded and the log shows <strong>Signal loss</strong>, Malinois lost its connection or couldn't
+  reach iCloud, for example because the router restarted. If you'd rather have silence than a false alarm,
+  turn off <strong>Alarm on suspected attack</strong> under <strong>Settings → Tripwire Response</strong>:
+  since version 1.17 a lost network is normally in the Event Log all the same. On a new install the setting
+  is off since version 1.17; an update keeps yours. Since version 1.17 that siren stops after two minutes,
+  at your PIN, or when a lost network returns; another trip can start it again.</p>
+  <p>If a tripwire fired, lower its sensitivity, or turn it off, under <strong>Settings →
+  Tripwires</strong>. A surface that vibrates is the usual cause for Device motion. A lamp switched on or
+  off can trip Vision. Sound is the most likely to go off by mistake, which is why it is off by default.
+  <strong>Test sensors</strong> on the main screen (behind your PIN) shows each tripwire reacting live,
+  without recording anything.</p>
+  <p>If two armed iPhones in one room both use Siren mode and the Sound tripwire, turn Sound off on one of
+  them: they can set each other off.</p>
 
   <h3>The Event Log says “Network lost while armed”.</h3>
+  <p>Read every entry from that time. The loss may only be the router restarting, but someone may also have
+  caused it, and Malinois can't tell which. Arm under Guided Access with <strong>Side Button</strong> off in
+  its <strong>Options</strong>, so that a press can't lock the iPhone and pause monitoring.</p>
   <p>Since version 1.17 Malinois normally records when an armed iPhone loses its network for a while, and
-  <strong>Network back after…</strong> when it returns. These entries take no photo and send no alert; Home asks you to
-  read the Event Log. A short loss may not be recorded.</p>
-  <p>It may only be the router restarting, but someone may also have caused it, and Malinois can't tell which. Read
-  every entry from that time. Alerts through iCloud can't go out without a network; with iCloud access verified and iCloud backup on,
-  Malinois sends what it recorded once the network is back. Arm under Guided Access with <strong>Side Button</strong>
-  off in its <strong>Options</strong>, so that a press can't lock the iPhone and pause monitoring.</p>
-  <p>If you want a siren when the network stays gone, turn on <strong>Alarm on suspected attack</strong> under
-  <strong>Settings → Tripwire Response</strong>. The entry is then usually <strong>Signal loss</strong>, and a router
-  that restarts can set the siren off too.</p>
+  <strong>Network back after…</strong> when it returns. These entries take no photo and send no alert; Home
+  asks you to read the Event Log. A short loss may not be recorded. Alerts through iCloud can't go out
+  without a network; with iCloud access verified and iCloud backup on, Malinois sends what it recorded once
+  the network is back.</p>
+  <p>If you want a siren when the network stays gone, turn on <strong>Alarm on suspected attack</strong>
+  under <strong>Settings → Tripwire Response</strong>. The entry is then usually <strong>Signal
+  loss</strong>, and a router that restarts can set the siren off too.</p>
 
   <h3>The Event Log says “Sound, a noise that persists”.</h3>
+  <p>Look at the event's photo or clip, if it has one, and at the entries around it. Don't rely on Sound
+  alone during the noise, since it then hears only what is louder: turn on the Vision tripwire as well, and
+  keep the camera ready. If a machine in the room causes this entry often, turn Sound off under
+  <strong>Settings → Tripwires</strong>; a lower sensitivity doesn't change it.</p>
   <p>Since version 1.17, with the Sound tripwire on, Malinois also records when the room slowly becomes much
-  louder than it was calibrated and stays so, for example because of an air conditioner. Your other devices get an alert, and the
-  event has a photo or clip when the camera can take one. It never sounds the siren, and comes again from time to time while the
-  noise goes on. A loud noise that starts suddenly is different: it trips Sound right away, and in Siren mode it sounds the siren.</p>
-  <p>Look at the photo or clip and at the entries around it. During the noise Sound hears only what is louder, so don't
-  rely on Sound alone: turn on the Vision tripwire as well, and keep the camera ready. If a machine in the room causes
-  this often, turn Sound off under <strong>Settings → Tripwires</strong>; a lower sensitivity doesn't change it.</p>
+  louder than it was calibrated and stays so, for example because of an air conditioner. Your other devices
+  get an alert, and the event has a photo or clip when the camera can take one. It never sounds the siren,
+  and comes again from time to time while the noise goes on. A loud noise that starts suddenly is different:
+  it trips Sound right away, and in Siren mode it sounds the siren.</p>
 
   <h3>It did not re-arm by itself after an interruption.</h3>
   <p>If Malinois is closed while armed, it re-arms itself the next time it opens, with its countdown. If it then has
@@ -492,80 +505,87 @@
   for ever. Arm it again when you are ready.</p>
 
   <h3>The alarm is not loud enough.</h3>
-  <p>A trip sounds the alarm only in Siren mode. In Alert, which Malinois starts with, and in Stealth it
-  makes no sound. If <strong>Alarm on suspected attack</strong> is on, a lost network can sound it in every
-  mode, since version 1.17 for two minutes at most each time. No app can control the volume buttons, so the alarm plays at your media volume. Turn the volume
-  up before you arm, and in Guided Access <strong>Options</strong> turn off <strong>Volume
-  Buttons</strong> so nobody can turn it down. By default the alarm starts quiet for 10 seconds and
-  then rises over the next 10, so you can disarm your own iPhone without a blast. To switch that
-  off, turn off <strong>Start quiet, then ramp up</strong> under <strong>Settings → Tripwire
-  Response</strong>. With <strong>Alarm on suspected attack</strong> on (off on a new install since version
-  1.17; an update keeps your setting), a suspected attack, and in Siren mode a flood of triggers, sounds the alarm at full volume at once.</p>
+  <p>Turn the volume up before you arm, and in Guided Access <strong>Options</strong> turn off
+  <strong>Volume Buttons</strong> so nobody can turn it down: no app can control the volume buttons, and the
+  alarm plays at your media volume.</p>
+  <p>If a trip should sound the alarm, choose Siren mode: in Alert, which Malinois starts with, and in
+  Stealth a trip makes no sound. If <strong>Alarm on suspected attack</strong> is on, a lost network can
+  sound the alarm in every mode, since version 1.17 for two minutes at most each time.</p>
+  <p>To have the alarm loud from the start, turn off <strong>Start quiet, then ramp up</strong> under
+  <strong>Settings → Tripwire Response</strong>. By default it starts quiet for 10 seconds and then rises
+  over the next 10, so you can disarm your own iPhone without a blast. With <strong>Alarm on suspected
+  attack</strong> on (off on a new install since version 1.17; an update keeps your setting), a suspected
+  attack, and in Siren mode a flood of triggers, sounds the alarm at full volume at once.</p>
 
-  <h3>An orange dot may show while the siren sounds.</h3>
-  <p>In Siren mode the siren plays from the iPhone’s own speaker, even with headphones, AirPods or a
-  Bluetooth speaker connected, whenever iOS accepts that audio setting; if it does not, the siren plays wherever the
-  sound goes. The one audio setting iOS lets an app keep on the speaker is a
-  recording setting, so iOS may show its orange microphone indicator while the siren sounds. Nothing
-  is recorded or listened to with that setting.</p>
+  <h3>iOS shows an orange dot.</h3>
+  <p>Malinois can cause it in two ways, and neither saves a recording.</p>
+  <p>With the Sound tripwire on, the microphone measures how loud the room is, and iOS shows the dot for as
+  long as Malinois is armed, or its green dot while the camera is on. If the screen should be fully black,
+  turn Sound off under <strong>Settings → Tripwires</strong>.</p>
+  <p>While the siren sounds, its own audio setting can cause it. In Siren mode the siren plays from the
+  iPhone’s own speaker, even with headphones, AirPods or a Bluetooth speaker connected, whenever iOS accepts
+  that setting; if it does not, the siren plays wherever the sound goes. The one audio setting iOS lets an
+  app keep on the speaker is a recording setting.</p>
 
   <h3>Face ID unlock turned itself off.</h3>
-  <p>Opening the Event Log with Face ID or Touch ID (off by default; <strong>Settings → Security</strong>) is
-  tied to the faces or fingers enrolled on your iPhone when you turn it on. If one is added or removed
-  afterwards, Malinois turns the unlock off before offering it, and the PIN pad and the Event Log say so: someone who knows
-  your iPhone passcode could otherwise add their own face or finger. Enter your PIN. If you didn't add or
-  remove a face or finger, someone else may know your iPhone passcode: look in <strong>iOS Settings → Face ID
-  &amp; Passcode</strong> (or Touch ID &amp; Passcode), remove what isn't yours, and change the passcode. Then
-  turn the switch on again in Settings. Updating to 1.8.1 with the switch on asks you to turn it on again
-  once, too.</p>
+  <p>Enter your PIN. If you didn't add or remove a face or finger on this iPhone, someone else may know your
+  iPhone passcode: look in <strong>iOS Settings → Face ID &amp; Passcode</strong> (or Touch ID &amp;
+  Passcode), remove what isn't yours, and change the passcode. Then turn the unlock on again in Malinois,
+  under <strong>Settings → Security</strong>.</p>
+  <p>Opening the Event Log with Face ID or Touch ID (off by default) is tied to the faces or fingers
+  enrolled on your iPhone when you turn it on. If one is added or removed afterwards, Malinois turns the
+  unlock off before offering it, and the PIN pad and the Event Log say so: someone who knows your iPhone
+  passcode could otherwise add their own face or finger. Updating to 1.8.1 with the unlock on asks you to
+  turn it on again once, too.</p>
 
   <h3>Why is the Vision tripwire off on battery?</h3>
-  <p>Vision watches the camera’s view for movement, so it needs the camera running, which costs
-  battery. Malinois keeps the camera running only while charging (Battery mode Auto) or always
-  (Instant). On battery with Auto, Vision is off and the arming screen says so; your other tripwires
-  work as normal. As a guide, an unplugged iPhone 17 Pro with Battery mode Instant and Vision on used
-  about 16% of its battery an hour.</p>
+  <p>To keep Vision on without a charger, choose Instant under <strong>Settings → Capture → Battery
+  mode</strong>. It costs battery, because Vision needs the camera running to watch for movement: as a
+  guide, an unplugged iPhone 17 Pro with Instant and Vision on used about 16% of its battery an hour.</p>
+  <p>With Auto, Malinois keeps the camera running only while charging. On battery Vision is then off and the
+  arming screen says so; your other tripwires work as normal.</p>
 
   <h3>What can Vision miss?</h3>
   <p>Vision needs light. In the dark it may not see anyone: leave a lamp on, and try it in
   <strong>Test sensors</strong> first.</p>
 
   <h3>Which camera does Malinois use?</h3>
-  <p>The front camera by default, for an iPhone lying face up. With the Vision tripwire on, you
-  can choose <strong>Rear</strong>, or <strong>Auto</strong> (rear when the iPhone is face down), for
-  an iPhone lying face down and watching the room. <strong>Both</strong> records the front and
-  rear cameras at once; a clip from the two at once has no sound (when the iPhone can’t run them at
-  once, the front camera records alone, and its clip can have sound if <strong>Record audio in
-  clips</strong> is on and the microphone is allowed; when one camera’s recording fails or stops while both run,
-  the other’s clip is saved, without sound).
-  Choose under <strong>Settings → Capture → Which camera</strong>.</p>
-  <p>With <strong>Both</strong>, the Vision tripwire watches through the front camera only. If the iPhone
-  will lie face down and you want Vision to watch the room, choose <strong>Rear</strong>. With Both,
-  Vision would see only the surface under the iPhone and would never trip. <strong>Auto</strong> works
-  for this too, from version 1.16.2 on. In earlier versions it stays on the front camera while the
-  iPhone’s Portrait Orientation Lock is on, for photos and clips too, and the hint in Settings that
-  suggests Auto or Both is wrong.</p>
+  <p>The front camera by default, for an iPhone lying face up. Choose another under <strong>Settings →
+  Capture → Which camera</strong>. With the Vision tripwire on, you can choose <strong>Rear</strong>, or
+  <strong>Auto</strong> (rear when the iPhone is face down), for an iPhone lying face down and watching the
+  room. <strong>Both</strong> records the front and rear cameras at once; a clip from the two at once has no
+  sound (when the iPhone can’t run them at once, the front camera records alone, and its clip can have sound
+  if <strong>Record audio in clips</strong> is on and the microphone is allowed; when one camera’s recording
+  fails or stops while both run, the other’s clip is saved, without sound).</p>
+  <p>If the iPhone will lie face down and you want Vision to watch the room, choose <strong>Rear</strong>.
+  With <strong>Both</strong>, the Vision tripwire watches through the front camera only: it would see only
+  the surface under the iPhone and would never trip. <strong>Auto</strong> works for a phone lying face down
+  too, from version 1.16.2 on. In earlier versions it stays on the front camera while the iPhone’s Portrait
+  Orientation Lock is on, for photos and clips too, and the hint in Settings that suggests Auto or Both is
+  wrong.</p>
 
   <h3>There is a photo where I expected a clip.</h3>
-  <p>In Siren mode, after a wrong PIN and during a long run of triggers, Malinois takes photos. Since version 1.17 it
-  also takes a photo when it has no room for a clip: the event says so, and Home says <strong>Clip storage is full -
-  photos are taken instead of clips</strong>. Once you have disarmed, close Malinois and open it again. If Home says it
-  again after your next armed session, write to the address at the top of this page.</p>
+  <p>If Home says <strong>Clip storage is full - photos are taken instead of clips</strong>, close Malinois
+  once you have disarmed, and open it again. If Home says it again after your next armed session, write to
+  the address at the top of this page. Since version 1.17 Malinois takes a photo when it has no room for a
+  clip, and the event says so.</p>
+  <p>In Siren mode, after a wrong PIN and during a long run of triggers, Malinois takes photos, not
+  clips.</p>
 
   <h3>On iPad, no photo or clip is taken.</h3>
-  <p>Malinois is an iPhone app, and iPadOS can make the camera unavailable to it while other apps
-  share the screen (windowed apps, Stage Manager, Split View or Slide Over). Each event then says so.
-  In the iPad's Settings, under Multitasking &amp; Gestures, choose Full Screen Apps before you arm.</p>
+  <p>In the iPad's Settings, under Multitasking &amp; Gestures, choose Full Screen Apps before you arm.
+  Malinois is an iPhone app, and iPadOS can make the camera unavailable to it while other apps share the
+  screen (windowed apps, Stage Manager, Split View or Slide Over). Each event then says so.</p>
 
   <h3>Can I leave it plugged in for weeks?</h3>
-  <p>It gets warm while it charges with the camera ready, so don't cover it and keep it out of the sun. Look
-  at it every few weeks. If the glass or the back lifts, unplug it and stop using it: an old battery can
+  <p>Don't cover it, keep it out of the sun, and look at it every few weeks: it gets warm while it charges
+  with the camera ready. If the glass or the back lifts, unplug it and stop using it: an old battery can
   swell.</p>
 
   <h3>Home says “iCloud needs attention”.</h3>
-  <p>iOS says your Apple Account needs something from you, such as your password. Open iOS Settings and tap your name
-  to see what it asks. Until iOS says iCloud is available again, Malinois keeps trying, and anything that does not
-  upload waits on this iPhone for a later try. The Apple Watch app says the same.</p>
+  <p>Open iOS Settings and tap your name to see what iOS asks: your Apple Account needs something from you,
+  such as your password. Until iOS says iCloud is available again, Malinois keeps trying, and anything that
+  does not upload waits on this iPhone for a later try. The Apple Watch app says the same as Home.</p>
 
   <h2 id="pro">What Malinois costs</h2>
   <p>Malinois is free. There is nothing to buy in it.</p>
