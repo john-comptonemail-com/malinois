@@ -3,7 +3,7 @@
 //  Malinois
 //
 //  Home's lines under DISARMED on the armed session before: when it was, and what the event log says of the time before
-//  until it has been opened with the PIN (`HomeAfterDisarm`; BACKLOG 290, ADR 0125). And Home's middle part, which keeps ARM on the screen
+//  until it has been opened with the PIN (`HomeAfterDisarm`; ADR 0125). And Home's middle part, which keeps ARM on the screen
 //  whatever they say.
 //
 
@@ -26,7 +26,7 @@ struct HomeAfterDisarmLines: View {
                     .multilineTextAlignment(.center)
                     .reportedOnScreen(words)
             }
-            MainActorForEach(story.lines, id: \.self) { line in notice(line, line.words(asOf: now)) }
+            MainActorForEach(story.lines, id: \.self) { line in notice(line, story.words(of: line, asOf: now)) }
         }
         .font(.caption2)
         .reportedFrame(Self.frame)
@@ -63,7 +63,8 @@ struct HomeAfterDisarmLines: View {
 extension HomeAfterDisarm {
     /// What `store`'s log says now.
     @MainActor init(of store: EventStore, reArmNotice: Bool) {
-        self.init(log: store.events, seen: store.seenIDs, state: store.stateForHome, reArmNotice: reArmNotice)
+        self.init(log: store.events, seen: store.seenIDs, state: store.stateForHome, reArmNotice: reArmNotice,
+                  openedSince: { store.openings.mayHaveBeenOpened(since: $0) })
     }
 }
 
@@ -104,10 +105,11 @@ struct HomeARMFace: View {
     }
 }
 
-/// Home's middle part from the top: DISARMED and its two rows, the lines on the armed session before, the notices, ARM, and the rest. With lines to
+/// Home's middle part from the top: DISARMED and its two rows, the lines on the armed session before, ARM, the notices, and the rest. With lines to
 /// tell ARM stays whole on the screen without scrolling: smaller where they leave it less than its size, and above them where they leave it
 /// less than `smallestARM`, as at the largest text sizes. By what fits, not by a text size. With none, or where the rest alone leaves ARM no room,
-/// its size is as before.
+/// its size is as before. No notice takes the lines' place, and where something under ARM would end below the edge, ARM leaves "More below" its room, with lines or
+/// without (`HomeMoreBelow`).
 struct HomeMiddleLayout: Layout {
     /// The height that is seen without scrolling.
     let room: CGFloat
@@ -123,19 +125,20 @@ struct HomeMiddleLayout: Layout {
     }
 
     private func plan(_ parts: Subviews, width: CGFloat) -> Plan {
-        guard parts.count == 5 else { return Plan() }   // status, lines, notices, ARM, rest
+        guard parts.count == 5 else { return Plan() }   // status, lines, ARM, notices, rest
         var sizes = parts.map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)) }
-        let lines = sizes[1].height, above = sizes[0].height + Self.lineGap + sizes[2].height + Self.gap
+        let lines = sizes[1].height, above = sizes[0].height + Self.gap
         let withLines = above + (lines > 0 ? lines + Self.lineGap : 0)
         let linesAbove = !hasLines || room - withLines >= Self.smallestARM
-        let left = room - (linesAbove ? withLines : above)
-        let side = hasLines && left >= Self.smallestARM ? min(Self.arm, left) : Self.arm
-        sizes[3] = CGSize(width: side, height: side)
+        let left = room - (linesAbove ? withLines : above), notices = sizes[3].height
+        let endsBelow = !linesAbove || (notices > 0 && Self.arm + Self.gap + notices > left + 1), line = endsBelow ? HomeMoreBelow.height : 0
+        let side = (hasLines || endsBelow) && left >= Self.smallestARM ? min(Self.arm, left - line) : Self.arm
+        sizes[2] = CGSize(width: side, height: side)
         var tops = [CGFloat](repeating: 0, count: 5), y: CGFloat = 0
-        for (part, gap) in linesAbove ? [(0, Self.lineGap), (1, Self.lineGap), (2, Self.gap), (3, Self.gap), (4, 0)]
-            : [(0, Self.lineGap), (2, Self.gap), (3, Self.gap), (1, Self.gap), (4, 0)] {
+        for (part, gap) in linesAbove ? [(0, lines > 0 ? Self.lineGap : Self.gap), (1, Self.gap), (2, Self.gap), (3, Self.gap), (4, 0)]
+            : [(0, Self.gap), (2, Self.gap), (1, Self.gap), (3, Self.gap), (4, 0)] {
             tops[part] = y
-            if part != 1 || lines > 0 { y += sizes[part].height + gap }
+            if sizes[part].height > 0 { y += sizes[part].height + gap }
         }
         return Plan(tops: tops, sizes: sizes, height: y)
     }
@@ -147,8 +150,37 @@ struct HomeMiddleLayout: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Void) {
         let plan = plan(subviews, width: bounds.width)
-        for (part, top, size) in zip(zip(subviews, plan.tops), plan.sizes).map({ ($0.0, $0.1, $1) }) {
-            part.place(at: CGPoint(x: bounds.midX, y: bounds.minY + top), anchor: .top, proposal: ProposedViewSize(width: size.width, height: size.height))
+        for (index, part) in subviews.enumerated() {   // ARM alone is given a height: a stack given the one it asked for can still cut a text
+            part.place(at: CGPoint(x: bounds.midX, y: bounds.minY + plan.tops[index]), anchor: .top,
+                       proposal: ProposedViewSize(width: plan.sizes[index].width, height: index == 2 ? plan.sizes[2].height : nil))
         }
+    }
+}
+
+/// "More below", over Home's two buttons, while what stands under ARM ends below the screen's edge (ADR 0125, decision 7). A tap leads to its end.
+struct HomeMoreBelow: View {
+    nonisolated static let height: CGFloat = 44
+    static let words = "More below"
+    let show: @MainActor () -> Void
+
+    /// Whether what stands over `rest`, Test sensors and what follows it, ends below the part that is seen.
+    nonisolated static func ends(below rest: GeometryProxy) -> Bool {
+        rest.bounds(of: .scrollView).map { $0.maxY + HomeMiddleLayout.gap < -1 } ?? false   // a point of a line's empty foot hides nothing
+    }
+
+    var body: some View {
+        Button(action: show) {
+            Label(Self.words, systemImage: "arrow.down")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .dynamicTypeSize(...DynamicTypeSize.accessibility3)   // one line, whatever the text size
+                .frame(maxWidth: .infinity)
+                .frame(height: Self.height)
+                .background(Color(uiColor: .systemBackground))
+                .contentShape(.rect)
+        }
+        .reportedTap(Self.words)
+        .buttonStyle(.plain)
+        .reportedOnScreen(Self.words)
     }
 }

@@ -189,6 +189,24 @@ final class Item265RetentionCleanupTests: XCTestCase {
         XCTAssertEqual(changeEntries(rig), [])
     }
 
+    /// A period only looked at, then Front chosen and Vision switched off, with Settings still open: none of it counts yet. Control Centre comes and goes, and the
+    /// return's clean-up sends nothing. The period put back leaves no entry. Red: switching Vision off recorded the whole visit, and the clean-up deleted by it.
+    func testSwitchingVisionOffWithSettingsOpenLetsNoPeriodCount() async throws {
+        let settings = settings(.forever)
+        settings.enabledSensors.insert(.vision)
+        settings.cameraPosition = .rear
+        let rig = makeRig(settings, oldEvents: 3)
+        rig.settings.cloudRetention = .months1
+        SettingsView.whichCamera(rig.settings, rig.engine).wrappedValue = .front
+        try VisionsSwitch.flip(false, rig.engine)
+        rig.engine.handleScenePhase(true)
+        await rig.engine.enforceCloudRetentionIfDue()
+        XCTAssertEqual(rig.icloud.batches.count, 0, "nothing deleted")
+        rig.settings.cloudRetention = .forever
+        rig.engine.recordProtectionChanges()
+        XCTAssertEqual(rig.store.events.reversed().compactMap(\.stateChange).filter { $0.hasPrefix("setting") }, ["settingOff.vision", "settingSet.cameraPosition.front"])
+    }
+
     /// A control (item 169's codex-2): a pass begun on the recorded period sends no further batch once the live setting
     /// turns to Keep forever.
     func testAPassStopsOnceTheLiveSettingTurnsToKeepForever() async throws {
@@ -404,14 +422,6 @@ final class Item265RetentionCleanupTests: XCTestCase {
         XCTAssertEqual(autoEntries(rig).map(\.id), [noted])
     }
 
-    /// A control: the free tier runs no pass.
-    func testTheFreeTierRunsNoPass() async throws {
-        let rig = makeRig(settings(.months1), oldEvents: 2, pro: false)
-        await rig.engine.enforceCloudRetentionIfDue()
-        XCTAssertEqual(rig.icloud.monthsAsked, [])
-        XCTAssertEqual(autoEntries(rig), [])
-    }
-
     /// -12: 1 month, then 3, then 1 again: an entry for each of the first two, none for 1 month chosen again. Red: none.
     func testAPeriodChosenAgainAfterAnotherWritesNone() async throws {
         let rig = makeRig(settings(.months1), oldEvents: 2)
@@ -468,7 +478,7 @@ final class Item265RetentionCleanupTests: XCTestCase {
         let icloud: ICloud
     }
 
-    private func makeRig(_ settings: AppSettings, oldEvents: Int, pro: Bool = true, store: EventStore? = nil) -> Rig {
+    private func makeRig(_ settings: AppSettings, oldEvents: Int, store: EventStore? = nil) -> Rig {
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }   // no account: the trail's trim finds no lease at once
         let icloud = ICloud()
@@ -490,7 +500,6 @@ final class Item265RetentionCleanupTests: XCTestCase {
         let log = store ?? EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: log, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: pro ? .trial : .free),
                                                           timing: EngineCharacterizationTests.fastTiming))
         addTeardownBlock { @MainActor in log.drainIOForTesting() }
         return Rig(settings: settings, store: log, engine: engine, icloud: icloud)
@@ -503,8 +512,9 @@ final class Item265RetentionCleanupTests: XCTestCase {
         return settings
     }
 
+    /// A day has passed, and the week that a pass which found nothing waits (1.18).
     private func makeThePassDue() {
-        Self.runKeys.forEach { UserDefaults.standard.removeObject(forKey: $0) }
+        (Self.runKeys + [MonitoringCloudCoordinator.nothingWasThereKey]).forEach { UserDefaults.standard.removeObject(forKey: $0) }
     }
 
     /// The clean-up's entries, readable or not.

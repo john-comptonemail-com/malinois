@@ -43,7 +43,6 @@ final class Item105SoundHealthTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         return Rig(engine: engine, store: store)

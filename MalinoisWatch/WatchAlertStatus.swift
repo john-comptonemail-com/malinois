@@ -2,7 +2,7 @@
 //  WatchAlertStatus.swift
 //  MalinoisWatch
 //
-//  What the watch's screen says about alerts (item 57, ADR 0042). Pure (Foundation, and CloudKit's account status and
+//  What the watch's screen says about alerts (ADR 0042). Pure (Foundation, and CloudKit's account status and
 //  errors only), so the iPhone test suite compiles it too and checks the wording and the rules.
 //
 
@@ -15,14 +15,14 @@ struct WatchAlertStatus: Equatable {
     /// The watch's registration for the alert pushes.
     enum Registration: Equatable { case pending, registered, failed }
     /// The iCloud account the pushes come through, as far as the watch can tell. `needsAttention`: iOS's "temporarily
-    /// unavailable", or error 36, while which Apple asks an app to send iCloud nothing (1.16's feature 1).
+    /// unavailable", or error 36, while which Apple asks an app to send iCloud nothing.
     enum Account: Equatable { case unknown, available, unavailable, needsAttention }
     /// Permission to show alerts on this watch, which the watch asks for itself.
     enum Notifications: Equatable { case unknown, allowed, denied }
     /// The account's tamper subscription as the iCloud server lists it to this watch. Missing means
     /// Cross-device alerts are off, or the watch sees a different account or environment. `paused`: not listed while
     /// the account needs attention, or the listing answered error 36.
-    enum Subscriptions: Equatable { case unknown, found, missing, unreadable(String), paused }
+    enum Subscriptions: Equatable { case unknown, found, partly, missing, unreadable(String), paused }
     /// The direct link from the paired iPhone (ADR 0043), how the watch hears its own iPhone's
     /// alerts while it is connected through that iPhone, when iCloud sends it none.
     enum Link: Equatable { case starting, ready, unavailable }
@@ -42,20 +42,20 @@ struct WatchAlertStatus: Equatable {
         var lastAlertSource: AlertSource?
     }
 
-    /// The iPhone app's tamper subscription (`CloudExfiltrator`'s; a test keeps the two equal).
-    static let tamperSubscriptionID = "malinois-tamper-meta-v2-sub"
+    /// Pure (unit-tested). Whether an alert delivered at `date` is newer than the last one known.
+    static func isNewer(_ date: Date, than last: Date?) -> Bool { last.map { date > $0 } ?? true }
 
     /// Pure (unit-tested). Whether a background wake for the iPhone link may end: the link is up,
     /// has handed over everything queued, and every alert it handed over has been posted. The link
     /// reports nothing pending as soon as it has handed an alert over, and a wake ended then could
-    /// let watchOS suspend the app before the alert was shown (TestFlight 1.6 (60), Test 3). A
-    /// failed activation ends it too: nothing more can arrive (the 1.6 review's finding 6).
+    /// let watchOS suspend the app before the alert was shown. A
+    /// failed activation ends it too: nothing more can arrive.
     static func mayEndLinkWake(activated: Bool, contentPending: Bool, alertsInFlight: Int,
                                activationFailed: Bool = false) -> Bool {
         activationFailed || (activated && !contentPending && alertsInFlight == 0)
     }
 
-    /// Pure (unit-tested; item 108, CE-03). The relayed alerts the watch has shown, and those it is
+    /// Pure (unit-tested). The relayed alerts the watch has shown, and those it is
     /// posting now. An alert is remembered only once its post succeeded: remembered before, a post
     /// that failed was never tried again, though the iPhone sends each alert twice while the watch
     /// app is open (live and queued). A copy arriving while the first is still being posted is
@@ -81,9 +81,9 @@ struct WatchAlertStatus: Equatable {
         }
     }
 
-    /// How many relayed alerts shown on their own the watch remembers (the 1.6 review's finding 5): 50
+    /// How many relayed alerts shown on their own the watch remembers: 50
     /// until 1.8 (73), then 500, so the late queued copies of many alerts shown live are still
-    /// recognized (Codex's X1 on build 73).
+    /// recognized.
     static let rememberedRelayLimit = 500
 
     /// Pure (unit-tested). The remembered alert identifiers with `id` added, newest last, the
@@ -106,7 +106,7 @@ struct WatchAlertStatus: Equatable {
     let lines: [String]
 
     /// Pure (unit-tested): notifications off first, whatever else is wrong, since no alert shows on this watch then, by either way, the
-    /// iPhone's own over the link among them (1.17, BACKLOG 290); then a failed sign-up, an iCloud account that needs attention or is
+    /// iPhone's own over the link among them; then a failed sign-up, an iCloud account that needs attention or is
     /// missing, and a missing or unreadable subscription; ready once all are known good; otherwise "Checking…". The lines say how each
     /// check stands, whatever the headline names.
     static func describe(_ checks: Checks) -> WatchAlertStatus {
@@ -118,23 +118,26 @@ struct WatchAlertStatus: Equatable {
         case (_, _, .denied, _):
             return status("Notifications are off", "Turn on notifications for Malinois in the Watch app on your iPhone.")
         case (.failed, _, _, _):
-            // Only iCloud's: the iPhone's own come over the link (A19, full-269; the owner's words, 2026-12-22).
+            // Only iCloud's: the iPhone's own come over the link.
             return status("Can't get iCloud alerts", "The iPhone can still send its own. Open Malinois on the watch again later.")
         case (_, .needsAttention, _, _):
-            // The owner's approved words (1.16's feature 1, Q2), in the screen's headline and detail.
+            // What the screen's headline and detail say where iCloud needs attention.
             return status("iCloud needs attention", "Check iCloud in iOS Settings.")
         case (_, .unavailable, _, _):
-            // W31 (BACKLOG 265's group 6, part 10): iCloud carries the other devices' alerts; the link, the iPhone's own. What to do names
-            // iOS's switch for Malinois too, for which iOS gives the same answer (the developer's words, 2026-12-23).
+            // iCloud carries the other devices' alerts; the link, the iPhone's own. What to do names
+            // iOS's switch for Malinois too, for which iOS gives the same answer.
             return status("iCloud unavailable", "Alerts from your other devices come through iCloud; this watch's iPhone can "
                           + "also send its own over the link between them. "
                           + "On the iPhone this watch is paired with, sign in to iCloud or switch it on for Malinois.")
         case (_, _, _, .missing):
             return status("Alerts are off for this account", "Turn on Cross-device alerts in Malinois on your iPhone (Settings → iCloud).")
+        case (_, _, _, .partly):
+            return status("Some alerts are off", "iCloud has only one of Malinois's two alerts, for a tamper and for a disarm. On your iPhone, check in Malinois "
+                          + "(Settings → iCloud) that iCloud access is verified and Cross-device alerts is on. When you arm it next, Malinois tries to turn both on again.")
         case (_, _, _, .unreadable(let reason)):
             return status("Can't check alerts", "iCloud didn't answer: \(reason) Open Malinois on the watch again later.")
         case (.registered, .available, .allowed, .found):
-            // W24 (part 10): the two routes an alert takes, and no promise beyond them.
+            // The two routes an alert takes, and no promise beyond them.
             return status("Ready for alerts", "When Malinois detects tampering on one of your devices, the alert can come "
                           + "here. Alerts from this watch's iPhone can come over the link between them; any device's can come "
                           + "through iCloud, sent when that device can reach iCloud and received when this watch has a "
@@ -154,7 +157,7 @@ struct WatchAlertStatus: Equatable {
         let account = switch checks.account {
         case .unknown: "checking"
         case .available: "signed in"
-        case .unavailable: "off or signed out"   // iOS answers the same for both (the developer's words, 2026-12-23)
+        case .unavailable: "off or signed out"   // iOS answers the same for both
         case .needsAttention: "needs attention"
         }
         let notifications = switch checks.notifications {
@@ -165,6 +168,7 @@ struct WatchAlertStatus: Equatable {
         let subscription = switch checks.subscriptions {
         case .unknown: "checking"
         case .found: "found"
+        case .partly: "one of two found"
         case .missing: "not found"
         case .unreadable: "couldn't check"
         case .paused: "couldn't check"
@@ -174,7 +178,7 @@ struct WatchAlertStatus: Equatable {
         case .ready: "ready"
         case .unavailable: "unavailable"
         }
-        // Not "none yet": an alert this watch showed is this app's only once the app has seen it (full-147, W7).
+        // Not "none yet": an alert this watch showed is this app's only once the app has seen it.
         let lastAlert = checks.lastAlert.map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "none seen by this app yet"
         var lines = ["Sign-up: \(signUp)", "iCloud: \(account)", "Notifications: \(notifications)",
                      "Alert subscription: \(subscription)", "iPhone link: \(link)", "Last alert: \(lastAlert)"]
@@ -185,18 +189,18 @@ struct WatchAlertStatus: Equatable {
     }
 }
 
-/// The watch's two iCloud status reads, the account and the subscription listing, each held to a deadline (item 180's
-/// codex-5): a read that does not answer in time leaves the screen saying it could not check, not its last answer.
+/// The watch's two iCloud status reads, the account and the subscription listing, each held to a deadline:
+/// a read that does not answer in time leaves the screen saying it could not check, not its last answer.
 /// Foundation-only like the rest of this file, so the iPhone test suite checks it with reads that never answer.
 enum WatchCloudCheck {
-    /// Each read's deadline, the one the iPhone's reads without files have (item 180's A2).
+    /// Each read's deadline, the one the iPhone's reads without files have.
     static let readDeadline: TimeInterval = 20
     /// The screen's reason when the subscription listing is past its deadline.
     static let pastDeadline = "The check took longer than 20 seconds."
 
-    /// iOS's account status as the watch reads it (1.16's feature 1): "temporarily unavailable" is an account that needs
+    /// iOS's account status as the watch reads it: "temporarily unavailable" is an account that needs
     /// attention; no answer, or "could not determine", is still unknown.
-    /// iOS's status check that threw `error` (1.16's feature 1, end-look finding -15): error 36 is an account that needs
+    /// iOS's status check that threw `error`: error 36 is an account that needs
     /// attention, as "temporarily unavailable" is, so the listing is not sent; any other error is still unknown.
     static func account(statusError error: Error) -> WatchAlertStatus.Account {
         carriesAccountPause(error) ? .needsAttention : .unknown
@@ -209,6 +213,13 @@ enum WatchCloudCheck {
         case .temporarilyUnavailable: return .needsAttention
         default: return .unknown
         }
+    }
+
+    /// Pure (unit-tested): what the account's list says of the two alerts, by `ids`: both, for a tamper and for a disarm, one alone, or neither. The test
+    /// alert's is none.
+    static func subscriptions(in ids: Set<String>) -> WatchAlertStatus.Subscriptions {
+        let ours = ids.intersection([WatchAlertPairing.tamperSubscriptionID, WatchAlertPairing.disarmSubscriptionID])
+        return ours.count == 2 ? .found : ours.isEmpty ? .missing : .partly
     }
 
     /// The subscription listing's failure as the screen reads it: error 36, the operation's or nested in a partial

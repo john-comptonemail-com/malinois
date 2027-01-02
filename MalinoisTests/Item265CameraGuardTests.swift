@@ -35,8 +35,11 @@ final class Item265CameraGuardTests: XCTestCase {
     }
 
     override func tearDown() {
+        for camera in cameras {
+            camera.testHooks.withLock { $0 = CameraController.TestHooks() }
+            _ = camera.waitersForTesting()   // what still waits on its queue is done before iOS's own methods are back
+        }
         MainActor.assumeIsolated { IOSMethods.putBack() }
-        for camera in cameras { camera.testHooks.withLock { $0 = CameraController.TestHooks() } }
         cameras = []
         for file in files { try? FileManager.default.removeItem(at: file) }
         files = []
@@ -189,6 +192,7 @@ final class Item265CameraGuardTests: XCTestCase {
     /// camera session runs, on no other condition than the PIN pad's own badge, and what it follows is set in one place, from
     /// the sessions' own notices. A guard, on both sides of the change.
     func testTheRECBadgeFollowsTheCameraSessionAlone() throws {
+        try skipWithoutTheRepository()
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let armed = try String(contentsOf: root.appendingPathComponent("Malinois/Views/ArmedView.swift"), encoding: .utf8)
         XCTAssertTrue(armed.contains("if camera.isRecordingActive && !engine.disarmEntryActive {\n                RecordingIndicator()"))

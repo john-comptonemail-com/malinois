@@ -14,9 +14,11 @@
   Decision 5's "and has no notice", for an event log that is a folder or a link, superseded in 1.13 by ADR 0085: Home says
   so at that launch. Decision 2's photos and clips, and its README's first sentence, superseded in 1.13 by ADR 0087: Share
   leaves out every photo and clip the current log names.
+- **Decision 1's "never put back into the log" replaced by ADR 0147, 2026-12-28** (1.18; accepted by the developer, 2026-12-28): what can be read of a log goes back into the event log in the start that sets it aside.
+  The screen stays. Decision 3 gets one condition more: until a save has those records, the log can't be deleted.
 - **Date:** 2026-11-07
 - **Summary:** A set-aside event log is read record by record and listed at the top of the Event Log, on a screen of its own that
-  shows what could be read, read only. Nothing read from it goes back into the log. Share sends the file as the phone kept it, with
+  shows what could be read, read only. Since 1.18 what can be read also goes back into the event log (ADR 0147). Share sends the file as the phone kept it, with
   the photos and clips it names that are still on the phone. Only the owner deletes one, behind the Malinois PIN, with the photos
   and clips only it names, and the Delete leaves a status entry in the Event Log. Home says so while any is kept.
 

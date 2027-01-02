@@ -48,7 +48,7 @@ final class Item290LogHeaderTests: XCTestCase {
 
     /// The header's rows, "label: value", for `events`, the newest first, of which the first `unseen` were not seen.
     private func rows(_ last: LogOpenings.LastOpening?, _ events: [Event], unseen: Int = 0, dropped: Bool = false,
-                      iCloud: EventLogHeader.ICloudRead = .none) -> [String] {
+                      iCloud: EventLogHeader.ICloudRead = .finished) -> [String] {
         let new = Set(events.prefix(unseen).map(\.id))
         let visit = last.map { LogOpenings.Visit(last: $0, unseen: new, unreadDropped: dropped) }
         let words = EventLogHeader.Words(visit: visit, events: events, seen: Set(events.map(\.id)), iCloud: iCloud, now: Self.now, calendar: Self.calendar,
@@ -76,25 +76,35 @@ final class Item290LogHeaderTests: XCTestCase {
         XCTAssertEqual(rows(.at(Self.now), []), [])
     }
 
+    /// For how long the log was open: whole minutes, with the hours apart from an hour on; nothing under a minute, or where it is not known. Red: the time alone.
+    func testTheHeaderSaysForHowLongTheLogWasOpen() {
+        let log = [entry()], at = Self.date(2026, 12, 22, 21, 58)
+        for (seconds, words) in [(nil, ""), (0, ""), (59.9, ""), (60, ", for 1 min"), (14 * 60 + 59, ", for 14 min"), (3_600, ", for 1 h"),
+                                 (3_840, ", for 1 h 4 min"), (90_000, ", for 25 h")] as [(TimeInterval?, String)] {
+            XCTAssertEqual(rows(.at(at, openFor: seconds), log).first, "Last opened: Yesterday, 9:58 PM" + words, "\(seconds ?? -1) seconds")
+        }
+    }
+
     /// Events and status entries apart, as the log's limits have them: an interrupted armed session's record is a status entry; another
     /// device's count with this phone's. Red: nothing.
     func testWhatCameSinceIsEventsAndStatusApart() {
         let cases: [([Event], String)] = [
-            ([entry()], "1 event"), ([entry(), entry()], "2 events"), ([entry(Self.now, "armed")], "1 status"),
-            ([entry(Self.now, "disarmed"), entry(), entry(Self.now, "armed")], "1 event, 2 status"),
+            ([entry()], "1 event"), ([entry(), entry()], "2 events"), ([entry(Self.now, "armed")], "1 entry"),
+            ([entry(Self.now, "armed"), entry(Self.now, "disarmed"), entry(Self.now, "armed")], "3 entries"), ([entry(), entry(Self.now, "armed")], "1 event, 1 other entry"),
+            ([entry(Self.now, "disarmed"), entry(), entry(Self.now, "armed")], "1 event, 2 other entries"),
             ([entry(Self.now, interrupted: true), entry(Self.now, nil, from: "iPad"), entry(Self.now, "disarmed", from: "iPad")],
-             "1 event, 2 status")
+             "1 event, 2 other entries")
         ]
         for (new, words) in cases {
             XCTAssertEqual(rows(.at(Self.now), new + [entry(Self.date(2026, 12, 3))], unseen: new.count)[safe: 1], "Since then: " + words)
         }
     }
 
-    /// "Nothing" is said once this visit's read of iCloud has run to its end, and where there is none, without Pro. Until then it speaks of this device
+    /// "Nothing" is said once this visit's read of iCloud has run to its end. Until then it speaks of this device
     /// alone (beside astra-117-2). Counts, and the first visit, are as they were. Red: "Nothing" while iCloud had not been read.
     func testUntilICloudWasReadNothingIsSaidOfThisDeviceAlone() throws {
         let log = [entry(), entry(Self.date(2026, 12, 3))], last = LogOpenings.LastOpening.at(Self.date(2026, 12, 23, 3, 14))
-        for (iCloud, words) in [(EventLogHeader.ICloudRead.none, "Nothing"), (.notFinished, "Nothing on this device"), (.finished, "Nothing")] {
+        for (iCloud, words) in [(EventLogHeader.ICloudRead.notFinished, "Nothing on this device"), (.finished, "Nothing")] {
             XCTAssertEqual(rows(last, log, iCloud: iCloud)[safe: 1], "Since then: " + words, "\(iCloud)")
             XCTAssertEqual(rows(last, log, unseen: 1, iCloud: iCloud)[safe: 1], "Since then: 1 event", "\(iCloud)")
             XCTAssertEqual(rows(.never, log, iCloud: iCloud), ["Total: 2 since Dec 3"], "\(iCloud), the first visit")
@@ -111,7 +121,7 @@ final class Item290LogHeaderTests: XCTestCase {
         XCTAssertEqual(rows(.at(Self.date(2026, 12, 23, 3, 14)), log, unseen: 1, dropped: true),
                        ["Last opened: Today, 3:14 AM", "Since then: 1 event", "Total: 2 since Dec 3", "Log full: Unread entries dropped out"])
         let visit = LogOpenings.Visit(last: .notKnown, unseen: [], unreadDropped: true)
-        let words = try XCTUnwrap(EventLogHeader.Words(visit: visit, events: log, seen: Set(log.map(\.id)), now: Self.now, calendar: Self.calendar,
+        let words = try XCTUnwrap(EventLogHeader.Words(visit: visit, events: log, seen: Set(log.map(\.id)), iCloud: .finished, now: Self.now, calendar: Self.calendar,
                                                        locale: Locale(identifier: "en_US")))
         XCTAssertEqual(words.spoken, "Last opened: Unknown. Since then: Nothing. Total: 2 since Dec 3. Log full: Unread entries dropped out")
     }
@@ -121,7 +131,7 @@ final class Item290LogHeaderTests: XCTestCase {
     func testWhatCameSinceIsLeftOutWhileItIsNotKnown() throws {
         for last in [LogOpenings.LastOpening.at(Self.date(2026, 12, 23, 3, 14)), .notKnown] {
             let words = try XCTUnwrap(EventLogHeader.Words(visit: LogOpenings.Visit(last: last, unseen: [], unreadDropped: false), events: [entry()], seen: nil,
-                                                           now: Self.now, calendar: Self.calendar, locale: Locale(identifier: "en_US")))
+                                                           iCloud: .finished, now: Self.now, calendar: Self.calendar, locale: Locale(identifier: "en_US")))
             XCTAssertNil(words.since)
             XCTAssertEqual(words.rows.map(\.label), ["Last opened", "Total"])
         }
@@ -142,7 +152,7 @@ final class Item290LogHeaderTests: XCTestCase {
     // MARK: - On the screen
 
     private func phone() -> Item265ArmingPhone {
-        let phone = Item265ArmingRig.phone(pro: false)
+        let phone = Item265ArmingRig.phone()
         phone.store.completeRestore()
         return phone
     }
@@ -154,11 +164,12 @@ final class Item290LogHeaderTests: XCTestCase {
 
     private func eventLog(_ phone: Item265ArmingPhone) throws -> [String] {
         try shownOnScreen(NavigationStack { EventLogView() }.environmentObject(phone.store).environmentObject(phone.engine)
-            .environmentObject(phone.engine.cloud).environmentObject(phone.settings).environmentObject(phone.entitlements)).shown
+            .environmentObject(phone.engine.cloud).environmentObject(phone.settings)).shown
     }
 
     /// The Event Log itself: the total alone on the first visit; then when it was last opened, and what came since, that which comes while it is
-    /// open among it; and "Nothing" on a visit with nothing new. Red: no header.
+    /// open among it; and "Nothing on this device" on a visit with nothing new, since this phone was never verified and iCloud not read. Red: no
+    /// header.
     func testTheEventLogHasTheHeader() throws {
         let phone = phone()
         XCTAssertFalse(try eventLog(phone).contains("Total"), "an empty log")
@@ -173,15 +184,17 @@ final class Item290LogHeaderTests: XCTestCase {
         phone.store.add(entry(Date()))
         route(phone, true)
         shown = try eventLog(phone)
-        XCTAssertTrue(shown.contains("Last opened") && shown.contains("1 event, 1 status"), "\(shown)")
+        XCTAssertTrue(shown.contains("Last opened") && shown.contains("1 event, 1 other entry"), "\(shown)")
         phone.store.mergeFromCloud([entry(Date(), nil, from: "iPad")])
         shown = try eventLog(phone)
-        XCTAssertTrue(shown.contains("2 events, 1 status"), "one more came while it is open: \(shown)")
+        XCTAssertTrue(shown.contains("2 events, 1 other entry"), "one more came while it is open: \(shown)")
         XCTAssertFalse(shown.contains("Log full"), "\(shown)")
+        phone.store.markSeenByATouch()   // a finger on the list
+        phone.store.markSeenByATouch()   // and one on Back
         route(phone, false)
 
         route(phone, true)
-        XCTAssertTrue(try eventLog(phone).contains("Nothing"))
+        XCTAssertTrue(try eventLog(phone).contains("Nothing on this device"))
         route(phone, false)
     }
 
@@ -199,8 +212,8 @@ final class Item290LogHeaderTests: XCTestCase {
         route(phone, false)
     }
 
-    /// On Pro the line on this visit's read of iCloud keeps its room for the whole visit, so that no row moves under a finger. Under the header that is
-    /// no more than its own text: the first entry stands lower by that than on the free tier, which has no such line. Red: by an empty row.
+    /// The line on this visit's read of iCloud keeps its room for the whole visit, so that no row moves under a finger. Under the header that is
+    /// no more than its own text: the first entry stands lower by that than on a phone never verified, which has no such line. Red: by an empty row.
     func testTheFirstEntryFollowsTheHeaderAndStaysWhereItIs() async throws {
         final class Gate { var isOpen = false }
         let gate = Gate(), phone = try await Item265Rig.phone()
@@ -216,7 +229,7 @@ final class Item290LogHeaderTests: XCTestCase {
         let window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
         window.rootViewController = UIHostingController(rootView: NavigationStack { EventLogView() }.environmentObject(phone.store)
-            .environmentObject(phone.engine).environmentObject(phone.cloud).environmentObject(phone.entitlements).environment(\.onScreenRecorder, recorder))
+            .environmentObject(phone.engine).environmentObject(phone.cloud).environment(\.onScreenRecorder, recorder))
         window.isHidden = false
         defer {
             window.isHidden = true
@@ -235,22 +248,24 @@ final class Item290LogHeaderTests: XCTestCase {
             try XCTUnwrap(frames[EventRow.summaryFrame]).minY - XCTUnwrap(frames[EventLogHeader.place("Total")]).maxY
         }
         XCTAssertEqual(try XCTUnwrap(recorder.frames[EventRow.summaryFrame]).minY, meanwhile.minY, accuracy: 0.5, "no row moves")
-        let free = try shownOnScreen(NavigationStack { EventLogView() }.environmentObject(phone.store).environmentObject(phone.engine)
-            .environmentObject(phone.cloud).environmentObject(ProEntitlements(resolvedAs: .free)))
-        XCTAssertFalse(free.shown.contains(checking) || free.shown.contains(EventLogView.readEnded), "a control: no such line: \(free.shown)")
-        let lower = try distance(recorder.frames) - distance(free.frames)
+        let file = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent("never.json")
+        let never = try await Item265Rig.phone(enrollment: CloudEnrollment(file: file, authenticate: { _ in true }))
+        never.store.add(uploaded)
+        let plain = try shownOnScreen(NavigationStack { EventLogView() }.environmentObject(never.store).environmentObject(never.engine)
+            .environmentObject(never.cloud))
+        XCTAssertFalse(plain.shown.contains(checking) || plain.shown.contains(EventLogView.readEnded), "a control: no such line: \(plain.shown)")
+        let lower = try distance(recorder.frames) - distance(plain.frames)
         XCTAssertGreaterThan(lower, 5, "a control: the line's room")
         XCTAssertLessThan(lower, 30, "the first entry follows the header")
     }
 
-    /// The same in the Event Log itself, on a phone with Pro: while the visit's read runs, and once it has ended; offline, signed out, restricted, with another
-    /// account named, and never verified, where none runs to its end. Without Pro "Nothing" stands alone. Red: "Nothing" in all of them.
+    /// The same in the Event Log itself: while the visit's read runs, and once it has ended; offline, signed out, restricted, with another
+    /// account named, and never verified, where none runs to its end. Red: "Nothing" in all of them.
+    /// Each of these logs stays open, and is read live, well after the end of its read: until 1.18 the words were copied as the log came up,
+    /// so a header that said "Nothing" only after a refused read passed (BACKLOG 290, astra-117c-11). How long a read takes to its end is seen
+    /// here first, on the same machine; a refused one has fewer steps.
     func testTheEventLogSaysNothingOnThisDeviceUntilItHasReadICloud() async throws {
-        let short = "Nothing", long = "Nothing on this device"
-        func log(_ phone: Item265Phone, pro: ProEntitlements? = nil) -> some View {
-            NavigationStack { EventLogView() }.environmentObject(phone.store).environmentObject(phone.engine)
-                .environmentObject(phone.cloud).environmentObject(pro ?? phone.entitlements)
-        }
+        let short = "Nothing", long = "Nothing on this device", clock = ContinuousClock()
         /// Read once and closed, and open again with nothing new.
         func secondVisit(_ phone: Item265Phone) async {
             _ = await Item265Rig.waitUntil(timeout: 5) { !phone.engine.cloudRestoreInProgress }
@@ -263,32 +278,47 @@ final class Item290LogHeaderTests: XCTestCase {
         }
         let phone = try await Item265Rig.phone()
         await secondVisit(phone)
+        let answer = Item265Gate()
+        defer { answer.open() }
         phone.engine.cloudFetchForTesting = { _ in
-            try? await Task.sleep(for: .seconds(1))
+            await answer.wait()
             return ([], true)
         }
-        let reading = try shownOnScreen(log(phone)).shown
-        XCTAssertTrue(reading.contains(long) && !reading.contains(short), "while it reads: \(reading)")
-        let read = try await shownOnScreen(log(phone), until: { $0.contains(short) }, timeout: .seconds(5)).shown
-        XCTAssertFalse(read.contains(long), "read to its end: \(read)")
-        let free = try shownOnScreen(log(phone, pro: ProEntitlements(resolvedAs: .free))).shown
-        XCTAssertTrue(free.contains(short) && !free.contains(long), "without Pro: \(free)")
+        let reading = try OpenLog(phone)
+        defer { reading.close() }
+        let underWay = await Item265Rig.waitUntil(timeout: 5) { answer.waiting && reading.shown.contains(long) }
+        XCTAssertTrue(underWay, "while it reads: \(reading.shown)")
+        XCTAssertFalse(reading.shown.contains(short), "while it reads: \(reading.shown)")
+        answer.open()
+        let ended = await Item265Rig.waitUntil(timeout: 5) { reading.shown.contains(short) }
+        XCTAssertTrue(ended && !reading.shown.contains(long), "read to its end: \(reading.shown)")
+        reading.close()
+
+        let opened = clock.now, again = try OpenLog(phone)   // nothing holds this visit's read up
+        defer { again.close() }
+        let read = await Item265Rig.waitUntil(timeout: 5) { again.shown.contains(short) }
+        XCTAssertTrue(read, "how long a read takes - a control: \(again.shown)")
+        let wait = max(.milliseconds(500), (clock.now - opened) * 5)
+        again.close()
 
         func staysSo(_ what: String, _ phone: Item265Phone) async throws {
-            let shown = try await shownOnScreen(log(phone), until: { $0.contains(EventLogView.readEnded) || $0.contains("Total") }).shown
-            try await Task.sleep(for: .milliseconds(300))
-            XCTAssertTrue(shown.contains(long) && !shown.contains(short), "\(what): \(shown)")
+            let log = try OpenLog(phone)
+            defer { log.close() }
+            try await Task.sleep(for: wait)
+            XCTAssertTrue(log.shown.contains(long) && !log.shown.contains(short), "\(what): \(log.shown)")
+            let ranToItsEnd = await phone.engine.readForTheOpenEventLog()
+            XCTAssertFalse(ranToItsEnd, "\(what): no read runs to its end - a control")
         }
         phone.engine.simulateConnectivityForTesting(online: false)
         try await staysSo("offline", phone)
         phone.engine.simulateConnectivityForTesting(online: true)
         for status in [CloudExfiltrator.AccountState.noAccount, .restricted] {
             let phone = try await Item265Rig.phone()
-            await secondVisit(phone)
             phone.engine.requiresCloudLeaseForTesting = true
             phone.cloud.accountIdentityForTesting = { throw CKError(.notAuthenticated) }
             phone.cloud.accountStatusForTesting = status
-            await phone.cloud.refreshAccountState()
+            await phone.cloud.refreshAccountState()   // signed out has an entry of its own (1.18), which the first visit sees
+            await secondVisit(phone)
             try await staysSo("\(status)", phone)
         }
         let other = try await Item265Rig.phone()
@@ -302,6 +332,29 @@ final class Item290LogHeaderTests: XCTestCase {
         await secondVisit(never)
         never.engine.requiresCloudLeaseForTesting = true
         try await staysSo("never verified", never)
+    }
+
+    /// The Event Log in a window that stays up until `close()`, so that what it shows is read as it is at that moment.
+    @MainActor
+    private struct OpenLog {
+        private let recorder = OnScreenRecorder()
+        private let window: UIWindow
+
+        var shown: [String] { recorder.shown }
+
+        init(_ phone: Item265Phone) throws {
+            window = UIWindow(windowScene: try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
+            window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+            window.rootViewController = UIHostingController(rootView: NavigationStack { EventLogView() }
+                .environmentObject(phone.store).environmentObject(phone.engine).environmentObject(phone.cloud)
+                .environment(\.onScreenRecorder, recorder))
+            window.isHidden = false
+        }
+
+        func close() {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
     }
 
     // MARK: - The layout
@@ -358,7 +411,7 @@ final class Item290LogHeaderTests: XCTestCase {
         try checkTheLayout(store, rows: 3)
     }
 
-    private func checkTheLayout(_ store: EventStore, rows: Int, iCloud: EventLogHeader.ICloudRead = .none) throws {
+    private func checkTheLayout(_ store: EventStore, rows: Int, iCloud: EventLogHeader.ICloudRead = .finished) throws {
         let words = try XCTUnwrap(EventLogHeader.Words(visit: store.openings.visit, events: store.events, seen: store.seenIDs, iCloud: iCloud))
         XCTAssertEqual(words.rows.count, rows, "a control: every row")
         let opened = try XCTUnwrap(words.opened), since = try XCTUnwrap(words.since)

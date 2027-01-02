@@ -436,10 +436,11 @@ final class Item252RoundJ2Tests: XCTestCase {
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path) }
         rig.engine.logSignerLine(Event.signaturesMissingKind, id: id, at: TestApp.date(2026, 11, 19, 3, 20))
         let row = try XCTUnwrap(rig.store.events.first { $0.id == id && !$0.isMirrored }, "the line, written again")
-        XCTAssertFalse(enrollment.isBound(row, to: "owner"), "not on disk yet")
+        func onDisk() -> Bool { CloudEnrollment(file: file, authenticate: { _ in true }).isBound(row, to: "owner") }   // as the next start reads it
+        XCTAssertFalse(onDisk(), "not on disk yet")
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
         enrollment.registerLocalEvent(status(21, "pinChanged"))   // the next write that succeeds
-        XCTAssertTrue(enrollment.isBound(row, to: "owner"), "its binding, written by the next write")
+        XCTAssertTrue(onDisk(), "its binding, written by the next write")
     }
 
     /// Guard (the first sweep's U10): a line written again while the enrollment file cannot be read on an unlocked phone
@@ -487,7 +488,7 @@ final class Item252RoundJ2Tests: XCTestCase {
             .appendingPathComponent(UUID().uuidString).appendingPathComponent("state.json")
         let enrollment = CloudEnrollment(file: file, authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return (enrollment, file)
     }
 
@@ -497,7 +498,7 @@ final class Item252RoundJ2Tests: XCTestCase {
             .appendingPathComponent(UUID().uuidString).appendingPathComponent("state.json")
         let first = CloudEnrollment(file: file, authenticate: { _ in true })
         let verified = await first.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return file
     }
 
@@ -518,7 +519,6 @@ final class Item252RoundJ2Tests: XCTestCase {
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           protectedDataAvailable: { true }))
         engine.sweepUploadForTesting = { _ in (.synced, nil) }   // each test clears it when it ends

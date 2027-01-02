@@ -314,7 +314,6 @@ final class Item250RoundD2Tests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: CloudEnrollment(file: Self.rigEnrollmentFile(), authenticate: { _ in true }))
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming, thermalState: { .nominal }))
         engine.simulateConnectivityForTesting(online: true)
         return Rig(engine: engine, store: store, cloud: cloud)

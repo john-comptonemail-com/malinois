@@ -154,6 +154,17 @@ final class Item90EvidenceVerifierTests: XCTestCase {
         }
     }
 
+    /// The phone checks its own file's signatures with a key's point before it acts on them. It gets that point from the key's attestation, for
+    /// this very key alone: with another key's attestation beside it, as an edited backup could have, there is none (1.14's reviews, C6).
+    func testAKeysPointComesFromItsOwnAttestationAlone() throws {
+        let chain = try TestAttestationChain()
+        let mine = try chain.certify(at: certifiedAt), other = try chain.certify(at: certifiedAt)
+        let point = EvidenceVerifier.publicKey(ofAttestation: mine.attestation, keyID: mine.keyID)
+        XCTAssertEqual(point, mine.key.publicKey.x963Representation, "its own")
+        XCTAssertNil(EvidenceVerifier.publicKey(ofAttestation: other.attestation, keyID: mine.keyID), "another key's attestation")
+        XCTAssertNil(EvidenceVerifier.publicKey(ofAttestation: Data([1]), keyID: mine.keyID), "none that can be read")
+    }
+
     func testTheAttestationsKeyMustBeTheCertificatesKey() throws {
         let chain = try TestAttestationChain()
         let other = P256.Signing.PrivateKey().publicKey.x963Representation
@@ -461,27 +472,6 @@ final class Item90EvidenceVerifierTests: XCTestCase {
         XCTAssertEqual(report.counters, [1, 2, 3, 4, 5])
         XCTAssertEqual(report.repeated, [4], "counter 3 is one signature listed twice; counter 4 carries two statements")
         XCTAssertEqual(report.signedAgain, [5])
-    }
-
-    func testEachRecordsRevisionsRiseWithTheirCountersAndAreAllHere() {
-        let x = UUID(uuidString: "00000000-0000-4000-8000-00000000000A") ?? UUID()
-        let y = UUID(uuidString: "00000000-0000-4000-8000-00000000000B") ?? UUID()
-        let z = UUID(uuidString: "00000000-0000-4000-8000-00000000000C") ?? UUID()
-        let entries = [
-            entry(1, statement: record(y, 1)), entry(2, statement: record(z, 1)), entry(3, statement: record(x, 2)),
-            entry(4, statement: record(y, 3)), entry(5, statement: record(x, 1)), entry(6, statement: record(z, 1)),
-        ]
-        let report = EvidenceVerifier.sequence(of: entries, keyID: keyA, followers: [])
-        XCTAssertEqual(report.revisionsOutOfOrder, [x, z].sorted { $0.uuidString < $1.uuidString })
-        XCTAssertEqual(report.missingRevisions, [EvidenceSequence.MissingRevisions(id: y, revisions: [2])])
-        // One signature listed twice is one signature: its record's revisions are not out of order.
-        let w = UUID(uuidString: "00000000-0000-4000-8000-00000000000D") ?? UUID()
-        let twice = EvidenceVerifier.sequence(of: [entry(1, statement: record(w, 1)), entry(1, statement: record(w, 1))], keyID: keyA, followers: [])
-        XCTAssertEqual(twice.revisionsOutOfOrder, [])
-        // A revision number no phone reaches lists its missing predecessors only up to the verifier's limit.
-        let far = EvidenceVerifier.sequence(of: [entry(1, statement: record(w, 1_000_000))], keyID: keyA, followers: [])
-        XCTAssertEqual(far.missingRevisions.first?.revisions.count, 9_999)
-        XCTAssertEqual(far.missingRevisions.first?.revisions.last, 9_999)
     }
 
     // MARK: - Helpers

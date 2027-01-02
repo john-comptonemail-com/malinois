@@ -58,7 +58,6 @@ final class Item153StatusRecordsTests: XCTestCase {
         if let review { timing.calibrationReview = review }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: timing, thermalState: { .nominal }))
         let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled, "the verification succeeded")
@@ -113,7 +112,7 @@ final class Item153StatusRecordsTests: XCTestCase {
     /// the record.
     func testChangePINSavesTheNewPINInTheKeychain() async throws {
         defer { KeychainService.wipeStalePINData() }
-        try XCTSkipUnless(KeychainService.setPIN("1111"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("1111"))
         let rig = await makeRig()
         XCTAssertTrue(rig.engine.changePIN(to: "4821"), "saved")
         XCTAssertTrue(KeychainService.verify("4821"), "the new PIN opens the pads")
@@ -221,7 +220,7 @@ final class Item153StatusRecordsTests: XCTestCase {
             XCTAssertFalse(CloudExfiltrator.disarmSignalWanted(kind: kind), "no disarm alert through iCloud: \(kind)")
         }
         let events = [stateEvent("pinChanged"), stateEvent("guidedAccessEnded")]
-        XCTAssertTrue(WatchAlertRelay.alerts(for: events, alertsOn: true, proActive: true).isEmpty, "nothing relayed")
+        XCTAssertTrue(WatchAlertRelay.alerts(for: events, alertsOn: true).isEmpty, "nothing relayed")
     }
 
     // MARK: - Item 155's A6 (step 23): the calibration review is live too

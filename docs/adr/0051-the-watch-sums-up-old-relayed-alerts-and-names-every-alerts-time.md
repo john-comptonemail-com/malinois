@@ -126,6 +126,7 @@ countdowns, with Cross-device alerts on and Pro active), the outbox and the hist
 - The summary, title "Malinois": "While your watch was away: 5 Malinois alerts, the latest a tamper at Oct 15,
   3:42 PM. See your iPhone's Event Log." With one alert: "While your watch was away: 1 Malinois alert, a tamper at
   Oct 15, 3:42 PM. See your iPhone's Event Log." "a disarm" when the latest is a disarm or a cancelled countdown.
+  Amended 2026-12-30 (1.18, BACKLOG 290): "a disarm or cancelled countdown", since the summary can't tell which.
 - Times as above: the time alone when the event was on the day the text is written, otherwise the date too.
 
 ## Consequences

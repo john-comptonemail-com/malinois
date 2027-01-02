@@ -14,6 +14,7 @@
 //  compile-only stubs; the tests named as guards pass on both sides.
 //
 
+import AVFoundation
 import LocalAuthentication
 import Security
 import SwiftUI
@@ -359,6 +360,61 @@ final class Item276ScreensFixesTests: XCTestCase {
         XCTAssertEqual(rig.engine.state, .arming, "no block: the countdown goes on")
     }
 
+    /// The camera refused, or never asked because Guided Access was on first (astra-118-12): the countdown's list says so, and nothing under it speaks of instant
+    /// capture or of clips (118U-2). Allowed, it does - a control.
+    /// Red: both under "Camera access is denied".
+    func testTheCountdownSpeaksOfNoCaptureWhereTheCameraIsRefused() async throws {
+        for permission in [AVAuthorizationStatus.authorized, .denied, .restricted, .notDetermined] {
+            let allowed = permission == .authorized
+            let rig = makeRig()
+            rig.camera.videoPermission = permission
+            (rig.settings.responseMode, rig.settings.captureMode, rig.settings.clipAudio) = (.alert, .clip3, false)
+            rig.settings.cameraReadiness = .auto
+            rig.engine.simulateGuidedAccessForTesting(on: true)
+            rig.engine.beginArming()
+            rig.engine.confirmGuidedAccessAndStartGrace()
+            XCTAssertEqual(rig.engine.state, .arming, "the countdown runs")
+            XCTAssertEqual(rig.camera.videoPermission, permission, "a control: under Guided Access nothing asks")
+            let screen = try layOut(arming(rig))
+            defer { screen.close(); rig.engine.cancelArming() }
+            func says(_ words: String) -> Bool { screen.recorder.shown.contains { $0.contains(words) } }
+            let isUp = await settles { says("A power-connection change") }
+            XCTAssertTrue(isUp, "a control: the advice is on the screen: \(screen.recorder.shown)")
+            XCTAssertEqual(says("On a charger the camera stays warm for instant capture"), allowed, "\(permission.rawValue): \(screen.recorder.shown)")
+            XCTAssertEqual(says("Clips are video only."), allowed, "\(permission.rawValue)")
+            XCTAssertEqual(says("The screen stays on (black) while armed"), !allowed, "\(permission.rawValue)")
+        }
+    }
+
+    /// Tonight's words, as the developer approved them (2026-12-30, "words approved"): what trips Power / Cable, and the siren's screen after a lost network, which
+    /// is suspected and not known (118U-5, -43). Red: the cable alone, and "DETECTED".
+    func testPowerNamesThePowerAndTheLostNetworksSirenSaysPossible() {
+        XCTAssertEqual(SensorType.power.summary, "The power goes or comes back: at the cable, the charger or the wall socket.")
+        XCTAssertEqual(Escalation.blackout.message, "POSSIBLE SIGNAL INTERFERENCE\nTHIS DEVICE IS PROTECTED")
+        XCTAssertEqual(Escalation.flood.message, "SUSTAINED TAMPERING DETECTED\nTHIS DEVICE IS PROTECTED", "a control: that one is counted")
+    }
+
+    /// Guided Access off, the countdown's warning ends "Stay nearby.", so nothing under it says to step back; Guided Access on, it does (the first look at 1.18's
+    /// pictures, 08), and asks to wait for the Calibrated card, which alone says whether the spot is a good one (118U-27). Followed off, on and off in one countdown.
+    /// Red: "step away", fifteen seconds before anything is watched.
+    func testTheCountdownAsksNobodyToStepAwayUnderStayNearby() async throws {
+        let away = "Set the device down, step back, and wait for the Calibrated card before you leave. Don't lock it: the screen goes dark by itself."
+        let nearby = "Set the device down. Don't lock it: the screen goes dark by itself."
+        let rig = makeRig()
+        rig.engine.beginArming()
+        rig.engine.confirmGuidedAccessAndStartGrace()
+        XCTAssertEqual(rig.engine.state, .arming, "the countdown runs")
+        let screen = try layOut(arming(rig))
+        defer { screen.close(); rig.engine.cancelArming() }
+        for on in [false, true, false] {
+            rig.engine.simulateGuidedAccessForTesting(on: on)
+            let warned = await settles { screen.recorder.shown.contains(ArmingView.unconfinedWarning) != on }
+            XCTAssertTrue(warned, "a control: the warning only without Guided Access (on: \(on)): \(screen.recorder.shown)")
+            let follows = await settles { screen.recorder.shown.filter { $0.hasPrefix("Set the device down") } == [on ? away : nearby] }
+            XCTAssertTrue(follows, "Guided Access on: \(on): \(screen.recorder.shown)")
+        }
+    }
+
     /// The first screen with the requirement on and Guided Access off still blocks with its own notice, not the
     /// warning (f5e1's other half, as before). A guard.
     func testWithTheRequirementOnTheFirstScreenStillBlocksWithoutTheWarning() {
@@ -389,7 +445,6 @@ final class Item276ScreensFixesTests: XCTestCase {
             .environmentObject(rig.settings)
             .environmentObject(rig.cloud)
             .environmentObject(rig.store)
-            .environmentObject(rig.entitlements)
             .environmentObject(CameraController())   // as the app hands its screens one (the Debug rows read it)
             .environment(\.scenePhase, .active)
     }
@@ -724,12 +779,11 @@ final class Item276ScreensFixesTests: XCTestCase {
     /// f5e9: each entry that says later ones are not recorded, laid out on a narrow screen, is drawn on more than two
     /// lines; another entry on one. A guard: it fails when a row is cut to one line where it is drawn.
     func testTheThreeEntriesAreDrawnWholeOnANarrowScreen() throws {
-        let rig = makeRig()
         let size = CGSize(width: 320, height: 400)
-        let oneLine = try XCTUnwrap(try shownOnScreen(EventRow(event: entry("disarmed")).environmentObject(rig.entitlements),
+        let oneLine = try XCTUnwrap(try shownOnScreen(EventRow(event: entry("disarmed")),
                                                       in: size).frames[EventRow.summaryFrame], "the control's summary").height
         for kind in [Event.signalLossCappedKind, Event.lapsesCappedKind, Event.countdownLapsesCappedKind] {
-            let frames = try shownOnScreen(EventRow(event: entry(kind)).environmentObject(rig.entitlements), in: size).frames
+            let frames = try shownOnScreen(EventRow(event: entry(kind)), in: size).frames
             let height = try XCTUnwrap(frames[EventRow.summaryFrame], "\(kind): no summary").height
             XCTAssertGreaterThan(height, oneLine * 2.5, "\(kind): drawn whole (one line is \(oneLine) points)")
         }
@@ -743,7 +797,6 @@ final class Item276ScreensFixesTests: XCTestCase {
         let store: EventStore
         let settings: AppSettings
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
     }
 
     /// An engine on Pro with "Require Guided Access" switched off, a fake camera, and a countdown long enough to look at.
@@ -754,12 +807,10 @@ final class Item276ScreensFixesTests: XCTestCase {
         let camera = FakeCamera()
         let store = EventStore()
         let cloud = CloudExfiltrator()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: entitlements,
+                                                          camera: camera,
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return Rig(engine: engine, camera: camera, store: store, settings: settings, cloud: cloud,
-                   entitlements: entitlements)
+        return Rig(engine: engine, camera: camera, store: store, settings: settings, cloud: cloud)
     }
 
     private func home(_ rig: Rig) -> some View {
@@ -773,13 +824,11 @@ final class Item276ScreensFixesTests: XCTestCase {
             .environmentObject(rig.settings)
             .environmentObject(rig.cloud)
             .environmentObject(rig.store)
-            .environmentObject(rig.entitlements)
     }
 
     private func arming(_ rig: Rig) -> some View {
         ArmingView()
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
             .environmentObject(rig.settings)
     }
 
@@ -790,7 +839,7 @@ final class Item276ScreensFixesTests: XCTestCase {
 
     /// The app's scene phase, set by the test.
     private final class Phase: ObservableObject {
-        @Published var value: ScenePhase = .active
+        @Published var value: ScenePhase = .active { didSet { IOSNotices.send(value, after: oldValue) } }
     }
 
     private struct PhaseHost<Content: View>: View {

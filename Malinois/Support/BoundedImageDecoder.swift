@@ -2,13 +2,13 @@
 //  BoundedImageDecoder.swift
 //  Malinois
 //
-//  Image decoding with explicit pixel bounds (item 105, F-10).
+//  Image decoding with explicit pixel bounds.
 //
 
 import ImageIO
 import UIKit
 
-/// Decodes images with explicit pixel bounds (item 105, F-10). A byte cap does not cap decoded
+/// Decodes images with explicit pixel bounds. A byte cap does not cap decoded
 /// size: a 318 KB PNG can decode to 50 million pixels. Every image Malinois decodes for display or
 /// for a thumbnail comes through here: the size declared in the file's header is read first, an
 /// image over the cap is refused without being decoded, and an accepted one is decoded straight to

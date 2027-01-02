@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # GPT-6.2 Astra | December 11, 2026 | Malinois 1.15 (94), 3e9fa51
 
 I ran **six focused XCTest cases**, five written for this review and one supplied with the app. Xcode 27.2, iOS 27.0, dedicated iPhone 17 Pro simulator. I ran three selections serially in a scratch copy, granted no simulator permissions, and deleted the simulator. Each test asserted the observed behavior. A pass below confirms that behavior, including the defects.

@@ -18,6 +18,8 @@
   a second time; with a readable journal and no readable record of what is new they were taken for seen, and no
   restore from iCloud was owed for an empty older log; and a reading that waited again at the journal still handed the
   removals' reports to the engine, before the journal could take one back.
+- **Changed in part by ADR 0140** (1.18, BACKLOG 290): decision 3's records of the wait stay new, and where nothing says what was read the older rows count as
+  new too.
 - **In part superseded by ADR 0099** (round j; the developer, 2026-11-19;
   gpt6.2-astra-i.2, i.7, i.8, BACKLOG item 252): the removals' reports, the Deletes'
   entries owed and a settings reset's entry wait on one list that the reload drains once it has settled, a note or a

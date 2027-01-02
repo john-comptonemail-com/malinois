@@ -189,10 +189,10 @@ final class Item235DeleteOwedEntryTests: XCTestCase {
         return url
     }
 
-    /// An engine on `store`, on the free tier, as the screens' rigs make one.
+    /// An engine on `store`, as the screens' rigs make one.
     private func engine(on store: EventStore) -> MonitoringEngine {
         TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                             camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
+                                             camera: FakeCamera(),
                                              timing: EngineCharacterizationTests.fastTiming))
     }
 

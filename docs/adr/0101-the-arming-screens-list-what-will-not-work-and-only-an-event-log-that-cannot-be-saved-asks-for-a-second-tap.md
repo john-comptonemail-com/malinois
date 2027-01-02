@@ -109,6 +109,10 @@ not Time Sensitive, the Scheduled Summary or sounds, which decide whether a show
    they wait a second at most; a clip still being stored can hold the queue longer, and the countdown then starts, its list
    saying so once the save has failed. A save already waiting is that try, and a failed save's second try (ADR 0100's
    decision 6) asked for at the same moment gives way to it. The automatic re-arm tries nothing.
+   **Amended 2026-12-29** (1.18; the developer): a wait after wrong PINs asks too. Whoever arms during it can't disarm or stop a siren until
+   it is over, and a line on the list was easy to pass by. The question says for how long; with both reasons it gives both.
+   The answer accepts what the question said and nothing else: what comes after it, during the one-time screen too, is asked about before the
+   countdown. The question goes when its reason does, and nothing starts by itself then (2026-12-30).
 4. **An iCloud refusal outlasts the arm.** The ARM tap no longer clears it; an upload that goes through does. A refusal
    for a full iCloud is read from the meta record's failure (a partial failure's too) and named plainly, on Home and in
    the list. Since it now outlasts the arm, Home shows it only on Pro with backup on, when an upload can still go
@@ -117,8 +121,21 @@ not Time Sensitive, the Scheduled Summary or sounds, which decide whether a show
    Since 1.15 (ADR 0112, BACKLOG item 265's group 3) a test's refusal no longer outlasts a launch, and a photo's or
    clip's refusal is a refused upload, never named as a full iCloud.
 5. **The low-volume warning shows wherever a siren can sound:** Siren mode, or Alarm on suspected attack in any mode.
-   The arming screens read the volume once a second, so that the line follows the buttons. On an iPhone it was seen to
-   stay after the volume was turned up (1.16's TestFlight build): SECURITY.md states it.
+   The arming screens read the volume once a second, so that the line follows it. **Since 1.18** the first one has
+   Apple's own volume slider wherever a siren can sound, and the line goes by where that stands. iOS's number, by
+   which it went before, stays old after a change in Control Center, over the Home Screen or by that slider, as long
+   as Malinois has no sound session on (seen on an iPhone 17 Pro, 2026-12-29): the line could stay after the volume
+   was turned up, and be missing while it was low. A sound session of Malinois's own was tried in its place and not
+   taken: a silent one misses a change over the Home Screen, and one that doesn't breaks off other apps' music. After
+   that screen the slider's last place counts until iOS tells another number: on the countdown, as monitoring begins,
+   and in the looks while armed. Once a siren has sounded in Siren mode that number counts, whatever it is
+   (2026-12-29): its sound session made it right on the same iPhone. In an arm that Malinois begins by itself, iOS's number counts as before. With
+   headphones or a speaker connected the slider would be theirs, so the list asks to disconnect them. While Guided
+   Access is on, the slider shows the volume and can't be moved. With Guided Access's Volume Buttons option off, which
+   Malinois advises, eleven of twelve drags left the volume as it was, four of them with the slider at the new place;
+   and with "Change with Buttons" on in iOS Settings, the iPhone went on vibrating (iPhone 17 Pro, iOS 27.3.1,
+   2026-12-29). Four other ways of showing the slider were tried, and with none of them could the volume be set
+   reliably.
 6. **Home's notification line**, on a device that shows other devices' alerts (Pro, Cross-device alerts on), also says
    when Time Sensitive is off for Malinois, when its notifications go to the Scheduled Summary and when their sounds are
    off, in that order, after a refusal or a failed registration, which say it alone. The phone being armed leaves its
@@ -160,3 +177,12 @@ back has a case before it: notifications allowed, and Lock Screen, Notification 
 another device here, where Settings read "Allowed". Home and Settings' iCloud page say that alone. It rests on what iOS
 answers for the three switches (`UNNotificationSettings`); **a look on a phone is owed:** with all three off, the three answers read in a test
 build. If they are not "disabled", the banner's style is asked instead. Test: `Item290AfterSettingsTests`.
+
+## Amendment (2026-12-30, 1.18; the developer): iCloud that gives the check no answer
+
+The owner's ARM tap saves an empty record to see that iCloud takes one. Where no answer came within thirty seconds, nothing was noted, and the list went from
+"Checking iCloud…" to "Nothing to fix.", which reads as if evidence would get out. Now it says "The iCloud check failed. Uploads and alerts may have to
+wait.", or of uploads alone where Cross-device alerts are off or not set up yet, unless another line speaks of iCloud or of a missing network. It goes with the next arm, asks for no second tap, and changes nothing that Malinois tries. **Not taken:**
+a second attempt by itself, since the arm goes on meanwhile and every upload tries again anyway. The same line comes where iCloud refused the save for a reason
+that no other line names, which had read "Nothing to fix." too (the last review of 1.18). And with the camera refused, or never asked because Guided Access was on first, the countdown no longer speaks of a warm
+camera or of silent clips below the line that says so. Tests: `Item265ArmTapCheckTests`, `Item276ScreensFixesTests`.

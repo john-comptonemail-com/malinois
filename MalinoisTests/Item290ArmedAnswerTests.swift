@@ -33,7 +33,7 @@ final class Item290ArmedAnswerTests: XCTestCase {
         case .trip:
             phone.engine.handleTrip(.motion)
         case .floodsFirst:
-            phone.engine.tripResponder.sensorTripTimes[.motion] = Array(repeating: Date(), count: MonitoringEngine.floodTripThreshold)
+            phone.engine.tripResponder.sensorTripTimes[.motion] = Array(repeating: .now, count: MonitoringEngine.floodTripThreshold)
             phone.engine.handleTrip(.motion)
         case .wrongPIN:
             phone.engine.noteWrongDisarmPIN()
@@ -64,7 +64,6 @@ final class Item290ArmedAnswerTests: XCTestCase {
                 let name = try XCTUnwrap(phone.engine.liveArmedSession, "\(place): live - a control").uuidString
                 let known = incidents(phone)
                 responder.tripsDuringCapture = [session: [.audio], session - 1: [.power]]
-                responder.wrongPINsDuringCapture = [session: 3, session - 1: 2]
                 phone.engine.lastTriggerDate = nil
                 var phases: [SessionPhase] = []
                 let listening = phone.engine.armedSessionToldForTesting.sink { phases.append($0.phase) }
@@ -73,9 +72,7 @@ final class Item290ArmedAnswerTests: XCTestCase {
                 XCTAssertEqual(phases, stage == .card ? [.watching, .responding] : [.responding], place)
                 XCTAssertNotNil(phone.engine.lastTriggerDate, "\(place): its time is taken")
                 XCTAssertNil(responder.tripsDuringCapture[session], "\(place): no trip of an earlier answer")
-                XCTAssertNil(responder.wrongPINsDuringCapture[session], "\(place): no wrong PIN of one")
                 XCTAssertEqual(responder.tripsDuringCapture[session - 1], [.power], "\(place): another session's trips wait for its own")
-                XCTAssertEqual(responder.wrongPINsDuringCapture[session - 1], 2, "\(place): and its wrong PINs")
                 XCTAssertEqual(responder.lastFloodCapture != nil, kind == .floodsFirst, "\(place): a flood's photos are timed from its first")
                 let record = try record(on: phone, since: known, place)
                 XCTAssertEqual(record.armedSession, name, place)

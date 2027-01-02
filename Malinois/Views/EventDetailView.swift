@@ -11,59 +11,57 @@ import AVKit
 
 struct EventDetailView: View {
     let event: Event
-    /// A record read from a set-aside log (item 122): shown as that log has it, read only, with no Share of its own (its
+    /// A record read from a set-aside log: shown as that log has it, read only, with no Share of its own (its
     /// log's screen shares the whole file), no download and nothing asked of iCloud; and nothing said of an upload, since
-    /// it never uploads: no hold, no "Last heard from", and its iCloud row says where it was (item 213), or, for a record
-    /// the event log also has, is not shown (item 214).
+    /// it never uploads: no hold, no "Last heard from", and its iCloud row says where it was, or, for a record
+    /// the event log also has, is not shown.
     var setAside = false
     @EnvironmentObject private var eventStore: EventStore
     @EnvironmentObject private var engine: MonitoringEngine
-    @EnvironmentObject private var entitlements: ProEntitlements
     @Environment(\.evidenceExporter) private var exporter
     @ObservedObject private var enrollment = CloudEnrollment.shared
 
-    /// Why this record's upload is held, on Pro; none for a set-aside record, which never uploads (item 213).
+    /// Why this record's upload is held; none for a set-aside record, which never uploads.
     private var holdReason: CloudEnrollment.UploadHoldReason? {
-        guard !setAside, entitlements.proActive else { return nil }
+        guard !setAside else { return nil }
         return enrollment.uploadHoldReason(for: current)
     }
 
-    /// A set-aside record the event log also has (item 214's fable-4): its screen shows no iCloud row, since the event
+    /// A set-aside record the event log also has: its screen shows no iCloud row, since the event
     /// log's row for it has the one that is true now. Read from the event log as it is, as the set-aside log's mark is.
     private var alsoInLog: Bool { setAside && eventStore.events.contains { $0.id == event.id } }
 
-    /// The sheet Share opened, with what it sends, fixed when it opens (item 90, phase 4). The sheet is handed these, not
+    /// The sheet Share opened, with what it sends, fixed when it opens. The sheet is handed these, not
     /// what the screen held when SwiftUI last drew it: the first sheet a screen opened was handed the screen's first
     /// drawing, without the bundle (the device check of 2026-10-31).
     @State private var sharing: ShareRequest?
     /// While Share asks whether this phone signed the record, before its sheet opens.
     @State private var openingShare = false
-    /// The evidence bundle the open sheet offers (item 90, phase 4), made only when the owner picks where to send it,
+    /// The evidence bundle the open sheet offers, made only when the owner picks where to send it,
     /// and removed once the sheet is gone.
     @State private var bundleItem: EvidenceBundleItem?
-    /// After a share that went without the signed evidence ZIP, why (item 200): shown until the owner leaves the screen,
+    /// After a share that went without the signed evidence ZIP, why: shown until the owner leaves the screen,
     /// and cleared when Share opens again.
     @State private var shareNote: String?
     @State private var downloading = false
     @State private var downloadFoundNothing = false
-    /// A download ran but some iCloud slots went unchecked (R3-3) — keeps the download
+    /// A download ran but some iCloud slots went unchecked — keeps the download
     /// section up for a retry even after a capture landed.
     @State private var downloadIncomplete = false
-    /// A capture iCloud gave is not the one this iPhone signed for the record, and was not added (item 190's A4, its
-    /// download half; the owner's wording, 2026-11-04: "a, approved").
+    /// A capture iCloud gave is not the one this iPhone signed for the record, and was not added.
     @State private var downloadRefused = false
-    /// A capture the download brought did not fit within the size limit, and was not added (BACKLOG 233 (b)).
+    /// A capture the download brought did not fit within the size limit, and was not added.
     @State private var downloadNoRoom = false
-    /// A capture the download brought could not be saved here (1.17's S3).
+    /// A capture the download brought could not be saved here.
     @State private var downloadNotKept = false
-    /// Item 52: when the phone that armed this watch was last heard from (an arm record from
-    /// another phone, on Pro); nil until the reader answers.
+    /// When the phone that armed this watch was last heard from (an arm record from
+    /// another phone); nil until the reader answers.
     @State private var lastHeard: LastHeard?
 
     /// The live copy from the store — the view renders THIS, so a download that attaches
-    /// media (34.B1) reflows the screen the moment the store updates. Falls back to the
+    /// media reflows the screen the moment the store updates. Falls back to the
     /// passed value for an event no longer in the store. A set-aside log's record is shown
-    /// as that log has it, even when the log has it too (item 122).
+    /// as that log has it, even when the log has it too.
     private var current: Event { setAside ? event : (eventStore.events.first { $0.id == event.id } ?? event) }
 
     var body: some View {
@@ -76,10 +74,10 @@ struct EventDetailView: View {
 
                     metadata
 
-                    if !current.motionTrace.isEmpty {
-                        traceSection("Motion (user-accel, g)", values: current.motionTrace, color: .blue)
+                    if current.motionTrace.count > 1 {   // of one reading there is no line to draw
+                        traceSection("Motion (g)", values: current.motionTrace, color: .blue)
                     }
-                    if !current.audioTrace.isEmpty {
+                    if current.audioTrace.count > 1 {
                         traceSection("Sound (dBFS)", values: current.audioTrace, color: .purple)
                     }
                 }
@@ -102,22 +100,23 @@ struct EventDetailView: View {
         }
         .sheet(item: $sharing, onDismiss: finishShare) { request in
             ShareSheet(items: request.items) { destination, completed in
-                // The sheet's own end (item 200): the bundle and the reason the request was opened with, whichever of
+                // The sheet's own end: the bundle and the reason the request was opened with, whichever of
                 // this and the sheet's dismissal comes first.
                 shareNote = ShareNote.line(readiness: request.readiness, completed: completed, destination: destination,
                                            made: request.bundle?.madeForTheDestination, mirrored: current.isMirrored)
-                // Item 223's diagnostic: how the share ended, and whether the ZIP's making was asked for.
+                // How the share ended, and whether the ZIP's making was asked for.
                 request.bundle?.shareEnded(destination: destination, completed: completed)
             }
         }
-        .task(id: current.id) {   // item 52
-            guard Heartbeat.showsLastHeard(for: current, pro: entitlements.proActive, setAside: setAside) else { return }
+        .keepsTheScreenOpen(while: downloading || openingShare || sharing != nil)   // what a download came to is said here alone
+        .task(id: current.id) {
+            guard Heartbeat.showsLastHeard(for: current, setAside: setAside) else { return }
             lastHeard = await engine.lastHeard(session: current.id)
         }
     }
 
-    /// The note after a share that went without the signed ZIP, above what scrolls, so it shows wherever the reader is
-    /// (1.16's mythos-31); no larger than the arming screens' warnings, so the event keeps most of a small screen.
+    /// The note after a share that went without the signed ZIP, above what scrolls, so it shows wherever the reader
+    /// is; no larger than the arming screens' warnings, so the event keeps most of a small screen.
     @ViewBuilder
     private var shareNoteBar: some View {
         if let shareNote {
@@ -142,11 +141,11 @@ struct EventDetailView: View {
     }
 
     /// What Share hands the system sheet: the sentence, each photo or clip still on the phone, then the evidence bundle
-    /// of a record this phone signed (item 90, phase 4), made only when the owner picks where to send it.
+    /// of a record this phone signed, made only when the owner picks where to send it.
     static func shareItems(sentence: String, media: [URL?], bundle: EvidenceBundleItem?) -> [Any] {
         var items: [Any] = [sentence]
         // Share BOTH captures for a "Both" event — the secondary is often the face shot
-        // you'd most want to hand to security, and dropping it silently is a footgun (V-08).
+        // you'd most want to hand to security, and dropping it silently is a footgun.
         for url in media {
             if let url, FileManager.default.fileExists(atPath: url.path) {
                 items.append(url)
@@ -170,7 +169,7 @@ struct EventDetailView: View {
     private func startShare() { Task { await openShare() } }
 
     /// Opens the share sheet: for a record this phone signed, with its evidence bundle as one more item, made only when
-    /// the owner picks where to send it (item 90, phase 4). A second tap meanwhile opens nothing more.
+    /// the owner picks where to send it. A second tap meanwhile opens nothing more.
     private func openShare() async {
         guard sharing == nil, !openingShare else { return }
         openingShare = true
@@ -190,13 +189,13 @@ struct EventDetailView: View {
 
     /// The files the media section shows, the first camera's and the second's: a live event's as its Share and its
     /// upload have them, a set-aside record's through the store's own two for it, which take nothing through a media
-    /// folder that is a link (ADR 0078's decision 5; item 226's Codex-5).
+    /// folder that is a link (ADR 0078's decision 5).
     static func shownMedia(of event: Event, in store: EventStore, setAside: Bool) -> (primary: URL?, secondary: URL?) {
         setAside ? (store.setAsideMediaURL(for: event), store.setAsideSecondaryMediaURL(for: event))
                  : (store.mediaURL(for: event), store.secondaryMediaURL(for: event))
     }
 
-    /// The Vision reference still the media section shows (item 239): the file, when it is on the phone, by the same
+    /// The Vision reference still the media section shows: the file, when it is on the phone, by the same
     /// rules as the photos'.
     static func shownVisionReference(of event: Event, in store: EventStore, setAside: Bool) -> URL? {
         guard let url = setAside ? store.setAsideVisionReferenceURL(for: event) : store.visionReferenceURL(for: event),
@@ -204,7 +203,7 @@ struct EventDetailView: View {
         return url
     }
 
-    /// The words under the still (item 239; the owner's "wording approved", 2026-11-12): the time the still was taken,
+    /// The words under the still: the time the still was taken,
     /// with its date when that is not the day the event began.
     static func visionReferenceCaption(takenAt: Date, eventStart: Date) -> String {
         let time = Calendar.current.isDate(takenAt, inSameDayAs: eventStart)
@@ -213,29 +212,28 @@ struct EventDetailView: View {
         return "The view at \(time), which Vision compared against"
     }
 
-    /// Whether the first place's camera is named over what it shows (item 237): not over a thumbnail standing in for a
+    /// Whether the first place's camera is named over what it shows: not over a thumbnail standing in for a
     /// missing file when the thumbnail's camera is not known, the place having taken a downloaded file's camera (the
     /// note is set only on a record with a thumbnail).
     static func namesTheFirstCamera(_ event: Event, fileHere: Bool) -> Bool {
         fileHere || event.thumbnailCameraUnknown != true
     }
 
-    /// The line under the download when a capture did not fit within the size limit (BACKLOG 233 (b); the owner's "wording
-    /// approved", 2026-11-12, W1), with 1.17's last sentence (S2; "approve all ten", 2026-12-21): a full iPhone can rarely
+    /// The line under the download when a capture did not fit within the size limit,
+    /// with 1.17's last sentence: a full iPhone can rarely
     /// make the room.
     static let downloadNoRoomNote = "A capture wasn't downloaded: there isn't room for it on this iPhone. Malinois stores "
         + "up to 2 GB of photos and clips here, and a download never deletes others to make room. Another of your devices "
         + "with Malinois may have room for it."
 
-    /// The line under the download when a capture came back and could not be kept (item 241's A3, 1.17's S3; the owner,
-    /// 2026-12-21: "approve all ten").
+    /// The line under the download when a capture came back and could not be kept.
     static let downloadNotKeptNote = "A capture came back from iCloud but couldn't be saved on this iPhone - try again later."
 
-    /// A marked event's line, past its armed session's allowance for iCloud (ADR 0114; the owner's approved words,
-    /// 2026-12-05): on this iPhone, where a full capture was stored and Pro is active.
+    /// A marked event's line, past its armed session's allowance for iCloud (ADR 0114):
+    /// on this iPhone, where a full capture was stored.
     static let filesNotUploadedLine =
         "Full photo or clip not uploaded: its armed session had reached its 1 GB allowance for iCloud."
-    /// The same event's line on another device, in place of its download (the owner's approved words, 2026-12-05).
+    /// The same event's line on another device, in place of its download.
     static let filesStayedOnTheArmedIPhoneLine =
         "The full capture stayed on the armed iPhone: its armed session had reached its 1 GB allowance for iCloud."
 
@@ -249,11 +247,45 @@ struct EventDetailView: View {
     }
 
     /// The line of a removal whose check of iCloud is owed (`Event.mediaDiscardUnchecked`): the storage cap removed the
-    /// file, and whether iCloud has a copy is not known yet, or ever where the check cannot run (ADR 0117; the owner's
-    /// approved words, 2026-12-14). Shown while the record names no photo or clip of the capture (f2d14, f2f7).
+    /// file, and whether iCloud has a copy is not known yet, or ever where the check cannot run (ADR 0117).
+    /// Shown while the record names no photo or clip of the capture.
     static let copyNotKnownLine = "The storage cap removed the local full capture. It isn't known whether iCloud has a copy."
 
-    /// The explanation beside the still (item 239; the owner's "wording approved", 2026-11-12).
+    /// Whether that line shows: the storage cap removed the capture with its check of iCloud owed, no photo or clip of it is here, and nothing is known of either camera.
+    /// Where something is, each camera has its own line (`removedCameraLines`).
+    static func showsTheCopyIsNotKnown(for event: Event) -> Bool {
+        event.mediaDiscardUnchecked == true && event.mediaDiscarded != true && event.storedCameraNames.isEmpty
+            && (event.uploadedMedia ?? []).isEmpty && (event.camerasLost ?? []).isEmpty
+    }
+
+    /// What the storage cap took of one camera: a line for each camera whose file is lost, or of which nobody knows yet whether iCloud has it. None while that
+    /// camera's file is here, as after a download, and none beside a line for the whole capture.
+    static func removedCameraLines(of event: Event) -> [RemovedCameraLine] {
+        guard event.mediaDiscarded != true, !showsTheCopyIsNotKnown(for: event) else { return [] }
+        let landed = event.uploadedMedia ?? []
+        return ["front", "rear"].compactMap { camera in
+            guard !event.holdsFile(named: camera) else { return nil }
+            let removed = "The storage cap removed the \(camera) camera's full capture."
+            if (event.camerasLost ?? []).contains(camera) { return RemovedCameraLine(words: removed + " No copy is available in iCloud.", isLost: true) }
+            guard event.mediaDiscardUnchecked == true, [event.primaryCamera, event.secondaryCamera].contains(camera), !landed.contains(camera) else { return nil }
+            return RemovedCameraLine(words: removed + " It isn't known whether iCloud has a copy.", isLost: false)
+        }
+    }
+
+    struct RemovedCameraLine: Equatable, Sendable {
+        let words: String
+        /// iCloud has answered, and has none.
+        let isLost: Bool
+    }
+
+    /// Under a "Device motion" event during which Vision watched: it takes whatever its camera then faces as the normal view, and no entry says so.
+    static let movedPhoneLine =
+        "If this iPhone was moved, its camera may have faced something else from then on, and Vision may have missed somebody."
+
+    /// Whether the line shows. Not beside the right PIN's mark: the disarm followed at once.
+    static func showsTheMovedPhoneLine(for event: Event) -> Bool { event.visionWatchedTheMove == true && event.ownerAttributed != true }
+
+    /// The explanation beside the still.
     static let visionReferenceExplanation =
         "Vision tripped on a slow change: over a third of the view had changed since then."
 
@@ -274,63 +306,71 @@ struct EventDetailView: View {
                 EvidenceMediaView(url: shown.secondary,
                                   fallbackThumbnail: nil)
             }
-            // A slow Vision trip's still of the view it compared against, when its file is on the phone (item 239).
+            // A slow Vision trip's still of the view it compared against, when its file is on the phone.
             if let reference = Self.shownVisionReference(of: current, in: eventStore, setAside: setAside),
                let taken = current.visionReferenceTakenAt {
                 visionReferenceSection(reference, takenAt: taken)
             }
             // The storage cap removed the local files, and none remain in iCloud: before their first upload or after
-            // a detected cloud loss. Say so without claiming an upload never happened, and offer no empty download.
-            if current.mediaDiscarded == true {
+            // a detected cloud loss. Say so without claiming an upload never happened, and offer no empty download. Not while a download of it is here:
+            // the file, not the name alone, which an older copy of the record can bring back; and not where the look for it failed.
+            if current.mediaDiscarded == true, eventStore.holdsACameraFile(current) == false {
                 Label("The storage cap removed the local full capture. No copy is available in iCloud.",
                       systemImage: "externaldrive.badge.xmark")
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .reportedOnScreen("The storage cap removed the local full capture. No copy is available in iCloud.")
             }
+            // One camera's file of two, whose event has no line for the whole capture.
+            MainActorForEach(Self.removedCameraLines(of: current), id: \.words) { line in
+                Label(line.words, systemImage: line.isLost ? "externaldrive.badge.xmark" : "questionmark.circle")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+                    .reportedOnScreen(line.words)
+            }
             // Removed with its check of iCloud owed: whether iCloud has a copy is not known (ADR 0117), with or without a
-            // thumbnail, on any tier; on Pro the download below stays offered. Said while the record names no photo or clip
-            // of it: a download that brought one back ends it (f2d14, f2f7; the owner's "a").
-            if current.mediaDiscardUnchecked == true, current.mediaDiscarded != true, current.storedCameraNames.isEmpty {
+            // thumbnail; the download below stays offered. Said while the record names no photo or clip
+            // of it: a download that brought one back ends it, and the lines above speak of the other camera.
+            if Self.showsTheCopyIsNotKnown(for: current) {
                 Label(Self.copyNotKnownLine, systemImage: "questionmark.circle")
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .reportedOnScreen(Self.copyNotKnownLine)
             }
-            // Past its armed session's allowance, its files were never uploaded (ADR 0114): said on Pro where the record
+            // Past its armed session's allowance, its files were never uploaded (ADR 0114): said where the record
             // shows a stored capture; another device shows its own line, and no download.
-            if current.filesStayOnThisPhone == true, !setAside, entitlements.proActive, Self.showsAStoredCapture(current) {
+            if current.filesStayOnThisPhone == true, !setAside, Self.showsAStoredCapture(current) {
                 let line = current.isMirrored ? Self.filesStayedOnTheArmedIPhoneLine : Self.filesNotUploadedLine
                 Text(line).font(.caption2).foregroundStyle(.secondary).reportedOnScreen(line)
             }
             // Original per-camera coverage remains visible alongside successful evidence.
             // Only a whole-capture failure can describe an attached photo as the bounded retry.
-            // Built on the main thread, as each reports its words to the screen's tests (item 246's loop).
+            // Built on the main thread, as each reports its words to the screen's tests.
             MainActorForEach(current.captureFailureMessages, id: \.self) { message in
                 Label(message, systemImage: "camera.badge.ellipsis")
                     .font(.caption2)
                     .foregroundStyle(.orange)
                     .reportedOnScreen(message)
             }
-            // The retrieval half of the Pro backup promise (34.B1): a restored or
+            // The retrieval half of the backup promise: a restored or
             // byte-pruned event has no local media, but its full capture may still be in
             // iCloud — reachable by deterministic record ID, so this needs no schema work.
-            // Offered while a file the record names is not here, on every visit (item 167's A2:
-            // a download that brought the front of a Both capture whose rear had not uploaded
-            // yet), and not once every named file is (codex-5: a capture whose only file is its
-            // rear); a copy that names none keeps the old rule. An INCOMPLETE download (R3-3:
-            // some slots went unchecked) keeps the section up even after a capture landed, so
-            // the owner can retry for the rest. Offered only where a copy can exist (item 118):
+            // Offered while a file the record names is not here, on every visit
+            // (a download that brought the front of a Both capture whose rear had not uploaded
+            // yet), and not once every named file is (a capture whose only file is its
+            // rear); a copy that names none keeps the old rule. An INCOMPLETE download
+            // (some slots went unchecked) keeps the section up even after a capture landed, so
+            // the owner can retry for the rest. Offered only where a copy can exist:
             // never after a capture that never happened, or for this iPhone's events that never
             // uploaded.
             if !setAside, current.mayLackAFileHere || downloadIncomplete, !current.isStateChange,
-               entitlements.proActive, current.mediaDiscarded != true, current.fullCaptureMayBeInICloud {
+               current.mediaDiscarded != true, current.fullCaptureMayBeInICloud {
                 downloadSection
             }
         }
     }
 
-    /// The still, the time it was taken and why it is here (item 239; the owner's "wording approved", 2026-11-12).
+    /// The still, the time it was taken and why it is here.
     private func visionReferenceSection(_ url: URL, takenAt: Date) -> some View {
         let caption = Self.visionReferenceCaption(takenAt: takenAt, eventStart: current.startDate)
         return VStack(alignment: .leading, spacing: 6) {
@@ -386,7 +426,7 @@ struct EventDetailView: View {
                         .foregroundStyle(.orange)
                         .reportedOnScreen("Nothing came back - the full capture may not be in iCloud, or iCloud isn't reachable.")
                 } else if downloadIncomplete, !downloadNotKept {   // the line above says what became of the rest
-                    // Landed something, but a slot went unchecked (R3-3): say so instead
+                    // Landed something, but a slot went unchecked: say so instead
                     // of presenting a partial download as the whole story.
                     Text("A capture downloaded, but not everything could be checked - try again for the rest.")
                         .font(.caption2)
@@ -398,8 +438,8 @@ struct EventDetailView: View {
     }
 
     /// Downloads the event's full capture from iCloud and says how it went: a capture that is not the one this iPhone
-    /// signed, not added (item 190's A4); one with no room for it, not added (BACKLOG 233 (b)); one that could not be saved
-    /// (1.17's S3); nothing came back; or not everything could be checked.
+    /// signed, not added; one with no room for it, not added; one that could not be saved;
+    /// nothing came back; or not everything could be checked.
     private func startDownload() {
         Task {
             downloading = true
@@ -415,7 +455,7 @@ struct EventDetailView: View {
             downloadNotKept = outcome.notKept
             // Something came back (not added, no room for it, or not saved): not "nothing came back".
             downloadFoundNothing = !outcome.landed && !outcome.refused && !outcome.noRoom && !outcome.notKept
-            // "A capture downloaded, but …" only when one was (1.16's astra-11): with none, the lines above say what happened,
+            // "A capture downloaded, but …" only when one was: with none, the lines above say what happened,
             // and the download stays offered, the record still lacking its file here.
             downloadIncomplete = outcome.landed && !outcome.complete
         }
@@ -433,52 +473,42 @@ struct EventDetailView: View {
         }
     }
 
-    /// Pure (unit-tested): whether the detail screen shows a record's "Duration" row. Only where the time between its start and its end says something
-    /// of what it records (BACKLOG 290). So not for:
-    /// - an interruption: its start and end are when monitoring last ran and when it was found, or both its writing, and its sentence gives
-    ///   them (ADR 0100's decision 5);
-    /// - the entry that counts the shorter covered screens, which has none;
-    /// - a record with a clip, whose own length is shown (`showsRecording`), unless it is a flood's, which goes on long after its clip;
-    /// - "Signal loss" and a noise that persists: theirs is the time Malinois took to answer, whatever the loss or the noise lasted;
-    /// - a time that would read "0.00 s" or less: a status entry of one moment, a covered screen whose length is not known, a trip whose
-    ///   photo is still being taken, an end before its start;
-    /// - another device's copy that lasts a day: its reader cuts a longer one there (`CloudExfiltrator.clampedEndDate`).
-    static func showsDuration(for event: Event) -> Bool {
-        if event.interrupted == true || event.stateChange == Event.coversCappedKind { return false }
-        if showsRecording(for: event), (event.sustainedCount ?? 0) <= 1 { return false }
-        if event.isSignalLoss || event.persistentNoise == true { return false }
-        if event.isMirrored, event.duration >= 86_400 { return false }
-        return event.duration >= 0.005
-    }
-
-    /// Pure (unit-tested): whether it shows the "Recording" row, the length of each of the record's clips.
-    static func showsRecording(for event: Event) -> Bool {
-        event.interrupted != true && event.stateChange != Event.coversCappedKind && !event.durationSummary.isEmpty
-    }
+    /// Whether the detail screen shows a record's "Duration" and "Recording" rows (`RecordRules`). Static so a test can read them.
+    static func showsDuration(for event: Event) -> Bool { RecordRules.showsDuration(event) }
+    static func showsRecording(for event: Event) -> Bool { RecordRules.showsRecording(event) }
 
     private var metadata: some View {
         VStack(alignment: .leading, spacing: 10) {
             row("Time", current.startDate.formatted(date: .abbreviated, time: .standard))
+            if let source = current.sourceDevice {   // as the log's list has it: an entry can say "this iPhone", and here that is another one
+                row("Recorded by", source).reportedOnScreen("Recorded by: " + source)
+            }
             if Self.showsDuration(for: current) { timeRow("Duration", String(format: "%.2f s", current.duration)) }
             if Self.showsRecording(for: current) { timeRow("Recording", current.durationSummary) }
-            // Nothing triggered a status entry, or the record of an interruption (A11).
-            let label = current.isStateChange || current.interrupted == true ? "Entry" : "Triggered by"
+            // Nothing triggered a status entry, or the record of an interruption.
+            let label = RecordRules.isAnEntry(current) ? "Entry" : "Triggered by"
             row(label, current.sensorSummary)
                 .reportedOnScreen(label)
-            if current.ownerAttributed == true {   // W12 (BACKLOG 265's group 6, part 3)
+            if Self.showsTheMovedPhoneLine(for: current) {
+                Text(Self.movedPhoneLine)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .reportedOnScreen(Self.movedPhoneLine)
+            }
+            if current.ownerAttributed == true {
                 Text(Event.ownerMarkScreenWords)
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .reportedOnScreen(Event.ownerMarkScreenWords)
             }
-            if let motion = current.motionBarLine {   // W8: the bar and tilt the "armed" record recorded (part 2 (d))
+            if let motion = current.motionBarLine {   // The bar and tilt the "armed" record recorded
                 row("Motion", motion)
                     .reportedOnScreen(motion)
             }
             if let thermal = current.thermalStateSummary {
-                row("Phone temperature", thermal)   // item 38, choice 3
+                row("Phone temperature", thermal)
             }
-            if Heartbeat.showsLastHeard(for: current, pro: entitlements.proActive, setAside: setAside) {
+            if Heartbeat.showsLastHeard(for: current, setAside: setAside) {
                 row("Last heard from", Heartbeat.lastHeardText(lastHeard))
                 // The battery that beat carried, in Home's words (ADR 0106).
                 if let battery = Heartbeat.batteryLine(lastHeard) {
@@ -489,16 +519,13 @@ struct EventDetailView: View {
                 }
             }
             if CloudSyncState.showsBadge(setAside: setAside, alsoInLog: alsoInLog) {
-                HStack {
-                    Text("iCloud copy").foregroundStyle(.secondary).reportedOnScreen("iCloud copy")
-                    Spacer()
-                    let held = holdReason != nil || current.staysByItsKind, recordOnly = current.onlyItsRecordIsKnownSynced
-                    let badge = current.cloudSyncState.badge(held: held, setAside: setAside, recordOnly: recordOnly)
-                    Label(badge, systemImage: "icloud")
+                let held = holdReason != nil || current.staysByItsKind, recordOnly = current.onlyItsRecordIsKnownSynced
+                let badge = current.cloudSyncState.badge(held: held, setAside: setAside, recordOnly: recordOnly)
+                BesideOrUnder(label: "iCloud copy") {
+                    EntryBadge(words: badge, symbol: "icloud", font: .subheadline)
                         .badgeTint(current.cloudSyncState.tint(held: held, setAside: setAside, recordOnly: recordOnly))
-                        .reportedOnScreen(badge)
                 }
-                .font(.subheadline)
+                .reportedOnScreen("iCloud copy")
             }
             if let holdReason {
                 Text(holdReason.explanation)
@@ -511,7 +538,7 @@ struct EventDetailView: View {
 
     private func traceSection(_ title: String, values: [Double], color: Color) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title).font(.headline)
+            Text(title).font(.headline).reportedOnScreen(title)
             Sparkline(values: values, color: color)
                 .frame(height: 80)
                 .padding(.vertical, 4)
@@ -521,15 +548,43 @@ struct EventDetailView: View {
     /// How long: told to a test with its value.
     private func timeRow(_ label: String, _ value: String) -> some View { row(label, value).reportedOnScreen(label + " " + value) }
 
-    private func row(_ label: String, _ value: String) -> some View {
-        HStack {
-            Text(label).foregroundStyle(.secondary)
-            Spacer()
-            Text(value).multilineTextAlignment(.trailing)
+    private func row(_ label: String, _ value: String) -> some View { BesideOrUnder(label: label) { Text(value) } }
+}
+
+/// A label and its value: beside each other, as ever, and at the accessibility text sizes under each other where one line has no room for both, since a time
+/// and a badge broke inside their words there.
+struct BesideOrUnder<Value: View>: View {
+    let label: String
+    @ViewBuilder let value: Value
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        Group {
+            if typeSize.isAccessibilitySize {
+                ViewThatFits(in: .horizontal) {
+                    beside
+                    VStack(alignment: .leading, spacing: 0) {
+                        name
+                        value
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                beside
+            }
         }
         .font(.subheadline)
     }
 
+    private var name: some View { Text(label).foregroundStyle(.secondary) }
+
+    private var beside: some View {
+        HStack {
+            name
+            Spacer()
+            value.multilineTextAlignment(.trailing)
+        }
+    }
 }
 
 /// A minimal line chart for a sensor trace.
@@ -567,7 +622,7 @@ struct EvidenceMediaView: View {
     /// The words over a thumbnail shown in place of a photo or clip that is not on this phone.
     static let thumbnailOnly = "Thumbnail only - full media not on this device"
 
-    /// What a test that lays out the view reads for the photo it shows: the file's name after this (item 237). Nothing in
+    /// What a test that lays out the view reads for the photo it shows: the file's name after this. Nothing in
     /// Release.
     static let pictureReport = "Evidence picture: "
 
@@ -575,6 +630,8 @@ struct EvidenceMediaView: View {
     // fresh AVPlayer per render restarted playback, and reading the still on the
     // main thread hitched the scroll.
     @StateObject private var picture = EvidencePictureLoad()
+    @StateObject private var hold = ClipHold()
+    @Environment(\.screenRest) private var rest
 
     var body: some View {
         Group {
@@ -582,6 +639,9 @@ struct EvidenceMediaView: View {
                 VideoPlayer(player: player)
                     .frame(height: 360)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .onAppear { hold.follow(player, for: rest) }
+                    .onChange(of: ObjectIdentifier(player)) { hold.follow(player, for: rest) }
+                    .onDisappear { hold.itsPlaceDisappeared(for: rest) }
             } else if let image = picture.image {
                 Image(uiImage: image)
                     .resizable()
@@ -630,8 +690,8 @@ struct EvidenceMediaView: View {
 }
 
 /// The picture an `EvidenceMediaView` shows for its file: a player for a clip, or a photo decoded off the main thread.
-/// A load starts each time the view's file changes (its `.task(id:)`), and only the latest load puts its photo up (item
-/// 237): a decode that returns after a later load began is dropped, so that after another device's update moves a file
+/// A load starts each time the view's file changes (its `.task(id:)`), and only the latest load puts its photo up:
+/// a decode that returns after a later load began is dropped, so that after another device's update moves a file
 /// to the other camera's place, the old photo never comes back under the wrong camera.
 @MainActor
 final class EvidencePictureLoad: ObservableObject {
@@ -661,7 +721,7 @@ final class EvidencePictureLoad: ObservableObject {
         imageName = decoded == nil ? nil : url.lastPathComponent
     }
 
-    /// Reads and decodes a full-res still off the main thread, within the decoder's bounds (item 105, F-10): an image
+    /// Reads and decodes a full-res still off the main thread, within the decoder's bounds: an image
     /// over its pixel cap keeps the neutral placeholder.
     private static func decode(_ url: URL) async -> UIImage? {
         #if DEBUG
@@ -674,13 +734,13 @@ final class EvidencePictureLoad: ObservableObject {
     }
 
     #if DEBUG
-    /// A test's decode in place of the real one, so that it can hold a decode and order the results (item 237).
+    /// A test's decode in place of the real one, so that it can hold a decode and order the results.
     static var decodeForTesting: (@MainActor (URL) async -> UIImage?)?
     #endif
 }
 
-/// What one share sheet sends, fixed when Share opens it (item 90, phase 4), with its bundle and, when it has none, the
-/// signer's reason, for the line after the share (item 200).
+/// What one share sheet sends, fixed when Share opens it, with its bundle and, when it has none, the
+/// signer's reason, for the line after the share.
 struct ShareRequest: Identifiable {
     let id = UUID()
     let items: [Any]
@@ -690,7 +750,7 @@ struct ShareRequest: Identifiable {
 
 /// Thin wrapper around `UIActivityViewController` for exporting an event's
 /// evidence (text summary + media file) via the system share sheet. `ended` hears the sheet's end: the destination
-/// picked, and whether the share completed (false when it was cancelled; item 200).
+/// picked, and whether the share completed (false when it was cancelled).
 struct ShareSheet: UIViewControllerRepresentable {
     let items: [Any]
     var ended: @MainActor (UIActivity.ActivityType?, Bool) -> Void = { _, _ in }

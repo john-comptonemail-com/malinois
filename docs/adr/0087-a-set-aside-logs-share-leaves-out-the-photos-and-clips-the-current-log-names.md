@@ -34,7 +34,7 @@ intent gives its name, so an edited backup can make a set-aside file name it.
    written, after the log took it, so nothing passes between the two reads. Share reads the intents folder its own way
    (gpt6-astra-n1): a file recovery never acts on names nothing (one it never reads, or one that reads but is no intent
    under its name, as the writer's temporary that a stop before its rename leaves); when the folder cannot be listed or
-   a file there cannot be read, no ZIP is made, as when a ZIP cannot be made: nothing opens.
+   a file there cannot be read, no ZIP is made, as when a ZIP cannot be made: nothing opens, and since 1.18 the screen says so.
 2. **The README says so.** Its first sentence: "This ZIP contains an event log Malinois set aside because it couldn't be
    read, with the photos and clips it names that were still on the iPhone when it was shared, except any the current
    event log also names." Its other two sentences as ADR 0078 has them. SECURITY.md: "Since 1.13 Share also leaves out a
@@ -52,8 +52,11 @@ intent gives its name, so an edited backup can make a set-aside file name it.
   log's records only when something the phone signed binds its bytes (a change to what the phone signs). Nor Delete's
   whole rule: a photo two set-aside logs name, and the current log does not, would then go with neither log's Share, and
   nothing else could share it.
+- Since 1.18 (2026-12-30) the same holds where the media folder is there and can't be listed: the ZIP was made without the photos that its README
+  says it has, and Delete could then take the last copy. So does a photo that the log names and that can't be looked at, which Delete already told apart.
 - Share makes no ZIP when the intents folder cannot be listed or a file in it cannot be read (damage, or an edited
-  backup), and says nothing, as for a ZIP that cannot be made. A file the store's own writer leaves does not stop it
+  backup), as for a ZIP that cannot be made; since 1.18 the screen says "This log couldn't be shared. Try again before you
+  delete it." (the developer, 2026-12-30), where it said nothing. A file the store's own writer leaves does not stop it
   (gpt6-astra-n1: Delete's reading, which Share first took, made the writer's leftover temporary stop every Share until
   the 30-day clean-up). Delete keeps its stricter reading: its "unknown" leaves the photos and clips and says so.
 - Tests: `Item122SetAsideLogTests` (the rule; the folder; gpt6-astra's probe, an edited record carrying a live event's

@@ -45,7 +45,6 @@ final class Item96DownloadTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let id = UUID()
         let start = Date(timeIntervalSince1970: 1_000_000)
@@ -82,7 +81,6 @@ final class Item96DownloadTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let id = UUID()
         let start = Date(timeIntervalSince1970: 1_000_000)

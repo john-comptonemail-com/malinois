@@ -3,7 +3,7 @@
 //  Malinois
 //
 //  Settings' tripwires, and their sensitivity
-//  (BACKLOG 278, step 4: a file of its own for each part of the form, with its words).
+//  (a file of its own for each part of the form, with its words).
 //
 
 import AVFoundation
@@ -12,45 +12,37 @@ import SwiftUI
 /// The switchable tripwires, then Touch, which has no switch.
 struct SettingsTripwiresPart: View {
     @EnvironmentObject private var settings: AppSettings
-    @EnvironmentObject private var entitlements: ProEntitlements
     @EnvironmentObject private var engine: MonitoringEngine
     @EnvironmentObject private var readings: SettingsReadings
 
-    /// The camera's answer, for the captions under Camera and Vision (BACKLOG 265's group 6, part 1 (e); item 278): the
+    /// The camera's answer, for the captions under Camera and Vision: the
     /// engine's camera's, as the arm reads it.
     private var videoPermission: AVAuthorizationStatus { engine.camera.videoPermission }
 
     var body: some View {
         Section {
-            // Touch has no switch (item 83, ADR 0015): its row follows the switchable ones.
+            // Touch has no switch (ADR 0015): its row follows the switchable ones.
             MainActorForEach(SensorType.tripwires.filter { $0 != .touch }) { sensor in
                 Toggle(isOn: SettingsView.switchBinding(for: sensor, settings: settings, readings: readings)) {
                     VStack(alignment: .leading, spacing: 2) {
-                        HStack {
+                        HStack {   // or iOS puts the picture above the name (`SettingsNote`)
                             Label(sensor.displayName, systemImage: sensor.iconName)
-                            if SensorType.proTripwires.contains(sensor) && !entitlements.proActive { ProTag() }
                         }
                         .reportedOnScreen("Tripwire: " + sensor.displayName)   // for a test to read
                         Text(sensor.summary)
                             .font(.caption).foregroundStyle(.secondary)
-                        // A Pro tripwire switched on without Pro is stored but clamped off at
-                        // arm time (`effectiveSensors`). Without this the toggle reads ON and
-                        // the sensor never runs — the user believes they are covered and a
-                        // clean log reads as "nothing happened". The saved choice is
-                        // deliberately kept, per "store intent, clamp at use", so say so.
-                        if sensor.isInertWithoutPro(enabled: settings.isEnabled(sensor),
-                                                    pro: entitlements.proActive) {
-                            SettingsNote(text: "On, but not running - \(sensor.displayName) needs Pro. Your choice is saved and resumes if you upgrade.")
+                        if sensor == .motion, settings.isEnabled(.motion), let words = engine.motionSilence.flatMap(ArmCheck.motionLine) {
+                            SettingsNote(text: words)
                         }
                         if sensor == .audio, settings.isEnabled(.audio), readings.microphone == .denied {
                             SettingsNote(text: SettingsView.soundRefusedCaption, symbol: "mic.slash")
                         } else if sensor == .audio, settings.isEnabled(.audio), let words = SettingsView.soundCaption(mic: readings.microphone) {
-                            SettingsNote(text: words, symbol: "mic.slash")   // W2 (BACKLOG 265's group 6, part 1 (e))
+                            SettingsNote(text: words, symbol: "mic.slash")
                         }
-                        if sensor == .vision, settings.isEnabled(.vision), entitlements.proActive,   // without Pro, the line above
+                        if sensor == .vision, settings.isEnabled(.vision),
                            let words = SettingsView.visionCaption(cameraOn: settings.isEnabled(.camera), video: videoPermission,
                                                                   readiness: settings.cameraReadiness) {
-                            SettingsNote(text: words)   // A2 (item 278)
+                            SettingsNote(text: words)
                         }
                         if sensor == .vision, settings.isEnabled(.vision) {
                             Text(SettingsView.visionNeedsLight)
@@ -58,17 +50,22 @@ struct SettingsTripwiresPart: View {
                                 .reportedOnScreen(SettingsView.visionNeedsLight)
                             Text(CameraChoice.faceDownVisionHint)
                                 .font(.caption2).foregroundStyle(.secondary)
+                            if settings.cameraPosition.needsVision {
+                                Text(SettingsView.visionOffTakesTheCameraBack)
+                                    .font(.caption2).foregroundStyle(.secondary)
+                                    .reportedOnScreen(SettingsView.visionOffTakesTheCameraBack)
+                            }
                         }
                     }
                 }
             }
             touchRow
         } footer: {
-            Text("Any enabled tripwire fires on its own. Vision runs only while the camera is warm; on battery the other tripwires still cover you.")
+            ReportedText(text: "Any enabled tripwire fires on its own. Vision runs only while the camera is warm; while it isn't, the other tripwires still cover you.")
         }
     }
 
-    /// Touch, shown but not switchable (item 83, ADR 0015): nothing benign touches the armed
+    /// Touch, shown but not switchable (ADR 0015): nothing benign touches the armed
     /// screen, and Touch is what photographs whoever opens the disarm pad, so turning it off
     /// only ever removed protection.
     private var touchRow: some View {
@@ -94,7 +91,7 @@ struct SettingsSensitivityPart: View {
 
     var body: some View {
         Section("Sensitivity") {
-            // Not Touch, which trips at any contact whatever the setting (item 258's Codex-7).
+            // Not Touch, which trips at any contact whatever the setting.
             MainActorForEach(SensorType.sensitivityPickers) { sensor in
                 Picker(selection: sensitivityBinding(for: sensor)) {
                     ForEach(Sensitivity.allCases) { @Sendable in Text($0.displayName).tag($0) }
@@ -118,27 +115,37 @@ struct SettingsSensitivityPart: View {
 }
 
 extension SettingsView {
-    /// Under Vision while it is on (BACKLOG 290's number 10; the owner, 2026-12-22: "Approve all"). "May": nobody has measured it.
+    /// Under Vision while it is on. "May": nobody has measured it.
     static let visionNeedsLight = "Vision needs light. In the dark, or with the lens covered, it may not see anyone."
 
-    /// Under Settings' sensitivity pickers (item 258's W7; the owner, 2026-11-23: "wording approved").
-    static let sensitivityCaption = "Power and Touch have no sensitivity: a cable change or any touch trips them."
+    /// Under Settings' sensitivity pickers.
+    static let sensitivityCaption = "Power and Touch have no sensitivity: any change of power and any touch trips them. A loud noise that goes on can be recorded at any Sound sensitivity."
 
     /// Under the Sound tripwire, the microphone refused.
     static let soundRefusedCaption = "Microphone access is off for Malinois in iOS Settings, so the Sound tripwire can't listen. Allow Microphone under iOS Settings → Apps → Malinois."
 
-    /// Pure (unit-tested; part 1 (e)): W2 under the Sound tripwire, the microphone never asked; nil otherwise.
+    /// Pure (unit-tested): the line under the Sound tripwire, the microphone never asked; nil
+    /// otherwise.
     static func soundCaption(mic: CameraController.MicrophonePermission) -> String? {
         guard mic == .undetermined else { return nil }
         return "Microphone access hasn't been allowed yet, so the Sound tripwire can't listen. Malinois asks for it at an "
             + "ARM tap that needs it, with Guided Access off."
     }
 
-    /// Pure (unit-tested; item 278's A2): under Vision, on with Pro, why it won't monitor: the arming list's reasons that
+    /// Under Vision while it is on and the camera is on Rear or Auto, which only Vision has (ADR 0012): what its switch does beside.
+    static let visionOffTakesTheCameraBack = "If you switch Vision off, \(whichCameraName) goes back to Front."
+
+    /// Under Vision with Camera off.
+    static let visionNeedsCamera = "Camera is off, so Vision won't monitor. Turn Camera on in Capture."
+
+    /// Pure (unit-tested): under Vision, on, why it won't monitor, on the Tripwires page and in Test sensors: the arming list's reasons that
     /// the owner can put right, in its order (`ArmCheck.visionLine`). Waiting for a charger (Auto) is not one: it works once
     /// plugged in, the caption above says so, and the arming list warns when it matters.
     static func visionCaption(cameraOn: Bool, video: AVAuthorizationStatus, readiness: CameraReadiness) -> String? {
-        if !cameraOn { return "Camera is off, so Vision won't monitor. Turn Camera on in Capture." }
+        if !cameraOn { return visionNeedsCamera }
+        if video == .notDetermined {   // before the first arm: nobody has refused it
+            return "Camera access hasn't been allowed yet, so Vision won't monitor. Malinois asks for it at an ARM tap that needs it, with Guided Access off."
+        }
         if video != .authorized { return "Malinois isn't allowed to use the camera, so Vision won't monitor." }
         guard readiness == .batterySaver else { return nil }
         return "Battery mode is Battery saver, so Vision won't monitor. Choose Auto or Instant in Capture."
@@ -152,7 +159,7 @@ extension SettingsView {
                 if on { settings.enabledSensors.insert(sensor) }
                 else { settings.enabledSensors.remove(sensor) }
                 // The microphone is asked for here, when the Sound tripwire is switched on,
-                // not at launch (item 69); the monitor never records without the grant.
+                // not at launch; the monitor never records without the grant.
                 if sensor == .audio,
                    Self.asksForMicrophone(switchedOn: on, guidedAccessOn: UIAccessibility.isGuidedAccessEnabled) {
                     readings.requestMicrophone()

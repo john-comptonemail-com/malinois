@@ -56,7 +56,6 @@ final class Item152FloodAlarmTests: XCTestCase {
         settings.cameraPosition = .front
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: timing))
         engine.beginArming()
         engine.confirmGuidedAccessAndStartGrace()

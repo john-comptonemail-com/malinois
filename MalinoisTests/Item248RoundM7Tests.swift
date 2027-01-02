@@ -225,7 +225,7 @@ final class Item248RoundM7Tests: XCTestCase {
         settings.notifyOtherDevices = true
         settings.cloudBackup = true
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         return (engine, cloud)

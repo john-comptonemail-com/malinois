@@ -56,11 +56,10 @@ final class Item114UnsyncedRemovalTests: XCTestCase {
     /// event keeps its media too.
     func testTheStorageCapLeavesAnUploadingEventsMedia() {
         let newer = UUID(), uploading = UUID()
-        let sizes: [(id: UUID, isFlood: Bool, isSynced: Bool, bytes: Int64)] = [
-            (newer, false, false, 10), (uploading, false, false, 10)]
-        XCTAssertEqual(EventStore.mediaEvictionOrder(sizes: sizes, budget: 15, inFlight: [uploading]).evict, [],
+        let rows = [newer, uploading].map { EventStore.MediaRow(id: $0, bytes: 10) }
+        XCTAssertEqual(EventStore.mediaToRemove(from: rows, budget: 15, uploading: [uploading]).removed, [],
                        "the uploading event's bytes wait for the upload; the newer event's media stays")
-        XCTAssertEqual(EventStore.mediaEvictionOrder(sizes: sizes, budget: 15).evict, [uploading],
+        XCTAssertEqual(EventStore.mediaToRemove(from: rows, budget: 15).removed, [uploading],
                        "without an upload the oldest pending media goes, as before")
     }
 
@@ -101,7 +100,7 @@ final class Item114UnsyncedRemovalTests: XCTestCase {
 
     /// The engine marks an event uploading for exactly as long as its media upload runs.
     func testAnUploadMarksItsEventUntilItEnds() async {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         let event = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch], cloudSyncState: .pending)
         rig.store.add(event)
         var duringUpload: Bool?
@@ -149,32 +148,33 @@ final class Item114UnsyncedRemovalTests: XCTestCase {
                                                                   armedSince: nil, now: now), "disarmed, a day later")
     }
 
-    /// On Pro, a removal of missed uploads leaves one status entry.
-    /// The events are registered to a verified account, as every local event is when recorded:
-    /// unregistered ones are held for good and rightly do not count.
-    func testTheEngineRecordsOneMarkerOnPro() async {
-        let gate = CloudEnrollment(file: (EventStore.rootOverrideForTesting ?? FileManager.default.temporaryDirectory)
-            .appendingPathComponent(UUID().uuidString).appendingPathComponent("state.json"), authenticate: { _ in true })
-        let enrolled = await gate.enroll(account: "account-a", resolve: { "account-a" })
-        XCTAssertTrue(enrolled)
-        let pro = makeRig(.trial, cloud: CloudExfiltrator(enrollment: gate))
-        let first = incident(), second = incident()
-        gate.registerLocalEvent(first)
-        gate.registerLocalEvent(second)
-        pro.engine.noteCountEviction([first])
-        pro.engine.noteCountEviction([second])
-        XCTAssertEqual(pro.store.events.compactMap(\.stateChange).filter { $0 == "unsyncedRemoved" }.count, 1,
-                       "one entry, not one per removal")
+    /// Two events that iCloud never got go one after the other, as the log is full: one status entry. Until 1.18 this test told the engine of
+    /// the two itself (final-n9); now they go by the log's own limit. The events are registered to a verified account, as every local event is when
+    /// recorded: unregistered ones are held for good and rightly do not count.
+    func testTheEngineRecordsOneMarkerOnPro() async throws {
+        let phone = try await Item265Rig.phone()
+        phone.engine.simulateConnectivityForTesting(online: false)   // nothing goes up meanwhile
+        phone.engine.lastUnsyncedRemovalMarker = nil
+        let start = Date().addingTimeInterval(-86_400)
+        let full = (0..<EventStore.maxIncidentEvents).reversed().map { minute in   // newest first
+            let at = start.addingTimeInterval(TimeInterval(minute) * 60)
+            return Event(startDate: at, endDate: at, triggeredSensors: [.motion], cloudSyncState: .pending)
+        }
+        full.forEach(phone.enrollment.registerLocalEvent)
+        phone.store.merge(full)
+        XCTAssertEqual(phone.store.events.filter { $0.stateChange == "unsyncedRemoved" }.count, 0, "full, and nothing has gone - a control")
+        for (count, oldest) in full.suffix(2).reversed().enumerated() {
+            phone.store.add(incident())
+            XCTAssertFalse(phone.store.events.contains { $0.id == oldest.id }, "the oldest goes - a control")
+            let told = await Item265Rig.waitUntil(timeout: 5) {
+                phone.store.removalsAwaitingReport.isEmpty && phone.engine.lastUnsyncedRemovalMarker != nil
+            }
+            XCTAssertTrue(told, "the engine hears of it")
+            XCTAssertEqual(phone.store.events.compactMap(\.stateChange).filter { $0 == "unsyncedRemoved" }.count, 1,
+                           "one entry, not one per removal: after \(count + 1)")
+        }
         XCTAssertEqual(stateEvent("unsyncedRemoved").sensorSummary,
                        "Events not fully backed up to iCloud were removed to make room (log full)")   // item 116's wording
-    }
-
-    /// A free install's events never go to iCloud, so removal at the limit is ordinary retention.
-    /// (Its own test: two stores in one test share the test's folder, so one loads the other's log.)
-    func testAFreeInstallRecordsNoMarker() {
-        let free = makeRig(.free)
-        free.engine.noteCountEviction([incident()])
-        XCTAssertFalse(free.store.events.contains { $0.stateChange == "unsyncedRemoved" })
     }
 
     /// Other devices read the marker back.
@@ -190,14 +190,13 @@ final class Item114UnsyncedRemovalTests: XCTestCase {
         let store: EventStore
     }
 
-    private func makeRig(_ status: ProEntitlements.Status, cloud: CloudExfiltrator = CloudExfiltrator()) -> Rig {
+    private func makeRig() -> Rig {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let store = EventStore()
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
+        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: status),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         return Rig(engine: engine, store: store)

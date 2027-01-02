@@ -2,20 +2,20 @@
 //  VisionDetector.swift
 //  Malinois
 //
-//  The pure decision core of the vision tripwire (BACKLOG 16). It only ever sees tiny
+//  The pure decision core of the vision tripwire. It only ever sees tiny
 //  downsampled luminance frames (32×24) and has no AVFoundation dependency, so every
 //  decision is unit-testable with synthetic frames.
 //
 //  Three properties it is built around:
 //  1. Mean-normalized differencing — each frame has its mean luminance subtracted before
-//     comparison, so a global brightness change (auto-exposure settling, lights dimming, the
-//     capture flash) is NOT motion. This is the main defence against the *illegible* false
-//     positive: a trip whose photo shows an empty room.
+//     comparison, so a change that moves every pixel by the
+//     same amount is NOT motion. A real change of light rarely does that:
+//     a lamp switched on or off can trip Vision, with a photo that shows an empty room.
 //  2. A slow rolling baseline that adapts to legitimate scene change, clamped per pixel to
 //     the calibrated session anchor — the AudioMonitor's anti-poisoning clamp, in 2-D.
-//  3. A session anchor (the calibrated frame, moved only on a real trigger) with its own
-//     cumulative limit, so sub-threshold creep can't ratchet an intruder into the baseline
-//     one frame at a time — the MotionMonitor's session-tilt defence, in 2-D.
+//  3. A session anchor (the calibrated frame, moved only on a real trigger or when frames come again
+//     after a pause) with its own cumulative limit, so sub-threshold creep can't ratchet an intruder
+//     into the baseline one frame at a time — the MotionMonitor's session-tilt defence, in 2-D.
 //
 
 import Foundation
@@ -26,8 +26,7 @@ struct VisionFrame: Equatable {
     static let height = 24
     /// Row-major, width × height.
     let luma: [UInt8]
-    /// When the camera handed it over, on the uptime clock that Vision's outages are timed on; nil for one made without a camera
-    /// (full-191; BACKLOG 290).
+    /// When the camera handed it over, on the uptime clock that Vision's outages are timed on; nil for one made without a camera.
     var takenAt: TimeInterval?
     var count: Int { luma.count }
 }
@@ -72,9 +71,9 @@ struct VisionDetector {
     // MARK: - State
 
     /// The reference the slow check compares against: set at the end of calibration, by `rebaseline`, and cleared at
-    /// the start of a calibration. Each change raises `referenceGeneration` (item 239).
+    /// the start of a calibration. Each change raises `referenceGeneration`.
     private(set) var sessionBaseline: [Double] = [] { didSet { referenceGeneration &+= 1 } }
-    /// Raised each time the reference is set or cleared (item 239): a still of the view is asked for at each, and one of
+    /// Raised each time the reference is set or cleared: a still of the view is asked for at each, and one of
     /// an earlier reference is never taken for the current one.
     private(set) var referenceGeneration = 0
     private(set) var rolling: [Double] = []
@@ -91,7 +90,8 @@ struct VisionDetector {
 
     // MARK: - Pure helpers
 
-    /// Luma with the frame mean removed — global illumination changes cancel out.
+    /// Luma with the frame mean removed — a change that moves every pixel by the same amount cancels
+    /// out.
     static func normalized(_ f: VisionFrame) -> [Double] {
         guard f.count > 0 else { return [] }
         let mean = f.luma.reduce(0.0) { $0 + Double($1) } / Double(f.count)
@@ -135,7 +135,7 @@ struct VisionDetector {
         sessionBaseline = []   // `hasBaseline` is `!sessionBaseline.isEmpty`
         rolling = []
         // And the noise it learned and the last frame it saw: a calibration that gets no frame judges with a fresh
-        // detector's noise, and no rebaseline takes a scene from before it (BACKLOG 276's f3e1).
+        // detector's noise, and no rebaseline takes a scene from before it.
         noise = Self.minNoise
         lastFrame = nil
     }
@@ -175,7 +175,7 @@ struct VisionDetector {
         rolling = lf
     }
 
-    /// Empties the trace (BACKLOG 276's astra-2): an armed session's records carry only its own readings.
+    /// Empties the trace: an armed session's records carry only its own readings.
     mutating func clearReadings() { trace.removeAll() }
 
     // MARK: - Watching
@@ -214,7 +214,7 @@ struct VisionDetector {
         var out = [UInt8](repeating: 0, count: tw * th)
         guard width >= tw, height >= th, plane.count >= bytesPerRow * height else {
             // An undersized source yields an all-zero frame, which reads as "nothing ever
-            // moves" — a silently dead tripwire, not an error (seventh review, #8). It is
+            // moves" — a silently dead tripwire, not an error. It is
             // unreachable today (the session delivers 1080p, pinned by test); if a future
             // camera config ever lands here, say so out loud. 2 fps of error lines in a
             // should-never state is the loudest useful signal, not spam.

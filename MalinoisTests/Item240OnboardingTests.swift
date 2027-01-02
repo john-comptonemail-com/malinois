@@ -142,7 +142,7 @@ final class Item240OnboardingTests: XCTestCase {
         XCTAssertTrue(GuidedAccessPromptView.passcodeStep.hasSuffix("A forced restart still ends the armed session."),
                       GuidedAccessPromptView.passcodeStep)
         XCTAssertEqual(SettingsView.armingDelayCaption,
-                       "Time to set the device down and step away before monitoring starts.")
+                       "Time to set the device down before monitoring starts. Stay until the Calibrated card shows.")
         var guidedAccessEnded = Event(startDate: Date(), endDate: Date(), triggeredSensors: [])
         guidedAccessEnded.stateChange = "guidedAccessEnded"
         XCTAssertEqual(guidedAccessEnded.sensorSummary, "Guided Access ended while armed; monitoring went on")
@@ -173,19 +173,29 @@ final class Item240OnboardingTests: XCTestCase {
 
     // MARK: - Batch 2: the arming screen's steps and "Nothing is deleted"
 
-    /// The Volume Buttons step shows only in Siren mode, and the steps are numbered without a gap either way; without
+    /// What this iPhone's iOS calls Guided Access's settings.
+    private static let settingsButton = EndingGuidedAccess.thisIOS < 26 ? "Options" : "Session Settings"
+    /// In the approved words (the developer, 2026-12-28). Until then "For Siren mode: …", and in no other mode a word of it.
+    private static let volumeButtons = "In Guided Access → \(settingsButton), turn OFF Volume Buttons, so that nobody can turn the siren down."
+    /// Each mode, with "Alarm on suspected attack" on and off, and whether a siren can sound then.
+    private static let sirens: [(mode: ResponseMode, alarmOn: Bool, canSound: Bool)] = [
+        (.siren, false, true), (.siren, true, true), (.alert, false, false), (.alert, true, true), (.stealth, false, false), (.stealth, true, true)
+    ]
+
+    /// The Volume Buttons step shows only where a siren can sound, and the steps are numbered without a gap either way; without
     /// it, the Side Button step no longer opens with "Also", which pointed back at it.
-    func testTheVolumeButtonsStepShowsOnlyInSirenMode() {
+    func testTheVolumeButtonsStepShowsOnlyWhereASirenCanSound() {
         let siren = ArmingView.guidedAccessSteps(siren: true)
         let other = ArmingView.guidedAccessSteps(siren: false)
         XCTAssertEqual(siren.count, 7)
         XCTAssertEqual(other.count, 6)
-        XCTAssertTrue(siren.contains { $0.contains("Volume Buttons") })
+        XCTAssertTrue(siren.contains(Self.volumeButtons), "\(siren)")
         XCTAssertFalse(other.contains { $0.contains("Volume Buttons") })
         // A wrong count is the failure above: reading past the end would stop the whole test run (the round's undo check).
         guard siren.count == 7, other.count == 6 else { return }
-        XCTAssertTrue(siren[5].hasPrefix("Also in Guided Access → Options, turn OFF Side Button"), siren[5])
-        XCTAssertTrue(other[4].hasPrefix("In Guided Access → Options, turn OFF Side Button"), other[4])
+        let button = EndingGuidedAccess.settingsButton()
+        XCTAssertTrue(siren[5].hasPrefix("Also in Guided Access → \(button), turn OFF Side Button"), siren[5])
+        XCTAssertTrue(other[4].hasPrefix("In Guided Access → \(button), turn OFF Side Button"), other[4])
         XCTAssertEqual(Array(other[0..<4]), Array(siren[0..<4]))
         XCTAssertEqual(siren[1], ArmingView.passcodeStep)
     }
@@ -199,24 +209,39 @@ final class Item240OnboardingTests: XCTestCase {
             func place(_ words: String) -> Int { steps.firstIndex { $0.contains(words) } ?? -1 }
             XCTAssertEqual(steps.last, "Tap Start (top-right) to lock the device to Malinois.", "Siren mode \(siren): \(steps)")
             XCTAssertLessThan(place("Voice Control is off"), place("triple-click"), "Siren mode \(siren)")
-            XCTAssertLessThan(place("triple-click"), place("turn OFF Side Button"), "Siren mode \(siren): the Options open with it")
+            XCTAssertLessThan(place("triple-click"), place("turn OFF Side Button"), "Siren mode \(siren): the settings open with it")
             if siren { XCTAssertLessThan(place("turn OFF Volume Buttons"), place("turn OFF Side Button")) }
         }
     }
 
     /// Folded after the first armed session under Guided Access in any mode, the steps keep the Volume Buttons one in Siren
-    /// mode, in its words: an owner who chose Siren later was never told of it (full-34). Red: the folded line alone.
-    func testTheFoldedStepsKeepTheVolumeButtonsOneInSirenMode() async throws {
-        let step = try XCTUnwrap(ArmingView.guidedAccessSteps(siren: true).first { $0.contains("Volume Buttons") })
+    /// mode, in its words: an owner who chose Siren later was never told of it (full-34). And in every mode with "Alarm on suspected attack" on, where whoever holds the
+    /// iPhone could turn that siren down (the developer, 2026-12-28). Red: the folded line alone.
+    func testTheFoldedStepsKeepTheVolumeButtonsOneWhereASirenCanSound() async throws {
         OnboardingState.hasArmedUnderGuidedAccess = true
         let rig = makeRig()
         rig.engine.beginArming()
         defer { rig.engine.cancelArming() }
-        for (mode, wanted) in [(ResponseMode.siren, true), (.alert, false)] {
+        for (mode, alarmOn, canSound) in Self.sirens {
             rig.settings.responseMode = mode
+            rig.settings.jammingResponse = alarmOn
             let shown = try shownOnScreen(arming(rig)).shown
-            XCTAssertTrue(shown.contains(ArmingView.foldedSteps), "a control: folded, \(mode): \(shown)")
-            XCTAssertEqual(shown.contains(step), wanted, "\(mode): \(shown)")
+            XCTAssertTrue(shown.contains(ArmingView.foldedSteps), "a control: folded, \(mode), the alarm on: \(alarmOn): \(shown)")
+            XCTAssertEqual(shown.contains(Self.volumeButtons), canSound, "\(mode), the alarm on: \(alarmOn): \(shown)")
+        }
+    }
+
+    /// Settings says it too, once, where a siren can sound: below the mode in Siren mode, and below the alarm's switch in the others. Red: in Siren mode alone, and "For
+    /// Siren mode, turn".
+    func testSettingsSaysToTurnVolumeButtonsOffWhereASirenCanSound() throws {
+        let words = "iOS gives no app control of the hardware volume buttons, so the alarm plays at whatever the media volume is. "
+            + "Turn OFF Volume Buttons in Guided Access → \(Self.settingsButton) so it can't be turned down while armed."
+        for (mode, alarmOn, canSound) in Self.sirens {
+            let shown = try settingsShownOnScreen(.response) {
+                $0.responseMode = mode
+                $0.jammingResponse = alarmOn
+            }
+            XCTAssertEqual(shown.filter { $0.contains("Volume Buttons") }, canSound ? [words] : [], "\(mode), the alarm on: \(alarmOn)")
         }
     }
 
@@ -224,7 +249,7 @@ final class Item240OnboardingTests: XCTestCase {
     func testTheSetupStepsFoldAfterTheFirstArmedSessionUnderGuidedAccess() {
         XCTAssertFalse(ArmingView.foldsSetupSteps(hasArmedUnderGuidedAccess: false))
         XCTAssertTrue(ArmingView.foldsSetupSteps(hasArmedUnderGuidedAccess: true))
-        XCTAssertEqual(ArmingView.foldedSteps, "Triple-click the side (or Home) button, then tap Start.")
+        XCTAssertEqual(ArmingView.foldedSteps, "Triple-click the side (or Home) button, and tap Start if it shows.")
         XCTAssertEqual(ArmingView.showSetupSteps, "Show the setup steps")
     }
 
@@ -269,7 +294,7 @@ final class Item240OnboardingTests: XCTestCase {
             UserDefaults.standard.removeObject(forKey: Self.cardKey)
             UserDefaults.standard.removeObject(forKey: Self.noDeleteKey)
             OnboardingState.hasArmedOnce = armedBefore
-            let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
+            let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true),
                                                     relaySend: { _ in })   // no WatchConnectivity in a test
             TestIsolation.track(services.engine)
             XCTAssertNotNil(UserDefaults.standard.object(forKey: Self.cardKey), "the launch writes the card's value: \(label)")
@@ -288,6 +313,7 @@ final class Item240OnboardingTests: XCTestCase {
     /// a log of its own (both are the test host's, shared by every test). A reinstall's recovery passed as anything else
     /// would take a phone that still has its PIN to the welcome screen and a new PIN's setup.
     func testRootViewRoutesByTheRuleAndOnlyTheWelcomeOpensTestSensors() throws {
+        try skipWithoutTheRepository()
         let root = try flatSource("Malinois/Views/RootView.swift")
         XCTAssertTrue(root.contains("switch Welcome.launchScreen(pinUnresolved: pinStateUnresolved, disarmed: !engine.isUnderWay, recovery: recovery != nil, needsPINSetup: needsPINSetup, pinSetupChosen: pinSetupChosen) {"),
                       "RootView routes by the rule, with its own state")
@@ -389,7 +415,7 @@ final class Item240OnboardingTests: XCTestCase {
         XCTAssertLessThanOrEqual(button.maxY, Self.shortScreen.height, "the button is below the screen: \(button)")
     }
 
-    /// The arming screen with Guided Access off: every setup step, the Volume Buttons step only in Siren mode, and the
+    /// The arming screen with Guided Access off: every setup step, the Volume Buttons step only where a siren can sound, and the
     /// line on "Guided Access is unavailable"; after an armed session under Guided Access, the one folded line in place
     /// of the steps, until "Show the setup steps" brings them back (D3 (a)). With Guided Access on, neither.
     func testTheArmingScreensStepsFollowTheModeAndFoldUntilAsked() async throws {
@@ -403,10 +429,14 @@ final class Item240OnboardingTests: XCTestCase {
         XCTAssertFalse(siren.contains(ArmingView.foldedSteps), "a new install's steps are unfolded")
 
         rig.settings.responseMode = .alert
+        let alarmed = try shownOnScreen(arming(rig)).shown
+        for step in ArmingView.guidedAccessSteps(siren: true) { XCTAssertTrue(alarmed.contains(step), "Alert mode, the alarm on: \(step)") }
+
+        rig.settings.jammingResponse = false
         let steps = ArmingView.guidedAccessSteps(siren: false)
         let alert = try shownOnScreen(arming(rig)).shown
         for step in steps { XCTAssertTrue(alert.contains(step), "Alert mode: \(step)") }
-        XCTAssertFalse(alert.contains { $0.contains("Volume Buttons") }, "no Volume Buttons step outside Siren mode: \(alert)")
+        XCTAssertFalse(alert.contains { $0.contains("Volume Buttons") }, "no Volume Buttons step where no siren can sound: \(alert)")
 
         OnboardingState.hasArmedUnderGuidedAccess = true
         let screen = try layOut(arming(rig))
@@ -450,20 +480,28 @@ final class Item240OnboardingTests: XCTestCase {
         XCTAssertFalse(try shownOnScreen(home(rig)).shown.contains(FirstSessionCard.text), "Home again: no card")
     }
 
-    /// The card's "Open the Event Log" opens the log's own PIN gate, as Home's Event Log button does, never the log
-    /// itself, and the card goes for good (D1 (a)).
-    func testTheCardsOpenTheEventLogAsksForTheLogsPIN() async throws {
-        let rig = makeRig()
-        OnboardingState.firstSessionCardDismissed = false
-        OnboardingState.hasDisarmedOnce = true
-        let screen = try layOut(home(rig))
-        defer { screen.close() }
-        let offered = await settles { screen.recorder.actions[FirstSessionCard.openLog] != nil }
-        XCTAssertTrue(offered, "the card offers Open the Event Log: \(screen.recorder.shown)")
-        screen.recorder.actions[FirstSessionCard.openLog]?()
-        let pad = await settles(within: 10) { screen.recorder.shown.contains(HomeView.Gate.log.prompt) }
-        XCTAssertTrue(pad, "the log's PIN pad: \(screen.recorder.shown)")
-        XCTAssertTrue(OnboardingState.firstSessionCardDismissed, "the card goes for good")
+    /// The card's "Open the Event Log" and Home's own Event Log button both open the log's PIN gate, never the log itself, and the card goes for good once the log has
+    /// opened, whichever of them it was: not at the tap, since a pad left without a PIN has shown nothing (D1 (a); 118U-24). Red: the card's button took it away at the
+    /// tap, and after Home's button it stayed, asking to open a log that had been read.
+    func testTheCardGoesOnceTheEventLogHasOpenedByEitherButton() async throws {
+        for button in [FirstSessionCard.openLog, HomeView.eventLogAction] {
+            let rig = makeRig()
+            OnboardingState.firstSessionCardDismissed = false
+            OnboardingState.hasDisarmedOnce = true
+            let screen = try layOut(home(rig))
+            defer { screen.close() }
+            let offered = await settles { screen.recorder.shown.contains(FirstSessionCard.text) && screen.recorder.actions[button] != nil }
+            XCTAssertTrue(offered, "\(button): the card, and the button: \(screen.recorder.shown)")
+            screen.recorder.actions[button]?()
+            let pad = await settles(within: 10) {
+                screen.recorder.shown.contains(HomeView.Gate.log.prompt) && screen.recorder.actions[HomeView.answerAction(.log)] != nil
+            }
+            XCTAssertTrue(pad, "\(button): the log's PIN pad: \(screen.recorder.shown)")
+            XCTAssertFalse(OnboardingState.firstSessionCardDismissed, "\(button): a tap alone has shown nothing")
+            screen.recorder.actions[HomeView.answerAction(.log)]?()
+            let gone = await settles(within: 10) { OnboardingState.firstSessionCardDismissed }
+            XCTAssertTrue(gone, "\(button): the log is open, and the card gone for good")
+        }
     }
 
     /// The welcome screen as laid out: the summary, the own-device sentence, and its two buttons, each doing its own
@@ -499,7 +537,6 @@ final class Item240OnboardingTests: XCTestCase {
         let settings: AppSettings
         let store: EventStore
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
     }
 
     /// An engine as the arming tests build one: Guided Access not required, a countdown of a minute.
@@ -509,11 +546,10 @@ final class Item240OnboardingTests: XCTestCase {
         settings.requireGuidedAccess = false
         let store = EventStore()
         let cloud = CloudExfiltrator()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return Rig(engine: engine, settings: settings, store: store, cloud: cloud, entitlements: entitlements)
+        return Rig(engine: engine, settings: settings, store: store, cloud: cloud)
     }
 
     /// The five parts of "Before you arm", all acknowledged or none, as an install has them.
@@ -527,13 +563,11 @@ final class Item240OnboardingTests: XCTestCase {
             .environmentObject(rig.settings)
             .environmentObject(rig.cloud)
             .environmentObject(rig.store)
-            .environmentObject(rig.entitlements)
     }
 
     private func arming(_ rig: Rig) -> some View {
         ArmingView()
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
             .environmentObject(rig.settings)
     }
 

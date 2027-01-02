@@ -74,37 +74,39 @@ final class Item290StagesCuresTests: XCTestCase {
 
     // MARK: - 1. How long it was away
 
-    /// Malinois was off the screen for an hour of a minute's countdown, and by the phone's clock for a moment: the countdown is over. An arm the owner
-    /// started stays disarmed, with its entry; an automatic re-arm calibrates, and says since when nothing was monitored. Red: the countdown went on.
+    /// Malinois was off the screen past the end of a minute's countdown, just so, for ten minutes or for an hour, and by the phone's clock for a moment: the countdown is
+    /// over. An arm the owner started stays disarmed, with its entry; an automatic re-arm calibrates, and says since when nothing was monitored. Red: the countdown went on.
     func testTheWaitIsMeasuredOnTheClockNoSettingMoves() throws {
-        for reArm in [false, true] {
+        for (reArm, away) in [(false, 61), (false, 600), (false, 3_600), (true, 61), (true, 600), (true, 3_600)] {
+            UserDefaults.standard.removeObject(forKey: Item290Mark.lastReArm.rawValue)
             let clock = SteadyClock(), phone = countingDown(calibration: 1, reArm: reArm)
             clock.use(on: phone)
             let said = entries(phone.store, Self.staysDisarmed).count
             phone.engine.handleEnteredBackground()
-            clock.ahead = .seconds(3_600)
+            clock.ahead = .seconds(away)
             phone.engine.handleScenePhase(true)
-            XCTAssertEqual(phone.engine.sessionPhase, reArm ? .calibrating : .disarmed, "an automatic re-arm: \(reArm)")
-            XCTAssertEqual(entries(phone.store, Self.staysDisarmed).count, said + (reArm ? 0 : 1), "an automatic re-arm: \(reArm)")
-            XCTAssertEqual(phone.engine.notMonitoredSince != nil, reArm, "since when: \(reArm)")
+            XCTAssertEqual(phone.engine.sessionPhase, reArm ? .calibrating : .disarmed, "an automatic re-arm: \(reArm), away for \(away) s")
+            XCTAssertEqual(entries(phone.store, Self.staysDisarmed).count, said + (reArm ? 0 : 1), "an automatic re-arm: \(reArm), away for \(away) s")
+            XCTAssertEqual(phone.engine.notMonitoredSince != nil, reArm, "since when: \(reArm), away for \(away) s")
             phone.engine.disarm()
         }
     }
 
-    /// Back in time, the countdown goes on for as long as was left of it, though the phone's clock was corrected or set meanwhile: a few seconds back, an
-    /// hour back, an hour ahead. Red: it was taken for over, and the owner's arm ended or an automatic re-arm lost its countdown.
-    func testBackInTimeTheCountdownGoesOnWhateverTheClockSays() throws {
+    /// Back in time, the countdown goes on for as long as was left of it: its end is a moment on the clock that no setting moves, and doesn't move either (row 98 of
+    /// 1.18; until then it was a time of day, put right at the return).
+    func testBackInTimeTheCountdownGoesOnForWhatWasLeft() throws {
         for reArm in [false, true] {
-            for moved: TimeInterval in [-3, -3_600, 3_600] {
-                let phone = countingDown(reArm: reArm)
+            for away in [3, 40] {
+                let clock = SteadyClock(), phone = countingDown(reArm: reArm), what = "away for \(away) s, an automatic re-arm: \(reArm)"
+                clock.use(on: phone)
+                let end = try XCTUnwrap(phone.engine.armingFlow.graceEndsAt, what)
                 phone.engine.handleEnteredBackground()
-                pump(0.2)
-                let back = Date().addingTimeInterval(moved)
-                phone.engine.armingFlow.comeBackToTheScreen(at: back)
-                let what = "the clock moved by \(moved) s, an automatic re-arm: \(reArm)"
+                clock.ahead = .seconds(away)
+                phone.engine.handleScenePhase(true)
                 XCTAssertEqual(phone.engine.sessionPhase, .countdown, what)
-                let left = try XCTUnwrap(phone.engine.armingFlow.graceEndsAt, what).timeIntervalSince(back)
-                XCTAssertEqual(left, 59.8, accuracy: 0.6, "the time that was left: \(what)")
+                XCTAssertEqual(phone.engine.armingFlow.graceEndsAt, end, what)
+                Item290ArmedRig.pump(until: { phone.engine.graceRemaining <= 60 - away }, timeout: 1)
+                XCTAssertEqual(Double(phone.engine.graceRemaining), 59.5 - Double(away), accuracy: 1.5, "what the screen shows: \(what)")
                 XCTAssertNil(phone.engine.notMonitoredSince, "nothing was missed: \(what)")
                 XCTAssertEqual(entries(phone.store, Self.staysDisarmed).count, 0, what)
                 phone.engine.disarm()
@@ -113,18 +115,18 @@ final class Item290StagesCuresTests: XCTestCase {
     }
 
     /// Such a countdown ends as any other, and the phone is armed: once, and not before the time that was left is over, the owner's arm and an automatic
-    /// re-arm. A clock that was not moved leaves the countdown the end it had (a guard).
-    func testACountdownWhoseEndWasMovedStillEnds() throws {
-        for (moved, reArm): (TimeInterval, Bool) in [(0, false), (1.5, false), (0, true), (1.5, true)] {
+    /// re-arm.
+    func testACountdownThatWasLeftEndsAtItsEnd() throws {
+        for reArm in [false, true] {
             UserDefaults.standard.removeObject(forKey: Item290Mark.lastReArm.rawValue)
             let phone = countingDown(grace: 1, reArm: reArm)
             let armed = entries(phone.store, "armed").count
             let end = try XCTUnwrap(phone.engine.armingFlow.graceEndsAt)
             phone.engine.handleEnteredBackground()
-            phone.engine.armingFlow.comeBackToTheScreen(at: Date().addingTimeInterval(moved))
-            XCTAssertEqual(phone.engine.armingFlow.graceEndsAt == end, moved == 0, "its end, moved by \(moved) s")
-            wait("armed, moved by \(moved) s") { phone.engine.isLive }
-            XCTAssertGreaterThan(Date().timeIntervalSince(end), moved - 0.3, "not before its end, moved by \(moved) s")
+            phone.engine.handleScenePhase(true)
+            XCTAssertEqual(phone.engine.armingFlow.graceEndsAt, end, "an automatic re-arm: \(reArm)")
+            wait("armed, an automatic re-arm: \(reArm)") { phone.engine.isLive }
+            XCTAssertGreaterThan(ContinuousClock.now, end, "not before its end, an automatic re-arm: \(reArm)")
             pump(0.3)
             XCTAssertEqual(entries(phone.store, "armed").count, armed + 1, "once")
             phone.engine.disarm()
@@ -173,7 +175,7 @@ final class Item290StagesCuresTests: XCTestCase {
             store.events.filter { $0.interrupted == true && $0.interruptionCause != InterruptionCause.backgroundedDuringCountdown.rawValue }.count
         }
         let before = stops(phone.store)
-        let next = Item290ArmedRig.phone(entitlements: .unresolvedForTesting(), store: EventStore())
+        let next = TestIsolation.holdingTheStart(Item290ArmedRig.phone(store: EventStore()))
         XCTAssertEqual(stops(next.store), before + 1, "said by the next start")
         XCTAssertNotNil(Item290Mark.saved()[.reArmOwed], "and it is owed again")
     }
@@ -245,7 +247,7 @@ final class Item290StagesCuresTests: XCTestCase {
     func testADeclinedReArmDoesNotCountAgainstTheNextArm() throws {
         let owed = Item290Stop(after: "a stop", marks: [.reArmOwed: NSNumber(value: true),
                                                        .lastReArm: NSNumber(value: Date().timeIntervalSince1970 - 20)], journal: nil, log: nil)
-        let (phone, _) = try Item290ArmedRig.launch(after: owed, entitlements: ProEntitlements(resolvedAs: .trial))
+        let (phone, _) = try Item290ArmedRig.launch(after: owed, held: false)
         wait("declined - a control") { phone.engine.reArmSkipped }
         XCTAssertNil(Item290Mark.saved()[.reArmOwed], "a control")
         XCTAssertNil(Item290Mark.saved()[.lastReArm], "the time of the last try goes with it")
@@ -276,12 +278,12 @@ final class Item290StagesCuresTests: XCTestCase {
             let phone = openedAfterAClosedCountdown()
             let all = entries(phone.store, Self.unfinished)
             XCTAssertEqual(all.count, min(number, 5), "the \(number)th")
-            XCTAssertEqual(all.first?.sensorSummary, number <= 5 ? "Arming did not complete: the app ended during the countdown"
-                               : "Arming did not complete, \(number - 4) times in a row: the app ended during the countdown", "the \(number)th")
+            XCTAssertEqual(all.first?.sensorSummary, number <= 5 ? "Arming did not complete: Malinois ended before the phone was armed"
+                               : "Arming did not complete, \(number - 4) times in a row: Malinois ended before the phone was armed", "the \(number)th")
             XCTAssertNil(Item290Mark.saved()[.countdown], "its mark is gone")
         }
         let kept = EventStore()
-        XCTAssertEqual(entries(kept, Self.unfinished).first?.sensorSummary, "Arming did not complete, 3 times in a row: the app ended during the countdown",
+        XCTAssertEqual(entries(kept, Self.unfinished).first?.sensorSummary, "Arming did not complete, 3 times in a row: Malinois ended before the phone was armed",
                        "on the storage")
     }
 
@@ -310,8 +312,24 @@ final class Item290StagesCuresTests: XCTestCase {
             }
             let phone = openedAfterAClosedCountdown()
             XCTAssertEqual(entries(phone.store, Self.unfinished).count, before + 6, reason)
-            XCTAssertEqual(entries(phone.store, Self.unfinished).first?.sensorSummary, "Arming did not complete: the app ended during the countdown", reason)
+            XCTAssertEqual(entries(phone.store, Self.unfinished).first?.sensorSummary, "Arming did not complete: Malinois ended before the phone was armed", reason)
         }
+    }
+
+    /// The entry that the later ones count on is lost here, and iCloud's copy of it is back under the same number. The next one is this iPhone's own again, an entry of
+    /// its own, since Home passes a copy over. Red: it was counted on the copy, and Home said nothing.
+    func testNoneIsCountedOnACopyFromICloud() throws {
+        for _ in 0..<5 { _ = openedAfterAClosedCountdown() }
+        let log = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent(Item290Stop.logName)
+        var rows = try JSONDecoder().decode([Event].self, from: Data(contentsOf: log))
+        let last = try XCTUnwrap(rows.firstIndex { $0.stateChange == Self.unfinished })
+        rows[last].sourceDevice = "This iPhone, by iCloud"
+        try JSONEncoder().encode(rows).write(to: log)
+        try? FileManager.default.removeItem(at: log.deletingLastPathComponent().appendingPathComponent(Item290Stop.journalName))
+        let phone = openedAfterAClosedCountdown()
+        XCTAssertTrue(phone.store.events.contains { $0.id == rows[last].id && $0.isMirrored }, "the copy is there - a control")
+        XCTAssertEqual(entries(phone.store, Self.unfinished).count, 5, "four of the first five, and the new one")
+        XCTAssertEqual(phone.store.events.first { $0.id == rows[last].id }?.cancelCount, rows[last].cancelCount, "nothing is counted on the copy")
     }
 
     /// Closed while it was off the screen, past the fifth: the departure has a record, and its end is an entry right after it, by which Home tells the two together.
@@ -413,7 +431,7 @@ final class Item290StagesCuresTests: XCTestCase {
             phone.store.drainIOForTesting()
             guard live else { phone.engine.handleScenePhase(true); phone.engine.disarm(); continue }
             let stops = EventStore().events.filter { $0.interruptionCause == InterruptionCause.terminated.rawValue }.count
-            let next = Item290ArmedRig.phone(entitlements: .unresolvedForTesting(), store: EventStore())
+            let next = TestIsolation.holdingTheStart(Item290ArmedRig.phone(store: EventStore()))
             XCTAssertEqual(next.store.events.filter { $0.interruptionCause == InterruptionCause.terminated.rawValue }.count, stops + 1,
                            "the next start says that it stopped")
         }

@@ -69,7 +69,6 @@ final class Item73RegressionTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: camera,
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: timing))
         return Rig(engine: engine, camera: camera, store: store, settings: settings)
     }
@@ -241,7 +240,7 @@ final class Item73RegressionTests: XCTestCase {
         UserDefaults.standard.set(true, forKey: Self.armingInProgressKey)
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         XCTAssertEqual(engine.state, .disarmed, "no re-arm: the countdown never went live")
         XCTAssertTrue(store.events.contains { $0.stateChange == "armingInterrupted" },
@@ -267,7 +266,7 @@ final class Item73RegressionTests: XCTestCase {
                   stateChange: kind).sensorSummary
         }
         XCTAssertEqual(summary("armingCancelled"), "Arming cancelled before going live")
-        XCTAssertEqual(summary("armingInterrupted"), "Arming did not complete: the app ended during the countdown")
+        XCTAssertEqual(summary("armingInterrupted"), "Arming did not complete: Malinois ended before the phone was armed")
     }
 
     // MARK: - Review 1, R2 (a): the Sound tripwire through a clip that takes no microphone
@@ -505,7 +504,7 @@ final class Item73RegressionTests: XCTestCase {
     /// locked the pad. An in-process mirror now keeps the count and the deadline for the life
     /// of the process, whatever the Keychain accepted.
     func testARefusedKeychainWriteCannotLowerTheLockout() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4321"), "Keychain unavailable in this build")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4321"))
         KeychainService.resetAttempts()
         KeychainService.failWritesForTesting = true
         defer { KeychainService.failWritesForTesting = false; KeychainService.resetAttempts() }

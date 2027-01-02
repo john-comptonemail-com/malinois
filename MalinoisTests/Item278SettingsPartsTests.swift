@@ -36,17 +36,16 @@ final class Item278SettingsPartsTests: XCTestCase {
     /// Each part, laid out in a form with nothing else, is the page it will be, and no other. Red: no part stood alone.
     func testEachPartStandsAloneAsItsPage() throws {
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let cloud = CloudExfiltrator()
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let pages = SettingsPage.allCases.filter { $0 != .overview }
         for page in pages {
             let shown = try shownOnSettingsPage(page, on: SettingsPartAlone(page: page)
                 .environmentObject(settings).environmentObject(cloud)
-                .environmentObject(entitlements).environmentObject(engine)
+                .environmentObject(engine)
                 .environmentObject(store).environmentObject(SettingsReadings()))
             XCTAssertEqual(pages.filter { shown.contains($0.mark) }, [page], "\(shown)")
         }

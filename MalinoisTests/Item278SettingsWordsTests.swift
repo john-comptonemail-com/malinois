@@ -29,17 +29,17 @@ final class Item278SettingsWordsTests: XCTestCase {
     /// A2, one at a time.
     private static let visionCameraOff = "Camera is off, so Vision won't monitor. Turn Camera on in Capture."
     private static let visionCameraRefused = "Malinois isn't allowed to use the camera, so Vision won't monitor."
+    /// Since 1.18 (the full review, G): iOS was never asked, as before the first arm. Nobody refused anything then.
+    private static let visionCameraNeverAsked = "Camera access hasn't been allowed yet, so Vision won't monitor. Malinois asks for "
+        + "it at an ARM tap that needs it, with Guided Access off."
     private static let visionBatterySaver = "Battery mode is Battery saver, so Vision won't monitor. Choose Auto or Instant in "
         + "Capture."
-    private static let visionLines = [visionCameraOff, visionCameraRefused, visionBatterySaver]
+    private static let visionLines = [visionCameraOff, visionCameraRefused, visionCameraNeverAsked, visionBatterySaver]
     /// A5.
     private static let waiting = "Waiting for iCloud"
     private static let waitingWithBackup = "This iPhone is verified. What it records uploads once iCloud answers."
     private static let waitingWithoutBackup = "This iPhone is verified."
     private static let paused = "Cloud access paused"
-    /// A7.
-    private static let freeingUpIsPro = "Freeing up iCloud space is Pro."
-
     override func setUp() {
         super.setUp()
         TestIsolation.setUp(folderPrefix: "MalinoisItem278Words")
@@ -81,23 +81,23 @@ final class Item278SettingsWordsTests: XCTestCase {
 
     /// A2: with Vision on, Settings gives the one reason that it won't monitor, in the arming list's order: Camera off,
     /// the camera not allowed, Battery saver. None while it can, waiting for a charger included, which its caption says;
-    /// none with Vision off, nor without Pro, which has a line of its own. Red: nothing in Settings said so.
+    /// none with Vision off. Red: nothing in Settings said so.
     func testVisionSaysWhyItWontMonitor() throws {
         struct Case {
             var vision = true, cameraOn = true, permission = AVAuthorizationStatus.authorized
-            var readiness = CameraReadiness.instant, status = ProEntitlements.Status.trial
+            var readiness = CameraReadiness.instant
             var expected: String?
         }
         let cases = [
             Case(cameraOn: false, permission: .denied, readiness: .batterySaver, expected: Self.visionCameraOff),
             Case(permission: .denied, readiness: .batterySaver, expected: Self.visionCameraRefused),
-            Case(permission: .notDetermined, expected: Self.visionCameraRefused),
+            Case(permission: .notDetermined, expected: Self.visionCameraNeverAsked),
             Case(readiness: .batterySaver, expected: Self.visionBatterySaver),
             Case(), Case(readiness: .auto),
-            Case(vision: false, cameraOn: false), Case(cameraOn: false, status: .free),
+            Case(vision: false, cameraOn: false),
         ]
         for one in cases {
-            let shown = try settingsShownOnScreen(.tripwires, status: one.status, camera: camera(one.permission)) {
+            let shown = try settingsShownOnScreen(.tripwires, camera: camera(one.permission)) {
                 $0.enabledSensors = Set([.touch, .motion] + (one.vision ? [.vision] : []) + (one.cameraOn ? [.camera] : []))
                 $0.cameraReadiness = one.readiness
             }
@@ -106,12 +106,55 @@ final class Item278SettingsWordsTests: XCTestCase {
         }
     }
 
+    /// Vision's switch takes the camera back to Front from Rear and Auto (ADR 0012), which nothing on the page said: it does while one of the two is
+    /// chosen and Vision is on, and never else (1.18's full review, M2-3). Red: no such line.
+    func testVisionsSwitchSaysThatItTakesTheCameraBackToFront() throws {
+        let says = "If you switch Vision off, Which camera goes back to Front."
+        for (camera, vision, told) in [(CameraChoice.rear, true, true), (.auto, true, true), (.front, true, false), (.both, true, false), (.front, false, false)] {
+            let shown = try settingsShownOnScreen(.tripwires) {
+                $0.enabledSensors = Set([.touch, .motion, .camera] + (vision ? [.vision] : []))
+                $0.cameraPosition = camera
+            }
+            XCTAssertEqual(shown.contains(says), told, "\(camera), Vision \(vision): \(shown)")
+        }
+    }
+
+    /// Under the tripwires: on Instant the camera is warm on battery too, and Vision runs there. Red: "on battery the other tripwires still cover you".
+    func testTheTripwiresFooterDoesNotSayThatVisionIsOffOnBattery() throws {
+        let shown = try settingsShownOnScreen(.tripwires)
+        XCTAssertTrue(shown.contains("Any enabled tripwire fires on its own. Vision runs only while the camera is warm; while it isn't, the other tripwires "
+                                     + "still cover you."), "\(shown)")
+    }
+
+    /// The switch scrambles every keypad that asks for the PIN, not the disarm keypad alone (1.18's full review, G), and not the one on which a new PIN is chosen
+    /// (astra-118S-16). Red: "the PIN keypad each time".
+    func testScrambleSpeaksOfEveryKeypadThatAsksForThePIN() throws {
+        let shown = try settingsShownOnScreen(.security)
+        XCTAssertTrue(shown.contains("Randomizes the keypad each time Malinois asks for your PIN, so someone watching can't learn it from finger positions. Slower to enter - "
+                                     + "leave off if you rely on muscle memory."), "\(shown)")
+    }
+
+    /// Why nothing is recorded or heard names the place in iOS's Settings where Malinois's permissions are, as Settings' own captions do
+    /// (1.18's full review, A). Red: "iOS Settings → Privacy", which has no such page.
+    func testARefusedPermissionNamesItsPlace() {
+        XCTAssertEqual(MonitoringEngine.cameraRefusedNotice, "Camera access is denied - no photo or video evidence can be captured. Allow Camera under iOS Settings "
+                       + "→ Apps → Malinois.")
+        XCTAssertEqual(MonitoringEngine.microphoneRefusedNotice, "Microphone access is denied - the Sound tripwire won't run and video clips will have no audio. "
+                       + "Allow Microphone under iOS Settings → Apps → Malinois.")
+    }
+
+    /// What iOS shows as it asks for the microphone: the Sound tripwire hears a noise that goes on too, since 1.17. Red: sudden sounds alone.
+    func testTheMicrophonesQuestionNamesWhatSoundHears() {
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") as? String,
+                       "Malinois listens for sudden sounds and lasting noise nearby as a tamper tripwire, and records sound in evidence clips if you turn that on.")
+    }
+
     // MARK: - Tripwire Response
 
-    /// A15 (approved by the developer, 2026-12-23; its last sentence 2026-12-24), and its second sentence: on Auto, and on Instant.
+    /// Stealth's caption, without the light for a photo or clip, which has a note of its own since 1.18; and its second sentence: on Auto, and on Instant.
     private static let stealth = "Covert: no warning appears and the screen stays dark, apart from the REC badge and the iOS "
-        + "recording indicator while the camera or the microphone is on and, in dim light, the light for the photo or clip "
-        + "(Capture → Illumination). Evidence is still captured, and uploaded if iCloud is verified and backup is on."
+        + "recording indicator while the camera or the microphone is on. Evidence is still captured, and uploaded if iCloud is "
+        + "verified and backup is on."
     private static let cameraStaysOn = "On a charger, Malinois keeps the camera on the whole time (Capture → Battery mode)."
     private static let cameraAlwaysOn = "Malinois keeps the camera on the whole time (Capture → Battery mode)."
 
@@ -226,9 +269,14 @@ final class Item278SettingsWordsTests: XCTestCase {
         XCTAssertTrue(verified, "a verified installation")
         let phone = try await Item265Rig.phone(enrollment: enrollment)
         CloudEnrollment.sharedForTesting = enrollment
-        phone.cloud.accountIdentityForTesting = { throw CKError(.networkFailure) }
+        // Another account was signed in for a while, and that the verified one is back can't be saved. (An entry whose tie to the account
+        // can't be saved is sent all the same, and says nothing here: row 34 of 1.18.)
+        phone.cloud.accountIdentityForTesting = { "account-b" }
+        _ = await phone.cloud.acquireCloudLease()
         saves.failing = true
-        phone.engine.noteWrongPIN(on: .settings)   // an entry whose tie to the account can't be saved
+        phone.cloud.accountIdentityForTesting = { "account-a" }
+        _ = await phone.cloud.acquireCloudLease()
+        phone.cloud.accountIdentityForTesting = { throw CKError(.networkFailure) }
         XCTAssertEqual(enrollment.notice, CloudEnrollment.storageNotice, "a control")
         let settings = try SettingsVisits(phone)
         defer { settings.end() }
@@ -250,18 +298,6 @@ final class Item278SettingsWordsTests: XCTestCase {
             XCTAssertFalse(rule(grantStands: false), "\(account), never verified, or another account seen")
             XCTAssertFalse(rule(saveFailed: true), "\(account), the record not saved")
         }
-    }
-
-    /// A7: without Pro, "Free up iCloud space…" is greyed and says why; with Pro, neither. Red: it could be pressed, its
-    /// choice did nothing, and nothing said so.
-    func testWithoutProFreeingUpSpaceIsGreyedAndSaysWhy() throws {
-        for (status, pro) in [(ProEntitlements.Status.free, false), (.trial, true)] {
-            let shown = try settingsShownOnScreen(.iCloud, status: status) { $0.cloudRetention = .manual }
-            XCTAssertEqual(shown.contains(Self.freeingUpIsPro), !pro, "\(status): \(shown)")
-            XCTAssertTrue(shown.contains(SettingsView.freeUpReport(available: pro)), "\(status): \(shown)")
-        }
-        let kept = try settingsShownOnScreen(.iCloud, status: .free) { $0.cloudRetention = .forever }
-        XCTAssertFalse(kept.contains(Self.freeingUpIsPro), "no button, no line: \(kept)")
     }
 
     // MARK: - Security
@@ -303,9 +339,9 @@ final class Item278SettingsWordsTests: XCTestCase {
             SettingsView.alertsCaption)
         XCTAssertEqual(AppLinks.footer(guidedAccessActive: false),
                        "Links open in Safari, which closes Settings. Long-press a row to copy its address.")
-        XCTAssertEqual(SettingsView.purgeMessage, "Event facts, thumbnails, and arm/disarm records are kept. Events newer than "
-                       + "30 days are protected. A photo or clip that is no longer on the iPhone that recorded it will be gone "
-                       + "for good. This cannot be undone.")   // its third sentence is BACKLOG 290's W3
+        XCTAssertEqual(SettingsView.purgeMessage, "Event facts, thumbnails, and arm/disarm records are kept. This covers the "
+                       + "photos and clips of all your devices. Events newer than 30 days are protected. A photo or clip that is no longer on the "
+                       + "iPhone that recorded it will be gone for good. This cannot be undone.")   // the last sentence but one is BACKLOG 290's W3
     }
 
     // MARK: - Helpers

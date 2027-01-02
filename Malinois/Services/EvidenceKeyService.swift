@@ -2,7 +2,7 @@
 //  EvidenceKeyService.swift
 //  Malinois
 //
-//  The phone's side of App Attest that evidence signing uses (BACKLOG item 90, phase 2): a key made in the Secure
+//  The phone's side of App Attest that evidence signing uses: a key made in the Secure
 //  Enclave, Apple's certification of it (the one time the app contacts Apple for it), and signatures by it, offline.
 //  A protocol, so the tests stand in a key they make themselves: App Attest does not run in the Simulator.
 //

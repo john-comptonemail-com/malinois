@@ -41,7 +41,7 @@ final class Item175ThumbnailRetryTests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-            camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+            camera: FakeCamera(),
             timing: EngineCharacterizationTests.fastTiming))
         let settled = await eventually { calls.lookups >= 2 && !engine.pendingSweepActive && !engine.cloudRestoreInProgress }
         XCTAssertTrue(settled, "initial sweep and restore finished with no account")
@@ -111,8 +111,10 @@ final class Item175ThumbnailRetryTests: XCTestCase {
         engine.disarmEntry.noteCandidate()
         engine.disarmEntry.noteCandidateEvent(event.id)
         engine.disarm()
-        let reopened = await eventually { store.events.first { $0.id == event.id }?.cloudSyncState == .pending }
-        XCTAssertTrue(reopened, "pushFact must report its owed thumbnail so attribution reopens the event")
+        let sent = await eventually { calls.attributedFacts > 0 }   // the row waits from the mark on (1.18), before anything is sent
+        XCTAssertTrue(sent, "a control: the attribution is sent")
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(store.events.first { $0.id == event.id }?.cloudSyncState, .pending, "pushFact must report its owed thumbnail so attribution reopens the event")
         XCTAssertEqual(calls.attributedFacts, 1, "the attribution's sparse fact did land")
         XCTAssertEqual(store.events.first { $0.id == event.id }?.ownerAttributed, true)
     }
@@ -351,6 +353,30 @@ final class Item175ThumbnailRetryTests: XCTestCase {
             XCTAssertFalse(FileManager.default.fileExists(atPath: store.mediaDirectory.appendingPathComponent(name).path))
         }
         XCTAssertEqual(EventStore().events.first { $0.id == event.id }?.cloudSyncState, .pending)
+    }
+
+    /// A clip whose small picture could not be made is in iCloud, the limit takes it here, and then another tripwire joins its event: the record goes up again with the new
+    /// name. Red: without its file and without a picture it counted as an older state of itself, so nothing was sent, and the event was called sent.
+    func testATripwireThatJoinsAfterTheLimitTookAClipWithNoSmallPictureIsSent() async throws {
+        let (_, cloud, store, event) = try await rig()
+        var clip = event
+        (clip.thumbnailData, clip.secondaryCamera, clip.secondaryMediaFilename) = (nil, nil, nil)
+        store.update(clip)
+        var sent: [Event] = []
+        cloud.saveAttemptForTesting = { records in sent += records.compactMap { CloudExfiltrator.event(from: $0) } }
+        let first = try XCTUnwrap(store.events.first { $0.id == event.id })
+        _ = await cloud.pushFact(first)
+        XCTAssertEqual(sent.count, 1, "its record is in iCloud - a control")
+        store.setSyncState(.synced, for: event.id)
+        store.mediaBudgetForTesting = 10
+        store.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch]))
+        let taken = await eventually { store.byteCapPruneIdleForTesting && store.events.first { $0.id == event.id }?.mediaFilename == nil }
+        XCTAssertTrue(taken, "the limit took the clip - a control")
+        let joined = try XCTUnwrap(store.join(.power, to: event.id))
+        _ = await cloud.pushFact(joined)
+        XCTAssertEqual(sent.last?.triggeredSensors, [.motion, .power], "in iCloud too")
+        XCTAssertGreaterThanOrEqual(CloudExfiltrator.metaRevision(for: joined), CloudExfiltrator.metaRevision(for: first))
+        store.drainIOForTesting()
     }
 
     /// The real downloader can refill either cache slot while a failed fact awaits; unchanged capture content still retries.

@@ -58,7 +58,6 @@ final class Item248RoundSTests: XCTestCase {
         let engine: MonitoringEngine
         let store: EventStore
         let settings: AppSettings
-        let entitlements: ProEntitlements
     }
 
     /// Round l's rig: an engine with no camera or microphone tripwire, its volume and passcode stood in so the
@@ -73,9 +72,8 @@ final class Item248RoundSTests: XCTestCase {
         settings.enabledSensors = [.touch, .motion]
         configure(settings)
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         engine.simulateConnectivityForTesting(online: true)
@@ -84,7 +82,7 @@ final class Item248RoundSTests: XCTestCase {
         engine.devicePasscodeMissingForTesting = false
         engine.settingsWereResetForTesting = false
         engine.freeStorageForTesting = { 50_000_000_000 }
-        return Rig(engine: engine, store: store, settings: settings, entitlements: entitlements)
+        return Rig(engine: engine, store: store, settings: settings)
     }
 
     /// Counts the arm's alert setups as they finish.
@@ -116,8 +114,7 @@ final class Item248RoundSTests: XCTestCase {
 
     /// A launch that owes the automatic re-arm after an interruption (its last attempt ten minutes ago, so no crash
     /// loop), with Require Guided Access on and Guided Access as the test says from the start, as after a restart that
-    /// ended it. The re-arm runs once the Pro check resolves, as on the phone, and counts down a minute (round l's
-    /// `testTheAutomaticReArmNeverWaitsForArmAnyway`, item 168's `launchOwingAReArm`).
+    /// ended it. The re-arm runs in the start's own step, as on the phone, and counts down a minute.
     private func launchOwingAReArm(guidedAccessOn: Bool) async -> Rig {
         UserDefaults.standard.set(true, forKey: "com.malinois.recovery.pendingReArm")
         UserDefaults.standard.set(Date().timeIntervalSince1970 - 600, forKey: "com.malinois.recovery.lastAt")
@@ -127,20 +124,19 @@ final class Item248RoundSTests: XCTestCase {
         settings.responseMode = .alert
         settings.enabledSensors = [.touch, .motion]
         let store = EventStore()
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming,
-                                                          thermalState: { .nominal }))
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
+                                                              camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming,
+                                                              thermalState: { .nominal }))
         engine.simulateGuidedAccessForTesting(on: guidedAccessOn)
         engine.outputVolumeForTesting = { 1.0 }
         engine.devicePasscodeMissingForTesting = false
         engine.settingsWereResetForTesting = false
-        entitlements.resolveForTesting(as: .trial)
+        engine.letTheStartsStepGoForTesting()
         let counting = await waitUntil(timeout: 5) { engine.state == .arming }
         XCTAssertTrue(counting, "the owed re-arm counts down")
         XCTAssertTrue(engine.armWasAutoRecovered, "the automatic re-arm")
-        return Rig(engine: engine, store: store, settings: settings, entitlements: entitlements)
+        return Rig(engine: engine, store: store, settings: settings)
     }
 
     private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) async -> Bool {
@@ -159,7 +155,7 @@ final class Item248RoundSTests: XCTestCase {
         XCTAssertEqual(lines.filter { $0.level != .grey }.map(\.text), [], "no warning on this phone", file: file, line: line)
         // The rig has Camera off, which 1.17 says in grey (BACKLOG 290, the second round).
         XCTAssertEqual(lines.filter { !$0.text.hasPrefix("Camera is off") }.count, 1, "one line: \(lines.map(\.text))", file: file, line: line)
-        XCTAssertTrue(lines.last?.text.hasPrefix(Item276AlarmWordsTests.sirenModeLine) == true,
+        XCTAssertTrue([Item276AlarmWordsTests.sirenModeLine, Item276AlarmWordsTests.sirenModeLineWithUploads].contains(lines.last?.text),
                       "the alarm's grey line: \(lines.map(\.text))", file: file, line: line)
     }
 
@@ -168,7 +164,6 @@ final class Item248RoundSTests: XCTestCase {
     private func arming(_ rig: Rig) -> some View {
         ArmingView()
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
             .environmentObject(rig.settings)
     }
 

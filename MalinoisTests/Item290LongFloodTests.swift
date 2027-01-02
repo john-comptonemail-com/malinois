@@ -292,14 +292,16 @@ final class Item290LongFloodTests: XCTestCase {
         XCTAssertEqual(gone, [1, 3])
     }
 
-    /// The other classes keep their order: another device's copies go before any of these, and they go before an incident (a guard).
+    /// The other classes keep their order: another device's copies beyond those that have places go before any of these, and they go before an incident (a
+    /// guard).
     func testTheOrderOfTheClassesStays() {
         func row(_ at: TimeInterval, flood: Bool = false, mirrored: Bool = false) -> EventStore.EvictionRow {
             EventStore.EvictionRow(id: UUID(), at: Self.night.addingTimeInterval(at), isFlood: flood, isMirrored: mirrored)
         }
         let oldestFirst = [row(0), row(10, mirrored: true), row(20, flood: true), row(40, flood: true), row(60, flood: true), row(70, flood: true, mirrored: true), row(80)]
         func gone(cap: Int) -> [Int] {
-            EventStore.countEvictionOrder(events: oldestFirst.reversed(), incidentCap: cap, auditCap: 0).compactMap { id in oldestFirst.firstIndex { $0.id == id } }
+            EventStore.countEvictionOrder(events: oldestFirst.reversed(), incidentCap: cap, auditCap: 0, mirroredIncidentCap: 0)
+                .compactMap { id in oldestFirst.firstIndex { $0.id == id } }
         }
         XCTAssertEqual(gone(cap: 1), [5, 1, 3, 2, 4, 0], "the newest of this phone's own stays")
         XCTAssertEqual(gone(cap: 4), [5, 1, 3])

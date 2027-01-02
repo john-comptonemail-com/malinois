@@ -41,12 +41,15 @@ final class Item235PurgeEntryTests: XCTestCase {
     /// those of the months that the owner meant to keep (BACKLOG 290, the audit's 359 and 360).
     func testSettingsFreeUpICloudSpaceLeavesAnEntry() async throws {
         var earlier: Set<UUID> = []   // the first round's entry: one log for the test
+        let verified = try await Item265Rig.verifiedEnrollment()
         for months in [6, 12] {
+            CloudEnrollment.sharedForTesting = nil
             let rig = makeRig(oldEvents: 3)
+            CloudEnrollment.sharedForTesting = verified   // for Settings alone, whose button is greyed without verified access
             let recorder = OnScreenRecorder()
             let screen = SettingsView()
                 .environmentObject(rig.settings).environmentObject(rig.cloud)
-                .environmentObject(rig.entitlements).environmentObject(rig.engine)
+                .environmentObject(rig.engine)
                 .environmentObject(rig.store).environmentObject(CameraController())
             func written() -> [Event] { purgeEntries(rig).filter { !earlier.contains($0.id) } }
             try await onScreen(screen, recorder) {
@@ -169,7 +172,6 @@ final class Item235PurgeEntryTests: XCTestCase {
         let settings: AppSettings
         let store: EventStore
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
         let engine: MonitoringEngine
         let probe: PurgeProbe
     }
@@ -197,12 +199,11 @@ final class Item235PurgeEntryTests: XCTestCase {
                 probe.deleted += records.count
                 return .deletedAll(records, failed: deleteFails)
             })
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         addTeardownBlock { @MainActor in store.drainIOForTesting() }
-        return Rig(settings: settings, store: store, cloud: cloud, entitlements: entitlements, engine: engine, probe: probe)
+        return Rig(settings: settings, store: store, cloud: cloud, engine: engine, probe: probe)
     }
 
     private func purgeEntries(_ rig: Rig) -> [Event] {

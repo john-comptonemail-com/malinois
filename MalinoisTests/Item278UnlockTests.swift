@@ -284,7 +284,7 @@ final class Item278UnlockTests: XCTestCase {
         let at = Date(timeIntervalSince1970: 1_790_000_000)
         func entry(_ kind: String) -> Event { Event(startDate: at, endDate: at, triggeredSensors: [], stateChange: kind) }
         XCTAssertNil(EventRow.summaryLineLimit(for: entry(Self.changedKind)), "every word")
-        XCTAssertEqual(EventRow.summaryLineLimit(for: entry(Self.offKind)), 1, "a control: another change of the unlock")
+        XCTAssertEqual(EventRow.summaryLineLimit(for: entry("pinChanged")), 1, "a control: an entry whose end says nothing more")
         XCTAssertEqual(EventStore.newRecordCount(in: [entry(Self.changedKind)], seen: []), 1, "new on Home")
         XCTAssertEqual(EventStore.newRecordCount(in: [entry(Self.offKind), entry(Self.onAgainKind)], seen: []), 0, "a control")
     }
@@ -315,7 +315,7 @@ final class Item278UnlockTests: XCTestCase {
 
     /// The Keychain tests skip on an unsigned build, as the suite's others do (a run script counts a skip as a failure).
     private func requireKeychain() throws {
-        try XCTSkipUnless(KeychainService.recordEnrolledBiometricState(Data("probe".utf8)), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.recordEnrolledBiometricState(Data("probe".utf8)))
         KeychainService.clearEnrolledBiometricState()
     }
 
@@ -373,7 +373,7 @@ final class Item278UnlockTests: XCTestCase {
         CloudEnrollment.sharedForTesting = phone.enrollment
         window.rootViewController = UIHostingController(rootView: HomeView()
             .environmentObject(phone.engine).environmentObject(phone.settings).environmentObject(phone.cloud)
-            .environmentObject(phone.store).environmentObject(phone.entitlements)
+            .environmentObject(phone.store)
             .environment(\.scenePhase, .active).environment(\.onScreenRecorder, recorder))
         window.isHidden = false
         return Home(recorder: recorder, window: window)

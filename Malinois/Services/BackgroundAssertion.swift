@@ -2,7 +2,7 @@
 //  BackgroundAssertion.swift
 //  Malinois
 //
-//  Item 153's MAL-01 (1.8.1; ADR 0003 amended). The extra running time iOS grants an app whose scene has left the
+//  Changed in 1.8.1 (ADR 0003, as amended). The extra running time iOS grants an app whose scene has left the
 //  foreground is asked for with a background-task assertion. Every cloud push used to ask for it only once its
 //  identity lookup and its queue wait were over, and the engine spawned its push tasks without one, so the lapse
 //  record written as the phone was locked, and a trip's fact pushed just before a lock or a kill, ran unprotected
@@ -64,7 +64,7 @@ final class BackgroundAssertion {
     }
 
     #if DEBUG
-    /// Replaces UIKit for the tests (item 153's MAL-01): a recorder sees each begin and end in order against the
+    /// Replaces UIKit for the tests: a recorder sees each begin and end in order against the
     /// identity lookup it also observes. Nil restores UIKit.
     static var providerForTesting: Provider?
     #endif

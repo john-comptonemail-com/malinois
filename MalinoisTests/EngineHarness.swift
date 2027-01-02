@@ -10,6 +10,7 @@
 //
 
 import AVFoundation
+import CloudKit
 import Combine
 import Foundation
 import SwiftUI
@@ -264,6 +265,9 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
         set { lock.withLock { _holdStills = newValue } }
     }
 
+    /// Whether a photo is held so just now.
+    var isTakingAStill: Bool { lock.withLock { !stillWaiters.isEmpty } }
+
     /// While true, every room check for clips suspends until `releaseRoomChecks()`: the window in which a test disarms
     /// inside a clip's attempt (GPT-6-d.4).
     var holdRoomChecks: Bool {
@@ -276,6 +280,17 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
             _holdRoomChecks = false
             let w = roomCheckWaiters
             roomCheckWaiters = []
+            return w
+        }
+        waiting.forEach { $0.resume() }
+    }
+
+    /// The photos that are held so just now go on, and the next one is held as they were. After `releaseStills()` the next is not: one that Malinois begins by itself as
+    /// another ends would go through before a test can hold it again.
+    func letTheHeldStillsGoOn() {
+        let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+            let w = stillWaiters
+            stillWaiters = []
             return w
         }
         waiting.forEach { $0.resume() }
@@ -592,6 +607,24 @@ final class FakeCamera: EvidenceCamera, @unchecked Sendable {
 /// they queued for the main run loop has landed), and the flags engines keep in UserDefaults are
 /// cleared on both sides — every engine in the process shares them, the test host's own
 /// included, and a flag left behind changes the next test's recovery.
+/// Apple's volume slider in every test that has none of its own: it stands where the test's number of iOS's says.
+final class SliderForTesting: UISlider {
+    private weak var engine: MonitoringEngine?
+
+    init(of engine: MonitoringEngine) {
+        self.engine = engine
+        super.init(frame: .zero)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var value: Float {
+        get { engine?.outputVolumeNow ?? 1 }
+        set { _ = newValue }
+    }
+}
+
 enum TestIsolation {
     /// Every key an engine keeps about a session and its recovery, matched by prefix so a flag
     /// added later is covered without editing a list: the armed marker and boot stamp, the
@@ -606,7 +639,8 @@ enum TestIsolation {
                                                    "com.malinois.testAlert.",   // ADR 0102's keys (GPT-6-m2.14)
                                                    "com.malinois.unlock.",   // the unlock a PIN screen turned off (item 278)
                                                    "com.malinois.cloud.owedDisarmAlerts",   // BACKLOG 265's group 3, part 2
-                                                   "com.malinois.settings.resetPending"]   // codex-10's residual: owed
+                                                   "com.malinois.settings.resetPending",   // codex-10's residual: owed
+                                                   "com.malinois.settings.lossNoted"]
 
     @MainActor private static var engines: [MonitoringEngine] = []
 
@@ -619,6 +653,7 @@ enum TestIsolation {
                 CloudEnrollment.sharedForTesting = CloudEnrollment(file: root.appendingPathComponent("enrollment/state.json"),
                                                                    authenticate: { _ in false })
             }
+            SirenVolumeSlider.controlForTesting = { SliderForTesting(of: $0) }
             // The live session's ID and its two copies agree after each move of every engine (BACKLOG 290), or the test fails, where a
             // Debug build would stop and end the whole run with it. A test that listens to its engine itself takes this one's place.
             MonitoringEngine.moveComparedInEveryTest = { move, disagreements in
@@ -633,24 +668,39 @@ enum TestIsolation {
         EvidenceSigning.keyListForTesting = TestKeyList()
     }
 
-    /// What the test's engines queued landed, the engines disarmed, then the test's flags cleared
-    /// and its folder removed. Called from XCTest's `tearDown`, which is not main-actor isolated
+    /// What the test's engines queued landed, the engines disarmed, what `stores` still write done, then the test's flags cleared
+    /// and its folder removed. The one teardown for a test with engines, or its settings can be saved in the next one. Called from
+    /// XCTest's `tearDown`, which is not main-actor isolated
     /// but runs on the main thread (item 97). Keep the callers' setUp and tearDown synchronous:
     /// XCTest runs the async forms on another thread, where `MainActor.assumeIsolated` would stop
     /// the test.
-    nonisolated static func tearDown() {
+    nonisolated static func tearDown(draining stores: [EventStore] = []) {
         MainActor.assumeIsolated {
+            dropThePendingSaves()   // before the loop turns once more
             letQueuedWorkLand()
             disarmTrackedEngines()
+            stores.forEach { $0.drainIOForTesting() }
         }
         tearDownFolderAndFlags()
     }
 
+    /// Settings save a change 0.4 s after it, if they are still there, and an engine keeps them until iOS has answered what it asked. On a busy Mac that save came in
+    /// one of the next tests, which had stored settings of its own, or none. So it ends with the test. Taken by its name, since it is the settings' own.
+    /// `EveryOrderEngine` and `EveryOrderStart` put their engines away themselves, and call it first.
+    @MainActor static func dropThePendingSaves() {
+        for engine in engines {
+            guard let autosave = Mirror(reflecting: engine.settings).children.first(where: { $0.label == "autosave" })?.value as? AnyCancellable else {
+                return XCTFail("AppSettings has no autosave by that name any more: a test's change could be saved in the next one")
+            }
+            autosave.cancel()
+        }
+    }
+
     /// Turns the main run loop briefly after a test that built engines, so what they queued for
-    /// it lands in that test, before they are disarmed and its flags cleared. An engine hears its
-    /// Pro check through the loop (`.receive(on: RunLoop.main)`), and many tests never turn it:
-    /// the answer used to wait for the next test that did, where the engine acted on that test's
-    /// flags and took the re-arm owed to that test's own engine (the test-suite audit's ME206).
+    /// it lands in that test, before they are disarmed and its flags cleared. An engine does its
+    /// start's own step through the loop (`scheduleTheStartsStep`), and many tests never turn it:
+    /// the step would wait for the next test that does, where the engine would act on that test's
+    /// flags and take the re-arm owed to that test's own engine.
     @MainActor static func letQueuedWorkLand() {
         guard !engines.isEmpty else { return }
         RunLoop.main.run(until: Date().addingTimeInterval(0.01))
@@ -678,6 +728,38 @@ enum TestIsolation {
         return engine
     }
 
+    /// Runs the launch's construction, keeps its engine for the tearDown, and waits until the sweep that the launch leaves in the background is
+    /// over. The sweep's last step removes the folders that shares left behind, so one made here before the launch is gone only after the clips were
+    /// swept. For the tests of that sweep in `Item108ReviewTests` and for a test that runs the launch before them: a sweep that outlives its test
+    /// finds that test's store folder gone, so no note, and takes a clip that a later test's note names. It has the lowest priority on purpose, and
+    /// on a busy Mac it can wait longer than half a minute for its turn (2026-12-28 and 29).
+    @MainActor static func launchAndLetItsSweepEnd(file: StaticString = #filePath, line: UInt = #line) async throws {
+        let manager = FileManager.default
+        let left = manager.temporaryDirectory.appendingPathComponent(EvidenceExporter.folderPrefix + UUID().uuidString, isDirectory: true)
+        try manager.createDirectory(at: left, withIntermediateDirectories: true)
+        defer { try? manager.removeItem(at: left) }
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), relaySend: { _ in })   // no WatchConnectivity in a test
+        track(services.engine)
+        let limit = ContinuousClock.now.advanced(by: .seconds(120))
+        while manager.fileExists(atPath: left.path), ContinuousClock.now < limit { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(manager.fileExists(atPath: left.path), "the launch's sweep is over within two minutes", file: file, line: line)
+    }
+
+    /// The same for an engine whose start's own step waits for the test (`letTheStartsStepGoForTesting`): until then it re-arms nothing
+    /// by itself, sends nothing that waits, reads nothing from iCloud and hears of no removal.
+    @MainActor @discardableResult
+    static func trackHeld(_ engine: @autoclosure () throws -> MonitoringEngine) rethrows -> MonitoringEngine {
+        track(try holdingTheStart(try engine()))
+    }
+
+    /// What `build` makes, every engine among it held as `trackHeld` holds one.
+    @MainActor
+    static func holdingTheStart<Built>(_ build: @autoclosure () throws -> Built) rethrows -> Built {
+        MonitoringEngine.holdsTheStartsStepForTesting = true
+        defer { MonitoringEngine.holdsTheStartsStepForTesting = false }
+        return try build()
+    }
+
     /// Disarms every tracked engine: one a failing test left armed stops here instead of
     /// running into the next test. Then cuts its connection, so a Home pull that a failing test left asking again and
     /// again ends at its next check instead of running into the next test (1.14's round r).
@@ -695,6 +777,10 @@ enum TestIsolation {
         where recoveryFlagPrefixes.contains(where: { key.hasPrefix($0) }) {
             defaults.removeObject(forKey: key)
         }
+        // The app's own file that says "settings were stored" outlives a test, and a later one that stores none would look like a loss. A test with a file of
+        // its own sees to that one itself.
+        if AppSettings.canaryURLOverrideForTesting == nil { try? FileManager.default.removeItem(at: AppSettings.canaryURL) }
+        MainActor.assumeIsolated { try? FileManager.default.removeItem(at: LiveSessionFile.folderNow) }   // the other place that names an armed session
         resetOnboardingScreens()
     }
 
@@ -805,24 +891,23 @@ struct SettingsPageNotShown: Error, CustomStringConvertible {
 
 /// What Settings shows on `page`, laid out with a test's own services in a window tall enough for every row (the
 /// test-suite audit's P4: these checks read the screen's source before). Throws when that page is not on screen: a text
-/// is always absent from another page (item 278). `configure` sets the settings first; the Pro check answers `status`
-/// (Pro by default: the iCloud rows show only with it); the engine's camera is `camera` (one camera, by default).
+/// is always absent from another page (item 278). `configure` sets the settings first; the engine's camera is `camera`
+/// (one camera, by default).
 /// On iOS 18 a text under a switch stands here twice: iOS builds the switch's label twice there and draws it once (seen in
 /// a Simulator, 2026-12-25; on iOS 27.3 it stands once). So a check asks which texts of a switch are shown, not how many.
 @MainActor
-func settingsShownOnScreen(_ page: SettingsPage, status: ProEntitlements.Status = .trial, camera: FakeCamera = FakeCamera(),
+func settingsShownOnScreen(_ page: SettingsPage, camera: FakeCamera = FakeCamera(),
                            _ configure: (AppSettings) -> Void = { _ in }) throws -> [String] {
     let settings = AppSettings(alarm: true)
     configure(settings)
-    let entitlements = ProEntitlements(resolvedAs: status)
     let cloud = CloudExfiltrator()
     let store = EventStore()
     let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                      camera: camera, entitlements: entitlements,
+                                                      camera: camera,
                                                       timing: EngineCharacterizationTests.fastTiming))
     let screen = SettingsView()
         .environmentObject(settings).environmentObject(cloud)
-        .environmentObject(entitlements).environmentObject(engine)
+        .environmentObject(engine)
         .environmentObject(store).environmentObject(CameraController())   // the Debug rows read the log
     return try shownOnSettingsPage(page, on: screen)
 }
@@ -878,4 +963,73 @@ func isHomePull(_ limit: Int) async -> Bool {
 @MainActor
 func fakeFetchPause() async {
     try? await Task.sleep(nanoseconds: 10_000_000)
+}
+
+/// The tests name a status entry by its text, as the log, iCloud and the signatures have it. The app's own writer takes only a kind of the one
+/// list (`StatusKind`), so a text that is in no list fails the test, and is written as it is.
+extension MonitoringEngine {
+    private static func listed<Answer>(_ text: String, file: StaticString, line: UInt, _ write: (StatusKind) -> Answer) -> Answer {
+        if let kind = StatusKind(text) { return write(kind) }
+        XCTFail("no kind of the list (StatusKind): \(text)", file: file, line: line)
+        let before = kindNotReadBackForTesting
+        defer { kindNotReadBackForTesting = before }
+        kindNotReadBackForTesting = { _ in }   // the test has failed: the writer's own check would stop the whole run
+        return write(.settingChanged(text))
+    }
+
+    @discardableResult
+    func logStateChange(_ text: String, id: UUID = UUID(), file: StaticString = #filePath, line: UInt = #line) -> Event {
+        Self.listed(text, file: file, line: line) { logStateChange($0, id: id) }
+    }
+
+    @discardableResult
+    func logSignerLine(_ text: String, id: UUID, at: Date, firstWriting: Bool = false, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        Self.listed(text, file: file, line: line) { logSignerLine($0, id: id, at: at, firstWriting: firstWriting) }
+    }
+}
+
+extension CloudExfiltrator.RetentionAccess {
+    /// A stand-in for iCloud's side of a clean-up that has every file it is asked for. The app itself has to say what is there (`present` has no default).
+    init(serverDate: @escaping @MainActor @Sendable (String) async -> Date?,
+         mediaEvents: @escaping @MainActor @Sendable (Date, String) async -> (ids: [UUID], ok: Bool),
+         beatRecords: @escaping @MainActor @Sendable ([String], Bool) async -> [String: Result<FetchedBeat, Error>]?,
+         delete: @escaping @MainActor @Sendable ([CKRecord.ID]) async -> DeleteAnswer,
+         isCurrent: @escaping @MainActor @Sendable () -> Bool = { true },
+         permitsSession: @escaping @MainActor @Sendable (BeatSession) -> Bool = { _ in true }) {
+        self.init(serverDate: serverDate, mediaEvents: mediaEvents, beatRecords: beatRecords, delete: delete, isCurrent: isCurrent,
+                  permitsSession: permitsSession, present: { Set($0) })
+    }
+}
+
+/// Vision's stop as the tests of 1.17 and 1.18 ask for it: what keeps the pictures away, and whether it is told; none while pictures come.
+extension TripwireOutages {
+    var visionStop: (kind: VisionWatch.Cause, opened: Bool)? {
+        switch vision.state {
+        case .paused: nil
+        case .expected(let wait): wait.cause == .noPictures && wait.isAddedUp ? nil : (wait.cause, false)
+        case .out(let wait): (wait.cause, true)
+        }
+    }
+
+    var visionRan: Bool { vision.hasCompared }
+}
+
+extension [UIScrollView] {
+    /// Goes on once these have come to rest on the screen of `host`: at twenty looks in a row, 20 ms apart, each has its place, its size, its content's height and where it is
+    /// scrolled to as at the look before. A change that comes in steps is over then, however long a busy Mac takes for it; a fixed wait reads a step of it as the end.
+    @MainActor
+    func comeToRest(on host: UIViewController, within seconds: Int = 10) async -> Bool {
+        let clock = ContinuousClock(), deadline = clock.now.advanced(by: .seconds(seconds))
+        var last: [CGFloat] = [], looks = 0
+        while looks < 20, clock.now < deadline {
+            host.view.layoutIfNeeded()
+            let now = flatMap { region -> [CGFloat] in
+                let frame = region.convert(region.bounds, to: nil), inset = region.adjustedContentInset
+                return [frame.minY, frame.height, region.contentSize.height, region.contentOffset.y, inset.top, inset.bottom]
+            }
+            (looks, last) = (now == last ? looks + 1 : 0, now)
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return looks >= 20
+    }
 }

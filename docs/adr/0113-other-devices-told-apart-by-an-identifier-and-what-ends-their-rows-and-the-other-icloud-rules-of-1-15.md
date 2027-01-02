@@ -3,6 +3,8 @@
 - **Status:** accepted (the developer's rulings on BACKLOG item 265's group 4, 2026-12-04, and
   on gpt6.2-astra's design look and on its follow-up look, with its two
   simplifications; the changed words approved; the design `docs/design/icloud-devices.md`)
+- **Amended 2026-12-27 by ADR 0129** (1.18): decision 7's step goes by its other conditions alone. There is no Pro and no trial
+  welcome any more, and no check whose answer it could miss.
 - **Date:** 2026-12-04
 - **Summary:** each device makes an identifier for itself, and Home tells devices apart by it; every interruption ends a
   device's row until its next arm, and Home lists at most ten; a long burst of tamper alerts sounds again every ten
@@ -53,13 +55,14 @@ until the owner found Settings' Verify iCloud access, and nothing in the first r
    link, for the read, the check and the append; a missing file made exclusively; a new or empty file given the
    store's protection before its first line, or not written. A link in its place is removed, never followed, once the
    launch has answered whether an earlier install's evidence is there; until then it reads as "cannot read now" and
-   counts as evidence. The signer then goes on as after a lost file (item 190's A3).
+   counts as evidence. **Since 1.18** the same goes for anything else there that is no plain file, except that it is
+   moved aside and kept under another name. The signer then goes on as after a lost file (item 190's A3).
 6. **The subscriptions' shape** (question 6, A). A tamper, disarm or test subscription of another kind, record type,
    filter, firing or zone is saved again under its own ID at the next setup (the test's at the next test). The test
    subscription has its own rule: missing, no mutable pushes, another shape, a test sentence this build knows to be
    retired, or no alert text and no localization key. A later build's words are left alone (ADR 0017's decision 1).
    An alert moved to another record type, filter, firing or zone takes a new ID, and a changed test sentence lists the
-   earlier ones as retired.
+   earlier ones as retired. **Since 1.18** the tamper and the disarm alert are saved again too where they have no words or no sound (ADR 0135).
 7. **Verification in the first run** (question 8, A, made a step by the follow-up look). A one-time step at the end of
    PIN setup and of PIN recovery, before the trial welcome where that shows, offers Verify iCloud access on Pro, with
    backup on, when the enrollment file reads with no account ever granted, not under Guided Access, and only while the

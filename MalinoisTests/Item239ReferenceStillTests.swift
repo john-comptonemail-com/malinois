@@ -314,7 +314,7 @@ final class Item239ReferenceStillTests: XCTestCase {
         rig.store.drainIOForTesting()
         let missing = try shownOnScreen(screen(NavigationStack { EventDetailView(event: record) }, rig)).shown
         XCTAssertFalse(missing.contains(EventDetailView.visionReferenceExplanation), "no file, no still: \(missing)")
-        XCTAssertTrue(missing.contains(CloudSyncState.pending.displayName), "the screen is laid out: \(missing)")
+        XCTAssertTrue(missing.contains(CloudSyncState.localOnly.displayName), "the screen is laid out, on a phone never verified: \(missing)")
         record = Event(startDate: start, endDate: start, triggeredSensors: [.vision])
         let none = try shownOnScreen(screen(NavigationStack { EventDetailView(event: record) }, rig)).shown
         XCTAssertFalse(none.contains(EventDetailView.visionReferenceExplanation), "\(none)")
@@ -383,7 +383,7 @@ final class Item239ReferenceStillTests: XCTestCase {
         let camera = FakeCamera()
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: camera, entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: camera,
                                                           timing: EngineCharacterizationTests.fastTiming))
         return Rig(engine: engine, camera: camera, store: store)
     }
@@ -392,6 +392,9 @@ final class Item239ReferenceStillTests: XCTestCase {
         rig.engine.beginArming()
         rig.engine.confirmGuidedAccessAndStartGrace()
         XCTAssertTrue(pump(until: { rig.engine.state == .armed }, timeout: 5), "armed", file: file, line: line)
+        // Vision waits a second once the Calibrated card has gone and the screen is dark (ADR 0123). The first frame after it ends the wait, and three settle.
+        pump(until: { false }, timeout: VisionMonitor.waitAfterALight + 0.1)
+        for _ in 0..<4 { rig.camera.onVisionFrame?(Self.scene, nil) }
     }
 
     private func vision(_ rig: Rig) -> VisionMonitor? { rig.engine.monitors[.vision] as? VisionMonitor }
@@ -433,20 +436,18 @@ final class Item239ReferenceStillTests: XCTestCase {
     private struct ScreenRig {
         let store: EventStore
         let engine: MonitoringEngine
-        let entitlements: ProEntitlements
     }
 
     private func makeScreenRig() -> ScreenRig {
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: .free)
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return ScreenRig(store: store, engine: engine, entitlements: entitlements)
+        return ScreenRig(store: store, engine: engine)
     }
 
     private func screen<V: View>(_ view: V, _ rig: ScreenRig) -> some View {
-        view.environmentObject(rig.store).environmentObject(rig.engine).environmentObject(rig.entitlements)
+        view.environmentObject(rig.store).environmentObject(rig.engine)
     }
 
     /// A slow trip's record naming its still, whose file is in the store's media folder.

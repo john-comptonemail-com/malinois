@@ -121,7 +121,7 @@ final class Item290CoverTouchesTests: XCTestCase {
         Rig.arm(phone)
         defer { phone.engine.disarm() }
         let screen = try Screen(showing: UIHostingController(rootView: ArmedView().environmentObject(phone.engine)
-            .environmentObject(phone.settings).environmentObject(CameraController()).environmentObject(phone.entitlements)))
+            .environmentObject(phone.settings).environmentObject(CameraController())))
         defer { screen.close() }
         XCTAssertTrue(Rig.pump(until: { screen.touchesReachIt }, timeout: 3), "in front - a control")
         screen.leaveTheFront()

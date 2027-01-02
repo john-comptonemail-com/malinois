@@ -10,6 +10,7 @@
 //  the change, red at that commit (against a compile-only rule); the tests named as controls pass on both sides.
 //
 
+import CloudKit
 import XCTest
 @testable import Malinois
 
@@ -101,14 +102,13 @@ final class Item265CopiesCheckTests: XCTestCase {
     /// still has is left with its receipts, so the photo a clean-up deleted from it is not sent again. Red: nothing found
     /// here.
     func testOnlyTheRecordsFoundMissingGoUpAgain() async throws {
-        let (phone, records) = try await checkPhone(count: 40, receipts: true)
+        let (phone, records) = try await checkPhone(count: 40)
         let groups = MonitoringCloudCoordinator.cloudCheckGroups(records, newest: 10, spread: 10)
         let picked = Set((groups.newest + groups.older).map(\.id))
         let stillThere = try XCTUnwrap(records.dropFirst(10).first { !picked.contains($0.id) }, "an older record not picked")
         answer(phone, present: Set(groups.newest.map(\.id)).union([stillThere.id]))
         await phone.engine.checkCloudCopies()
         XCTAssertEqual(Item265Rig.logged(phone, stillThere)?.cloudSyncState, .synced, "present: not sent again")
-        XCTAssertEqual(Item265Rig.logged(phone, stillThere)?.uploadedMedia, ["front"], "its receipts as they were")
         XCTAssertEqual(pending(phone).count, 29, "every missing record goes up again")
         XCTAssertEqual(phone.engine.cloudResetNotice, MonitoringCloudCoordinator.cloudReuploadNotice(requeued: 29, backupOn: true))
     }
@@ -225,6 +225,68 @@ final class Item265CopiesCheckTests: XCTestCase {
         XCTAssertEqual(Set(pending(phone).map(\.id)), owing.owed, "still owed, asked about under the verified account")
     }
 
+    /// iCloud's copies are deleted. The check finds it, and the connection goes in the middle of its questions, in a lift: every event with a photo waits again, and the
+    /// entries without one whose question got no answer still read as synced. The connection is back, and the next checks run: each photo has gone up once more and no
+    /// second time, and the entries that were left over are in iCloud again too. A guard: until the change the photos were
+    /// asked for by name.
+    func testAConnectionThatGoesInTheMiddleSendsEachPhotoOnceMore() async throws {
+        let phone = try await Item265Rig.phone()
+        await Item265Rig.launchReadIsOver(phone)
+        let photos = try (0..<12).map { try Item265Rig.evidence(phone, cameras: ["front"], at: Date().addingTimeInterval(-10 * Double($0 + 1))) }
+        for event in photos { await phone.engine.exfiltrate(event) }
+        for minutes in 10..<90 {   // no photo: eighty older ones
+            phone.store.setSyncState(.synced, for: try Item265Rig.evidence(phone, cameras: [], at: Date().addingTimeInterval(-60 * Double(minutes))).id)
+        }
+        let names = photos.map { Item265Rig.photoName($0, camera: "front") }.sorted(), all = phone.store.events.filter { !$0.isStateChange }
+        XCTAssertEqual(phone.saves.landed("photo-").sorted(), names, "a control")
+
+        phone.saves.reset()   // deleted: only what lands from now on is there
+        phone.saves.answer = { _ in CKError(.networkFailure) }
+        phone.engine.cloudAccountForTesting = "account-a"
+        let asked = Counter()
+        phone.engine.cloudPresenceForTesting = { names in
+            asked.value += 1
+            return asked.value < 3 ? Set(names).intersection(phone.saves.landed) : nil
+        }
+        await phone.engine.checkCloudCopies()
+        await Item265Rig.waitUntil(timeout: 3) { !phone.engine.pendingSweepActive }
+        let left = all.filter { Item265Rig.logged(phone, $0)?.cloudSyncState == .synced }
+        XCTAssertEqual(left.count, 52, "questions without an answer: \(asked.value) questions")
+        XCTAssertTrue(photos.allSatisfy { Item265Rig.logged(phone, $0)?.cloudSyncState != .synced }, "every event with a photo waits")
+
+        phone.saves.answer = { _ in nil }
+        phone.engine.cloudPresenceForTesting = { names in Set(names).intersection(phone.saves.landed) }
+        for _ in 1...3 {
+            await phone.engine.retryPendingSync()
+            await phone.engine.checkCloudCopies()
+            await Item265Rig.waitUntil(timeout: 5) { !phone.engine.pendingSweepActive && all.allSatisfy { Item265Rig.logged(phone, $0)?.cloudSyncState == .synced } }
+        }
+        XCTAssertEqual(phone.saves.landed("photo-").sorted(), names, "each photo once")
+        XCTAssertEqual(Set(phone.saves.landed("meta-v2-")), Set(all.map { "meta-v2-" + $0.id.uuidString }), "and every record is there again")
+        XCTAssertEqual(phone.saves.landed("meta-v2-").count, all.count, "each once")
+    }
+
+    /// The same without a photo anywhere, and everything that was put back still waits: the left-over records are the only synced ones. The next check has no group to
+    /// judge by, and asks about them all the same. Where it gets no answer again, they stay on the list, and the one after it goes by all. (With the change.)
+    func testLeftOversThatAreTheOnlySyncedRecordsAreAskedAboutToo() async throws {
+        let (phone, records) = try await checkPhone(count: 60)
+        phone.saves.answer = { _ in CKError(.networkFailure) }
+        let asked = Counter()
+        phone.engine.cloudPresenceForTesting = { _ in
+            asked.value += 1
+            return asked.value < 3 ? [] : nil
+        }
+        await phone.engine.checkCloudCopies()
+        XCTAssertEqual(pending(phone).count, 40, "a control")
+        await phone.engine.checkCloudCopies()
+        XCTAssertEqual(asked.value, 4, "asked, without an answer")
+        XCTAssertNil(phone.engine.cloudCoordinator.recordsOfACheckWithoutAnAnswer)
+        XCTAssertEqual(pending(phone).count, 40)
+        phone.engine.cloudPresenceForTesting = { _ in [] }
+        await phone.engine.checkCloudCopies()
+        XCTAssertEqual(pending(phone).count, records.count, "every one goes up again")
+    }
+
     /// Another account signed in: the notice, and nothing goes up to it, as before; red only because the old sample, the
     /// 20 newest, found no deletion here.
     func testAnotherAccountIsToldAndNothingGoesUp() async throws {
@@ -236,6 +298,76 @@ final class Item265CopiesCheckTests: XCTestCase {
     }
 
     // MARK: - When it runs (-10)
+
+    /// As many events wait at a start as iCloud had, one photo of each refused before, and iCloud's copies have been deleted. What the start sends must not
+    /// count as proof that the others are there: the deletion is found, all four go up, and both photos of those that waited. Red: two of four were missing,
+    /// which is no deletion, and one photo of each was nowhere but here.
+    func testAStartFindsADeletionThoughAsManyEventsWaited() async throws {
+        try await aStartAfterADeletion { phone, _, answers in
+            answers.open()
+            phone.engine.letTheStartsStepGoForTesting()
+        }
+    }
+
+    /// The same where iCloud takes long to answer whether it has them: no upload waits for that, and the answer counts all the same. Red: as above.
+    func testAtAStartNoUploadWaitsForTheAnswerOnTheCopies() async throws {
+        try await aStartAfterADeletion { phone, waiting, answers in
+            phone.engine.letTheStartsStepGoForTesting()
+            let areSent = await Item265Rig.waitUntil(timeout: 5) { waiting.allSatisfy { Item265Rig.logged(phone, $0)?.cloudSyncState == .synced } }
+            XCTAssertTrue(areSent, "what waits is sent meanwhile")
+            answers.open()
+        }
+    }
+
+    /// iCloud holds the start's look at its copies for long and then gives no answer. Meanwhile the start has sent what waits and read iCloud, and its owner is back on the
+    /// screen: both would have looked too, and found one running. So there is one more look, after that one and not beside it, and it goes by what was there before the
+    /// start sent. Red: there was none, and nothing said that the copies were gone.
+    func testAStartsLookWithoutAnAnswerIsMadeOnceMore() async throws {
+        try await aStartAfterADeletion(looksWithoutAnAnswer: 1) { phone, waiting, answers in
+            phone.engine.letTheStartsStepGoForTesting()
+            let hasRead = await Item265Rig.waitUntil(timeout: 5) {
+                phone.engine.launchPullsEndedForTesting > 0 && waiting.allSatisfy { Item265Rig.logged(phone, $0)?.cloudSyncState == .synced }
+            }
+            XCTAssertTrue(hasRead, "the start has sent and read - a control")
+            phone.engine.handleScenePhase(true)
+            try? await Task.sleep(for: .milliseconds(100))
+            answers.open()
+        }
+    }
+
+    /// Two events that iCloud had and two that wait, with one photo of each there, and then iCloud's copies are deleted. `start` lets the start's step go, and iCloud
+    /// answers on the copies once it has opened the gate, but for the first `looksWithoutAnAnswer`, and never two at a time. In the end all four are there, whole.
+    private func aStartAfterADeletion(looksWithoutAnAnswer: Int = 0, _ start: (Item265Phone, [Event], Item265Gate) async -> Void) async throws {
+        MonitoringEngine.holdsTheStartsStepForTesting = true
+        defer { MonitoringEngine.holdsTheStartsStepForTesting = false }
+        let phone = try await Item265Rig.phone(), answers = Item265Gate()
+        let sent = try (1...2).map { try Item265Rig.evidence(phone, cameras: [], at: Date().addingTimeInterval(-60 * Double($0))) }
+        sent.forEach { phone.store.setSyncState(.synced, for: $0.id) }
+        phone.saves.answer = { $0.recordID.recordName.hasPrefix("photo-rear") ? CKError(.quotaExceeded) : nil }
+        let waiting = try (0..<2).map { _ in try Item265Rig.evidence(phone, cameras: ["front", "rear"]) }
+        for event in waiting { await phone.engine.exfiltrate(event) }
+        XCTAssertEqual(waiting.map { Item265Rig.logged(phone, $0)?.uploadedMedia }, [["front"], ["front"]], "one of each is there - a control")
+        phone.saves.reset()   // the copies are deleted: only what lands from now on is there
+        phone.saves.answer = { _ in nil }
+        phone.engine.cloudAccountForTesting = "account-a"
+        let looks = Counter(), running = Counter()
+        phone.engine.cloudPresenceForTesting = { [saves = phone.saves] names in
+            looks.value += 1
+            running.value += 1
+            XCTAssertEqual(running.value, 1, "one at a time")
+            let isAnswered = looks.value > looksWithoutAnAnswer
+            await answers.wait()
+            running.value -= 1
+            return isAnswered ? Set(names).intersection(saves.landed) : nil
+        }
+        await start(phone, waiting, answers)
+        let photos = waiting.flatMap { event in ["front", "rear"].map { Item265Rig.photoName(event, camera: $0) } }
+        let names = Set((sent + waiting).map { "meta-v2-" + $0.id.uuidString } + photos)
+        let areThere = await Item265Rig.waitUntil(timeout: 5) { names.isSubset(of: phone.saves.landed) && !phone.engine.pendingSweepActive }
+        XCTAssertTrue(areThere, "not there: \(names.subtracting(phone.saves.landed).sorted())")
+        XCTAssertNotNil(phone.engine.cloudResetNotice, "and Home says it")
+        await Item265Rig.waitUntil(timeout: 5) { phone.engine.launchPullsEndedForTesting > 0 }
+    }
 
     /// A return to the screen checks, and not again within the hour. Red: no check at a return.
     func testAReturnToTheScreenChecksAtMostOnceAnHour() async throws {
@@ -275,6 +407,88 @@ final class Item265CopiesCheckTests: XCTestCase {
         XCTAssertEqual(calls.value, 2, "again after the hour")
         await coordinator.checkCloudCopiesAtAReturn(now: start.addingTimeInterval(-86_400))
         XCTAssertEqual(calls.value, 3, "with the clock set back")
+    }
+
+    /// A look that got no answer is made once more where another was asked for beside it, by two at once too, and not again if that one gets none either. With nobody
+    /// asking there is no second. Red: never.
+    func testALookWithoutAnAnswerIsMadeOnceMoreAndNoOftener() async throws {
+        let (phone, _) = try await checkPhone(count: 30)
+        let looks = Counter(), gate = Item265Gate()
+        phone.engine.cloudPresenceForTesting = { _ in
+            looks.value += 1
+            if looks.value == 2 { await gate.wait() }
+            return nil
+        }
+        await phone.engine.checkCloudCopies()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(looks.value, 1, "nobody asked meanwhile")
+        let look = Task { await phone.engine.checkCloudCopies() }
+        let isHeld = await Item265Rig.waitUntil(timeout: 3) { gate.waiting }
+        XCTAssertTrue(isHeld)
+        await phone.engine.checkCloudCopies()
+        await phone.engine.checkCloudCopiesAtAReturn()
+        XCTAssertEqual(looks.value, 2, "none beside it")
+        gate.open()
+        await look.value
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(looks.value, 3, "once more, and that is all")
+        XCTAssertNil(phone.engine.cloudResetNotice)
+
+        // The next look goes by the records that were there at those, and the one after an answer by all of them again.
+        let sentSince = try Item265Rig.evidence(phone, cameras: []), asked = Names()
+        phone.store.setSyncState(.synced, for: sentSince.id)
+        phone.engine.cloudPresenceForTesting = { names in
+            asked.value = Set(names)
+            return asked.value
+        }
+        await phone.engine.checkCloudCopies()
+        XCTAssertTrue(asked.value.count >= 20 && !asked.value.contains("meta-v2-" + sentSince.id.uuidString), "\(asked.value.count) asked about")
+        await phone.engine.checkCloudCopies()
+        XCTAssertTrue(asked.value.contains("meta-v2-" + sentSince.id.uuidString), "\(asked.value.count) asked about")
+    }
+
+    /// iCloud's answer to the start's look is slow in coming and says that all is there. Its copies are deleted meanwhile, the start's read ends, and the owner is back on
+    /// the screen. Both ask for a look beside the running one, and one more goes after it: it finds the deletion. Red: the old answer stood for both.
+    func testADeletionWhileTheStartLooksIsFoundByTheOneAfterIt() async throws {
+        MonitoringEngine.holdsTheStartsStepForTesting = true
+        defer { MonitoringEngine.holdsTheStartsStepForTesting = false }
+        let phone = try await Item265Rig.phone(), looks = Counter(), running = Counter(), gate = Item265Gate()
+        let sent = try (1...3).map { try Item265Rig.evidence(phone, cameras: [], at: Date().addingTimeInterval(-60 * Double($0))) }
+        sent.forEach { phone.store.setSyncState(.synced, for: $0.id) }
+        phone.engine.cloudAccountForTesting = "account-a"
+        phone.engine.cloudPresenceForTesting = { [saves = phone.saves] names in
+            looks.value += 1
+            running.value += 1
+            XCTAssertEqual(running.value, 1, "one at a time")
+            defer { running.value -= 1 }
+            guard looks.value == 1 else { return Set(names).intersection(saves.landed) }
+            await gate.wait()
+            return Set(names)
+        }
+        phone.engine.letTheStartsStepGoForTesting()
+        let hasRead = await Item265Rig.waitUntil(timeout: 5) { gate.waiting && phone.engine.launchPullsEndedForTesting > 0 }
+        XCTAssertTrue(hasRead, "the start has read - a control")
+        phone.engine.handleScenePhase(true)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(looks.value, 1, "none beside it")
+        gate.open()
+        let names = Set(sent.map { "meta-v2-" + $0.id.uuidString })
+        let areThere = await Item265Rig.waitUntil(timeout: 5) { names.isSubset(of: phone.saves.landed) }
+        XCTAssertTrue(areThere, "not there: \(names.subtracting(phone.saves.landed).count)")
+        XCTAssertNotNil(phone.engine.cloudResetNotice, "and Home says it")
+    }
+
+    /// The first look had one record alone to ask about and got no answer. Then more came, and all are deleted. One record can never show a deletion, so the next look asks
+    /// about them all. Red: about that one again, and it found nothing.
+    func testALookWithoutAnAnswerOnOneRecordDoesNotNarrowTheNext() async throws {
+        let (phone, _) = try await checkPhone(count: 1)
+        phone.engine.cloudPresenceForTesting = { _ in nil }
+        await phone.engine.checkCloudCopies()
+        let later = try (0..<4).map { _ in try Item265Rig.evidence(phone, cameras: []) }
+        later.forEach { phone.store.setSyncState(.synced, for: $0.id) }
+        phone.engine.cloudPresenceForTesting = { _ in [] }
+        await phone.engine.checkCloudCopies()
+        XCTAssertEqual(phone.engine.cloudResetNotice, MonitoringCloudCoordinator.cloudReuploadNotice(requeued: 5, backupOn: true))
     }
 
     /// A record requeued and uploaded again at a newer receipt generation while a check waits on iCloud keeps its new
@@ -356,6 +570,7 @@ final class Item265CopiesCheckTests: XCTestCase {
 
     @MainActor
     private final class Counter { var value = 0 }
+    private final class Names { var value: Set<String> = [] }
 
     /// A phone owing a question: its 60 records, the IDs iCloud has, those owed a question, and its check's notice.
     private struct Owing {

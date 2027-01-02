@@ -213,7 +213,7 @@ final class Item242LaunchEvidenceTests: XCTestCase {
 
     /// The services a launch builds, as `MalinoisApp` builds them, on the test's folder.
     private func launchServices() -> MalinoisApp.Services {
-        MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
+        MalinoisApp.makeServices(settings: AppSettings(alarm: true),
                                  relaySend: { _ in })
     }
 

@@ -169,7 +169,6 @@ final class Item201MirrorCameraTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let sparse = mirror(revision: 2)
         store.merge([sparse])

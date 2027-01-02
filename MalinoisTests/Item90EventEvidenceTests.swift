@@ -87,6 +87,9 @@ final class Item90EventEvidenceTests: XCTestCase {
         armed.motionReadings = 1   // of one that learned no bar (BACKLOG 290)
         armed.coverCount = 7   // of the entry that counts the shorter covered screens, by the same rule (BACKLOG 290)
         armed.persistentNoise = true   // of Sound's event of a noise that persists, by the same rule (ADR 0127)
+        // Seven more by the same rule, each of the record that has it (ADR 0132).
+        (armed.soundHadNoReadings, armed.visionHadNoCamera, armed.armedByItself) = (true, true, true)
+        (armed.volumeWentBelowHalf, armed.visionWatchedTheMove, armed.camerasLost, armed.armedOnBattery) = (true, true, ["front"], true)
         let captureFacts = capture.evidenceFacts.map(\.key), armedFacts = armed.evidenceFacts.map(\.key)
         let facts = Set(captureFacts).union(armedFacts)
         let notEvidence = Set(Event.notEvidenceFields.keys)
@@ -101,6 +104,17 @@ final class Item90EventEvidenceTests: XCTestCase {
                       "visionReferenceFilename"] {
             XCTAssertNotNil(Event.notEvidenceFields[field], field)
         }
+    }
+
+    /// Every fact a record can sign has its place among the ways a fact goes on (`EvidenceFactRule`), by which the Mac verifier
+    /// tells what the app adds from what somebody changed; and no place is left for a fact that no record signs. A new fact
+    /// can't join without that decision, not even one that is signed only where it is set: the facts are every stored field
+    /// that isn't named as no evidence, whatever a sample record holds.
+    func testEveryFactSaysHowItGoesOn() {
+        let facts = Set(Mirror(reflecting: capture).children.compactMap(\.label)).subtracting(Event.notEvidenceFields.keys)
+        XCTAssertTrue(facts.isSuperset(of: (capture.evidenceFacts + status.evidenceFacts).map(\.key)), "a control")
+        XCTAssertEqual(facts.subtracting(EvidenceFactRule.ofFacts.keys).sorted(), [], "a fact without its place")
+        XCTAssertEqual(Set(EvidenceFactRule.ofFacts.keys).subtracting(facts).sorted(), [], "a place without its fact")
     }
 
     func testTheAttachmentsCoverTheFilesTheThumbnailAndTheTraces() {

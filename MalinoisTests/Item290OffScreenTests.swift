@@ -72,6 +72,62 @@ final class Item290OffScreenTests: XCTestCase {
         XCTAssertEqual(returns(phone).count, 2)
     }
 
+    /// Away and back three times while nothing is drawn, as with a busy main thread: each departure and each return is written. Red: none was, since the
+    /// scene's phase stood at the end where it had stood at the beginning.
+    func testAwayAndBackWithNothingDrawnIsRecorded() async throws {
+        let (phone, app) = try await armedApp()
+        defer { app.close(); phone.engine.disarm() }
+        for time in 1...3 {
+            app.draw()
+            try await Task.sleep(for: .milliseconds(100))
+            app.awayAndBackUndrawn()
+            app.draw()
+            try await Task.sleep(for: .milliseconds(300))
+            app.draw()
+            XCTAssertEqual(departures(phone).count, time, "departure \(time) is written")
+            XCTAssertEqual(returns(phone).count, time, "return \(time) is written")
+        }
+    }
+
+    /// iOS's notice that Malinois is in the background says by itself that it is not in front, should the one before it have reached nobody. A guard.
+    func testTheBackgroundAloneSaysThatMalinoisIsNotInFront() async throws {
+        let (phone, app) = try await armedApp()
+        defer { app.close(); phone.engine.disarm() }
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        XCTAssertEqual(phone.engine.sceneIsActive, true, "a control: in front")
+        NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        XCTAssertEqual(phone.engine.sceneIsActive, false)
+        NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+    }
+
+    /// Malinois leaves the screen, and before anything is drawn its calibration ends. It has heard of the departure by then, so it doesn't go live there, where iOS would
+    /// stop it within seconds and the iPhone would count as armed; and as it is back, the log says that arming did not complete. Red: it heard of a departure as its
+    /// first screen was drawn, and went live.
+    func testACalibrationThatEndsOffTheScreenArmsNothing() async throws {
+        try Item290AppOnScreen.setPIN()
+        var timing = EngineCharacterizationTests.fastTiming
+        timing.calibrationDuration = 60   // the test ends it
+        let phone = try await Item265Rig.phone(timing: timing) { $0.gracePeriodSeconds = 0 }
+        let app = try Item290AppOnScreen(phone)
+        defer { app.close(); phone.engine.disarm() }
+        phone.engine.beginArming()
+        phone.engine.confirmGuidedAccessAndStartGrace()
+        let calibrates = await Item265Rig.waitUntil(timeout: 5) { phone.engine.sessionPhase == .calibrating }
+        XCTAssertTrue(calibrates, "a control")
+        guard case .arming(_, .calibrating(let run)) = phone.engine.armedSession.stage else { return XCTFail("its run - a control") }
+        app.draw()
+
+        app.awayAndBackUndrawn(only: [.inactive, .background])
+        phone.engine.armingFlow.finishCalibrationAndArm(run: run)
+        XCTAssertFalse(phone.engine.isLive, "nothing goes live off the screen")
+        XCTAssertEqual(departures(phone).map(\.interruptionCause), [InterruptionCause.backgroundedDuringCountdown.rawValue], "the departure is written")
+        await app.comeBack()
+        XCTAssertEqual(phone.engine.sessionPhase, .disarmed)
+        let kinds = phone.store.events.compactMap(\.stateChange)
+        XCTAssertEqual(kinds.filter { $0 == Event.stayedDisarmedKind }.count, 1, "the log says that arming did not complete: \(kinds)")
+        XCTAssertFalse(kinds.contains("armed"), "and never that it was armed")
+    }
+
     /// Control Center over the armed screen stops no tripwire, so it is no departure and uses up none of the five; leaving
     /// right after it is one. Nor does a touch take the armed screen away while its photo is being taken: otherwise further touches in
     /// that time leave no trace, the PIN pad can't be opened, and in the light appearance a white page gives Malinois away (BACKLOG 290,

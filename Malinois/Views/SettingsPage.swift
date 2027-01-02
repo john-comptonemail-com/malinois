@@ -2,13 +2,13 @@
 //  SettingsPage.swift
 //  Malinois
 //
-//  The six pages behind Settings' overview (BACKLOG item 278; docs/design/1.17/settings/design.md): what each is called and
+//  The six pages behind Settings' overview: what each is called and
 //  holds.
 //
 
 import SwiftUI
 
-/// Settings' overview, or one of the six pages behind it (item 278).
+/// Settings' overview, or one of the six pages behind it.
 enum SettingsPage: String, CaseIterable {
     case overview, tripwires, response, capture, security, iCloud, help
 
@@ -67,7 +67,7 @@ struct SettingsPageForm: View {
                 #endif
             }
         }
-        .onAppear { if page == .iCloud { engine.iCloudPageOpened() } }   // where a failed change is said (item 278)
+        .onAppear { if page == .iCloud { engine.iCloudPageOpened() } }   // where a failed change is said
         .onDisappear { if page == .iCloud { engine.iCloudPageClosed() } }
     }
 }
@@ -88,7 +88,7 @@ extension SettingsPage {
 #endif
 
 extension View {
-    /// Tells a test that lays out this screen that `page` of Settings is on it (item 278). Nothing in Release.
+    /// Tells a test that lays out this screen that `page` of Settings is on it. Nothing in Release.
     func reportedSettingsPage(_ page: SettingsPage) -> some View {
         #if DEBUG
         reportedFact(page.mark)

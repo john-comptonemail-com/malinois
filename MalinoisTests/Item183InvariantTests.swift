@@ -31,8 +31,8 @@ final class Item183InvariantTests: XCTestCase {
         super.tearDown()
     }
 
-    /// An engine with its own settings, store, cloud sender and camera, answering the Pro check with `status`.
-    private func engine(_ status: ProEntitlements.Status, camera: FakeCamera = FakeCamera())
+    /// An engine with its own settings, store, cloud sender and camera.
+    private func engine(camera: FakeCamera = FakeCamera())
         -> (engine: MonitoringEngine, settings: AppSettings, store: EventStore, cloud: CloudExfiltrator) {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
@@ -43,7 +43,6 @@ final class Item183InvariantTests: XCTestCase {
         let cloud = CloudExfiltrator()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: camera,
-                                                          entitlements: ProEntitlements(resolvedAs: status),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return (engine, settings, store, cloud)
     }
@@ -69,7 +68,7 @@ final class Item183InvariantTests: XCTestCase {
     /// on screen while the disarm pad is up, so a key the owner types lands on the pad and nowhere else; when the pad
     /// closes, the layer is back.
     func testWhileThePINPadIsUpTheArmedScreenHasNoTouchLayer() throws {
-        let (engine, settings, _, _) = engine(.trial)
+        let (engine, settings, _, _) = engine()
         arm(engine)
         let armed = ArmedView().environmentObject(engine).environmentObject(settings)
             .environmentObject(CameraController())
@@ -96,10 +95,10 @@ final class Item183InvariantTests: XCTestCase {
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         let files = FileManager.default
         try files.createDirectory(at: root.appendingPathComponent("events.journal"), withIntermediateDirectories: true)
-        let (engine, settings, store, cloud) = engine(.free)
+        let (engine, settings, store, cloud) = engine()
         func home() throws -> [String] {
             try shownOnScreen(HomeView().environmentObject(engine).environmentObject(settings).environmentObject(cloud)
-                .environmentObject(store).environmentObject(engine.entitlements)).shown
+                .environmentObject(store)).shown
         }
         let now = Date()
         store.add(Event(startDate: now, endDate: now, triggeredSensors: [.touch], cloudSyncState: .localOnly))
@@ -122,7 +121,7 @@ final class Item183InvariantTests: XCTestCase {
         XCTAssertFalse(both.contains(HomeView.journalNotice), "and none beside it saying the log is saving normally")
     }
 
-    /// An armed free install on a store that can write neither its journal nor its log, with both flags Home shows up,
+    /// An armed install on a store that can write neither its journal nor its log, with both flags Home shows up,
     /// for `body`; they are still up after it. A folder where the journal file goes fails every append, as in
     /// Item73RegressionTests, and a closed store folder refuses the log's replacement, as in Item165ReviewTests.
     /// `captureFoldersOpen`: the capture's own folders are made first, and only the record's writes are refused.
@@ -132,7 +131,7 @@ final class Item183InvariantTests: XCTestCase {
         let files = FileManager.default
         try files.createDirectory(at: root.appendingPathComponent("events.journal"), withIntermediateDirectories: true)
         let camera = FakeCamera()
-        let (engine, _, store, _) = engine(.free, camera: camera)
+        let (engine, _, store, _) = engine(camera: camera)
         if captureFoldersOpen {
             _ = store.mediaDirectory
             try files.createDirectory(at: root.appendingPathComponent("MediaAttachments"), withIntermediateDirectories: true)
@@ -177,19 +176,17 @@ final class Item183InvariantTests: XCTestCase {
         }
     }
 
-    /// "Without Pro, Malinois itself sends none of your events off the phone": a free install arms, records a trip
+    /// With iCloud backup off Malinois itself sends none of your events off the phone: it arms, records a trip
     /// with its still and disarms, and every record stays on this phone (local only). The trip's evidence push is
-    /// never asked for, the pending-upload sweep hands nothing out, and nothing looks up the iCloud account, which
-    /// every upload, fact push and status record's push does first.
+    /// never asked for, and the pending-upload sweep hands nothing out.
     /// Synchronous, as the engine's other arming tests are: an async test's run loop does not run the main actor's
     /// queued work while it spins, and the arm never comes.
-    func testAFreeInstallsRecordsStayOnThePhone() {
-        let (engine, _, store, cloud) = engine(.free)
-        var lookups = 0
-        cloud.accountIdentityForTesting = {
-            lookups += 1
-            return "an-account"
-        }
+    func testWithBackupOffTheRecordsStayOnThePhone() {
+        let (engine, settings, store, cloud) = engine()
+        settings.cloudBackup = false
+        cloud.accountIdentityForTesting = { "an-account" }
+        var quickSends = 0
+        engine.cloudCoordinator.factPushedForTesting = { _ in quickSends += 1 }
         var evidencePushes = 0
         engine.evidencePushForTesting = { _ in
             evidencePushes += 1
@@ -219,8 +216,8 @@ final class Item183InvariantTests: XCTestCase {
         XCTAssertTrue(settled, "every record stays on this phone: \(states)")
         XCTAssertTrue(store.events.contains { $0.stateChange == "armed" }, "the watch's own records: \(states)")
         XCTAssertTrue(store.events.contains { $0.stateChange == "disarmed" }, "the disarm: \(states)")
-        XCTAssertEqual(evidencePushes, 0, "no upload of the trip's evidence is asked for without Pro")
-        XCTAssertEqual(sweepUploads, 0, "the pending-upload sweep runs only with Pro")
-        XCTAssertEqual(lookups, 0, "nothing looks up the iCloud account without Pro")
+        XCTAssertEqual(quickSends, 0, "nor is the trip sent ahead of its photo")
+        XCTAssertEqual(evidencePushes, 0, "no upload of the trip's evidence is asked for with backup off")
+        XCTAssertEqual(sweepUploads, 0, "the pending-upload sweep hands nothing out")
     }
 }

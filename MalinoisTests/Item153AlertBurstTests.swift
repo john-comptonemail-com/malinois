@@ -162,6 +162,7 @@ final class Item153AlertBurstTests: XCTestCase {
 
     /// The same through the watch's extension, which the watch app's tidy-up cannot reset.
     func testTheWatchsExtensionCountsItsOwnRecordOfArrivals() async {
+        await waitForTheListOfNotifications()
         // The record and its running burst (item 170's codex-5).
         for key in [AlertBurst.arrivalsKey, AlertBurst.burstKey(AlertBurst.arrivalsKey)] { UserDefaults.standard.removeObject(forKey: key) }
         defer { for key in [AlertBurst.arrivalsKey, AlertBurst.burstKey(AlertBurst.arrivalsKey)] { UserDefaults.standard.removeObject(forKey: key) } }
@@ -184,6 +185,7 @@ final class Item153AlertBurstTests: XCTestCase {
     /// still taps. Counted too, three of them would make it the fourth of a burst, without a tap and saying that it is one of many.
     /// Through what watchOS calls; the rule for which alert is one is asked above (BACKLOG 290, the audit's 146).
     func testTheWatchsExtensionCountsNoDisarmOrTestAlert() async {
+        await waitForTheListOfNotifications()
         let keys = [AlertBurst.arrivalsKey, AlertBurst.burstKey(AlertBurst.arrivalsKey)]
         for key in keys { UserDefaults.standard.removeObject(forKey: key) }
         defer { for key in keys { UserDefaults.standard.removeObject(forKey: key) } }

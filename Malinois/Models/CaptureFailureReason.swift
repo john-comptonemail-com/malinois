@@ -2,21 +2,21 @@
 //  CaptureFailureReason.swift
 //  Malinois
 //
-//  Why a capture produced no media (item 54). On its own, with nothing but Foundation (it once let
+//  Why a capture produced no media. On its own, with nothing but Foundation (it once let
 //  the alert extension compile `Event`; since 1.8 the extension compiles only its own file). The
 //  mappings from the camera's own errors stay in EvidenceCapturePipeline.swift.
 //
 
 import Foundation
 
-/// Why a capture produced no media — the record's honest "why" (item 54). Raw values ride
+/// Why a capture produced no media — the record's honest "why". Raw values ride
 /// `Event.captureFailure` and the cloud payload, allow-listed on the way back in.
 enum CaptureFailureReason: String, Sendable, CaseIterable {
     /// iOS did not allow the camera: refused, restricted, or never asked for.
     case unauthorized
     /// The session could not be configured for the requested lens.
     case cameraUnavailable
-    /// The bounded warm-up gave up (34's H10 deadline).
+    /// The bounded warm-up gave up.
     case warmUpTimedOut
     /// The shot or clip itself failed, with no interruption seen.
     case captureFailed
@@ -32,21 +32,21 @@ enum CaptureFailureReason: String, Sendable, CaseIterable {
     case interruptedByAnotherApp
     case interruptedByAudioClient
     case interruptedBySystemPressure
-    /// iPadOS made the camera unavailable while other apps share the screen (BACKLOG 265's group 6, part 9).
+    /// iPadOS made the camera unavailable while other apps share the screen.
     case interruptedBySharedScreen
     /// Interrupted for a reason this build does not know.
     case interrupted
     /// The media could not be written to the store.
     case storageFailed
     /// The store that holds clips until the log takes them had no room, so the clip never
-    /// started (item 112, from item 108's F8). Checked before the camera starts.
+    /// started. Checked before the camera starts.
     case storageFull
     /// The owner disarmed while the shot or clip was in flight; the disarm stopped the
-    /// camera, so there is nothing to report as a fault (item 63 leg 6 on 1.3 (39)).
+    /// camera, so there is nothing to report as a fault.
     case disarmed
 
     /// An interruption-class failure is the one the engine retries once when the
-    /// interruption ends (item 54); the others have nothing to wait for.
+    /// interruption ends; the others have nothing to wait for.
     var isInterruption: Bool {
         switch self {
         case .interruptedInBackground, .interruptedByAnotherApp, .interruptedByAudioClient,
@@ -62,10 +62,10 @@ enum CaptureFailureReason: String, Sendable, CaseIterable {
     /// Owner-facing wording for the record.
     var summary: String {
         switch self {
-        case .unauthorized:                return "Malinois wasn't allowed to use the camera"   // 1.17's S4: true in each case
+        case .unauthorized:                return "Malinois wasn't allowed to use the camera"   // True in each case
         case .cameraUnavailable:           return "the camera could not be started"
         case .warmUpTimedOut:              return "the camera did not start in time"
-        case .captureTimedOut:             return "the camera didn't answer in time"   // of then, not of now (A21)
+        case .captureTimedOut:             return "the camera didn't answer in time"   // of then, not of now
         case .cameraBusy:                  return "the camera was still busy with an earlier capture"
         case .clipPartial:                 return "partial footage was saved; recording ended early or incompletely"
         case .clipUnverified:              return "the original file was saved, but its recording could not be fully verified"

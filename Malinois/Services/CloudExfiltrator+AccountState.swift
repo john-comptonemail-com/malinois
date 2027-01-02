@@ -2,7 +2,7 @@
 //  CloudExfiltrator+AccountState.swift
 //  Malinois
 //
-//  iOS's account status and the row it sets (1.16's feature 1, cut back; docs/design/home-icloud-pulls.md, part 2), apart
+//  iOS's account status and the row it sets, apart
 //  from CloudExfiltrator.swift, which sits at the strict-lint size limits. Only iOS's status check sets the state the
 //  screens read; "temporarily unavailable" is a display state of its own, and requests go on as before. iCloud's error 36
 //  asks iOS again and changes nothing else. The stored state stays on the class.
@@ -25,10 +25,10 @@ extension CloudExfiltrator {
         if Self.iCloudAnswered36(error) { askIOSAgain() }
     }
 
-    /// Reads iOS's account status and applies it (item 155's A2). Only the newest check's answer is applied, so an older
-    /// one that answers late changes nothing (GPT-6-m6.3); an answer begun before the account's resolution was discarded
+    /// Reads iOS's account status and applies it. Only the newest check's answer is applied, so an older
+    /// one that answers late changes nothing; an answer begun before the account's resolution was discarded
     /// is set aside once a lookup has named an account since (ADR 0039), even if a later lookup's "no account" has
-    /// cleared that name (GPT-6-m7.7), and applied when only a lookup's own "no account" came between (m6.1). ADR 0104.
+    /// cleared that name, and applied when only a lookup's own "no account" came between. ADR 0104.
     func refreshAccountState() async {
         await checkAccountStatus(notingTransient: true, needsAnAnswer: false)
     }
@@ -67,11 +67,11 @@ extension CloudExfiltrator {
         } catch {
             guard statusAnswerApplies(check: check, invalidations: invalidations) else { return askAgainIfSetAside(check) }
             // Error 36 thrown by the check shows the account needs attention and asks nothing more; the caller's choice of
-            // noting a transient stands, as for an answer of "temporarily unavailable" (the end look's c3).
+            // noting a transient stands, as for an answer of "temporarily unavailable".
             if Self.iCloudAnswered36(error) {
                 return applyAccountStatus(.temporarilyUnavailable, notingTransient: notingTransient)
             }
-            // A status error, the deadline included, is a temporary answer: nothing is revoked (item 155's A2).
+            // A status error, the deadline included, is a temporary answer: nothing is revoked.
             applyAccountStatus(.error(error.localizedDescription), notingTransient: notingTransient)
         }
     }
@@ -104,8 +104,8 @@ extension CloudExfiltrator {
 
     /// Whether a status check's answer still applies when it comes: only the newest check's does, and not one begun
     /// before the account's resolution was discarded if a lookup has named an account since (ADR 0039), even if a later
-    /// lookup's "no account" has cleared that name (GPT-6-m7.7). A lookup's own "no account" alone leaves the answer to
-    /// apply (GPT-6-m6.1). `invalidations` is the count when the check began.
+    /// lookup's "no account" has cleared that name. A lookup's own "no account" alone leaves the answer to
+    /// apply. `invalidations` is the count when the check began.
     func statusAnswerApplies(check: Int, invalidations: Int) -> Bool {
         check == newestStatusCheck && namedAtInvalidation <= invalidations
     }
@@ -137,14 +137,14 @@ extension CloudExfiltrator {
     }
 
     #if DEBUG
-    /// Test-only (BACKLOG 290, the audit's 13, 16, 18 and 195): what every limit that `awaitWithDeadline` waits is multiplied by, and
+    /// Test-only: what every limit that `awaitWithDeadline` waits is multiplied by, and
     /// both of `awaitWithStallDeadline`'s. At 0.05 a limit of 20 s is 1 s and one of 600 s is 30 s, so a test need not wait the real
     /// time and still tells one limit from another, which it couldn't if it put a limit of its own in their place. Set on the main
     /// thread only, and back to 1 in tearDown.
     nonisolated(unsafe) static var deadlineScaleForTesting: Double = 1
     #endif
 
-    /// Whether one test alert's iCloud part met error 36 at any step (Q8 A): read before each reply is reduced to a yes or
+    /// Whether one test alert's iCloud part met error 36 at any step: read before each reply is reduced to a yes or
     /// a no. CloudKit's blocks can note it on their own queue: behind a lock.
     final class ThirtySixSeen: @unchecked Sendable {
         private let lock = NSLock()
@@ -158,6 +158,6 @@ extension CloudExfiltrator {
         var met: Bool { lock.withLock { seen } }
     }
 
-    /// A test alert's iCloud part that met error 36 (Q8 A, the owner, 2026-12-13): not sent, in Q2's approved words.
+    /// A test alert's iCloud part that met error 36: not sent.
     static var attentionTest: TestAlert.ICloudOutcome { .notTried(AccountState.temporarilyUnavailable.displayName) }
 }

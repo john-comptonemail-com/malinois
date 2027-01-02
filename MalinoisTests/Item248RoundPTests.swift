@@ -45,7 +45,7 @@ final class Item248RoundPTests: XCTestCase {
     func testHomePullsWhenTheEventLogCloses() async throws {
         let putBack = try thePINAndTheFirstDisarmsCard()
         defer { putBack() }
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         var limits: [Int] = []
         rig.engine.cloudFetchForTesting = { limit in await fakeFetchPause(); limits.append(limit); return ([], true) }
@@ -71,7 +71,7 @@ final class Item248RoundPTests: XCTestCase {
     func testTheEventLogClosedByGoingToTheBackgroundPullsNothingThere() async throws {
         let putBack = try thePINAndTheFirstDisarmsCard()
         defer { putBack() }
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         var limits: [Int] = []
         rig.engine.cloudFetchForTesting = { limit in await fakeFetchPause(); limits.append(limit); return ([], true) }
@@ -100,7 +100,7 @@ final class Item248RoundPTests: XCTestCase {
     /// A pull skipped because the device was offline is made once the connection returns while Home is shown, and only
     /// once (round r). Red: no pull came until the next coming forward.
     func testHomePullsOnceTheConnectionReturns() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         rig.engine.connectivity.simulateForTesting(online: false)
         var pulls = 0
@@ -123,7 +123,7 @@ final class Item248RoundPTests: XCTestCase {
     /// A pull asked for while one of Home's runs (coming forward meanwhile) is made once it ends, one more and no more.
     /// Red: the request was dropped.
     func testARequestWhileAHomePullRunsIsServedAfterIt() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         let hold = Hold()
         defer { hold.open = true }
@@ -154,7 +154,7 @@ final class Item248RoundPTests: XCTestCase {
     /// Guard, written with the change and made firmer in round q (GPT-6-p.7): a pull owed while another ran is not made
     /// when that one ends offline; the connection back while Home is shown makes it, once.
     func testAPullOwedWhileOneRanWaitsForTheConnection() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         let hold = Hold()
         defer { hold.open = true }
@@ -188,7 +188,7 @@ final class Item248RoundPTests: XCTestCase {
     /// Guard, written in round q from the test above's background part (GPT-6-p.7): a pull owed offline is not made when
     /// the connection returns while the app is in the background; coming forward then pulls, once.
     func testAConnectionReturningWhileInTheBackgroundPullsNothing() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         rig.engine.connectivity.simulateForTesting(online: false)
         var pulls = 0
@@ -216,7 +216,7 @@ final class Item248RoundPTests: XCTestCase {
 
     /// Guard: a connection that drops and comes back pulls nothing when no pull is owed (Home pulled while online).
     func testAConnectionReturningPullsNothingWhenNothingIsOwed() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         var pulls = 0
         rig.engine.cloudFetchForTesting = { limit in
@@ -239,7 +239,7 @@ final class Item248RoundPTests: XCTestCase {
     /// connection returns (the subagent's look at round p, P.1), one more and no more (round r, GPT-6-q.4). Red:
     /// nothing pulled, and Home kept saying the event log could not be read.
     func testAPullThatDidNotRunToTheEndIsOwed() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         var pulls = 0
         rig.engine.cloudFetchForTesting = { limit in
@@ -265,7 +265,7 @@ final class Item248RoundPTests: XCTestCase {
     /// Home appearing while the app is in the background pulls nothing; coming forward then pulls. Red: it pulled at
     /// once.
     func testHomeInTheBackgroundPullsNothingUntilItComesForward() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         var pulls = 0
         rig.engine.cloudFetchForTesting = { limit in
@@ -288,7 +288,7 @@ final class Item248RoundPTests: XCTestCase {
     /// The section reads each device once a round, not once for each copy of Home's content that its layout keeps for
     /// scrolling. Red: two devices were read four times.
     func testTheSectionReadsEachDeviceOnceARound() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         // Home's pulls answered and run to the end, so a pull asked again at once cannot hang the test (item 248's test
         // gap 248p-9, written with BACKLOG 265's group 4).
@@ -310,7 +310,7 @@ final class Item248RoundPTests: XCTestCase {
     /// went on offline, and after the connection returned the next one waited for the interval.
     func testTheReadsPauseOfflineAndReadAgainOnceTheConnectionReturns() async throws {
         Heartbeat.otherDevicesReadIntervalForTesting = 0.1
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         // Home's pulls answered whole after a pause: on the simulator's own route a pull asked again and again would
         // never suspend, and this test would hang where it should fail (round r).
         await settle(rig)
@@ -340,7 +340,7 @@ final class Item248RoundPTests: XCTestCase {
     func testHomeLeavesOutThisDevicesOwnName() async throws {
         let saved = DeviceInfo.name
         defer { DeviceInfo.name = saved }
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         rig.settings.deviceLabel = "Hall iPhone"
         rig.engine.refreshDeviceName()
         rig.store.merge([mirrored("armed", from: "Hall iPhone", at: 100), mirrored("armed", from: "Office iPad", at: 200)])
@@ -382,7 +382,7 @@ final class Item248RoundPTests: XCTestCase {
         let ownersLease = try XCTUnwrap(enrollment.authorize(account: "owner"), "the first account's lease")
         XCTAssertTrue(enrollment.registerRemoteEvents([before], lease: ownersLease))
         let switched = await enrollment.enroll(account: "other", resolve: { "other" })
-        try XCTSkipUnless(switched, "the second account could not be verified")
+        XCTAssertTrue(switched, "the second account could not be verified")
         let arm = mirrored("armed", from: "Shared iPad", at: 10)
         let entries = statusEntries(EventStore.maxMirroredAuditEvents - 1, from: 20)
         let othersLease = try XCTUnwrap(enrollment.authorize(account: "other"), "the verified account's lease")
@@ -402,7 +402,6 @@ final class Item248RoundPTests: XCTestCase {
         let store: EventStore
         let settings: AppSettings
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
     }
 
     /// The connection's return starts the reads at once, not at the end of the interval the reads were waiting out when it
@@ -410,7 +409,7 @@ final class Item248RoundPTests: XCTestCase {
     func testTheConnectionsReturnReadsAtOnceNotAtTheNextInterval() async throws {
         Heartbeat.otherDevicesReadIntervalForTesting = 300   // the reads' wait outlasts the test
         defer { Heartbeat.otherDevicesReadIntervalForTesting = nil }
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         rig.engine.cloudFetchForTesting = { _ in await fakeFetchPause(); return ([], true) }
         rig.store.merge([mirrored("armed", from: "Office iPad", at: 100)])
@@ -428,15 +427,14 @@ final class Item248RoundPTests: XCTestCase {
         XCTAssertTrue(again, "read again at the connection's return, not at the end of the interval")
     }
 
-    private func makeRig(_ status: ProEntitlements.Status) -> Rig {
+    private func makeRig() -> Rig {
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements(resolvedAs: status)
         let cloud = CloudExfiltrator()
         let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return Rig(engine: engine, store: store, settings: settings, cloud: cloud, entitlements: entitlements)
+        return Rig(engine: engine, store: store, settings: settings, cloud: cloud)
     }
 
     /// Gives the engine's own launch work, its launch pull among it, 300 ms to end before a test counts Home's pulls.
@@ -452,7 +450,7 @@ final class Item248RoundPTests: XCTestCase {
     private func home(_ rig: Rig) -> some View {
         HomeView()
             .environmentObject(rig.engine).environmentObject(rig.settings).environmentObject(rig.cloud)
-            .environmentObject(rig.store).environmentObject(rig.entitlements)
+            .environmentObject(rig.store)
     }
 
     /// A record mirrored from another device, `seconds` into a fixed day.
@@ -476,13 +474,13 @@ final class Item248RoundPTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString).appendingPathComponent("state.json")
         let enrollment = CloudEnrollment(file: file, authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return enrollment
     }
 
     /// The PIN 4821 and the first disarm's card, as after the owner's first disarm; the closure puts both back.
     private func thePINAndTheFirstDisarmsCard() throws -> () -> Void {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable in this build")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         let disarmedOnce = OnboardingState.hasDisarmedOnce
         let cardDismissed = OnboardingState.firstSessionCardDismissed
         OnboardingState.hasDisarmedOnce = true
@@ -528,7 +526,7 @@ final class Item248RoundPTests: XCTestCase {
 
     /// The app's scene phase, set by the test.
     private final class Phase: ObservableObject {
-        @Published var value: ScenePhase
+        @Published var value: ScenePhase { didSet { IOSNotices.send(value, after: oldValue) } }
         init(_ value: ScenePhase) { self.value = value }
     }
 

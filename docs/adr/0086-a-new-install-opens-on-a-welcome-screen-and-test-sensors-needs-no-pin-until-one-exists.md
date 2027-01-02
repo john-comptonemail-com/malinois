@@ -29,7 +29,8 @@ show a stranger (SECURITY.md).
    one-time step after PIN setup and after PIN recovery offers Verify iCloud access, before the trial welcome where that
    shows.
 5. **After the first disarm,** Home shows a card once, leading to the Event Log through the usual gate; only an install
-   that had not armed before sees it.
+   that had not armed before sees it. Since 1.18 (2026-12-30; the developer) it goes with "Not now" or once the Event Log has
+   opened, by its own button or Home's: it had gone at the tap on its own, before any PIN, and stayed after Home's.
 
 ## Consequences
 

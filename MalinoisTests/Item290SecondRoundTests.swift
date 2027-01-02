@@ -12,6 +12,7 @@
 import AVFoundation
 import Combine
 import SwiftUI
+import UserNotifications
 import XCTest
 @testable import Malinois
 
@@ -33,6 +34,20 @@ extension XCTestCase {
         addTeardownBlock {
             if let before { UserDefaults.standard.set(before, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
         }
+    }
+
+    /// Waits until iOS has answered once with its list of notifications, which the watch's alert extension asks for before it shows an
+    /// alert. A Simulator that was started a moment ago took up to 34 seconds for its first answer (2026-12-28, four started at once), and the
+    /// five seconds that the tests of the extension give it are meant for Malinois.
+    @MainActor
+    func waitForTheListOfNotifications() async {
+        await fulfillment(of: [theListOfNotifications()], timeout: 120)
+    }
+
+    private func theListOfNotifications() -> XCTestExpectation {
+        let answered = expectation(description: "iOS's list of notifications")
+        UNUserNotificationCenter.current().getDeliveredNotifications { _ in answered.fulfill() }
+        return answered
     }
 }
 
@@ -154,13 +169,41 @@ final class Item290SecondRoundTests: XCTestCase {
         phone.engine.cancelArming()
     }
 
+    /// Guided Access begun while "Before you arm" is up: what is due under it comes before the countdown, on the same screen, and is acknowledged only once it was
+    /// shown (118W4-2, 118W5-1). Red: "I understand" to the other part started the countdown, and "Emergency calls and alarms" waited for the next arm.
+    func testGuidedAccessBegunUnderBeforeYouArmBringsItsPartsBeforeTheCountdown() {
+        onlyEmergencyCallsAreDue()
+        OnboardingState.acknowledgedDisarmBriefing = false   // put back by the teardown above
+        let phone = Item265ArmingRig.phone { $0.gracePeriodSeconds = 60 }
+        phone.engine.simulateGuidedAccessForTesting(on: false)
+        phone.engine.beginArming()
+        phone.engine.startCountdownTapped()
+        let firstPage = FirstArmBriefing.Parts(disarm: true, guidedAccess: false)
+        XCTAssertEqual(phone.engine.firstArmBriefing, firstPage, "a control: the one part due")
+        phone.engine.simulateGuidedAccessForTesting(on: true)
+        phone.engine.acknowledgeFirstArmBriefing(shown: firstPage)
+        XCTAssertTrue(OnboardingState.acknowledgedDisarmBriefing, "what was shown")
+        XCTAssertFalse(OnboardingState.acknowledgedEmergencyCallsBriefing, "what was not")
+        XCTAssertEqual(phone.engine.state, .guidedAccessCheck, "the countdown waits")
+        let nextPage = FirstArmBriefing.Parts(disarm: false, guidedAccess: false, emergencyCalls: true)
+        XCTAssertEqual(phone.engine.firstArmBriefing, nextPage)
+        phone.engine.acknowledgeFirstArmBriefing(shown: firstPage)   // a second tap, on the page that is going (astra-118-14)
+        XCTAssertFalse(OnboardingState.acknowledgedEmergencyCallsBriefing, "it doesn't answer the page that nobody has read yet")
+        XCTAssertEqual(phone.engine.firstArmBriefing, nextPage)
+        phone.engine.acknowledgeFirstArmBriefing(shown: nextPage)
+        XCTAssertTrue(OnboardingState.acknowledgedEmergencyCallsBriefing)
+        XCTAssertNil(phone.engine.firstArmBriefing)
+        XCTAssertEqual(phone.engine.state, .arming, "then it starts")
+        phone.engine.cancelArming()
+    }
+
     /// The part on the screen, in the owner's words, after the way to end Guided Access, which it needs; not when it isn't due. Alarms and
     /// timers since the owner's own test of 2026-12-22 (field-37; "Approve both"). Red: emergency calls and Crash Detection alone.
     func testTheEmergencyCallsPartUsesTheApprovedWords() throws {
         let heading = "Emergency calls and alarms"
         let words = "While Guided Access is on, this iPhone can't call emergency services, and Crash Detection doesn't work, and alarms and "
             + "timers may make no sound. To call for help, end Guided Access first: triple-click the side (or Home) button, enter your "
-            + "Guided Access passcode and tap End."
+            + "Guided Access passcode and tap End." + EndingGuidedAccess.sentence()
         func screen(_ due: Bool) throws -> [String] {
             try shownOnScreen(FirstArmBriefingView(parts: .init(disarm: false, guidedAccess: true, emergencyCalls: due),
                                                    recording: Just(false).eraseToAnyPublisher()) {}).shown
@@ -258,9 +301,17 @@ final class Item290SecondRoundTests: XCTestCase {
         await phone.cloud.refreshAccountState()
         XCTAssertEqual(phone.cloud.accountState, .noAccount, "a control")
         let home = try shownOnScreen(HomeView().environmentObject(phone.engine).environmentObject(phone.settings)
-            .environmentObject(phone.cloud).environmentObject(phone.store).environmentObject(phone.entitlements)
+            .environmentObject(phone.cloud).environmentObject(phone.store)
             .environmentObject(CameraController())).shown
         XCTAssertTrue(home.contains(words), "\(home)")
+    }
+
+    /// The banner counts every entry that waits, while the header above it tells events from other entries (the first look at 1.18's pictures, 19). Red: "7 event(s)" under
+    /// "2 events, 7 other entries".
+    func testTheEventLogsBannerCountsEntries() {
+        for (count, words) in [(1, "1 entry not yet synced to iCloud"), (2, "2 entries not yet synced to iCloud"), (7, "7 entries not yet synced to iCloud")] {
+            XCTAssertEqual(EventLogView.bannerLine(count: count, account: .available), words)
+        }
     }
 
     /// Over the Event Log's waiting events, an account that can't take them is said in its own words, which name iCloud each time: no
@@ -268,7 +319,7 @@ final class Item290SecondRoundTests: XCTestCase {
     /// "iCloud unavailable - iCloud off or signed out", and "iCloud unavailable - Checking iCloud…" for a moment after each start.
     func testTheEventLogsBannerSaysTheAccountsStateOnce() async throws {
         typealias State = CloudExfiltrator.AccountState
-        XCTAssertEqual(EventLogView.bannerLine(count: 2, account: .available), "2 event(s) not yet synced to iCloud", "a control")
+        XCTAssertEqual(EventLogView.bannerLine(count: 2, account: .available), "2 entries not yet synced to iCloud", "a control")
         for state in [State.unknown, .noAccount, .restricted, .temporarilyUnavailable, .error("x")] {
             let line = EventLogView.bannerLine(count: 2, account: state)
             XCTAssertEqual(line, state.displayName)
@@ -282,17 +333,17 @@ final class Item290SecondRoundTests: XCTestCase {
         let waits = Event(startDate: at, endDate: at, triggeredSensors: [.touch], cloudSyncState: .pending)
         phone.enrollment.registerLocalEvent(waits)
         phone.store.add(waits)
-        XCTAssertEqual(EventLogView.syncSummary(events: phone.store.events, enrollment: phone.enrollment).retryableCount, 1, "a control")
+        XCTAssertEqual(EventLogView.syncSummary(events: phone.store.events, enrollment: phone.enrollment).retryableCount, 2,
+                       "a control: the event, and the entry that iCloud is off (1.18)")
         let shown = try shownOnScreen(NavigationStack { EventLogView() }
-            .environmentObject(phone.store).environmentObject(phone.engine).environmentObject(phone.cloud)
-            .environmentObject(phone.entitlements)).shown
+            .environmentObject(phone.store).environmentObject(phone.engine).environmentObject(phone.cloud)).shown
         XCTAssertTrue(shown.contains("iCloud off or signed out"), "\(shown)")
     }
 
     // MARK: - The arming screens' words (A1 and A7; the owner, 2026-12-22: "Approve all eight")
 
     private func armingScreen(_ phone: Item265ArmingPhone, then press: (OnScreenRecorder) -> Bool = { _ in false }) throws -> [String] {
-        try shownOnScreen(ArmingView().environmentObject(phone.engine).environmentObject(phone.entitlements)
+        try shownOnScreen(ArmingView().environmentObject(phone.engine)
             .environmentObject(phone.settings), then: press).shown
     }
 
@@ -433,7 +484,10 @@ final class Item290SecondRoundTests: XCTestCase {
         func due() -> [String] { cancels().map { "disarm-v2-" + $0.id.uuidString }.sorted() }
         func tried() -> [String] { phone.saves.attempted("disarm-v2-").sorted() }
         func landed() -> [String] { phone.saves.landed("disarm-v2-").sorted() }
-        await Item265Rig.waitUntil(timeout: 10) { landed().count >= 5 }
+        /// So many entries, each marked as sent. iCloud's answer alone is not enough: until its entry is marked, a change of it or a round
+        /// of uploads sends it once more, under the same name and with no second alert.
+        func areSent(_ count: Int) -> Bool { cancels().count == count && cancels().allSatisfy { $0.cloudSyncState == .synced } }
+        await Item265Rig.waitUntil(timeout: 10) { areSent(5) }
         XCTAssertEqual(landed(), due(), "and its own alert on the other devices")
         cancelACountdown()
         XCTAssertEqual(cancels().count, 5, "the sixth counts on the fifth's")
@@ -448,7 +502,7 @@ final class Item290SecondRoundTests: XCTestCase {
         }
         // The last cancel has an entry of its own, and its alert goes the same way as one for the two before it would: with it up, and
         // nothing left to send, those two had none, nor the fifth's sent again.
-        await Item265Rig.waitUntil(timeout: 10) { landed().count >= 6 }
+        await Item265Rig.waitUntil(timeout: 10) { areSent(6) }
         await phone.engine.retryPendingSync()
         XCTAssertEqual(cancels().count, 6, "a control: the entries")
         XCTAssertEqual(landed(), due(), "an alert for each entry")
@@ -469,7 +523,7 @@ final class Item290SecondRoundTests: XCTestCase {
     private func eventScreen(_ event: Event, on phone: Item265ArmingPhone) throws -> [String] {
         try shownOnScreen(NavigationStack { EventDetailView(event: event) }
             .environmentObject(phone.store).environmentObject(phone.engine).environmentObject(phone.engine.cloud)
-            .environmentObject(phone.settings).environmentObject(phone.entitlements)).shown
+            .environmentObject(phone.settings)).shown
     }
 
     /// The screen of an event that Device motion tripped says nothing of what Vision did after it, since that can't be known for certain;

@@ -197,7 +197,7 @@ final class MonitoringTripResponderTests: XCTestCase {
                 context.fill(CGRect(x: 0, y: 0, width: 4, height: 4))
             }
         let engine = MonitoringEngine(settings: settings, eventStore: store, cloud: cloud, camera: camera,
-            entitlements: ProEntitlements(resolvedAs: .trial), timing: Self.timing,
+            timing: Self.timing,
             protectedDataAvailable: { true }, thermalState: { .nominal })
         let rig = Rig(engine, camera: camera, observations: observations)
         rigs.append(rig)
@@ -306,33 +306,33 @@ final class MonitoringTripResponderTests: XCTestCase {
             second.responder.handleTrip(.motion)
             try await self.require({ first.camera.stills.count == 1 && second.camera.stills.count == 1 },
                                    "both responders own their actual capture windows")
+            let firstID = try XCTUnwrap(self.incident(in: first)?.id)
+            let secondID = try XCTUnwrap(self.incident(in: second)?.id)
             first.responder.handleTrip(.power)
             first.responder.noteWrongDisarmPIN()
             first.responder.noteWrongDisarmPIN()
             second.responder.handleTrip(.audio)
             second.responder.noteWrongDisarmPIN()
-            let firstID = try XCTUnwrap(self.incident(in: first)?.id)
-            let secondID = try XCTUnwrap(self.incident(in: second)?.id)
             XCTAssertNotEqual(firstID, secondID)
             first.camera.releaseStills()
             try await self.require({ self.completed(firstID, in: first) }, "first capture and upload finished")
             let firstEvent = try XCTUnwrap(first.store.events.first { $0.id == firstID })
             XCTAssertEqual(Set(firstEvent.triggeredSensors), [.touch, .power])
-            XCTAssertEqual(firstEvent.wrongPINCount, 2)
+            XCTAssertNil(firstEvent.wrongPINCount)
+            XCTAssertEqual(first.store.events.filter { $0.wrongPINCount == 1 }.count, 2, "its two wrong PINs, each with a record of its own")
             XCTAssertNil(second.store.events.first { $0.id == secondID }?.mediaFilename)
             XCTAssertTrue(second.pipeline.isBusy, "releasing the first camera did not release the second")
             second.camera.releaseStills()
             try await self.require({ self.completed(secondID, in: second) }, "second capture and upload finished")
             let secondEvent = try XCTUnwrap(second.store.events.first { $0.id == secondID })
             XCTAssertEqual(Set(secondEvent.triggeredSensors), [.motion, .audio, .touch])
-            XCTAssertEqual(secondEvent.wrongPINCount, 1)
+            XCTAssertNil(secondEvent.wrongPINCount)
+            XCTAssertEqual(second.store.events.filter { $0.wrongPINCount == 1 }.count, 1, "and its one")
             for (rig, event) in [(first, firstEvent), (second, secondEvent)] {
                 try self.assertStoredFile(event, in: rig)
                 let uploaded = try XCTUnwrap(rig.observations.uploaded.last { $0.id == event.id && $0.primaryCamera != nil })
                 XCTAssertEqual(Set(uploaded.triggeredSensors), Set(event.triggeredSensors))
-                XCTAssertEqual(uploaded.wrongPINCount, event.wrongPINCount)
                 XCTAssertTrue(rig.responder.tripsDuringCapture.isEmpty)
-                XCTAssertTrue(rig.responder.wrongPINsDuringCapture.isEmpty)
             }
             XCTAssertFalse(first.store.events.contains { $0.id == secondID })
             XCTAssertFalse(second.store.events.contains { $0.id == firstID })
@@ -548,7 +548,7 @@ final class MonitoringTripResponderTests: XCTestCase {
             XCTAssertTrue(rig.responder.cadenceCaptureBusy)
             let floodID = try XCTUnwrap(self.incident(in: rig)?.id)
             let blackout = try XCTUnwrap(rig.engine).logBlackoutRecord()
-            await rig.responder.captureBlackoutEvidence(for: blackout, cloudAllowed: true)
+            await rig.responder.captureBlackoutEvidence(for: blackout)
             XCTAssertEqual(rig.camera.stills.count, 1, "blackout yields its optional frame to the same cadence owner")
             try await self.require({ self.completed(blackout.id, in: rig) ||
                 (rig.store.events.first { $0.id == blackout.id }?.cloudSyncState == .synced
@@ -566,7 +566,7 @@ final class MonitoringTripResponderTests: XCTestCase {
             // Opposite direction: direct blackout owns the lock; the root flood route skips.
             let next = try XCTUnwrap(rig.engine).logBlackoutRecord()
             rig.camera.holdStills = true
-            let blackoutWorker = Task { await rig.responder.captureBlackoutEvidence(for: next, cloudAllowed: true) }
+            let blackoutWorker = Task { await rig.responder.captureBlackoutEvidence(for: next) }
             self.workers.append(blackoutWorker)
             try await self.require({ rig.camera.stills.count == 2 }, "blackout may capture after flood released")
             XCTAssertTrue(rig.responder.cadenceCaptureBusy)

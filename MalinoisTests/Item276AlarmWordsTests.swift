@@ -33,25 +33,20 @@ final class Item276AlarmWordsTests: XCTestCase {
         + "Once this iPhone has had a network while armed, the siren can sound, even in Stealth, when the network stays gone "
         + "or when a trip is handled with the network gone. It stops after two minutes, at your PIN, or when a lost network returns; "
         + "another trip can start it again. A sensor flood shows the on-screen warning - it sirens only if your response is Siren."
-    /// The arming list's line in Alert and Stealth (2a).
-    static let armingLine = "In this mode too, the siren can sound (Alarm on suspected attack) once this iPhone has had a "
-        + "network while armed: when the network stays gone, or when a trip is handled with the network gone. It stops after two "
-        + "minutes, at your PIN, or when a lost network returns; another trip can start it again."
-    /// Siren mode's own line (2c), reworded in the follow-up look's last round so it no longer promises the attack alarm
-    /// for every trip (gpt6.3-astra-f4x1; the owner, 2026-12-15: "A, and i, as you recommend, except put the setting name
-    /// in quotes").
-    static let sirenModeLine = "With “Alarm on suspected attack” on, losing the network can also sound the siren, with or "
-        + "without a trip, once this iPhone has had a network while armed. That alarm starts at full volume. It stops after two "
-        + "minutes, at your PIN, or when a lost network returns; another trip can start it again."
-    /// The failed send's sentence, after either line on Pro with iCloud backup on in a build with iCloud (2b).
-    static let failedSendSentence = "A network failure while sending a trip to iCloud can sound it too, a check of your "
-        + "iCloud account included."
-    /// The response hints and the ramp's caption, as they stand (unchanged by the round; Stealth's last sentence is of 2026-12-24).
-    static let alertHint = "Evidence is captured silently, then a warning appears on screen - a deterrent that also "
-        + "serves as the disarm prompt."
+    /// The arming list's line in Alert and Stealth, without and with an upload that can fail (shorter since 1.18; the developer, 2026-12-29).
+    static let armingLine = "“Alarm on suspected attack” is on: in this mode too, a lost network can sound the siren, for up to two minutes each time."
+    static let armingLineWithUploads = "“Alarm on suspected attack” is on: in this mode too, a lost network or a failed upload can sound the siren, "
+        + "for up to two minutes each time."
+    /// Siren mode's own, which promises the attack alarm to no trip (gpt6.3-astra-f4x1); the setting's name is in quotes.
+    static let sirenModeLine = "With “Alarm on suspected attack” on, a lost network can also sound the siren, at full volume, for up to two minutes each time."
+    static let sirenModeLineWithUploads = "With “Alarm on suspected attack” on, a lost network or a failed upload can also sound the siren, at full volume, "
+        + "for up to two minutes each time."
+    /// The response hints and the ramp's caption, as they stand (unchanged by the round; Stealth's last sentence is of 2026-12-24, and Alert's hint of 1.18: after the
+    /// first disarm the warning says nothing on how to disarm).
+    static let alertHint = "Evidence is captured silently, then a warning appears on the screen."
     static let stealthHint = "Covert: no warning appears and the screen stays dark, apart from the REC badge and the iOS "
-        + "recording indicator while the camera or the microphone is on and, in dim light, the light for the photo or clip "
-        + "(Capture → Illumination). Evidence is still captured, and uploaded if iCloud is verified and backup is on."
+        + "recording indicator while the camera or the microphone is on. Evidence is still captured, and uploaded if iCloud is "
+        + "verified and backup is on."
     static let sirenHint = "Captures evidence, shows the warning, and sounds a loud alarm (plays even on silent) until "
         + "the tamper stops or you disarm."
     static let rampCaption = "The alarm opens quietly and rises to full over about 20 seconds, so disarming your own "
@@ -78,10 +73,10 @@ final class Item276AlarmWordsTests: XCTestCase {
 
     // MARK: - Rig
 
-    /// The alarm's lines on the arming list (its siren symbol), for the group's phone on `pro` and as `configure` sets it:
+    /// The alarm's lines on the arming list (its siren symbol), for the group's phone as `configure` sets it:
     /// what the engine hands the arming screens.
-    private func sirenLines(pro: Bool = true, configure: (AppSettings) -> Void) async throws -> [String] {
-        let phone = try await Item265Rig.phone(pro: pro, configure: configure)
+    private func sirenLines(configure: (AppSettings) -> Void) async throws -> [String] {
+        let phone = try await Item265Rig.phone(configure: configure)
         return ArmCheck.lines(phone.engine.armCheckInput).filter { $0.systemImage == "speaker.wave.2" }.map(\.text)
     }
 
@@ -116,14 +111,14 @@ final class Item276AlarmWordsTests: XCTestCase {
     private func settingsScreen(_ phone: Item265Phone, cloud: CloudExfiltrator? = nil) -> some View {
         SettingsView()
             .environmentObject(phone.settings).environmentObject(cloud ?? phone.cloud)
-            .environmentObject(phone.entitlements).environmentObject(phone.engine)
+            .environmentObject(phone.engine)
             .environmentObject(phone.store).environmentObject(CameraController())
     }
 
     /// Lays out Settings for a phone set up by `configure` and answers whether `text` came on screen.
-    private func settingsShows(_ text: String, pro: Bool = true, configure: (AppSettings) -> Void) async throws
+    private func settingsShows(_ text: String, configure: (AppSettings) -> Void) async throws
         -> (shown: Bool, all: [String]) {
-        let phone = try await Item265Rig.phone(pro: pro, configure: configure)
+        let phone = try await Item265Rig.phone(configure: configure)
         let screen = try layOut(settingsScreen(phone))
         defer { screen.close() }
         try await openSettingsPage(.response, in: screen.recorder)
@@ -133,15 +128,15 @@ final class Item276AlarmWordsTests: XCTestCase {
 
     // MARK: - Settings: the caption (item 1)
 
-    /// Settings' caption says what can sound the siren and what ends it, whatever the mode, the tier and the switch: in
-    /// Stealth on Pro with the switch on, and in Siren mode on the free tier with it off. Red: the words before the round.
+    /// Settings' caption says what can sound the siren and what ends it, whatever the mode and the switch: in
+    /// Stealth with the switch on, and in Siren mode with it off. Red: the words before the round.
     func testSettingsCaptionSaysWhatCanSoundTheSirenAndWhatEndsIt() async throws {
-        let cases: [(pro: Bool, mode: ResponseMode, alarmOn: Bool)] = [(true, .stealth, true), (false, .siren, false)]
-        for (pro, mode, alarmOn) in cases {
-            let result = try await settingsShows(Self.settingsCaption, pro: pro) {
+        let cases: [(mode: ResponseMode, alarmOn: Bool)] = [(.stealth, true), (.siren, false)]
+        for (mode, alarmOn) in cases {
+            let result = try await settingsShows(Self.settingsCaption) {
                 $0.responseMode = mode; $0.jammingResponse = alarmOn
             }
-            XCTAssertTrue(result.shown, "\(mode), Pro \(pro), the switch \(alarmOn ? "on" : "off"): \(result.all)")
+            XCTAssertTrue(result.shown, "\(mode), the switch \(alarmOn ? "on" : "off"): \(result.all)")
         }
     }
 
@@ -211,20 +206,11 @@ final class Item276AlarmWordsTests: XCTestCase {
 
     // MARK: - The arming list (item 2)
 
-    /// In Alert and Stealth on Pro with iCloud backup on, the line says what can sound the siren on this phone, then the
-    /// failed send's sentence. Red: the words before the round.
+    /// In Alert and Stealth with iCloud backup on, the line names a lost network and a failed upload. Red: the words before the round, and 1.18's, the longer ones.
     func testInAlertAndStealthOnProWithBackupTheLineNamesEveryCause() async throws {
         for mode in [ResponseMode.alert, .stealth] {
             let lines = try await sirenLines { $0.responseMode = mode }
-            XCTAssertEqual(lines, [Self.armingLine + " " + Self.failedSendSentence], "\(mode)")
-        }
-    }
-
-    /// On the free tier, which uploads nothing, the line names the phone's own causes alone. Red: the old line.
-    func testOnTheFreeTierTheLineNamesThePhonesOwnCausesAlone() async throws {
-        for mode in [ResponseMode.alert, .stealth] {
-            let lines = try await sirenLines(pro: false) { $0.responseMode = mode }
-            XCTAssertEqual(lines, [Self.armingLine], "\(mode)")
+            XCTAssertEqual(lines, [Self.armingLineWithUploads], "\(mode)")
         }
     }
 
@@ -236,21 +222,18 @@ final class Item276AlarmWordsTests: XCTestCase {
         }
     }
 
-    /// In Siren mode on Pro with iCloud backup on, the mode's own line comes first, then the failed send's sentence, in
-    /// grey: the list still says "Nothing to fix.". Red: the failed send's sentence alone, in the words before the round.
+    /// In Siren mode with iCloud backup on, the mode's own line names both too, in grey: the list still says "Nothing to fix.". Red: as above.
     func testInSirenModeOnProWithBackupItsOwnLineThenTheFailedSend() async throws {
         let phone = try await Item265Rig.phone { $0.responseMode = .siren }
         let lines = ArmCheck.lines(phone.engine.armCheckInput).filter { $0.systemImage == "speaker.wave.2" }
-        XCTAssertEqual(lines, [ArmCheck.Line(.grey, Self.sirenModeLine + " " + Self.failedSendSentence,
+        XCTAssertEqual(lines, [ArmCheck.Line(.grey, Self.sirenModeLineWithUploads,
                                              systemImage: "speaker.wave.2")])
         XCTAssertTrue(ArmCheck.showsNothingToFix(lines), "a grey line is no problem")
     }
 
-    /// In Siren mode with nothing uploading, on the free tier or with backup off, the mode's own line still shows: a lost
-    /// network alone can sound the siren there, at full volume and until the PIN (gpt6.3-astra-f4w6). Red: no line.
+    /// In Siren mode with nothing uploading, with backup off, the mode's own line still shows: a lost
+    /// network alone can sound the siren there, at full volume (gpt6.3-astra-f4w6). Red: no line.
     func testInSirenModeWithNothingUploadingItsOwnLineStillShows() async throws {
-        let free = try await sirenLines(pro: false) { $0.responseMode = .siren }
-        XCTAssertEqual(free, [Self.sirenModeLine], "the free tier")
         let backupOff = try await sirenLines { $0.responseMode = .siren; $0.cloudBackup = false }
         XCTAssertEqual(backupOff, [Self.sirenModeLine], "backup off")
     }
@@ -268,7 +251,7 @@ final class Item276AlarmWordsTests: XCTestCase {
     }
 
     /// Beside every warning, in every mode, the list's last row is the alarm's line, whole: its mode's causes, and the
-    /// failed send's sentence exactly where an upload can follow (Pro, backup on, iCloud in the build).
+    /// failed send's sentence exactly where an upload can follow (backup on, iCloud in the build).
     /// gpt6.3-astra-f4w11: the tests of mixed warnings read the other lines only, so a rule that dropped the line, or its
     /// iCloud sentence, beside one warning escaped them. Red: the words before the round, and no line in Siren mode
     /// without an upload. The follow-up look's last round adds two warnings at once and each of Vision's (f4x6).
@@ -292,7 +275,6 @@ final class Item276AlarmWordsTests: XCTestCase {
             ("the microphone's notice", { $0.audioNotice = "microphone" }),
             ("Guided Access off", { $0.unconfined = true }),
             ("no passcode", { $0.noPasscodeWarning = "passcode" }),
-            ("the free tier", { $0.pro = false }),
             ("backup off", { $0.backupOn = false }),
             ("no iCloud in the build", { $0.cloudUnavailable = true }),
             // The follow-up look's last round (gpt6.3-astra-f4x6): two warnings at once, and each of Vision's.
@@ -308,11 +290,10 @@ final class Item276AlarmWordsTests: XCTestCase {
                 var input = ArmCheck.Input()
                 input.mode = mode
                 warning(&input)
-                let own = mode == .siren ? Self.sirenModeLine : Self.armingLine
-                let upload = input.pro && input.backupOn && !input.cloudUnavailable
+                let upload = input.backupOn && !input.cloudUnavailable
+                let own = mode == .siren ? (upload ? Self.sirenModeLineWithUploads : Self.sirenModeLine) : upload ? Self.armingLineWithUploads : Self.armingLine
                 let lines = ArmCheck.lines(input)
-                XCTAssertEqual(lines.last, ArmCheck.Line(.grey, upload ? own + " " + Self.failedSendSentence : own,
-                                                         systemImage: "speaker.wave.2"), "\(mode), \(name)")
+                XCTAssertEqual(lines.last, ArmCheck.Line(.grey, own, systemImage: "speaker.wave.2"), "\(mode), \(name)")
                 XCTAssertEqual(lines.filter { $0.systemImage == "speaker.wave.2" }.count, 1, "\(mode), \(name): one line")
             }
         }

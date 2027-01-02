@@ -2,7 +2,7 @@
 //  BiometricBinding.swift
 //  Malinois
 //
-//  Item 152's lead 4 (item 145 step 13, ADR 0056): Face ID or Touch ID unlock is bound to the faces or fingers enrolled
+//  ADR 0056: Face ID or Touch ID unlock is bound to the faces or fingers enrolled
 //  on the iPhone when the owner turned it on. iOS reports the enrolled set as an opaque state
 //  (`domainState.biometry.stateHash`, available on the iOS 18 minimum) that changes when a face or finger is added or
 //  removed; the state at opt-in is kept in the Keychain, this device only, and the pad offers the biometric only while
@@ -17,7 +17,7 @@ import UIKit
 enum BiometricBinding {
     /// Whether the unlock may be offered: bound (the enrolled set is the one at opt-in), unbound (nothing on record),
     /// or changed (a face or finger was added or removed, or iOS reports none); sealed (the binding cannot be read yet)
-    /// or lasting (its read fails while it could be read) (BACKLOG 265's group 6, part 4).
+    /// or lasting (its read fails while it could be read).
     enum Verdict: Equatable { case bound, unbound, changed, sealed, lasting }
 
     /// Pure (unit-tested): the state at opt-in against the state iOS reports now. Nothing on record is unbound (an
@@ -47,7 +47,7 @@ enum BiometricBinding {
         return context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
     }
 
-    /// Whether no face or finger can be used now for a reason that lasts, for Settings (item 278's A13): none is enrolled,
+    /// Whether no face or finger can be used now for a reason that lasts, for Settings: none is enrolled,
     /// Malinois may not use it, or the iPhone has no passcode.
     nonisolated static var unusable: Bool {
         #if DEBUG
@@ -74,13 +74,13 @@ enum BiometricBinding {
     #if DEBUG
     /// A test's enrolled state, in place of iOS's (the simulator enrolls nothing).
     nonisolated(unsafe) static var stateForTesting: (() -> Data?)?
-    /// A test's answer to whether the phone's protected data is available (part 4).
+    /// A test's answer to whether the phone's protected data is available.
     nonisolated(unsafe) static var protectedDataAvailableForTesting: Bool?
-    /// A test's answer to the binding's read alone (part 4): its status and data, in place of the Keychain's.
+    /// A test's answer to the binding's read alone: its status and data, in place of the Keychain's.
     nonisolated(unsafe) static var bindingReadForTesting: (() -> (status: OSStatus, data: Data?))?
     #endif
 
-    /// What the binding's read answers (BACKLOG 265's group 6, part 4 (a)): sealed for now, the state on record (none
+    /// What the binding's read answers: sealed for now, the state on record (none
     /// for "not found"), or a lasting failure.
     enum BindingRead: Equatable { case sealed, stored(Data?), lasting }
 
@@ -92,7 +92,7 @@ enum BiometricBinding {
         return UIApplication.shared.isProtectedDataAvailable
     }
 
-    /// The binding's read, its five answers told apart in this order (part 4 (a)): the protected data not available is
+    /// The binding's read, its five answers told apart in this order: the protected data not available is
     /// sealed for now, whatever the Keychain answered; then "interaction not allowed" is sealed too; a success is the
     /// state on record (bound, changed or, read as empty, unbound); "not found" is none on record (unbound); any other
     /// failure is lasting.
@@ -117,11 +117,11 @@ enum BiometricBinding {
     #if DEBUG
     /// A test's answer to whether a biometric can be evaluated.
     nonisolated(unsafe) static var canEvaluateForTesting: Bool?
-    /// A test's answer to whether no biometric can be used, for a reason that lasts (item 278).
+    /// A test's answer to whether no biometric can be used, for a reason that lasts.
     nonisolated(unsafe) static var unusableForTesting: Bool?
     #endif
 
-    /// How the unlock stands with the faces or fingers enrolled now, for Settings (item 278, full-18): the pad's comparison,
+    /// How the unlock stands with the faces or fingers enrolled now, for Settings: the pad's comparison,
     /// changing nothing. Nil while no biometric can be evaluated: none is enrolled (`unusable` says so), or it is locked after
     /// failed tries, and then nothing can be compared.
     @MainActor static func standing() -> Verdict? {
@@ -140,7 +140,7 @@ enum BiometricBinding {
     }
 
     /// Whether a PIN screen turned the unlock off for changed faces or fingers, until the owner next moves its switch: Settings
-    /// goes on saying so, where turning it on again would take whatever is enrolled by then (item 278, W17).
+    /// goes on saying so, where turning it on again would take whatever is enrolled by then.
     nonisolated static var endedByNewFaces: Bool {
         get { UserDefaults.standard.bool(forKey: endedByNewFacesKey) }
         set { UserDefaults.standard.set(newValue, forKey: endedByNewFacesKey) }
@@ -163,7 +163,7 @@ enum BiometricBinding {
     /// The pad's check before an offer, after `canEvaluateBiometrics` succeeded on `context`: bound, or the unlock
     /// turns off and the binding clears, with the verdict for the pad's caption. Off stays off until Settings, behind
     /// the PIN, turns it on again and binds it afresh. A read sealed for now, or failing for good, changes nothing: no
-    /// offer, the setting on and the binding where it is (part 4 (b), (c)).
+    /// offer, the setting on and the binding where it is.
     @MainActor static func checkBeforeOffer(context: LAContext, settings: AppSettings) -> Verdict {
         let verdict = compare(context)
         if verdict == .changed || verdict == .unbound {
@@ -175,14 +175,14 @@ enum BiometricBinding {
     }
 }
 
-/// A pad's biometric request as its one retry sees it (part 4): whether one is out, and its end.
+/// A pad's biometric request as its one retry sees it: whether one is out, and its end.
 @MainActor
 protocol BiometricRequesting: AnyObject {
     var isOut: Bool { get }
     func cancel()
 }
 
-/// The one retry of a pad whose binding's read was sealed for now (BACKLOG 265's group 6, part 4 (b)): this pad's
+/// The one retry of a pad whose binding's read was sealed for now: this pad's
 /// alone, run once when the phone's protected data becomes available while the pad is still up, or at once if it
 /// already is when the pad listens. A key, a cancel, the pad gone, another gate or the background drops it; an offer
 /// already out is never cancelled for it.
@@ -219,7 +219,7 @@ final class SealedReadRetry {
     }
 }
 
-/// The pad's one biometric request at a time (item 153's MAL-12): a success opens the screen only while the request
+/// The pad's one biometric request at a time: a success opens the screen only while the request
 /// that asked for it is still the current one. A newer request, the pad going away or the app going to the background
 /// ends it, so a late answer to an earlier request cannot open a screen asked for later. Like `PINRecoveryView`'s
 /// `requestID`. Unit-tested.

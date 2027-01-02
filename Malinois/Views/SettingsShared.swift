@@ -2,8 +2,8 @@
 //  SettingsShared.swift
 //  Malinois
 //
-//  What the parts of Settings share: what iOS says, read once for all of them, the Pro marks and the reported captions
-//  (BACKLOG 278, step 4: a file of its own for each part of the form, with its words).
+//  What the parts of Settings share: what iOS says, read once for all of them, the "PRO" pill and the reported
+//  captions (a file of its own for each part of the form, with its words).
 //
 
 import SwiftUI
@@ -14,24 +14,24 @@ import SwiftUI
 final class SettingsReadings: ObservableObject {
     /// Guided Access blocks leaving the app, which is what the Help links do — tracked so the
     /// page's footer can say so while it is on (same pattern as the PIN pad's caption). It also
-    /// greys out Verify iCloud access, whose Face ID / passcode sheet iOS holds until it ends (item 135).
+    /// greys out Verify iCloud access, whose Face ID / passcode sheet iOS holds until it ends.
     @Published var guidedAccess = UIAccessibility.isGuidedAccessEnabled
-    /// The microphone permission, re-read after every prompt this screen raises (item 69).
+    /// The microphone permission, re-read after every prompt this screen raises.
     @Published var microphone = CameraController.microphonePermission
-    /// Whether Face ID or Touch ID can't be used, for a reason that lasts (item 278's A13).
+    /// Whether Face ID or Touch ID can't be used, for a reason that lasts.
     @Published var unlockUnusable = false
-    /// How the unlock stands with the faces or fingers enrolled now (full-18); nil where nothing can be compared.
+    /// How the unlock stands with the faces or fingers enrolled now; nil where nothing can be compared.
     @Published var unlockStanding: BiometricBinding.Verdict?
-    /// Whether a PIN screen turned the unlock off for changed faces or fingers (W17).
+    /// Whether a PIN screen turned the unlock off for changed faces or fingers.
     @Published var unlockEndedByNewFaces = false
-    /// Whether this iPhone has no passcode (item 278's D15).
+    /// Whether this iPhone has no passcode.
     @Published var passcodeMissing = false
     /// Whether another device's evidence has reached this phone (`MonitoringEngine.otherDeviceSeen`): before that, nothing is
-    /// lost when other devices' alerts can't be shown here (item 278).
+    /// lost when other devices' alerts can't be shown here.
     @Published var otherDeviceSeen = false
     /// Whether there is a network, as `ConnectivityMonitor` last found it.
     @Published var online = true
-    /// The signing key, read from the signer each time Settings opens (item 199); nil until read, and where this iPhone
+    /// The signing key, read from the signer each time Settings opens; nil until read, and where this iPhone
     /// cannot sign.
     @Published var signingKey: SigningKey?
 
@@ -41,7 +41,7 @@ final class SettingsReadings: ObservableObject {
         readUnlock()
         passcodeMissing = engine.armingDevicePasscodeMissingNow
         otherDeviceSeen = engine.anotherDeviceSeen
-        if !engine.notificationsRead { await engine.refreshNotificationHealth() }   // read already, but in a test (full-118)
+        if !engine.notificationsRead { await engine.refreshNotificationHealth() }   // read already, but in a test
     }
 
     /// Whether the unlock can be used, and is still tied to the faces or fingers enrolled now: looking changes nothing.
@@ -52,7 +52,7 @@ final class SettingsReadings: ObservableObject {
     }
 
     /// Asks iOS for the microphone if it has never been asked, then re-reads the answer for
-    /// the captions that depend on it (item 69).
+    /// the captions that depend on it.
     func requestMicrophone() {
         Task {
             _ = await CameraController.requestMicrophoneAccessIfUndetermined()
@@ -61,21 +61,9 @@ final class SettingsReadings: ObservableObject {
     }
 }
 
-/// Small "PRO" pill for a control that needs Pro, on an install without it. There is none (ADR 0128); it goes with the check.
-struct ProTag: View {
-    var body: some View {
-        Text("PRO")
-            .font(.caption2.weight(.bold))
-            .padding(.horizontal, 5).padding(.vertical, 1)
-            .background(Capsule().fill(Color.accentColor.opacity(0.18)))
-            .foregroundStyle(.tint)
-            .reportedOnScreen("PRO")
-    }
-}
-
 /// A row's symbol, name and value on one line; the value under the name where the two don't fit one line, as on a narrow phone
 /// or at larger text; and without the symbol where the name doesn't fit beside it, at the largest sizes, so that no name
-/// breaks inside a word. In amber, with a triangle, when it warns (item 278).
+/// breaks inside a word. In amber, with a triangle, when it warns.
 ///
 /// Not a `Label`: in a list it takes more room than it tells `ViewThatFits`, which then took for one line what was not.
 struct SettingsRowLabel<Icon: View>: View {
@@ -129,7 +117,7 @@ struct SettingsRowLabel<Icon: View>: View {
         ZStack(alignment: .topLeading) {
             HStack(spacing: 4) {
                 if row.warns { Image(systemName: "exclamationmark.triangle.fill").font(.footnote) }
-                Text(row.words.split(separator: " ").max { $0.count < $1.count } ?? "").font(.body)
+                Text(row.words.longestWord).font(.body)
             }
             .fixedSize()
             .hidden()
@@ -162,7 +150,7 @@ struct SettingsRowLabel<Icon: View>: View {
 }
 
 extension Color {
-    /// Settings' warnings: amber, darker in the light look, where iOS's orange is hard to read on white (item 278).
+    /// Settings' warnings: amber, darker in the light look, where iOS's orange is hard to read on white.
     static let settingsWarning = Color(uiColor: UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(red: 0xF7 / 255, green: 0xB3 / 255, blue: 0x4C / 255, alpha: 1)
             : UIColor(red: 0x97 / 255, green: 0x50 / 255, blue: 0x0C / 255, alpha: 1)
@@ -171,14 +159,14 @@ extension Color {
 
 extension View {
     /// The look of a line of Settings that may warn: amber while it does, grey otherwise. It tells a test which, so that a
-    /// page can be held to its row (item 278).
+    /// page can be held to its row.
     func settingsWarning(_ warns: Bool = true) -> some View {
         foregroundStyle(warns ? Color.settingsWarning : Color.secondary).reportedFact(SettingsView.warningReport(warns))
     }
 }
 
 /// The triangle beside words that are a warning here and can be a plain value elsewhere: VoiceOver, which reads no colour, says
-/// so (full-115).
+/// so.
 struct SettingsWarningMark: View {
     var body: some View {
         Image(systemName: "exclamationmark.triangle.fill")
@@ -269,10 +257,10 @@ struct SettingsToFix: View {
     }
 }
 
-/// What a change made in Settings came to (item 278), as the engine keeps it, telling the engine that it has been on
+/// What a change made in Settings came to, as the engine keeps it, telling the engine that it has been on
 /// screen: a row further down the form is not drawn, and does not say so, until it is scrolled to. Not while Malinois's privacy
-/// cover is over it, from which Malinois may leave the screen, Settings closing (full-213); and the engine counts nothing as seen
-/// in a Settings that has been told to close (mythos-117-4).
+/// cover is over it, from which Malinois may leave the screen, Settings closing; and the engine counts nothing as seen
+/// in a Settings that has been told to close.
 struct SettingsChangeLine: View {
     @EnvironmentObject private var engine: MonitoringEngine
     @Environment(\.scenePhase) private var scenePhase
@@ -294,7 +282,7 @@ struct SettingsChangeLine: View {
 }
 
 /// A caption that shows `text` and tells a test that lays out the screen the same `text`: one value for both, so what a
-/// test reads is what is drawn (gpt6.3-astra-f4w10: a caption shown and reported from two values let a stale shown
+/// test reads is what is drawn (a caption shown and reported from two values let a stale shown
 /// text pass).
 struct ReportedCaption: View {
     let text: String
@@ -333,7 +321,7 @@ extension SettingsView {
         "Row: \(name): \(row.words)" + (row.warns ? " (warning)" : "")
     }
 
-    /// Pure (unit-tested; part 1 (b)): whether switching a setting on asks iOS for the microphone: never under Guided
+    /// Pure (unit-tested): whether switching a setting on asks iOS for the microphone: never under Guided
     /// Access, where a blocked question could be taken for a refusal.
     static func asksForMicrophone(switchedOn: Bool, guidedAccessOn: Bool) -> Bool { switchedOn && !guidedAccessOn }
 }

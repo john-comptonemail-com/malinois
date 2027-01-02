@@ -185,7 +185,6 @@ final class Item108ReviewTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: timing))
         engine.simulateConnectivityForTesting(online: true)
         try? await Task.sleep(nanoseconds: 200_000_000)   // the launch sweep finds no iCloud and ends
@@ -302,6 +301,7 @@ final class Item108ReviewTests: XCTestCase {
 
     /// Each clip start checks for storage before lighting the torch.
     func testTheTorchWaitsForTheStorageCheck() throws {
+        try skipWithoutTheRepository()
         let camera = try text("Malinois/Services/CameraController.swift")
         for (start, admission) in [("nonisolated func beginClip(", "pendingMovieDestinations(outputs: 1)"),
                                    ("nonisolated func beginBothClips(", "pendingMovieDestinations(outputs: 2)")] {
@@ -336,10 +336,10 @@ final class Item108ReviewTests: XCTestCase {
     }
 
     /// The app reaps them at launch, beside the legacy temporary-clip sweep: a month-old orphan in
-    /// the pending-clip folder is gone soon after the launch's construction runs. Read from the app's
+    /// the pending-clip folder is gone once the launch's sweep is over. Read from the app's
     /// source, this passed with the sweep inside a branch that never runs (the test-suite audit's
     /// probe W342; P4).
-    func testTheAppReapsOrphanedPendingClipsAtLaunch() throws {
+    func testTheAppReapsOrphanedPendingClipsAtLaunch() async throws {
         let folder = CameraController.pendingClipsFolder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let orphan = folder.appendingPathComponent(UUID().uuidString + ".mov")
@@ -347,13 +347,7 @@ final class Item108ReviewTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: orphan) }
         try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-31 * 86_400)],
                                               ofItemAtPath: orphan.path)
-        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
-                                                relaySend: { _ in })   // no WatchConnectivity in a test
-        TestIsolation.track(services.engine)
-        let deadline = Date().addingTimeInterval(5)
-        while FileManager.default.fileExists(atPath: orphan.path), Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
-        }
+        try await TestIsolation.launchAndLetItsSweepEnd()
         XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path), "a month-old orphan is reaped at launch")
     }
 
@@ -389,13 +383,7 @@ final class Item108ReviewTests: XCTestCase {
         for clip in [named, orphan] {
             try FileManager.default.setAttributes([.modificationDate: monthOld], ofItemAtPath: clip.path)
         }
-        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
-                                                relaySend: { _ in })   // no WatchConnectivity in a test
-        TestIsolation.track(services.engine)
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while FileManager.default.fileExists(atPath: orphan.path), ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(50))
-        }
+        try await TestIsolation.launchAndLetItsSweepEnd()
         XCTAssertFalse(FileManager.default.fileExists(atPath: orphan.path), "the orphan is reaped at launch")
         XCTAssertTrue(FileManager.default.fileExists(atPath: named.path), "the clip its note names stays")
     }
@@ -416,21 +404,6 @@ final class Item108ReviewTests: XCTestCase {
     // that submits by itself and waits for its ✓; the ✓'s own rule, PINPad.showsSubmitKey, is
     // Item106PINAutoSubmitTests'. This file's test of the source line went in 1.15 (BACKLOG 265, base line 3: the
     // line's undo fails that test too).
-
-    /// The Pro welcome says the developer cannot read the data, and that Apple cannot only with
-    /// Advanced Data Protection on (1.5 (65) said event details were always end-to-end encrypted,
-    /// which SECURITY.md contradicts), with no time clause. One test laying out the welcome screen,
-    /// where item 108's and item 109's each read the same paragraph of its source (the test-suite
-    /// audit's P4 and P2).
-    func testTheProWelcomeSaysWhoCanReadTheData() throws {
-        let welcome = TrialWelcomeView(onDismiss: {}).environmentObject(ProEntitlements(resolvedAs: .pro))
-        let shown = try shownOnScreen(welcome).shown
-        let note = try XCTUnwrap(shown.first { $0.hasPrefix("Nothing expires") }, "\(shown)")
-        XCTAssertTrue(note.contains("the developer can't read them, and with Advanced Data Protection on, neither can Apple."))
-        XCTAssertFalse(note.contains("nobody else can read it"))
-        XCTAssertFalse(note.contains("end-to-end encrypted"))
-        XCTAssertFalse(note.contains("apart from when each happened"))
-    }
 
     /// Creating a PIN advises a code different from the iPhone's and Guided Access's, as the setup
     /// screen shows it (laid out; it read the screen's source before: the test-suite audit's P4).
@@ -465,9 +438,8 @@ final class Item108ReviewTests: XCTestCase {
             let settings = AppSettings(alarm: true)
             settings.gracePeriodSeconds = 60
             settings.requireGuidedAccess = true
-            let entitlements = ProEntitlements(resolvedAs: .trial)
             let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
-                                                              camera: FakeCamera(), entitlements: entitlements,
+                                                              camera: FakeCamera(),
                                                               timing: EngineCharacterizationTests.fastTiming))
             engine.beginArming()
             engine.liftGuidedAccessRequirementForThisArm()
@@ -475,7 +447,7 @@ final class Item108ReviewTests: XCTestCase {
                 engine.confirmGuidedAccessAndStartGrace()
                 XCTAssertEqual(engine.state, .arming, "counting down")
             }
-            let screen = ArmingView().environmentObject(engine).environmentObject(entitlements).environmentObject(settings)
+            let screen = ArmingView().environmentObject(engine).environmentObject(settings)
             XCTAssertTrue(try shownOnScreen(screen).shown.contains(ArmingView.unconfinedWarning),
                           countdown ? "the countdown" : "the Guided Access step")
             engine.cancelArming()

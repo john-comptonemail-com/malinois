@@ -151,7 +151,7 @@ final class Item174ReviewTests: XCTestCase {
         settings.requireGuidedAccess = false
         let cloud = CloudExfiltrator(enrollment: enrollment)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.simulateConnectivityForTesting(online: true)
         try? await Task.sleep(for: .milliseconds(200))   // the launch sweep finds no identity and ends

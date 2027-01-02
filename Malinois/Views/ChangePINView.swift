@@ -8,7 +8,7 @@
 import SwiftUI
 
 struct ChangePINView: View {
-    /// Where Change PIN's REC row is, for a test (BACKLOG 276's C′), through both its steps.
+    /// Where Change PIN's REC row is, for a test, through both its steps.
     static let badgePlace = "Change PIN"
 
     @ObservedObject private var enrollment = CloudEnrollment.shared
@@ -31,12 +31,12 @@ struct ChangePINView: View {
                     engine.noteWrongPIN(on: .changePIN)   // a status entry naming the pad (ADR 0109)
                 }
             case .setNew:
-                // The save and its record are one engine step (item 153's MAL-03; item 162's G1): a failed save
+                // The save and its record are one engine step: a failed save
                 // records nothing, and a saved one is on the record before the view goes.
                 PINSetupView(savePIN: { engine.changePIN(to: $0) }, onDone: { dismiss() })
             }
         }
-        // One row through both steps, over the pad's dark (C′).
+        // One row through both steps, over the pad's dark.
         .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher, reportedAs: Self.badgePlace)
     }
 }

@@ -24,7 +24,7 @@ final class MotionMonitor: SensorMonitor {
 
     var requiresCalibration: Bool { true }
 
-    /// The app's one motion manager, as Apple asks: `PhonePosition` reads the accelerometer through it (BACKLOG 290).
+    /// The app's one motion manager, as Apple asks: `PhonePosition` reads the accelerometer through it.
     static let manager = CMMotionManager()
     private let manager = MotionMonitor.manager
     private let queue = OperationQueue()
@@ -35,17 +35,17 @@ final class MotionMonitor: SensorMonitor {
     /// a re-baseline, so cumulative drift from it can be checked (anti-ratcheting).
     private var sessionRestingGravity: (x: Double, y: Double, z: Double) = (0, 0, -1)
     private var noiseFloor: Double = MotionMonitor.defaultNoiseFloor   // g; std of user-accel at rest
-    /// The noise before a calibration learns one, and after one that learns none (BACKLOG 265's group 6, part 2).
+    /// The noise before a calibration learns one, and after one that learns none.
     nonisolated static let defaultNoiseFloor: Double = 0.02
     /// The bar the last calibration learned, in whole micro-g, with its sensitivity; nil when it learned none.
     private var learnedBar: (microG: Int, sensitivity: Sensitivity)?
     #if DEBUG
-    /// The calibration's readings with their times, for the development build's measurements (part 2 (e)).
+    /// The calibration's readings with their times, for the development build's measurements.
     private var measuredCalibration: [MotionReadingsRecorder.Reading] = []
     #endif
     private var lastGravity: (x: Double, y: Double, z: Double)?   // most recent sample
     /// Whether the resting pose is this session's: false from each calibration's start until its readings set one, or,
-    /// with none, until the first watched reading does (BACKLOG 276's f3e8).
+    /// with none, until the first watched reading does.
     private var poseKnown = false
 
     // Calibration accumulation.
@@ -54,18 +54,17 @@ final class MotionMonitor: SensorMonitor {
     private var accelSamples: [Double] = []
 
     // Event trace ring buffer (last ~3s at 20 Hz).
-    private var traceBuffer: [Double] = []
-    private let traceCapacity = 60
+    private var traceBuffer = RecentReadings(capacity: 60)
 
     private var hasTripped = false
 
-    // MARK: - Before the countdown (BACKLOG 290)
+    // MARK: - Before the countdown
 
     /// Why Device motion can't trip, though it is on: iOS keeps motion data from Malinois, says that there is no sensor, or
     /// no reading has come for `stallThreshold`. `firstAwaited`: none has come yet, and that is not known to be wrong.
     enum Silence: Sendable { case notAllowed, noSensor, noReadings, firstAwaited }
 
-    /// The answer while the arming list shows; nil with readings coming, or outside it.
+    /// The answer while the arming list shows or Settings is open; nil with readings coming, or outside them.
     private var silence: Silence? {
         didSet { if silence != oldValue { onSilence?(silence) } }
     }
@@ -73,11 +72,15 @@ final class MotionMonitor: SensorMonitor {
     var onSilence: ((Silence?) -> Void)?
     /// When the look for readings began, and when it last asked for them; nil outside it.
     private var look: (startedAt: TimeInterval, askedAt: TimeInterval)?
+    /// Which request for readings goes, a look's or a watch's. One that an earlier request brought and the main actor takes late doesn't say that they come now.
+    private var request = 0
 
-    /// From the ARM tap until the calibration begins or the arm ends: whether readings come. Asked for again every
-    /// `stallThreshold` while none do.
-    func startLooking() {
-        guard Self.sensorIsThere != nil, look == nil else { return }
+    /// From the ARM tap until the calibration begins or the arm ends, and while Settings is open: whether readings come. Asked for again every
+    /// `stallThreshold` while none do. `anew`: one that goes already ends, and this one begins.
+    func startLooking(anew: Bool = false) {
+        guard Self.sensorIsThere != nil else { return }
+        if anew { stopLooking() }
+        guard look == nil else { return }
         look = (uptime(), uptime())
         lastSampleAt = nil
         askForReadings()
@@ -87,15 +90,16 @@ final class MotionMonitor: SensorMonitor {
     }
 
     private func askForReadings() {
-        // @Sendable: CoreMotion calls this on `queue`, never the main actor (item 97, as in `startUpdates`).
-        manager.startDeviceMotionUpdates(to: queue) { @Sendable [weak self] motion, _ in
+        request += 1
+        // @Sendable: CoreMotion calls this on `queue`, never the main actor (as in `startUpdates`).
+        manager.startDeviceMotionUpdates(to: queue) { @Sendable [weak self, request] motion, _ in
             guard let self, motion != nil else { return }
-            Task { @MainActor in self.readingCame() }
+            Task { @MainActor in self.readingCame(from: request) }
         }
     }
 
-    private func readingCame() {
-        guard look != nil else { return }
+    private func readingCame(from request: Int) {
+        guard look != nil, request == self.request else { return }
         lastSampleAt = uptime()
         if silence == .noReadings || silence == .firstAwaited { silence = nil }
     }
@@ -113,6 +117,9 @@ final class MotionMonitor: SensorMonitor {
         askForReadings()
     }
 
+    /// Ends a look that is neither an arm's nor followed by its calibration.
+    func endLooking() { stopLooking() }
+
     private func stopLooking() {
         guard look != nil else { return }
         look = nil
@@ -122,7 +129,7 @@ final class MotionMonitor: SensorMonitor {
     }
 
     /// iOS's answer, since 27.2, that Malinois may not read the motion sensors.
-    private static var isKeptFromMalinois: Bool {
+    static var isKeptFromMalinois: Bool {
         #if DEBUG
         if notAllowedForTesting { return true }
         #endif
@@ -144,15 +151,15 @@ final class MotionMonitor: SensorMonitor {
         #endif
     }
 
-    // MARK: - Delivery watchdog (BACKLOG 5)
+    // MARK: - Delivery watchdog
 
-    /// Motion is the only continuous-stream tripwire (20 Hz). If, while watching, no sample
+    /// Motion's readings come as a continuous stream (20 Hz). If, while watching, no sample
     /// arrives for `stallThreshold`, the stream has stalled — an OS throttle under pressure, an
     /// interruption nothing reports — and the PRIMARY tripwire is silently deaf with no sign of
     /// it. Mirrors AudioMonitor's self-heal: restart the updates. The stall clock restarts with them, so a
     /// genuinely unavailable sensor is restarted at most once per `stallThreshold` and cannot thrash (a backoff of 2 s
-    /// beside it could never decide: item 182's undo check). Measured on the uptime clock, which setting the time cannot
-    /// move (item 180's A11): on the calendar clock, a clock set back hid a stall, and one set forward made one.
+    /// beside it could never decide). Measured on the uptime clock, which setting the time cannot
+    /// move: on the calendar clock, a clock set back hid a stall, and one set forward made one.
     private var lastSampleAt: TimeInterval?
     private var watchStartedAt: TimeInterval?
     private var watchdog: Timer?
@@ -162,12 +169,14 @@ final class MotionMonitor: SensorMonitor {
     private(set) var stallCount = 0
     /// Whether a stall was reported and no real reading has come since: the next one ends the outage.
     private var awaitingReadingAfterStall = false
+    /// Whether a reading has come since the watch began.
+    private var hadAReading = false
     /// Called on the main actor after a stall is detected and the restart issued, with this watch's count and how long the
-    /// stream had been quiet: since its last real reading, or the start of monitoring or of the resume when there was none
-    /// (BACKLOG 265's group 3, part 4). The engine writes every stall to the system log, and the first of an outage to the
-    /// owner's log (item 144 (g)).
+    /// stream had been quiet: since its last real reading, or the start of monitoring or of the resume when there was
+    /// none. The engine writes every stall to the system log, and the first of an outage to the
+    /// owner's log.
     var onStall: ((Int, TimeInterval) -> Void)?
-    /// Called on the main actor at the first real reading after a stall (BACKLOG 265's group 3, part 4): the outage ends.
+    /// Called on the main actor at the first real reading after a stall: the outage ends.
     var onReadingsBack: (() -> Void)?
 
     /// Pure (unit-tested): has the stream gone quiet past the threshold? Measured from the last
@@ -186,11 +195,21 @@ final class MotionMonitor: SensorMonitor {
         return ProcessInfo.processInfo.systemUptime
     }
 
+    /// The clock by which a reading grows old, asleep too (`RecentReadings`).
+    private func steadyNow() -> ContinuousClock.Instant {
+        #if DEBUG
+        if let steadyForTesting { return steadyForTesting() }
+        #endif
+        return .now
+    }
+
     private func checkForStall(now given: TimeInterval? = nil) {
         let now = given ?? uptime()
         guard let startedAt = watchStartedAt,
               Self.isStalled(lastSample: lastSampleAt, startedAt: startedAt, now: now) else { return }
-        // How long the stream has been quiet, read before the clocks reset (BACKLOG 265's group 3, part 4).
+        // Where iOS refuses motion data and none ever came, nothing has stopped: the arming list said so, and the "armed" entry does.
+        guard hadAReading || !Self.isKeptFromMalinois else { return }
+        // How long the stream has been quiet, read before the clocks reset.
         let quietFor = now - (lastSampleAt ?? startedAt)
         stallCount += 1
         awaitingReadingAfterStall = true
@@ -203,15 +222,16 @@ final class MotionMonitor: SensorMonitor {
     }
 
     /// A real reading at `time`, on the uptime clock: the stall clock's sample, and the end of an outage when a stall was
-    /// reported since the last one (BACKLOG 265's group 3, part 4).
+    /// reported since the last one.
     private func noteSample(at time: TimeInterval) {
         lastSampleAt = time
+        hadAReading = true
         guard awaitingReadingAfterStall else { return }
         awaitingReadingAfterStall = false
         onReadingsBack?()
     }
 
-    /// Back from a suspension it could not watch through (review 3's R3.3; item 153's MAL-06). The stall clock restarts:
+    /// Back from a suspension it could not watch through. The stall clock restarts:
     /// a stream that delivered nothing while the app was suspended has not stalled, and the lapse has records of its own
     /// (interrupted, then resumed with its length); before, the watchdog's first tick back took it for a stall and wrote
     /// a stall's entry for a lock of any length. The pose needs no step of its own: the first fresh
@@ -224,17 +244,19 @@ final class MotionMonitor: SensorMonitor {
     }
 
     #if DEBUG
-    /// A test's answer to whether the sensor is there: the Simulator has none (BACKLOG 290).
+    /// A test's answer to whether the sensor is there: the Simulator has none.
     static var sensorForTesting: Bool?
-    /// A test's answer that iOS keeps motion data from Malinois (BACKLOG 290).
+    /// A test's answer that iOS keeps motion data from Malinois.
     static var notAllowedForTesting = false
     /// A reading that comes while the arming list shows, as CoreMotion would give it.
-    func readingForTesting() { readingCame() }
+    func readingForTesting() { readingCame(from: request) }
 
-    /// The uptime clock a test drives (item 180's A11).
+    /// The uptime clock a test drives.
     var uptimeForTesting: (() -> TimeInterval)?
+    /// The clock that goes on asleep, as a test drives it.
+    var steadyForTesting: (() -> ContinuousClock.Instant)?
 
-    /// A watch the test drives in place of CoreMotion, which the Simulator lacks (item 153's MAL-06): the pose learned
+    /// A watch the test drives in place of CoreMotion, which the Simulator lacks: the pose learned
     /// at calibration, and the watch started at `start`.
     func startWatchingForTesting(at start: Date, restingGravity gravity: (x: Double, y: Double, z: Double)) {
         restingGravity = gravity
@@ -245,10 +267,11 @@ final class MotionMonitor: SensorMonitor {
         lastSampleAt = nil
         stallCount = 0
         awaitingReadingAfterStall = false
+        hadAReading = false
     }
 
     /// A calibration from its start to its end with these readings as CoreMotion would deliver them, each with a resting
-    /// pose (BACKLOG 265's group 6, part 2): its start is the real one (the Simulator has no motion to start).
+    /// pose: its start is the real one (the Simulator has no motion to start).
     func calibrateForTesting(readings: [Double]) {
         beginCalibration()
         useReadingsForTesting(readings)
@@ -256,7 +279,7 @@ final class MotionMonitor: SensorMonitor {
         learnFromCalibration()
     }
 
-    /// The readings each calibration gets in place of CoreMotion's, which the Simulator lacks (part 2).
+    /// The readings each calibration gets in place of CoreMotion's, which the Simulator lacks.
     var calibrationReadingsForTesting: [Double]?
 
     private func useReadingsForTesting(_ readings: [Double]) {
@@ -283,18 +306,24 @@ final class MotionMonitor: SensorMonitor {
 
     /// The update stream itself, separated out so the watchdog can restart it in place.
     private func startUpdates() {
+        request += 1
         // @Sendable: CoreMotion calls this on `queue`, never the main actor; unmarked, Swift 6 would
-        // take it for main-actor code and stop the app at its first call (item 97).
-        manager.startDeviceMotionUpdates(to: queue) { @Sendable [weak self] motion, _ in
+        // take it for main-actor code and stop the app at its first call.
+        manager.startDeviceMotionUpdates(to: queue) { @Sendable [weak self, request] motion, _ in
             guard let self, let motion else { return }
             let g = motion.gravity
             let a = motion.userAcceleration
             let mag = sqrt(a.x*a.x + a.y*a.y + a.z*a.z)
-            Task { @MainActor in
-                self.noteSample(at: self.uptime())
-                self.evaluate(gravity: g, accelMagnitude: mag)
-            }
+            Task { @MainActor in self.take(gravity: g, accelMagnitude: mag, from: request) }
         }
+    }
+
+    /// One reading, as the main actor takes it: late, on a busy iPhone. After a restart one of the request before is still evidence and can trip, but it doesn't end
+    /// the outage; after the watch's end it is nothing.
+    private func take(gravity: CMAcceleration, accelMagnitude: Double, from request: Int) {
+        guard watchStartedAt != nil else { return }
+        if request == self.request { noteSample(at: uptime()) }
+        evaluate(gravity: gravity, accelMagnitude: accelMagnitude)
     }
 
     init() {
@@ -313,13 +342,13 @@ final class MotionMonitor: SensorMonitor {
     /// Absolute floor so a dead-quiet calibration can't set an impossibly low bar.
     var minimumSpike: Double { Self.minimumSpike(sensitivity) }
 
-    /// Ceiling on the learned noise floor (F-06). Without it, calibrating on a
+    /// Ceiling on the learned noise floor. Without it, calibrating on a
     /// vibrating surface (deliberately or not) sets a bar the sensor can never reach —
     /// a poisoned baseline that silently disables the spike path for the session.
     nonisolated static let maxNoiseFloor: Double = 0.05
 
     /// Cumulative tilt from the pose at *calibration* that always trips, no matter how
-    /// many small re-baselines happened since (F-15). This is what stops "ratcheting":
+    /// many small re-baselines happened since. This is what stops "ratcheting":
     /// tilting a few degrees at a time, each under `tiltThresholdDegrees`, to rotate the
     /// device to any orientation without ever firing.
     nonisolated static let sessionTiltLimitDegrees: Double = 15
@@ -327,11 +356,11 @@ final class MotionMonitor: SensorMonitor {
     // MARK: - Calibration
 
     func beginCalibration() {
-        stopLooking()   // the arming list is gone (BACKLOG 290)
-        // Each calibration starts from the default, so no earlier arm's noise carries over (part 2).
+        stopLooking()   // the arming list is gone
+        // Each calibration starts from the default, so no earlier arm's noise carries over.
         noiseFloor = Self.defaultNoiseFloor
         learnedBar = nil
-        // Nor its pose: until this session's readings set one, it is unknown (BACKLOG 276's f3e8).
+        // Nor its pose: until this session's readings set one, it is unknown.
         poseKnown = false
         lastGravity = nil
         // An earlier calibration's readings go too, so one that gets none learns nothing from them.
@@ -344,7 +373,7 @@ final class MotionMonitor: SensorMonitor {
         calibrating = true
         hasTripped = false
         // @Sendable: CoreMotion calls this on `queue`, never the main actor; unmarked, Swift 6 would
-        // take it for main-actor code and stop the app at its first call (item 97).
+        // take it for main-actor code and stop the app at its first call.
         manager.startDeviceMotionUpdates(to: queue) { @Sendable [weak self] motion, _ in
             guard let self, let motion else { return }
             let g = motion.gravity
@@ -382,7 +411,7 @@ final class MotionMonitor: SensorMonitor {
             poseKnown = true
         }
         // Clamped at BOTH ends: a dead-quiet calibration can't set an impossibly low bar, and a vibrating one can't set an
-        // unreachable bar (F-06). Fewer than two readings learn nothing, and the default stands (part 2).
+        // unreachable bar. Fewer than two readings learn nothing, and the default stands.
         if let estimate = Self.noiseEstimate(accelSamples) {
             noiseFloor = estimate
             learnedBar = (Self.joltBarMicroG(noise: estimate, sensitivity: sensitivity), sensitivity)
@@ -397,7 +426,7 @@ final class MotionMonitor: SensorMonitor {
         min(max(measured, 0.005), maxNoiseFloor)
     }
 
-    /// Pure (unit-tested; BACKLOG 265's group 6, part 2): the sample standard deviation of a calibration's readings,
+    /// Pure (unit-tested): the sample standard deviation of a calibration's readings,
     /// bounded; nil for fewer than two.
     nonisolated static func noiseEstimate(_ readings: [Double]) -> Double? {
         guard readings.count > 1 else { return nil }
@@ -406,7 +435,7 @@ final class MotionMonitor: SensorMonitor {
         return clampedNoiseFloor(sqrt(variance))
     }
 
-    /// Pure (unit-tested; part 2): the bar a noise sets at a sensitivity, in whole millionths of a g, the nearest.
+    /// Pure (unit-tested): the bar a noise sets at a sensitivity, in whole millionths of a g, the nearest.
     nonisolated static func joltBarMicroG(noise: Double, sensitivity: Sensitivity) -> Int {
         let bar = max(noise * spikeMultiplier(sensitivity), minimumSpike(sensitivity))
         return Int((bar * 1_000_000).rounded())
@@ -431,11 +460,11 @@ final class MotionMonitor: SensorMonitor {
     /// The bar a jolt is compared with now, in g.
     var joltBar: Double { max(noiseFloor * spikeMultiplier, minimumSpike) }
 
-    /// The bar the last calibration learned, in whole micro-g, with its sensitivity (part 2); nil when it learned none
+    /// The bar the last calibration learned, in whole micro-g, with its sensitivity; nil when it learned none
     /// (0 or 1 reading), the default's bar then standing.
     var calibratedBar: (microG: Int, sensitivity: Sensitivity)? { learnedBar }
 
-    /// Whether the last calibration got too few readings to learn from (BACKLOG 290); never in the Simulator, unless a test
+    /// Whether the last calibration got too few readings to learn from; never in the Simulator, unless a test
     /// gives it a sensor or the calibration's readings.
     var calibrationLearnedNothing: Bool {
         #if DEBUG
@@ -444,10 +473,10 @@ final class MotionMonitor: SensorMonitor {
         return learnedBar == nil && Self.sensorIsThere != nil
     }
 
-    /// How many readings the last calibration got (BACKLOG 290).
+    /// How many readings the last calibration got.
     var calibrationReadingCount: Int { accelSamples.count }
 
-    /// Pure (unit-tested; part 2): whether a recorded bar is raised, above its sensitivity's floor.
+    /// Pure (unit-tested): whether a recorded bar is raised, above its sensitivity's floor.
     nonisolated static func isRaised(microG: Int, sensitivity: Sensitivity) -> Bool {
         microG > Int((minimumSpike(sensitivity) * 1_000_000).rounded())
     }
@@ -474,8 +503,8 @@ final class MotionMonitor: SensorMonitor {
     /// Pure (unit-tested): does the current pose trip on tilt? Either it deviates from the
     /// (re-baselineable) resting pose past the sensitivity threshold, or its cumulative
     /// tilt from the session anchor exceeds the fixed limit. A stationary device whose two
-    /// anchors both sit at its current pose must return false — the R-01 regression was
-    /// exactly this returning true forever because the session anchor never moved.
+    /// anchors both sit at its current pose must return false — it once returned
+    /// true forever because the session anchor never moved.
     nonisolated static func tiltTrips(current: (x: Double, y: Double, z: Double),
                                       resting: (x: Double, y: Double, z: Double),
                                       session: (x: Double, y: Double, z: Double),
@@ -493,6 +522,7 @@ final class MotionMonitor: SensorMonitor {
         lastSampleAt = nil
         stallCount = 0
         awaitingReadingAfterStall = false
+        hadAReading = false
         startUpdates()
         watchdog?.invalidate()
         watchdog = Timer.commonMode(interval: watchdogInterval, repeats: true) { [weak self] in self?.checkForStall() }
@@ -517,13 +547,13 @@ final class MotionMonitor: SensorMonitor {
         hasTripped = false
     }
 
-    /// Post-trigger re-arm, at each look of an until-clear recording and at the response's end (item 204): adopt the
+    /// Post-trigger re-arm, at each look of an until-clear recording and at the response's end: adopt the
     /// current position as the new resting reference, so
     /// a device moved and left in a new spot doesn't trip forever on gravity deviation.
     /// The session anchor advances TOO — a trigger already fired means the tamper was
     /// captured and pushed, so there's nothing left to hide by re-anchoring, and leaving
     /// the anchor fixed here caused a stationary phone resting >15° from its calibration
-    /// pose to re-trip on every sample forever (R-01). The anti-ratcheting defence lives
+    /// pose to re-trip on every sample forever. The anti-ratcheting defence lives
     /// in `rearm()` (the refractory sweep), which still moves NEITHER anchor.
     func rearmAndRebaseline() {
         if let lastGravity {
@@ -536,7 +566,7 @@ final class MotionMonitor: SensorMonitor {
     private func evaluate(gravity g: CMAcceleration, accelMagnitude mag: Double) {
         lastGravity = (g.x, g.y, g.z)   // remembered for re-baselining on rearm()
         // A calibration that got no reading learned no pose: this session's first reading is it; acceleration is still
-        // judged (BACKLOG 276's f3e8).
+        // judged.
         if !poseKnown {
             restingGravity = (g.x, g.y, g.z)
             sessionRestingGravity = restingGravity
@@ -544,8 +574,7 @@ final class MotionMonitor: SensorMonitor {
         }
 
         // Maintain trace ring buffer regardless of trip state.
-        traceBuffer.append(mag)
-        if traceBuffer.count > traceCapacity { traceBuffer.removeFirst() }
+        traceBuffer.append(mag, at: steadyNow())
         #if DEBUG
         MotionReadingsRecorder.noteArmed(.init(uptime: uptime(), wall: Date(), g: mag), bar: hasTripped ? nil : joltBar)
         #endif
@@ -572,9 +601,9 @@ final class MotionMonitor: SensorMonitor {
         onTrip?(.motion)
     }
 
-    func recentTrace() -> [Double] { traceBuffer }
+    func recentTrace() -> [Double] { traceBuffer.recent(at: steadyNow()) }
 
-    /// Its readings emptied, whether or not its sampling can start (BACKLOG 276's astra-2): `start()` empties them only
+    /// Its readings emptied, whether or not its sampling can start: `start()` empties them only
     /// when it samples.
     func clearReadings() { traceBuffer.removeAll() }
 
@@ -582,7 +611,7 @@ final class MotionMonitor: SensorMonitor {
     var calibratedNoiseFloor: Double { noiseFloor }
 
     func liveReading() -> SensorReading? {
-        let mag = traceBuffer.last ?? 0
+        guard let mag = recentTrace().last else { return nil }
         let threshold = max(noiseFloor * spikeMultiplier, minimumSpike)
         return SensorReading(
             value: String(format: "%.3f g", mag),

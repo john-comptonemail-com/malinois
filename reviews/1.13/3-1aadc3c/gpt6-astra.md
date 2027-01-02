@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Malinois 1.13 (89): independent open review
 
 **Reviewer:** GPT-6 Astra / Codex  

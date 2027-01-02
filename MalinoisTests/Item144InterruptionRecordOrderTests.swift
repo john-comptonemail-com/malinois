@@ -38,7 +38,6 @@ final class Item144InterruptionRecordOrderTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.beginArming()
         engine.confirmGuidedAccessAndStartGrace()

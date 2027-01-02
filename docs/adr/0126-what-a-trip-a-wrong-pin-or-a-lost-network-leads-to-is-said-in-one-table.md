@@ -30,6 +30,58 @@ answered the same question differently. What was up on the screen stood in sever
 7. **A static rule of the release tools, "response-rules", keeps it so:** it fails if one of those settings is read elsewhere among the
    services, if one of the old rules that are gone comes back under its name, or if the table gets a clock, a task or the settings.
 
+## The table
+
+As 1.17 has it, with what 1.18 changed. Comments in the code and in the tests name its rows. "The switch" is *Alarm on suspected attack*, which starts off on a new install.
+
+**What is kept**
+
+| Row | What happens | In the Event Log | Photo or clip | Alert on the owner's other devices |
+|---|---|---|---|---|
+| **1** | A tripwire trips, or Sound hears a noise that persists (ADR 0127) | A new event, saved before the camera starts | What is chosen in Settings. A photo instead of a clip in Siren mode, while a siren sounds, while the network's alarm is up, and where there is no room for a clip | At once |
+| **2** | A trip while the photo or clip of row 1, 3a or 4 is being taken | The tripwire's name is added to that event at once | None of its own. An Until clear clip goes on longer | None of its own |
+| **3a** | The trip with which a flood begins | A new event, which becomes the flood's | As row 1 | At once |
+| **3b** | A later trip in the flood | Added to the flood's event, which counts them: "sustained ×12" | A photo at most every 20 seconds, each an event of its own | With each of those photos |
+| **4** | A wrong PIN on the armed screen, also while a photo or clip is being taken | A new event | One photo, from the front camera. While a photo or clip is being taken it comes afterwards, for the last such wrong PIN | At once |
+| **5** | The network's alarm starts (rows E and F) | "Signal loss"; one lost network has one, however often its alarm starts. A quiet entry when that network is back. Three in an armed session; the fourth leaves a quiet entry that says that later ones are not recorded | One photo, if no trip led to the alarm | As soon as it can be sent |
+| **6** | The network has been gone for 30 seconds, and no alarm has started for it | A quiet entry, and one when it is back, with how long it was gone. Three such losses in an armed session; the third entry says that its return and later ones are not recorded | None | None |
+| **7** | Malinois leaves the screen | "Monitoring interrupted", and a quiet entry when it is back, with how long nothing was watched. Five in an armed session; the sixth leaves a quiet entry that says that later ones are not recorded | None | At once, for those five |
+| **8** | Guided Access ends, the iPhone runs hot, its battery or volume is low, a tripwire stops working, its clock is changed, and the like | A quiet entry, each under its own conditions | None | None |
+
+Which of rows 1 to 4 it is, asked in this order:
+
+1. A wrong PIN: row 4.
+2. The photo or clip of row 1, 3a or 4 is still being taken: row 2. A noise that persists waits instead, until no photo or clip is being taken, and is row 1 then.
+3. Any other trip is counted. A flood is more than 10 trips of one tripwire within a minute, or more than 15 trips in all. Within both limits: row 1.
+4. Over a limit, with no flood going on: row 3a.
+5. Over a limit in a flood: row 3b. But row 1 for a tripwire that is within its own limit and has begun no event in the last minute.
+
+Only what is counted in step 3 leads to a flood. A flood is over 30 seconds after the last trip that was added to it, or after its first photo or clip.
+**Amended 2026-12-27** (1.18; the developer, 2026-12-28): all of a flood's times run on the clock that no setting moves: the minute, its photos, its saves and its sends.
+
+**What shows and sounds**
+
+| Row | When | On the screen | Siren | Until |
+|---|---|---|---|---|
+| **A** | A trip in Stealth | No message | None | |
+| **B** | A trip in Alert | The owner's message | None | 8 seconds after the last trip, or after its photo or clip |
+| **C** | A trip in Siren mode | The owner's message | Quiet for 10 seconds, rising for 10, then full. With the quiet start off, full at once | 28 seconds after the last trip, or after its photo or clip. With the quiet start off, 8 |
+| **D** | A flood, with the switch on | "SUSTAINED TAMPERING DETECTED", in every mode | Full at once in Siren mode, none in the others | As row C in Siren mode, as row B in the others |
+| **E** | The network is gone, with the switch on: for 30 seconds, if Motion has not tripped in the last 10; or for 2 seconds or more once a trip's new event has been handled | "POSSIBLE SIGNAL INTERFERENCE", in every mode | Full at once, in every mode | The right PIN, the network's return or two minutes, whichever comes first |
+| **F** | A trip's record fails on the network in its first full send, though the iPhone shows a network, with the switch on | As row E | As row E | The right PIN, two minutes, or the network lost and back |
+| **G** | Anything else | Nothing new | Nothing new | What is up goes on |
+
+A wrong PIN counts as a trip here. A noise that persists leads to row B in Alert, and to nothing in the other modes.
+
+- **When it starts.** Rows A to C, and row E after a trip, once the event's photo or clip is done; during an Until clear clip the message comes after 3 seconds. Row D does not wait for a photo or clip; row E with no trip waits only for one that is being taken.
+- **Two at once.** The network's alarm takes over from a flood's warning, and a flood's from the owner's message. When it ends, what it took over ends with it.
+- **While somebody types a PIN,** a new warning of row B or C waits: until the pad closes or 20 seconds after the last key, and at most 30 seconds from the pad's opening. Rows D to F do not wait. What is up goes on, and events and alerts never wait.
+- **After the network's alarm** nothing is put back. A trip that came before its two minutes ran out does not start it again; a later one can.
+- **The right PIN** ends whatever is up.
+- **The camera** is the one chosen in Settings. Rear changes to front when a touch is among what started the event, and Auto takes the rear camera only while the iPhone lies on its screen. Where both are chosen, the photos of rows 3b and 5 are the front camera's, and so is everything on an iPhone that cannot run both at once. A new event that finds the camera taken, by a photo of row 3b or 5, by a wrong PIN's later one or by iOS, can get one photo later in place of its own.
+- **What it takes.** An armed iPhone, the "Calibrated" card included; for row E without a trip, and for row F, that card gone. With Camera off there is no photo or clip, and so row 3b has no events of its own and no alerts. Rows 6, E and F need a network seen since arming, and row F iCloud backup on. An alert needs iCloud access verified, iCloud backup and Cross-device alerts on; without a network it comes once the event has gone up.
+- **Not in the table:** an armed session that ends without a disarm, because the iPhone restarted or Malinois was closed. It normally gets "Monitoring interrupted", with its alert, when Malinois next runs.
+
 ## Changed in the table since
 
 - **Another tripwire in a flood** (2026-12-24; approved by the developer, 2026-12-21, and amended on 2026-12-23: the design's change 2). In a flood a trip only added its name to the
@@ -77,6 +129,17 @@ answered the same question differently. What was up on the screen stood in sever
   **One "Signal loss" for each loss,** however often its alarm starts, and one place among the armed session's three. A loss that has lasted 30 seconds while a failed send's alarm sounds is
   covered by it: no second alarm by itself, and its quiet entry. This supersedes parts of ADR 0001. **Not taken:** an end that a new trip moves, since a phone shaken by its own siren
   would then never stop; and an alarm put back after the end while the network is still gone, which is the router again.
+
+- **A wrong PIN is always an event of its own, and a tripwire's name joins at once** (2026-12-28; ruled by the developer, 2026-12-25, and accepted, 2026-12-28). What came while a photo or clip was being
+  taken was in memory alone until that ended, up to about two minutes with Until clear. Now a wrong PIN has its event, saved and sent, with the reason that the camera was busy; its
+  typing is the running event's Touch, and keeps an Until clear clip going. Another tripwire's name is saved on the running event and sent once, without a photo, before the event's own
+  full send, which is the one that can start the network's alarm. The same tripwire again changes nothing. In a flood a name that is new to its event is saved at once, where it waited
+  with the count for up to two seconds or the next trip. **The cost:** one visit leaves more events; and a
+  trip in the second or two in which a wrong PIN's later photo is taken finds the camera busy, as during any extra photo, and gets a photo afterwards in place of a clip. **Not taken:** a wrong PIN that joins the running event and is saved at once,
+  since no alert would go out for it.
+
+- **The siren's screen after a lost network says "POSSIBLE SIGNAL INTERFERENCE"** (2026-12-30; the developer). It said "DETECTED". A router that starts again, or a room without
+  reception, looks the same to the phone, and the share sentence has said "suspected" all along. What the phone does is unchanged.
 
 ## Consequences
 

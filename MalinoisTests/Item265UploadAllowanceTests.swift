@@ -6,7 +6,7 @@
 //  armed session may store 1 GB of full photos and clips for iCloud, both cameras' files counted and never the Vision
 //  reference, on every tier; once it has, each later event of the session is marked as it is built: its record,
 //  thumbnail and alert go as before, and Malinois never uploads its files, by any path. The first marked event of a
-//  session armed with Pro and backup on writes one entry naming the session; the event's screen says why, and another
+//  session with backup on writes one entry naming the session; the event's screen says why, and another
 //  device offers no download. A marked file the storage cap takes is a loss at once. Through a verified phone's engine
 //  (`Item265Rig`), each file submission observed at the uploader's own save, the allowance and the photos' size the
 //  test's own. Written before the change, red at that commit (against compile-only stubs); the tests named as controls
@@ -22,7 +22,7 @@ import XCTest
 final class Item265UploadAllowanceTests: XCTestCase {
 
     private static let entryWords = "This armed session reached its 1 GB allowance of photos and clips for iCloud: Malinois "
-        + "does not upload later ones, and their events and thumbnails still go to iCloud"
+        + "does not upload later ones, except, since version 1.18, a wrong PIN's photo, and their events and thumbnails still go to iCloud"
     private static let screenLine = "Full photo or clip not uploaded: its armed session had reached its 1 GB allowance for iCloud."
     private static let otherDeviceLine =
         "The full capture stayed on the armed iPhone: its armed session had reached its 1 GB allowance for iCloud."
@@ -70,6 +70,32 @@ final class Item265UploadAllowanceTests: XCTestCase {
         XCTAssertEqual(allowanceEntries(phone).count, 1, "once a session")
     }
 
+    /// A wrong PIN's photo goes up past the allowance too, since it shows who tried; and those photos use up nothing of it. Red: it stayed on this iPhone.
+    func testAWrongPINsPhotoGoesUpPastTheAllowanceAndTakesNothingOfIt() async throws {
+        let phone = try await allowancePhone()
+        let armed = await Item265Rig.arm(phone)
+        XCTAssertTrue(armed)
+        func wrongPIN() async throws -> Event {
+            let before = Set(phone.store.events.map(\.id))
+            phone.engine.noteWrongDisarmPIN()
+            var found: Event?
+            let isStored = await Item265Rig.waitUntil(timeout: 8) {
+                found = phone.store.events.first { !before.contains($0.id) && ($0.wrongPINCount ?? 0) > 0 }
+                return found?.mediaFilename != nil && found?.cloudSyncState == .synced && phone.engine.state == .armed
+            }
+            XCTAssertTrue(isStored, "its photo is stored, and it is synced")
+            return try XCTUnwrap(found)
+        }
+        for _ in 0..<2 { _ = try await wrongPIN() }
+        let first = try await trip(phone), second = try await trip(phone)
+        XCTAssertTrue(sent(phone, photoOf: first) && sent(phone, photoOf: second), "the wrong PINs' photos took nothing of the allowance")
+        let third = try await trip(phone)
+        XCTAssertFalse(sent(phone, photoOf: third), "past it - a control")
+        let tried = try await wrongPIN()
+        XCTAssertNotEqual(tried.filesStayOnThisPhone, true)
+        XCTAssertTrue(sent(phone, photoOf: tried), "a wrong PIN's photo goes all the same")
+    }
+
     /// The pending sweep after the disarm leaves a marked event's files where they are. Red: it uploaded them.
     func testThePendingSweepAfterTheDisarmSendsNoMarkedFile() async throws {
         let phone = try await allowancePhone()
@@ -102,43 +128,34 @@ final class Item265UploadAllowanceTests: XCTestCase {
         XCTAssertTrue(sent(phone, photoOf: next))
     }
 
-    /// -5: a verified free-tier session past the allowance marks its events, with no entry; when Pro returns after the
-    /// disarm, the sweep sends their records and not their files. Red: the files went.
-    func testAFreeTierSessionsMarkedFilesAreNotSentWhenProReturns() async throws {
-        let phone = try await allowancePhone(pro: false)
-        let armed13 = await Item265Rig.arm(phone)
-        XCTAssertTrue(armed13)
-        let first = try await trip(phone, waitForItsUpload: false)
-        _ = try await trip(phone, waitForItsUpload: false)
-        let third = try await trip(phone, waitForItsUpload: false)
-        XCTAssertEqual(third.filesStayOnThisPhone, true, "marked on the free tier too")
-        XCTAssertEqual(allowanceEntries(phone), [], "silently")
+    /// The entry is written while a session is under way: a marked event that comes after its session's disarm writes none, and one of the
+    /// session that is under way does.
+    func testNoEntryOnceTheSessionIsOver() async throws {
+        let phone = try await allowancePhone()
+        let over = try await markedTripWithNoEntry(phone)
         phone.engine.disarm()
-        phone.entitlements.resolveForTesting(as: .trial)
-        await phone.engine.retryPendingSync()
-        let reached14 = await Item265Rig.waitUntil(timeout: 5) { Item265Rig.logged(phone, third)?.cloudSyncState == .synced }
-        XCTAssertTrue(reached14,
-                      "its record went up")
-        XCTAssertTrue(sent(phone, photoOf: first), "an earlier event's file went")
-        XCTAssertFalse(sent(phone, photoOf: third), "the marked one's did not")
-        XCTAssertEqual(allowanceEntries(phone), [])
+        phone.engine.noteMarkedEvent(over)
+        XCTAssertEqual(allowanceEntries(phone), [], "no entry after the disarm")
+        let live = try await markedTripWithNoEntry(phone)
+        XCTAssertNotEqual(live.armedSession, over.armedSession, "another session - a control")
+        phone.engine.noteMarkedEvent(live)
+        XCTAssertEqual(allowanceEntries(phone).map(\.armedSession), [live.armedSession], "the session under way has one - a control")
     }
 
-    /// A session armed on the free tier writes no allowance entry though Pro starts during it: the entry is for a session
-    /// armed with Pro (the end look's gpt6.2-astra-11). Red: written once Pro started.
-    func testNoEntryForASessionArmedOnTheFreeTierThoughProStarts() async throws {
-        let phone = try await allowancePhone(pro: false)
+    /// Arms, and trips past the allowance with iCloud backup off, so that the marked trip writes no entry by itself; then backup is on again.
+    private func markedTripWithNoEntry(_ phone: Item265Phone) async throws -> Event {
         let armed = await Item265Rig.arm(phone)
         XCTAssertTrue(armed)
-        _ = try await trip(phone, waitForItsUpload: false)
-        _ = try await trip(phone, waitForItsUpload: false)
-        phone.entitlements.resolveForTesting(as: .trial)   // Pro starts during the session
-        let third = try await trip(phone, waitForItsUpload: false)
-        XCTAssertEqual(third.filesStayOnThisPhone, true, "marked")
-        XCTAssertEqual(allowanceEntries(phone), [], "no entry")
+        _ = try await trip(phone)
+        _ = try await trip(phone)
+        phone.settings.cloudBackup = false
+        let marked = try await trip(phone, waitForItsUpload: false)
+        XCTAssertEqual(marked.filesStayOnThisPhone, true, "marked - a control")
+        phone.settings.cloudBackup = true
+        return marked
     }
 
-    /// With iCloud backup off, a Pro session past the allowance marks its events and writes no entry: none of them goes to
+    /// With iCloud backup off, a session past the allowance marks its events and writes no entry: none of them goes to
     /// iCloud. A guard (the end look's Gemini 4 Neon mutation 4).
     func testNoEntryWithBackupOff() async throws {
         let phone = try await allowancePhone()
@@ -278,7 +295,7 @@ final class Item265UploadAllowanceTests: XCTestCase {
     // MARK: - The storage cap (-7)
 
     /// -7: at the storage cap a marked, synced flood photo is never taken for one iCloud has: its discard is marked a loss
-    /// at once, and the event's screen says the full capture is gone; an ordinary synced file stays. Red: taken silently.
+    /// at once, and the event's screen says the full capture is gone; a newer file that is only here stays. Red: taken silently.
     func testAMarkedFilesDiscardAtTheStorageCapIsALossAtOnce() async throws {
         let phone = try await Item265Rig.phone()
         var marked = try evidence(phone, bytes: 5_000)
@@ -286,15 +303,15 @@ final class Item265UploadAllowanceTests: XCTestCase {
         marked.sustainedCount = 1
         marked.cloudSyncState = .synced
         phone.store.add(marked)
-        var ordinary = try evidence(phone, bytes: 5_000)
-        ordinary.cloudSyncState = .synced
+        var newer = try evidence(phone, bytes: 5_000)
+        newer.cloudSyncState = .localOnly   // only here too: of the two the older one goes
         phone.store.mediaBudgetForTesting = 6_000
-        phone.store.add(ordinary)
+        phone.store.add(newer)
         let reached17 = await Item265Rig.waitUntil(timeout: 3) { Item265Rig.logged(phone, marked)?.mediaFilename == nil }
         XCTAssertTrue(reached17,
                       "the cap took it")
         XCTAssertEqual(Item265Rig.logged(phone, marked)?.mediaDiscarded, true, "a loss, at once")
-        XCTAssertNotNil(Item265Rig.logged(phone, ordinary)?.mediaFilename, "the ordinary file stays")
+        XCTAssertNotNil(Item265Rig.logged(phone, newer)?.mediaFilename, "the newer file stays")
         let shown = try shownOnScreen(detail(try XCTUnwrap(Item265Rig.logged(phone, marked)), phone)).shown
         XCTAssertTrue(shown.contains("The storage cap removed the local full capture. No copy is available in iCloud."),
                       "\(shown)")
@@ -316,10 +333,10 @@ final class Item265UploadAllowanceTests: XCTestCase {
             if record.recordID.recordName == name { sentRecord.record = record }
             return nil
         }
-        var ordinary = try evidence(phone, bytes: 5_000)
-        ordinary.cloudSyncState = .synced
+        var newer = try evidence(phone, bytes: 5_000)
+        newer.cloudSyncState = .localOnly   // only here too: of the two the older one goes
         phone.store.mediaBudgetForTesting = 6_000
-        phone.store.add(ordinary)
+        phone.store.add(newer)
         let took = await Item265Rig.waitUntil(timeout: 3) { Item265Rig.logged(phone, marked)?.mediaDiscarded == true }
         XCTAssertTrue(took, "the cap took it, a loss")
         await phone.engine.retryPendingSync()
@@ -351,8 +368,8 @@ final class Item265UploadAllowanceTests: XCTestCase {
 
     // MARK: - The screens
 
-    /// A marked event's screen says its full photo or clip was not uploaded and why, where a capture was stored and on
-    /// Pro; not for an event whose capture failed, and not on the free tier. Red: never said.
+    /// A marked event's screen says its full photo or clip was not uploaded and why, where a capture was stored;
+    /// not for an event whose capture failed. Red: never said.
     func testAMarkedEventsScreenSaysWhy() async throws {
         let phone = try await Item265Rig.phone()
         let marked = try markedEvidence(phone)
@@ -362,8 +379,6 @@ final class Item265UploadAllowanceTests: XCTestCase {
         failed.filesStayOnThisPhone = true
         phone.store.add(failed)
         XCTAssertFalse(try shownOnScreen(detail(failed, phone)).shown.contains(Self.screenLine), "no capture stored")
-        phone.entitlements.resolveForTesting(as: .free)
-        XCTAssertFalse(try shownOnScreen(detail(marked, phone)).shown.contains(Self.screenLine), "the free tier")
     }
 
     /// Another device on 1.15 reads the mark from the record and offers no download, showing its own line, though it reads
@@ -540,8 +555,8 @@ final class Item265UploadAllowanceTests: XCTestCase {
 
     /// A Pro phone verified for "account-a", backup on, armed with Touch and the camera at once: each trip a front photo
     /// (and a rear one with `both`) of 1,000 bytes, the allowance 2,000 bytes unless `allowance` says otherwise (nil: the app's own).
-    private func allowancePhone(pro: Bool = true, both: Bool = false, allowance: Int64? = 2_000) async throws -> Item265Phone {
-        let phone = try await Item265Rig.phone(pro: pro, configure: { settings in
+    private func allowancePhone(both: Bool = false, allowance: Int64? = 2_000) async throws -> Item265Phone {
+        let phone = try await Item265Rig.phone(configure: { settings in
             settings.gracePeriodSeconds = 0
             settings.enabledSensors = [.touch, .camera]
             settings.captureMode = .photo
@@ -607,6 +622,5 @@ final class Item265UploadAllowanceTests: XCTestCase {
         NavigationStack { EventDetailView(event: event) }
             .environmentObject(phone.store)
             .environmentObject(phone.engine)
-            .environmentObject(phone.entitlements)
     }
 }

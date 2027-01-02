@@ -10,6 +10,8 @@
   (`AppSettings.backupOffByReset`). A switch the reset could still read as off was the owner's, and stays plain. Since
   2026-12-23 (the developer) Settings says it in amber too: "Backup off" on its iCloud row, and the triangle beside the
   page's switch.
+- **Extended by ADR 0141** (1.18, BACKLOG 290): settings that iOS has lost turn backup off as damaged ones do whose switch can't be read, and Home says so in the
+  same words.
 - **Date:** 2026-10-17
 
 ## Context

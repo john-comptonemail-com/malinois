@@ -145,15 +145,14 @@ final class Item265ArmTapCheckTests: XCTestCase {
         phone.engine.disarm()
     }
 
-    /// Control: no check on the free tier, with backup off, or with no verified account.
-    func testControlNoCheckOnTheFreeTierWithBackupOffOrUnverified() async throws {
-        let free = try await Rig.phone(pro: false)
+    /// Control: no check with backup off, or with no verified account.
+    func testControlNoCheckWithBackupOffOrUnverified() async throws {
         let backupOff = try await Rig.phone { $0.cloudBackup = false }
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         let unverifiedGrant = CloudEnrollment(file: root.appendingPathComponent("unverified/state.json"),
                                               authenticate: { _ in true })
         let unverified = try await Rig.phone(enrollment: unverifiedGrant)
-        for (name, phone) in [("free", free), ("backup off", backupOff), ("not verified", unverified)] {
+        for (name, phone) in [("backup off", backupOff), ("not verified", unverified)] {
             phone.engine.beginArming()
             await settle()
             XCTAssertTrue(phone.checks.saved.isEmpty, name)
@@ -313,8 +312,43 @@ final class Item265ArmTapCheckTests: XCTestCase {
         }
     }
 
+    /// iCloud gave the check no answer: the list says so, where it would have said "Nothing to fix.", which reads as "your evidence will get out" (118U-15). It goes with the
+    /// next arm, whose check lands, and any other line on iCloud says enough by itself. Red: "Nothing to fix.".
+    func testACheckWithNoAnswerIsSaidOnTheList() async throws {
+        let line = "The iCloud check failed. Uploads and alerts may have to wait."
+        let phone = try await Rig.phone()
+        phone.cloud.armCheckDeadlineForTesting = 0.3
+        let gate = Item265Gate()
+        phone.checks.saveGate = gate
+        defer { gate.open() }
+        func says() -> Bool { ArmCheck.lines(phone.engine.armCheckInput).map(\.text).contains(line) }
+        phone.engine.beginArming()
+        XCTAssertFalse(says(), "not while it is out")
+        let said = await Rig.waitUntil(timeout: 5) { !phone.engine.iCloudCheckingAtArm && says() }
+        XCTAssertTrue(said, "\(ArmCheck.lines(phone.engine.armCheckInput).map(\.text))")
+        XCTAssertFalse(ArmCheck.showsNothingToFix(ArmCheck.lines(phone.engine.armCheckInput)))
+        for change: (inout ArmCheck.Input) -> Void in [{ $0.uploadRefused = true }, { $0.online = false }, { $0.backupOn = false }, { $0.accountUnavailable = true }] {
+            var input = phone.engine.armCheckInput
+            change(&input)
+            XCTAssertFalse(ArmCheck.lines(input).map(\.text).contains(line), "another line says why: \(ArmCheck.lines(input).map(\.text))")
+        }
+        for change: (inout ArmCheck.Input) -> Void in [{ $0.alertsOn = false }, { $0.alertSetupOwed = true }] {   // no alert waits: uploads alone (astra-118-15)
+            var input = phone.engine.armCheckInput
+            change(&input)
+            let shown = ArmCheck.lines(input).map(\.text)
+            XCTAssertTrue(shown.contains("The iCloud check failed. Uploads may have to wait.") && !shown.contains(line), "\(shown)")
+        }
+        phone.engine.cancelArming()
+        phone.checks.saveGate = nil   // the next arm's check lands
+        phone.engine.beginArming()
+        let answered = await Rig.waitUntil(timeout: 5) { !phone.engine.iCloudCheckingAtArm }
+        XCTAssertTrue(answered, "a control")
+        XCTAssertFalse(says(), "an earlier arm's check says nothing of this one's")
+        phone.engine.cancelArming()
+    }
+
     /// A record already in iCloud under the same name (`.serverRecordChanged`): nothing noted, no delete. A rejected
-    /// request: the same. Red: no check.
+    /// request: the same. Red: no check. The arming list says that the check failed (astra-118-10). Red: "Nothing to fix.".
     func testASameNameRecordOrAnotherRefusalNotesNothingAndDeletesNothing() async throws {
         for code: CKError.Code in [.serverRecordChanged, .serverRejectedRequest] {
             let phone = try await Rig.phone()
@@ -325,6 +359,11 @@ final class Item265ArmTapCheckTests: XCTestCase {
             XCTAssertEqual(phone.checks.saved.count, 1, "\(code.rawValue)")
             XCTAssertTrue(phone.checks.deleted.isEmpty, "\(code.rawValue): no delete")
             XCTAssertFalse(phone.engine.cloudRefusalShown, "\(code.rawValue): nothing noted")
+            let answered = await Rig.waitUntil(timeout: 5) { !phone.engine.iCloudCheckingAtArm }
+            XCTAssertTrue(answered, "a control")
+            let list = ArmCheck.lines(phone.engine.armCheckInput)
+            XCTAssertTrue(list.map(\.text).contains("The iCloud check failed. Uploads and alerts may have to wait."), "\(code.rawValue): \(list.map(\.text))")
+            XCTAssertFalse(ArmCheck.showsNothingToFix(list), "\(code.rawValue)")
             phone.engine.cancelArming()
         }
     }

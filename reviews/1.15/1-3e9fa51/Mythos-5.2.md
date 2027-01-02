@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Malinois 1.15 (94) at 3e9fa51: the promises, and what breaks each one
 
 Reviewer: Mythos 5.2, in Claude Code on the owner's Mac, 2026-12-11. Brief: `_REVIEW_PROMPT_MYTHOS.md`. Folder: (the review folder). The folder refuses writes from this session, so this report was written in the session's scratch space and is to be copied in as `_REVIEW_REPORT_mythos.md`.

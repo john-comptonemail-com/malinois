@@ -32,8 +32,8 @@ final class Item265ReturnCountingMonitor: SensorMonitor {
 
 @MainActor
 final class Item265LapseCapTests: XCTestCase {
-    /// W18, as approved (the owner, 2026-12-05).
-    static let capWords = "Malinois left the screen again while armed: later times in this armed session are not recorded or "
+    /// W18, in 1.18's words: the later times are counted since (ADR 0134).
+    static let capWords = "Malinois left the screen again while armed: later times in this armed session get no entry of their own and are not "
         + "sent to your other devices or this iPhone's paired Apple Watch, unless Malinois is closed or the iPhone restarts "
         + "during one"
 
@@ -116,7 +116,7 @@ final class Item265LapseCapTests: XCTestCase {
         let sent = phone.saves.attempted("meta-v2-")
         XCTAssertEqual(sent.filter { name in !firstFive.contains { name == "meta-v2-" + $0.id.uuidString } }, [],
                        "no alert past the fifth")
-        XCTAssertEqual(WatchAlertRelay.alerts(for: capEntries(phone), alertsOn: true, proActive: true), [],
+        XCTAssertEqual(WatchAlertRelay.alerts(for: capEntries(phone), alertsOn: true), [],
                        "the entry alerts no watch")
     }
 
@@ -210,7 +210,6 @@ final class Item265LapseCapTests: XCTestCase {
         XCTAssertEqual(lapses(phone).count, 5, "the sixth is not recorded as it happens")
         let relaunched = TestIsolation.track(MonitoringEngine(settings: phone.settings, eventStore: phone.store,
                                                               cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                              entitlements: ProEntitlements(resolvedAs: .trial),
                                                               timing: EngineCharacterizationTests.fastTiming))
         let recorded = await Item265Rig.waitUntil(timeout: 3) { self.lapses(phone).count == 6 }
         XCTAssertTrue(recorded, "the next launch records it")
@@ -226,7 +225,6 @@ final class Item265LapseCapTests: XCTestCase {
         XCTAssertEqual(lapses(phone).count, 1)
         let relaunched = TestIsolation.track(MonitoringEngine(settings: phone.settings, eventStore: phone.store,
                                                               cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                              entitlements: ProEntitlements(resolvedAs: .trial),
                                                               timing: EngineCharacterizationTests.fastTiming))
         try await Task.sleep(nanoseconds: 500_000_000)
         XCTAssertEqual(lapses(phone).count, 1, "its record stands for the kill")
@@ -240,7 +238,7 @@ final class Item265LapseCapTests: XCTestCase {
         let copy = try XCTUnwrap(CloudExfiltrator.stateEvent(from: record), "the copy")
         XCTAssertEqual(copy.stateChange, Event.lapsesCappedKind)
         XCTAssertEqual(copy.sensorSummary, Self.capWords)
-        XCTAssertEqual(WatchAlertRelay.alerts(for: [copy], alertsOn: true, proActive: true), [], "no watch alert")
+        XCTAssertEqual(WatchAlertRelay.alerts(for: [copy], alertsOn: true), [], "no watch alert")
     }
 }
 

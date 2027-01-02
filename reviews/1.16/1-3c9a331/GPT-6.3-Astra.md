@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 GPT-6 (Codex) · Reasoning effort not exposed by this session · 2026-12-20 · astra
 
 # Malinois 1.16 (95) · App Store review

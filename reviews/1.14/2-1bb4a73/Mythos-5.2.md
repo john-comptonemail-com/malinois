@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Malinois 1.14 (92) at 1bb4a73: attacking a guarded phone
 
 Reviewer: Mythos 5.2 (claude-mythos-5-2). Date: 2026-11-19, 15:35 to 16:00.

@@ -60,7 +60,6 @@ final class Item258RoundVTests: XCTestCase {
         let engine: MonitoringEngine
         let store: EventStore
         let settings: AppSettings
-        let entitlements: ProEntitlements
         let camera: FakeCamera
     }
 
@@ -92,9 +91,8 @@ final class Item258RoundVTests: XCTestCase {
         configure(settings)
         let store = EventStore()
         let camera = FakeCamera()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: entitlements,
+                                                          camera: camera,
                                                           timing: timing, thermalState: { .nominal }))
         engine.simulateConnectivityForTesting(online: true)
         engine.simulateGuidedAccessForTesting(on: true)
@@ -103,7 +101,7 @@ final class Item258RoundVTests: XCTestCase {
         engine.settingsWereResetForTesting = false
         engine.freeStorageForTesting = { 50_000_000_000 }
         engine.chargingForTesting = true
-        return Rig(engine: engine, store: store, settings: settings, entitlements: entitlements, camera: camera)
+        return Rig(engine: engine, store: store, settings: settings, camera: camera)
     }
 
     private func waitUntil(timeout: TimeInterval, _ condition: () -> Bool) async -> Bool {
@@ -179,7 +177,6 @@ final class Item258RoundVTests: XCTestCase {
     private func arming(_ rig: Rig) -> some View {
         ArmingView()
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
             .environmentObject(rig.settings)
     }
 
@@ -209,9 +206,11 @@ final class Item258RoundVTests: XCTestCase {
         return Screen(recorder: recorder, host: host, window: window)
     }
 
-    /// The countdown's guidance as shown: it opens with Auto's sentence.
+    /// The countdown's guidance as shown: it opens with Auto's sentence or, since 1.18 with the camera not allowed, with
+    /// the screen's (118U-2).
     private func guidance(_ screen: Screen) -> String? {
-        screen.recorder.shown.first { $0.hasPrefix("On a charger the camera stays warm") }
+        let openings = ["On a charger the camera stays warm", "The screen stays on (black) while armed"]
+        return screen.recorder.shown.first { shown in openings.contains { shown.hasPrefix($0) } }
     }
 
     /// The countdown with Vision and Camera on, Auto, and the camera as `permission` says.

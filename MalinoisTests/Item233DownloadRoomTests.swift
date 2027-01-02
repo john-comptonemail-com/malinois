@@ -145,6 +145,30 @@ final class Item233DownloadRoomTests: XCTestCase {
         XCTAssertTrue(hasFile(try XCTUnwrap(saved), rig), "the new capture stays")
     }
 
+    /// The older photo is named by a set-aside log too, so it doesn't count. That log is deleted while the files are measured: from then on it does, and the download has no
+    /// room. Red: the download was added, and the limit took the older photo for it.
+    func testASetAsideLogDeletedWhileTheFilesAreMeasuredIsNoticed() async throws {
+        let rig = makeRig(budget: 16), older = try await savedPhoto(rig, bytes: 12, minutesAgo: 60)
+        let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
+        try JSONEncoder().encode([older]).write(to: root.appendingPathComponent("events.corrupt-1700000000.json"))
+        rig.store.refreshSetAsideLogs()
+        let aside = try XCTUnwrap(rig.store.setAsideLogs.first)
+        let mirror = merged(rig, cameras: ["front"])
+        try iCloudHands(rig, [("front", try photoFile(bytes: 8))])
+        rig.store.downloadMeasuredForTesting = {
+            guard !rig.store.setAsideLogs.isEmpty else { return }
+            let outcome = await rig.store.deleteSetAsideLog(aside)
+            XCTAssertEqual(outcome, .deleted)
+        }
+        defer { rig.store.downloadMeasuredForTesting = nil }
+        let result = await rig.engine.downloadFullEvidence(for: mirror.id)
+        XCTAssertTrue(rig.store.setAsideLogs.isEmpty, "deleted meanwhile - a control")
+        XCTAssertTrue(result.noRoom, "measured again: 20 bytes would pass 16")
+        await settle(rig)
+        XCTAssertNil(rig.store.events.first { $0.id == mirror.id }?.mediaFilename, "not added")
+        XCTAssertTrue(hasFile(older, rig), "the older photo stays")
+    }
+
     // MARK: - The event's screen, laid out for real
 
     /// "Download full evidence from iCloud" pressed with no room: the screen says so in the owner's words (W1), and not
@@ -156,7 +180,7 @@ final class Item233DownloadRoomTests: XCTestCase {
         try iCloudHands(rig, [("front", try photoFile(bytes: 8))])
         let recorder = OnScreenRecorder()
         let screen = NavigationStack { EventDetailView(event: mirror) }
-            .environmentObject(rig.store).environmentObject(rig.engine).environmentObject(rig.entitlements)
+            .environmentObject(rig.store).environmentObject(rig.engine)
         try await onScreen(screen, recorder) {
             try await waitUntil("the download offered") { recorder.actions[Self.download] != nil }
             XCTAssertFalse(recorder.shown.contains(EventDetailView.downloadNoRoomNote), "not before any download")
@@ -187,19 +211,16 @@ final class Item233DownloadRoomTests: XCTestCase {
     private struct Rig {
         let store: EventStore
         let engine: MonitoringEngine
-        let entitlements: ProEntitlements
     }
 
     private func makeRig(budget: Int64) -> Rig {
         let store = EventStore()
         store.mediaBudgetForTesting = budget
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
         addTeardownBlock { @MainActor in store.drainIOForTesting() }
-        return Rig(store: store, engine: engine, entitlements: entitlements)
+        return Rig(store: store, engine: engine)
     }
 
     /// A photo of this phone's, `bytes` long, saved and named by an event `minutesAgo` old that iCloud has: the size

@@ -144,6 +144,25 @@ final class Item290UploadRunTests: XCTestCase {
         XCTAssertFalse(MonitoringCloudCoordinator.isAsSent(longer, trip), "a trip's end is part of its record")
     }
 
+    /// An interruption goes up as evidence does, and its record carries its end, which is when monitoring began again or was found stopped. One
+    /// whose end changed while it went up is not the one that was sent, after a full send as after a failed first one. A status entry's end is not
+    /// in its record. A guard.
+    func testAnInterruptionThatGetsAnotherEndIsNotTheOneThatWasSent() {
+        let start = Date()
+        func both(_ make: (inout Event) -> Void) -> (sent: Event, now: Event) {
+            var sent = Event(startDate: start, endDate: start, triggeredSensors: [])
+            make(&sent)
+            var now = sent
+            now.endDate = start.addingTimeInterval(600)
+            return (sent, now)
+        }
+        let stop = both { $0.interrupted = true; $0.interruptionCause = InterruptionCause.rebooted.rawValue }, entry = both { $0.stateChange = "covered" }
+        for failed in [false, true] {
+            XCTAssertFalse(MonitoringCloudCoordinator.isAsSent(stop.now, stop.sent, forFailedFact: failed), "an interruption, failed first: \(failed)")
+            XCTAssertTrue(MonitoringCloudCoordinator.isAsSent(entry.now, entry.sent, forFailedFact: failed), "a status entry, failed first: \(failed)")
+        }
+    }
+
     /// Control: two requests in one moment are one run, then one more after it, never two side by side. The first answer
     /// for each record is a refusal, which starts no pass of its own, so the second try is the second run's.
     func testControlTwoRequestsAtOnceAreOneRunThenOneMore() async throws {

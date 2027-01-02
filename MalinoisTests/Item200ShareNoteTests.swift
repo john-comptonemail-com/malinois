@@ -7,9 +7,9 @@
 //  read, with no certified key, and when the making failed after a destination was picked, so a sender could think the
 //  signed evidence went. After a share that completed to a destination that takes files, for this phone's own record, the
 //  event's screen now says it went without the ZIP, and why, until the owner leaves the screen; a cancelled share, a
-//  destination that takes no file, another device's copy and a record this phone never signed show nothing. App Attest
-//  does not run in the Simulator, so the signer's stand-in plays it, as in Item90SignerTests. Written before the code, red
-//  at that commit (against compile-only stubs).
+//  destination that takes no file and another device's copy show nothing. A record this phone never signed has its line
+//  since 1.18. App Attest does not run in the Simulator, so the signer's stand-in plays it, as in Item90SignerTests.
+//  Written before the code, red at that commit (against compile-only stubs).
 //
 
 import DeviceCheck
@@ -36,17 +36,20 @@ final class Item200ShareNoteTests: XCTestCase {
 
     // MARK: - The line
 
-    /// The two lines, as the owner approved them.
+    /// The lines, as the owner approved them.
     func testTheLinesSayWhatTheOwnerApproved() {
         XCTAssertEqual(ShareNote.noCertifiedKey, "Sent without the signed evidence ZIP: Apple has not certified this iPhone's "
                        + "signing key yet, which needs a network connection. Share again once it is online.")
         XCTAssertEqual(ShareNote.notMade, "Sent without the signed evidence ZIP: Malinois could not make it just now. Share again later.")
+        XCTAssertEqual(ShareNote.notSigned, "Sent without the signed evidence ZIP: this event isn't signed.")
     }
 
-    /// After a completed share to a destination that takes files: the line for no certified key, and the other line when
-    /// the ZIP could not be offered now or its making failed after the destination was picked.
+    /// After a completed share to a destination that takes files: the line for no certified key, the one for an event that this
+    /// iPhone never signed (since 1.18), and the other line when the ZIP could not be offered now or its making failed after the
+    /// destination was picked.
     func testALineAfterACompletedShareThatWentWithoutTheZIP() {
         XCTAssertEqual(line(.noCertifiedKey), ShareNote.noCertifiedKey)
+        XCTAssertEqual(line(.notSigned), ShareNote.notSigned)
         XCTAssertEqual(line(.notNow), ShareNote.notMade)
         XCTAssertEqual(line(.ready, made: false), ShareNote.notMade, "made for the destination picked, and it failed")
         XCTAssertEqual(line(.noCertifiedKey, destination: nil), ShareNote.noCertifiedKey, "a destination iOS does not name")
@@ -58,7 +61,9 @@ final class Item200ShareNoteTests: XCTestCase {
         XCTAssertNil(line(.noCertifiedKey, completed: false), "a share cancelled sent nothing")
         XCTAssertNil(line(.notNow, destination: .saveToCameraRoll), "a destination that takes no file")
         XCTAssertNil(line(.notNow, destination: .copyToPasteboard), "Copy takes no ZIP")
-        XCTAssertNil(line(.notSigned), "a record this phone never signed has no ZIP")
+        XCTAssertNil(line(.notSigned, mirrored: true), "another device's copy is signed by that device, if at all")
+        XCTAssertNil(line(.notSigned, completed: false))
+        XCTAssertNil(line(.notSigned, destination: .saveToCameraRoll), "no ZIP goes there")
         XCTAssertNil(line(.noCertifiedKey, mirrored: true), "another device's copy has none")
         XCTAssertNil(line(.ready, made: true), "the ZIP went")
         XCTAssertNil(line(.ready, made: nil), "not known to have failed")
@@ -118,6 +123,7 @@ final class Item200ShareNoteTests: XCTestCase {
     /// The event's screen (read from the source tree, as built) opens Share with the offer, keeps its bundle and reason
     /// with the sheet, hears the sheet's end, and shows the line.
     func testTheEventScreenShowsTheLineAfterTheShare() throws {
+        try skipWithoutTheRepository()
         let screen = try String(contentsOf: Self.root.appendingPathComponent("Malinois/Views/EventDetailView.swift"), encoding: .utf8)
         XCTAssertTrue(screen.contains("await EvidenceBundleItem.offer(of: current"))
         XCTAssertTrue(screen.contains("completionWithItemsHandler"))

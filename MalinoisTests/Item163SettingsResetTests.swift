@@ -70,7 +70,7 @@ final class Item163SettingsResetTests: XCTestCase {
     private func launch(_ settings: AppSettings) -> (engine: MonitoringEngine, store: EventStore) {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return (engine, store)
     }
@@ -123,7 +123,7 @@ final class Item163SettingsResetTests: XCTestCase {
                                                       deviceName: "iPhone Air")
         XCTAssertEqual(CloudExfiltrator.stateEvent(from: record)?.stateChange, "settingsReset", "read back from iCloud")
         XCTAssertFalse(CloudExfiltrator.disarmSignalWanted(kind: "settingsReset"), "no alert")
-        XCTAssertTrue(WatchAlertRelay.alerts(for: [stateEvent("settingsReset")], alertsOn: true, proActive: true).isEmpty)
+        XCTAssertTrue(WatchAlertRelay.alerts(for: [stateEvent("settingsReset")], alertsOn: true).isEmpty)
     }
 
     // MARK: - codex-10's residual: the app ends before the engine starts
@@ -219,7 +219,7 @@ final class Item163SettingsResetTests: XCTestCase {
             atBirth = UserDefaults.standard.object(forKey: AppSettings.resetPendingKey)
         }
         _ = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                 camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                 camera: FakeCamera(),
                                                  timing: EngineCharacterizationTests.fastTiming))
         store.drainIOForTesting()
         let record = try XCTUnwrap(store.events.first { $0.stateChange == "settingsReset" }, "the reset's record")
@@ -275,7 +275,7 @@ final class Item163SettingsResetTests: XCTestCase {
             cloud.saveAttemptForTesting = { records in sent.add(records) }
             let store = EventStore()
             let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                              camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                              camera: FakeCamera(),
                                                               timing: EngineCharacterizationTests.fastTiming))
             let reset = try XCTUnwrap(store.events.first { $0.stateChange == "settingsReset" }, "the reset's record")
             XCTAssertEqual(reset.keptLocal, true, "marked to stay on this phone: \(blob)")

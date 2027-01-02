@@ -1098,21 +1098,6 @@ final class EventTests: XCTestCase {
                        "sensors stay sorted by raw value, as every other event path does")
     }
 
-    /// The same boundary for the media byte cap, which classifies on the identical
-    /// predicate (`sustainedCount != nil` → `isFlood`) in a separate code path.
-    func testMediaEvictionTreatsFloodStillsAsFloodAtCountOfOne() {
-        let floodID = UUID(), genuineID = UUID()
-        // Newest-first input, so the genuine event is the OLDEST and would go first
-        // under a naive pass. Flood-first ordering must take the flood media instead.
-        let sizes: [(id: UUID, isFlood: Bool, isSynced: Bool, bytes: Int64)] = [
-            (floodID, true, false, 100),   // as produced by an Event with sustainedCount: 1
-            (genuineID, false, false, 100),
-        ]
-        let evict = EventStore.mediaEvictionOrder(sizes: sizes, budget: 100).evict
-        XCTAssertTrue(evict.contains(floodID), "flood media is evicted first")
-        XCTAssertFalse(evict.contains(genuineID), "genuine media survives while flood media remains")
-    }
-
     /// F-01: events captured while the disarm pad was open are marked owner-attributed
     /// (not deleted) once a correct PIN confirms it — the log stays append-only.
     @MainActor
@@ -1131,29 +1116,11 @@ final class EventTests: XCTestCase {
         XCTAssertTrue(store.events.contains { $0.id == theirs.id }, "marking never removes the record")
     }
 
-    /// F-17: the byte-cap eviction drops coalesced flood media before genuine media, so
-    /// a burst of synthetic clips can't evict a real event's photo to stay under budget.
-    /// The flood file is the newest: "oldest first" alone would pick the other two, so only
-    /// the flood rule takes it (test-suite audit, EV37).
-    func testByteCapEvictsFloodMediaBeforeGenuine() {
-        let genuineOld = UUID(), genuineNewer = UUID(), floodNewest = UUID()
-        // Newest-first, each 100 bytes; budget 150 forces freeing ~2 files.
-        let sizes: [(id: UUID, isFlood: Bool, isSynced: Bool, bytes: Int64)] = [
-            (floodNewest,  true,  false, 100),
-            (genuineNewer, false, false, 100),
-            (genuineOld,   false, false, 100),
-        ]
-        let evict = EventStore.mediaEvictionOrder(sizes: sizes, budget: 150).evict
-        XCTAssertTrue(evict.contains(floodNewest), "flood media goes first, even the newest")
-        XCTAssertTrue(evict.contains(genuineOld), "then the oldest genuine, to get under budget")
-        XCTAssertFalse(evict.contains(genuineNewer),
-                       "the newer genuine event's media is preserved although it is older than the flood media")
-    }
+    // A flood's files went before all others until 1.18 (F-17); now they go by their age (`Item290MediaLimitTests.testAHandlingsFilesGoByTheirAge`).
 
     func testByteCapNoEvictionWhenUnderBudget() {
-        let sizes: [(id: UUID, isFlood: Bool, isSynced: Bool, bytes: Int64)] =
-            [(UUID(), true, false, 50), (UUID(), false, true, 50)]
-        XCTAssertTrue(EventStore.mediaEvictionOrder(sizes: sizes, budget: 200).evict.isEmpty)
+        let rows = [EventStore.MediaRow(id: UUID(), bytes: 50), EventStore.MediaRow(id: UUID(), bytes: 50, isInICloud: true)]
+        XCTAssertTrue(EventStore.mediaToRemove(from: rows, budget: 200).removed.isEmpty)
     }
 
     // MARK: - Encrypted-data reset requeue (34.H13)
@@ -1186,28 +1153,25 @@ final class EventTests: XCTestCase {
 
     /// The byte cap treats synced media as a local cache (the cloud holds it; B1 can bring
     /// it back) and pending media as evidence: synced goes first, pending only in a genuine
-    /// storage emergency — and every unsynced discard, a flood file's too (BACKLOG 281's fable-1),
+    /// storage emergency — and every unsynced discard
     /// is reported so the event can record
     /// that its capture was lost BEFORE upload, not silently read as synced later. The synced
-    /// file is the newest: "oldest first" alone would take the pending one, so only the
-    /// synced-first rule spares it (test-suite audit, EV38).
+    /// file is the newest: "oldest first" alone would take a pending one, so only the
+    /// synced-first rule spares them (test-suite audit, EV38).
     func testByteCapEvictsSyncedMediaBeforePendingAndReportsDiscards() {
-        let syncedNewest = UUID(), pendingMid = UUID(), floodOld = UUID()
-        let sizes: [(id: UUID, isFlood: Bool, isSynced: Bool, bytes: Int64)] = [
-            (syncedNewest, false, true,  100),
-            (pendingMid,   false, false, 100),
-            (floodOld,     true,  false, 100),
-        ]
-        // Budget 100: flood + synced free enough — the pending capture survives.
-        let mild = EventStore.mediaEvictionOrder(sizes: sizes, budget: 100)
-        XCTAssertEqual(mild.evict, [floodOld, syncedNewest], "the cloud holds the synced media; the pending capture stays")
-        XCTAssertEqual(mild.discardedBeforeUpload, [floodOld],
-                       "the unsynced flood file is reported for its event's mark; the synced one is a cache")
-        // Budget 0: storage emergency — pending goes too, and IS reported.
-        let emergency = EventStore.mediaEvictionOrder(sizes: sizes, budget: 0)
-        XCTAssertEqual(emergency.evict, [floodOld, syncedNewest, pendingMid])
-        XCTAssertEqual(emergency.discardedBeforeUpload, [floodOld, pendingMid],
-                       "every unsynced file taken is reported, the flood file's and the pending capture's")
+        let syncedNewest = UUID(), pendingMid = UUID(), pendingOld = UUID()
+        let rows = [EventStore.MediaRow(id: syncedNewest, bytes: 100, isInICloud: true), EventStore.MediaRow(id: pendingMid, bytes: 100),
+                    EventStore.MediaRow(id: pendingOld, bytes: 100)]
+        let mild = EventStore.mediaToRemove(from: rows, budget: 200)
+        XCTAssertEqual(mild.removed, [syncedNewest], "the cloud holds the synced media; the pending captures stay")
+        XCTAssertEqual(mild.notInICloud, [], "the synced one is a cache")
+        let more = EventStore.mediaToRemove(from: rows, budget: 100)
+        XCTAssertEqual(more.removed, [syncedNewest, pendingOld], "then the oldest pending one")
+        XCTAssertEqual(more.notInICloud, [pendingOld], "which is reported for its event's mark")
+        // Budget 0: storage emergency — all pending goes too, and IS reported.
+        let emergency = EventStore.mediaToRemove(from: rows, budget: 0)
+        XCTAssertEqual(emergency.removed, [syncedNewest, pendingMid, pendingOld])
+        XCTAssertEqual(emergency.notInICloud, [pendingMid, pendingOld], "every unsynced file taken is reported")
     }
 
     /// Within the incident pool: flood first, then synced, then pending. The separate
@@ -1292,15 +1256,16 @@ final class EventTests: XCTestCase {
         let mirror = UUID()
         var rows: [EventStore.EvictionRow] = [.init(id: mirror, isSynced: true, isMirrored: true)]
         rows += (0..<3).map { _ in .init(id: UUID(), isSynced: true) }   // first-hand, cloud-backed
-        XCTAssertEqual(EventStore.countEvictionOrder(events: rows, incidentCap: 3, auditCap: 100), [mirror],
+        XCTAssertEqual(EventStore.countEvictionOrder(events: rows, incidentCap: 3, auditCap: 100, mirroredIncidentCap: 0), [mirror],
                        "the mirror itself goes — a copy the cloud still holds — never first-hand evidence")
+        XCTAssertEqual(EventStore.countEvictionOrder(events: rows, incidentCap: 3, auditCap: 100), [], "and in one of the places for copies nothing goes")
     }
 
     /// Fourth-pass R3-4, the eviction half: mirrors are copies — the capturing device and
     /// the cloud still hold them, and a re-fetch brings them back — so they evict before
     /// ANY first-hand class. Without this, bulk-inserted future-dated mirrors at cap pushed
     /// out genuine evidence and its local media: iCloud credentials reaching on-device
-    /// evidence, exactly what tier-2 promises they cannot do.
+    /// evidence, exactly what tier-2 promises they cannot do. Asked with none of the places that copies have since 1.18 (ADR 0133): what is beyond them.
     func testCountEvictionTakesMirrorsBeforeAnyFirstHandClass() {
         let newest = UUID(), mirror1 = UUID(), flood = UUID(), synced = UUID(), mirror2 = UUID()
         // Newest-first: a genuine pending capture, then a "fresh" mirror, a flood row,
@@ -1312,16 +1277,16 @@ final class EventTests: XCTestCase {
             .init(id: synced, isSynced: true),
             .init(id: mirror2, isSynced: true, isMirrored: true),
         ]
-        XCTAssertEqual(EventStore.countEvictionOrder(events: rows, incidentCap: 3, auditCap: 100), [mirror2, mirror1],
+        XCTAssertEqual(EventStore.countEvictionOrder(events: rows, incidentCap: 3, auditCap: 100, mirroredIncidentCap: 0), [mirror2, mirror1],
                        "both mirrors go — oldest first — before flood or synced first-hand rows")
-        XCTAssertEqual(EventStore.countEvictionOrder(events: rows, incidentCap: 2, auditCap: 100), [mirror2, mirror1, flood],
+        XCTAssertEqual(EventStore.countEvictionOrder(events: rows, incidentCap: 2, auditCap: 100, mirroredIncidentCap: 0), [mirror2, mirror1, flood],
                        "only once the mirrors are exhausted does the first-hand order resume")
         // A wall of future-dated mirrors above genuine evidence: the genuine rows survive.
         let genuine = UUID()
         var wall: [EventStore.EvictionRow] =
             (0..<4).map { _ in .init(id: UUID(), isSynced: true, isMirrored: true) }   // "newest" fabricated mirrors
         wall.append(.init(id: genuine, isSynced: true))               // the oldest row: real evidence
-        XCTAssertFalse(EventStore.countEvictionOrder(events: wall, incidentCap: 2, auditCap: 100).contains(genuine),
+        XCTAssertFalse(EventStore.countEvictionOrder(events: wall, incidentCap: 2, auditCap: 100, mirroredIncidentCap: 0).contains(genuine),
                        "fabricated mirrors sorted above real evidence must evict themselves, not it")
     }
 
@@ -1375,7 +1340,7 @@ final class EventTests: XCTestCase {
         }
         store.add(Event(startDate: now, endDate: now, triggeredSensors: [], stateChange: "disarmed"))
         let expected = Set(store.events.map(\.id))
-        for _ in 0..<100 {
+        for _ in 0..<500 {   // several saves, each pushed through to the storage: over two seconds on a busy Mac
             if let data = try? Data(contentsOf: log),
                let disk = try? JSONDecoder().decode([Event].self, from: data),
                Set(disk.map(\.id)) == expected { break }
@@ -1383,7 +1348,7 @@ final class EventTests: XCTestCase {
         }
         let disk = try JSONDecoder().decode([Event].self, from: Data(contentsOf: log))
         XCTAssertEqual(Set(disk.map(\.id)), expected, "the new limits must be durably saved")
-        for _ in 0..<100 where FileManager.default.fileExists(atPath: journal.path) {
+        for _ in 0..<500 where FileManager.default.fileExists(atPath: journal.path) {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path),
@@ -1396,8 +1361,8 @@ final class EventTests: XCTestCase {
 
     /// Both budgets stay independent at capacity, including interrupted status rows;
     /// cloud copies in either pool cannot evict owned history or pending captures. Another device's status entries have
-    /// a budget of their own (ADR 0088; item 242's round q): they stay beside a full status history, where they went
-    /// first before; another device's incidents still go first.
+    /// a budget of their own (ADR 0088; item 242's round q), and its events have places beside this phone's (ADR 0133): both stay
+    /// beside full histories, where they went first before.
     @MainActor
     func testFullPoolsRejectMirrorPressureAndKeepPendingIncidentOnNextCapture() throws {
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
@@ -1412,6 +1377,7 @@ final class EventTests: XCTestCase {
                   triggeredSensors: [], interrupted: true)
         }
         try JSONEncoder().encode(incidents + status).write(to: root.appendingPathComponent("events.json"))
+        try Data("[]".utf8).write(to: root.appendingPathComponent(EventStore.seenFileName))   // nobody has read them
         let store = EventStore(switchesForTesting: switches)
         let future = now.addingTimeInterval(86_400)
         let mirrors = (0..<20).map { i in
@@ -1419,15 +1385,14 @@ final class EventTests: XCTestCase {
                   cloudSyncState: .synced, stateChange: i < 10 ? nil : "armed", sourceDevice: "Other phone")
         }
         _ = store.merge(mirrors)
-        let statusCopies = Set(mirrors[10...].map(\.id))
-        XCTAssertEqual(Set(store.events.map(\.id)), Set((incidents + status).map(\.id)).union(statusCopies),
-                       "the incident copies go; the status copies stay, in a budget of their own")
+        let copies = Set(mirrors.map(\.id))
+        XCTAssertEqual(Set(store.events.map(\.id)), Set((incidents + status).map(\.id)).union(copies), "all stay: the copies take no place of this phone's own")
         let capture = Event(startDate: future, endDate: future, triggeredSensors: [.touch])
         store.add(capture)
         let disarm = Event(startDate: future, endDate: future, triggeredSensors: [], stateChange: "disarmed")
         store.add(disarm)
-        XCTAssertEqual(store.events.count, 610)
-        XCTAssertTrue(statusCopies.isSubset(of: Set(store.events.map(\.id))), "another device's status entries stay")
+        XCTAssertEqual(store.events.count, 620)
+        XCTAssertTrue(copies.isSubset(of: Set(store.events.map(\.id))), "another device's events and status entries stay")
         XCTAssertTrue(store.events.contains { $0.id == incidents.last?.id }, "pending evidence outlives synced evidence")
         XCTAssertFalse(store.events.contains { $0.id == incidents[498].id }, "oldest synced incident makes room")
         XCTAssertFalse(store.events.contains { $0.id == status.last?.id }, "only the oldest status makes room for disarm")
@@ -1594,7 +1559,7 @@ final class EventTests: XCTestCase {
             try await Task.sleep(nanoseconds: 20_000_000)
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: journal.path), "every line retired once the log persisted")
-        XCTAssertGreaterThanOrEqual(store.logFullSyncsForTesting, 1, "and the log was synced before they went")
+        XCTAssertGreaterThanOrEqual(store.checkpointsForTesting, 1, "by a checkpoint, which only a save that was pushed through asks for")
     }
 
     func testJournalLinesRoundTripOneEventPerLine() throws {
@@ -2002,6 +1967,20 @@ final class EventTests: XCTestCase {
                           secondaryMediaFilename: "rear.mov", captureFailure: "storageFailed")
         XCTAssertEqual(event.captureFailureMessages,
                        ["Capture issue - the capture could not be written to storage. Saved evidence is available."])
+    }
+
+    /// The camera was busy with an earlier capture, and this event's photo came late, by the one late try: its screen says so, as it does after an
+    /// interruption. An event with that reason and a photo can only have the late one. Without a photo it stays "No photo or clip". Red: "Capture issue - ...
+    /// Saved evidence is available.", which doesn't say that the photo is from later.
+    func testAPhotoThatCameLateAfterABusyCameraIsCalledLate() {
+        var event = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch], captureFailure: "cameraBusy")
+        XCTAssertEqual(event.captureFailureMessages, ["No photo or clip - the camera was still busy with an earlier capture."], "none yet")
+        event.mediaFilename = "late.jpg"
+        XCTAssertEqual(event.captureFailureMessages,
+                       ["The first capture failed - the camera was still busy with an earlier capture. This photo was taken when the camera came back."])
+        event.captureFailure = "captureTimedOut"
+        XCTAssertEqual(event.captureFailureMessages, ["Capture issue - the camera didn't answer in time. Saved evidence is available."],
+                       "a reason with no late try - a control")
     }
 
     func testLegacyManifestOnlyStorageFailureIsNotDescribedAsARetry() {

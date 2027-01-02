@@ -2,7 +2,7 @@
 //  PersistentNoise.swift
 //  Malinois
 //
-//  A noise that goes on, for the Sound tripwire (BACKLOG 290; ADR 0127). Sound follows a room that slowly grows louder, so such a noise trips
+//  A noise that goes on, for the Sound tripwire (ADR 0127). Sound follows a room that slowly grows louder, so such a noise trips
 //  nothing, and it makes Sound less sensitive while it lasts. This says when it is an event of its own. Pure: it is told each reading, and
 //  answers.
 //

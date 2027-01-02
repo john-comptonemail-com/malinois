@@ -378,7 +378,7 @@ final class StoredJSONPathTests: XCTestCase {
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return (engine, store)
     }

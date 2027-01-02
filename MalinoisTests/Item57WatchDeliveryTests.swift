@@ -40,6 +40,7 @@ final class Item57WatchDeliveryTests: XCTestCase {
     /// The watch counts each alert before the link's callback returns, uncounts it once posted, and
     /// ends a wake only through that rule.
     func testTheWatchCountsEachAlertUntilItIsPosted() throws {
+        try skipWithoutTheRepository()
         let delegate = try text("MalinoisWatch/WatchAppDelegate.swift")
         let receive = try XCTUnwrap(delegate.range(of: "didReceiveUserInfo userInfo: [String: Any]) {"))
         let body = delegate[receive.upperBound...].prefix(900)
@@ -75,9 +76,24 @@ final class Item57WatchDeliveryTests: XCTestCase {
 
     /// When it opens, the watch reads its delivered alerts to learn the newest one and its path.
     func testTheWatchReadsItsDeliveredAlertsWhenOpened() throws {
+        try skipWithoutTheRepository()
         let delegate = try text("MalinoisWatch/WatchAppDelegate.swift")
         XCTAssertTrue(delegate.contains("deliveredNotifications()"))
         XCTAssertTrue(delegate.contains("WatchAlertStatus.source(ofNotification:"))
+    }
+
+    /// An alert that is opened is no newer for it: "Last alert" and the way it came stay the newest alert's, by the time each was delivered (118W3-5). The delegate, which
+    /// no test here compiles, hands over that time. Red: an old alert's tap became the last alert, by the clock of the tap.
+    func testAnOlderAlertOpenedLaterIsNotTheLastOne() throws {
+        let older = Date(timeIntervalSinceReferenceDate: 800_000_000), newer = older.addingTimeInterval(600)
+        XCTAssertTrue(WatchAlertStatus.isNewer(older, than: nil), "the first one seen")
+        XCTAssertTrue(WatchAlertStatus.isNewer(newer, than: older))
+        XCTAssertFalse(WatchAlertStatus.isNewer(older, than: newer), "opened later, and older all the same")
+        XCTAssertFalse(WatchAlertStatus.isNewer(newer, than: newer), "the same alert")
+        try skipWithoutTheRepository()
+        let delegate = try text("MalinoisWatch/WatchAppDelegate.swift")
+        XCTAssertTrue(delegate.contains("let (identifier, delivered) = (response.notification.request.identifier, response.notification.date)"))
+        XCTAssertTrue(delegate.contains("self.recordAlertIfNewer(at: delivered, source: WatchAlertStatus.source(ofNotification: identifier))"))
     }
 
     // The late alert's wording (every relayed alert names its event's time, BACKLOG 134) is

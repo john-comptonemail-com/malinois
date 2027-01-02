@@ -174,10 +174,11 @@ final class Item290LensAgainTests: XCTestCase {
     func testVisionReAnchorsOnTheLensChosenAgain() throws {
         let clock = Clock()
         let phone = autoPhone(clock)
-        arm(phone, clock, lying: Self.inTheHand)
-        defer { phone.engine.disarm() }
+        // Before the arm: Vision's wait after the Calibrated card (ADR 0123) has to end by this clock, and by the real one it can lie far ahead, late in a long run.
         let vision = try XCTUnwrap(phone.engine.monitorForTesting(.vision) as? VisionMonitor)
         vision.uptimeForTesting = { clock.now }
+        arm(phone, clock, lying: Self.inTheHand)
+        defer { phone.engine.disarm() }
         func see(_ view: VisionFrame, _ frames: Int) {
             for _ in 0..<frames {
                 clock.now += 0.1

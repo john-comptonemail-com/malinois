@@ -3,7 +3,7 @@
 //  Malinois
 //
 //  What failed in this launch's upload runs, kept for their order. The order itself, and what counts as a failure, are
-//  `UploadRules`' (docs/design/1.17/icloud.md, step 1); the cloud coordinator owns the sweep and holds the marks.
+//  `UploadRules`'; the cloud coordinator owns the sweep and holds the marks.
 //
 
 import Foundation

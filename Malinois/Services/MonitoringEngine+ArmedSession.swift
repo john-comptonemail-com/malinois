@@ -3,8 +3,8 @@
 //  Malinois
 //
 //  The names by which the app asks about the armed session, each a read-only view of the one value the engine keeps
-//  (`armedSession`; BACKLOG 290, ADR 0122), and the comparison of the live session's ID with its two copies when a move is
-//  complete. Kept apart from MonitoringEngine.swift, which sits near the lint size limits.
+//  (`armedSession`; ADR 0122), and the comparison of the live session's ID with its two copies when a move is
+//  complete. Kept apart from MonitoringEngine.swift, which sat near the lint size limits.
 //
 
 import Foundation
@@ -36,25 +36,21 @@ extension MonitoringEngine {
     /// When the live armed session began (nil unless one is live). It survives re-arms after a trigger, so it measures the
     /// whole continuous watch.
     var armedSince: Date? { armedSession.watch?.since }
+    /// For how long it has been armed, as the PIN pad shows it, whatever happens to the iPhone's clock.
+    var armedFor: TimeInterval? { armedSession.watch.map { (lapseNow - $0.liveSince) / .seconds(1) } }
 
     /// The number of the current attempt. An answer to a trip takes it along and compares it before it brings anything back, so
     /// one that is still under way at a disarm never brings back a later session. From the disarm it is the next attempt's.
     var armSession: Int { armedSession.number }
 
-    /// Pro as it answered at the arm, held for the whole armed session, so that an entitlement change mid-watch never
-    /// *downgrades* a live session (paywall spec §5): to the disarm's last step, so that whatever the disarm writes goes where the
-    /// session's other entries went. False with none under way; Test Sensors has an answer of its own (`TestSensorsVisit`), which is
-    /// lent to nothing that goes to iCloud.
-    var armedPro: Bool { armedSession.terms?.pro ?? false }
-
     /// Since when nothing was monitored though the owner had started the countdown: what the arming screens say after a return.
     var notMonitoredSince: Date? { armedSession.terms?.notMonitoredSince }
 
     /// True while the CURRENT arming flow was started automatically after a crash/force-quit recovery (not by the owner).
-    /// Cancelling it requires the PIN (R-04).
+    /// Cancelling it requires the PIN.
     var armWasAutoRecovered: Bool { armedSession.currentTerms?.origin == .automaticReArm }
 
-    /// One-shot lift of the Guided Access requirement (eighth review, M2 — option A). The
+    /// One-shot lift of the Guided Access requirement. The
     /// arming screen's escape button used to flip the STORED setting: an unauthenticated,
     /// unlogged, PERMANENT downgrade available to anyone holding the unlocked phone (arming
     /// is deliberately ungated; disarming is the guarded door). Now the stored setting never

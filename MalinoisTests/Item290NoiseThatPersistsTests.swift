@@ -13,6 +13,11 @@ import XCTest
 final class Item290NoiseThatPersistsTests: XCTestCase {
     /// The developer's words, 2026-12-23.
     private static let row = "Sound, a noise that persists"
+    /// For how long a phone counts as just moved, in seconds: more than any test takes on a slow machine, so the test itself moves the clock past it.
+    private static let justMoved = 100.0
+    /// The longest that the phone may take for an answer, in seconds. A wait ends as soon as the answer is there; four Simulators at once have needed more
+    /// than three seconds for one trip (2026-12-30).
+    private static let atMost = 30.0
 
     override func setUp() {
         super.setUp()
@@ -34,7 +39,8 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
     }
 
     /// Armed in a room at -60 dB with Sound on, and a photo for each trip, unless `configure` says otherwise. Answers the phone and a function that lets
-    /// so many seconds of the room pass, a reading each tenth, with the engine's own work done every five seconds.
+    /// so many seconds of the room pass, a reading each tenth. Every five seconds, and at the end, the phone finishes what it has begun: it watches again, or
+    /// its photo is held, or its clip runs.
     private func armed(_ room: Room, _ configure: (AppSettings) -> Void = { _ in },
                        timing change: (inout EngineTiming) -> Void = { _ in }) throws -> (phone: Item290ArmedPhone, listen: (Double) -> Void) {
         var timing = EngineCharacterizationTests.fastTiming
@@ -54,16 +60,21 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
         audio.deactivateAudioSessionForTesting = {}
         Item290ArmedRig.arm(phone)
         XCTAssertEqual(audio.calibratedBaselineDB, -60, "the calibrated room - a control")
-        let tick = audio.queuedMeterTickForTesting(calibration: false)
+        let tick = audio.queuedMeterTickForTesting(calibration: false), camera = phone.camera
+        func isDone() -> Bool { phone.engine.sessionPhase == .watching || camera.isTakingAStill || camera.clips.count > camera.clipEnds }
         return (phone, { seconds in
             for reading in 1...Int(seconds * 10) {
                 room.now += 0.1
                 tick()
-                if reading.isMultiple(of: 50) { Item290ArmedRig.pump(until: { phone.engine.sessionPhase == .watching }, timeout: 0.3) }
+                if reading.isMultiple(of: 50) { Item290ArmedRig.pump(until: isDone, timeout: Self.atMost) }
             }
-            Item290ArmedRig.pump(until: { phone.engine.sessionPhase == .watching }, timeout: 3)
+            Item290ArmedRig.letRunWhatIsReady()
+            Item290ArmedRig.pump(until: isDone, timeout: Self.atMost)
         })
     }
+
+    /// Whether `answer` comes, however busy the machine is.
+    private func comes(_ answer: () -> Bool) -> Bool { Item290ArmedRig.pump(until: answer, timeout: Self.atMost) }
 
     private func pump(_ seconds: TimeInterval, until condition: () -> Bool) -> Bool { Item290ArmedRig.pump(until: condition, timeout: seconds) }
 
@@ -103,7 +114,7 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
                 let (phone, listen) = try armed(room) {
                     $0.responseMode = mode
                     $0.jammingResponse = true
-                }
+                } timing: { $0.alertDuration = 60 }   // its message stays until the test has looked
                 phone.engine.evidencePushForTesting = { _ in .init(syncState: .localOnly, metaFailureWasInterference: true) }
                 let earlier = incidents(phone).count
                 if networkIsGone {
@@ -144,12 +155,12 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
         room.level = -49
         phone.camera.holdStills = true
         phone.engine.handleTrip(.motion)
-        XCTAssertTrue(Item290ArmedRig.pump(until: { phone.camera.stills.count == 1 }, timeout: 3), "its photo is being taken - a control")
+        XCTAssertTrue(comes { phone.camera.stills.count == 1 }, "its photo is being taken - a control")
         listen(60)
         XCTAssertEqual(incidents(phone).map(\.triggeredSensors), [[.motion]], "the trip's alone")
         XCTAssertNil(incidents(phone).first?.persistentNoise)
         phone.camera.releaseStills()
-        XCTAssertTrue(Item290ArmedRig.pump(until: { phone.engine.sessionPhase == .watching }, timeout: 3), "answered - a control")
+        XCTAssertTrue(comes { phone.engine.sessionPhase == .watching }, "answered - a control")
         listen(5)
         XCTAssertEqual(incidents(phone).map(\.triggeredSensors), [[.motion], [.audio]], "then the noise's")
         XCTAssertEqual(incidents(phone).last?.sustainedCount, nil)
@@ -167,15 +178,38 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
             room.level = -49
             phone.camera.holdStills = true
             listen(45)
-            XCTAssertTrue(pump(3) { phone.camera.stills.count == 1 }, "the noise's photo - a control")
+            XCTAssertTrue(comes { phone.camera.stills.count == 1 }, "the noise's photo - a control")
             XCTAssertEqual(phone.engine.siren.soundRequestsForTesting, 0, "a control")
             phone.engine.handleTrip(sensor)
             phone.camera.releaseStills()
-            XCTAssertTrue(pump(3) { phone.engine.siren.soundRequestsForTesting > 0 }, "the siren of the trip")
+            XCTAssertTrue(comes { phone.engine.siren.soundRequestsForTesting > 0 }, "the siren of the trip")
             XCTAssertEqual(incidents(phone).count, earlier + 1, "one record")
             let event = try XCTUnwrap(incidents(phone).last)
             XCTAssertEqual(event.sensorSummary, words)
             XCTAssertEqual(event.evidenceFacts.contains { $0.key == "persistentNoise" }, sensor != .audio, "its signed facts, \(sensor)")
+            phone.engine.disarm()
+        }
+    }
+
+    /// Sound itself trips during the photo of a noise's event, with a touch or alone. The event is Sound's own from there, by its name and in its signed facts, and no
+    /// noise's any more; that it began as one stays on it, also once it is saved and read again. Red: that went with the noise.
+    func testANoisesEventInWhichSoundTripsKeepsThatItBeganAsANoise() throws {
+        for joins in [[SensorType.audio], [.touch, .audio], [.audio, .touch]] {
+            let room = Room()
+            let (phone, listen) = try armed(room)
+            room.level = -49
+            phone.camera.holdStills = true
+            listen(45)
+            XCTAssertTrue(comes { phone.camera.stills.count == 1 }, "the noise's photo - a control")
+            for sensor in joins { phone.engine.handleTrip(sensor) }
+            phone.camera.releaseStills()
+            XCTAssertTrue(comes { phone.engine.sessionPhase == .watching }, "answered - a control")
+            let event = try XCTUnwrap(incidents(phone).last), saved = try StoredJSON.decode(Event.self, from: JSONEncoder().encode(event))
+            for (what, its) in [("in the log", event), ("read again", saved)] {
+                XCTAssertTrue(its.beganAsANoise, "\(joins), \(what)")
+                XCTAssertNotEqual(its.persistentNoise, true, "it is no noise's event any more, \(joins), \(what)")
+                XCTAssertFalse(its.evidenceFacts.contains { $0.key == "persistentNoise" }, "nor by its signed facts, \(joins), \(what)")
+            }
             phone.engine.disarm()
         }
     }
@@ -219,7 +253,7 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
                 phone.engine.handleTrip(.power)
                 phone.camera.releaseStills()
             }
-            XCTAssertTrue(pump(4) { phone.engine.sessionPhase == .watching }, "answered - a control, \(what)")
+            XCTAssertTrue(comes { phone.engine.sessionPhase == .watching }, "answered - a control, \(what)")
             XCTAssertEqual(incidents(phone).count, earlier + 1, "a control, \(what)")
             XCTAssertEqual(phone.camera.clips.count, mode == .untilClear ? 1 : 0, "a control, \(what)")
             if joined { XCTAssertGreaterThan(motion.restingPlaces, before, what) } else { XCTAssertEqual(motion.restingPlaces, before, what) }
@@ -233,17 +267,18 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
         let cases: [(String, (MonitoringEngine) -> Void)] = [("a trip", { $0.handleTrip(.power) }), ("a wrong PIN", { $0.noteWrongDisarmPIN() })]
         for (what, joins) in cases {
             let room = Room()
-            let (phone, listen) = try armed(room, { $0.captureMode = .untilClear }, timing: { $0.untilClearIdle = 60; $0.untilClearMax = 60 })
+            let (phone, listen) = try armed(room, { $0.captureMode = .untilClear }, timing: { $0.untilClearIdle = 600; $0.untilClearMax = 600 })
             let motion = Item290LatchingMonitor(type: .motion)
             phone.engine.replaceMonitorForTesting(motion)
             let before = motion.restingPlaces
             room.level = -49
             listen(45)
             XCTAssertEqual(phone.camera.clips.count, 1, "its clip - a control, \(what)")
+            _ = pump(0.5) { false }
             XCTAssertEqual(phone.engine.sessionPhase, .responding, "still runs - a control, \(what)")
             XCTAssertEqual(motion.restingPlaces, before, "and leaves the others - a control, \(what)")
             joins(phone.engine)
-            XCTAssertTrue(pump(3) { motion.restingPlaces > before }, "afresh once \(what) has joined")
+            XCTAssertTrue(comes { motion.restingPlaces > before }, "afresh once \(what) has joined")
             XCTAssertEqual(phone.engine.sessionPhase, .responding, "during the clip, \(what)")
             phone.engine.disarm()
         }
@@ -253,13 +288,15 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
     /// Red: it did, and the network's alarm sounded.
     func testItAsksForNoSecondLookAtALostNetwork() throws {
         let room = Room()
-        let (phone, listen) = try armed(room, { $0.jammingResponse = true }, timing: { $0.blackoutDebounce = 0.3; $0.stationaryWindow = 0.8 })
+        let (phone, listen) = try armed(room, { $0.jammingResponse = true }, timing: { $0.blackoutDebounce = 0.3; $0.stationaryWindow = Self.justMoved })
+        var ahead = Duration.zero
+        phone.engine.lapseClockForTesting = { ContinuousClock.now + ahead }
         phone.engine.handleTrip(.motion)
-        XCTAssertTrue(pump(3) { phone.engine.sessionPhase == .watching }, "a trip is answered - a control")
+        XCTAssertTrue(comes { phone.engine.sessionPhase == .watching }, "a trip is answered - a control")
         phone.engine.simulateConnectivityForTesting(online: false)
-        XCTAssertTrue(pump(2) { phone.store.events.contains { $0.stateChange == Event.networkLostKind } }, "looked at - a control")
+        XCTAssertTrue(comes { phone.store.events.contains { $0.stateChange == Event.networkLostKind } }, "looked at - a control")
         XCTAssertNil(phone.engine.escalation, "just moved - a control")
-        _ = pump(1) { false }
+        ahead = .seconds(Self.justMoved + 1)
         room.level = -49
         listen(45)
         XCTAssertEqual(incidents(phone).last?.persistentNoise, true, "its event - a control")
@@ -275,12 +312,12 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
         room.level = -49
         phone.camera.holdStills = true
         listen(45)
-        XCTAssertTrue(pump(3) { phone.camera.stills.count == 1 }, "the noise's photo - a control")
+        XCTAssertTrue(comes { phone.camera.stills.count == 1 }, "the noise's photo - a control")
         phone.engine.simulateConnectivityForTesting(online: false)
         _ = pump(0.6) { false }
         XCTAssertNil(phone.engine.escalation, "not while it is taken - a control")
         phone.camera.releaseStills()
-        XCTAssertTrue(pump(3) { phone.engine.escalation == .blackout }, "after it")
+        XCTAssertTrue(comes { phone.engine.escalation == .blackout }, "after it")
         phone.engine.disarm()
     }
 
@@ -289,25 +326,28 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
     func testALookThatATouchAskedForComesAfterItsPhoto() throws {
         let room = Room()
         let (phone, _) = try armed(room, { $0.jammingResponse = true },
-                                   timing: { $0.blackoutDebounce = 0.3; $0.stationaryWindow = 0.8; $0.sustainedIdleClear = 60; $0.floodCaptureInterval = 60 })
+                                   timing: { $0.blackoutDebounce = 0.3; $0.stationaryWindow = Self.justMoved; $0.sustainedIdleClear = 600; $0.floodCaptureInterval = 600
+                                             $0.floodWindow = 600; $0.networkAlarmDuration = 600 })
+        var ahead = Duration.zero
+        phone.engine.lapseClockForTesting = { ContinuousClock.now + ahead }
         for trip in 1...16 {
             phone.engine.handleTrip(trip == 16 ? .motion : .touch)
-            XCTAssertTrue(pump(3) { phone.engine.sessionPhase == .watching }, "trip \(trip) - a control")
+            XCTAssertTrue(comes { phone.engine.sessionPhase == .watching }, "trip \(trip) - a control")
         }
         XCTAssertNotNil(phone.engine.liveFloodAnchorID, "a flood - a control")
         phone.engine.simulateConnectivityForTesting(online: false)
-        XCTAssertTrue(pump(2) { phone.store.events.contains { $0.stateChange == Event.networkLostKind } }, "looked at - a control")
+        XCTAssertTrue(comes { phone.store.events.contains { $0.stateChange == Event.networkLostKind } }, "looked at - a control")
         XCTAssertNotEqual(phone.engine.escalation, .blackout, "just moved - a control")
-        _ = pump(1) { false }
+        ahead = .seconds(Self.justMoved + 1)
         let taken = phone.camera.stills.count
         phone.camera.holdStills = true
         phone.engine.handleTrip(.touch)
         XCTAssertTrue(phone.engine.tripResponder.handleANoiseThatPersists(), "a noise - a control")
-        XCTAssertTrue(pump(3) { phone.camera.stills.count == taken + 1 }, "its photo - a control")
+        XCTAssertTrue(comes { phone.camera.stills.count == taken + 1 }, "its photo - a control")
         _ = pump(0.4) { false }
         XCTAssertNotEqual(phone.engine.escalation, .blackout, "not while it is taken - a control")
         phone.camera.releaseStills()
-        XCTAssertTrue(pump(3) { phone.engine.escalation == .blackout }, "after it")
+        XCTAssertTrue(comes { phone.engine.escalation == .blackout }, "after it")
         phone.engine.disarm()
     }
 
@@ -315,17 +355,18 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
     /// sound only added its name to the flood's.
     func testItIsNoRecordOfSoundsOwn() throws {
         let room = Room()
-        let (phone, listen) = try armed(room, { $0.enabledSensors.remove(.camera) }, timing: { $0.sustainedIdleClear = 30; $0.floodCaptureInterval = 60 })
+        let (phone, listen) = try armed(room, { $0.enabledSensors.remove(.camera) },
+                                        timing: { $0.floodWindow = 600; $0.sustainedIdleClear = 600; $0.floodCaptureInterval = 600 })
         for trip in 1...16 {
             phone.engine.handleTrip(.motion)
-            XCTAssertTrue(pump(3) { phone.engine.sessionPhase == .watching }, "trip \(trip) - a control")
+            XCTAssertTrue(comes { phone.engine.sessionPhase == .watching }, "trip \(trip) - a control")
         }
         XCTAssertNotNil(phone.engine.liveFloodAnchorID, "a flood - a control")
         room.level = -49
         listen(45)
         XCTAssertEqual(incidents(phone).last?.persistentNoise, true, "its event - a control")
         phone.engine.handleTrip(.audio)
-        XCTAssertTrue(pump(3) { phone.engine.sessionPhase == .watching }, "answered - a control")
+        XCTAssertTrue(comes { phone.engine.sessionPhase == .watching }, "answered - a control")
         let sound = try XCTUnwrap(incidents(phone).last)
         XCTAssertEqual(sound.triggeredSensors, [.audio])
         XCTAssertNil(sound.persistentNoise, "a record of its own")
@@ -335,13 +376,13 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
     /// It began before anybody came: under the owner's own typing it is not marked as theirs, where a trip is. Red: it was.
     func testItIsNeverMarkedAsTheOwners() throws {
         let room = Room()
-        let (phone, listen) = try armed(room, timing: { $0.disarmEntryTimeout = 60; $0.disarmWarningCap = 60 })
+        let (phone, listen) = try armed(room, timing: { $0.disarmEntryTimeout = 600; $0.disarmEntryCeiling = 600; $0.disarmWarningCap = 600 })
         phone.engine.noteDisarmCandidate()
         phone.engine.beginDisarmEntry()
         room.level = -49
         listen(45)
         phone.engine.handleTrip(.motion)
-        XCTAssertTrue(pump(3) { phone.engine.sessionPhase == .watching }, "answered - a control")
+        XCTAssertTrue(comes { phone.engine.sessionPhase == .watching }, "answered - a control")
         phone.engine.disarm()
         XCTAssertEqual(incidents(phone).map(\.triggeredSensors), [[.audio], [.motion]], "a control")
         XCTAssertNil(incidents(phone).first?.ownerAttributed, "the noise's")
@@ -372,7 +413,7 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
         phone.camera.stillError = CameraController.CameraError.captureFailed
         phone.camera.interruptionReasonValue = .anotherApp
         phone.engine.noteWrongDisarmPIN()
-        XCTAssertTrue(pump(3) { phone.engine.sessionPhase == .watching }, "answered - a control")
+        XCTAssertTrue(comes { phone.engine.sessionPhase == .watching }, "answered - a control")
         let pin = try XCTUnwrap(incidents(phone).last?.id)
         XCTAssertEqual(phone.engine.tripResponder.captureRetry?.eventID, pin, "its photo is owed - a control")
         room.level = -49
@@ -399,18 +440,18 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
         phone.camera.stillError = nil
         phone.camera.interruptionReasonValue = nil
         phone.camera.onSessionEvent?(.interruptionEnded)
-        XCTAssertTrue(pump(3) { incidents(phone).last?.mediaFilename != nil }, "and comes")
+        XCTAssertTrue(comes { incidents(phone).last?.mediaFilename != nil }, "and comes")
         XCTAssertEqual(incidents(phone).last?.id, noise.id, "on its own event")
         phone.engine.disarm()
     }
 
-    /// The log is full, its older records are on this iPhone alone, and iCloud has the noise, whose photo is still being taken. A wrong PIN joins it, and "Signal
-    /// loss" needs a place. The noise stays, with the wrong PIN and its photo. Red: it was the one to go, and the wrong PIN with it.
+    /// The log is full, its older records are on this iPhone alone, and iCloud has the noise, whose photo is still being taken. A wrong PIN needs a place, and
+    /// "Signal loss" another. The noise stays, with the typing's Touch and its photo. Red: it was the one to go.
     func testItStaysInAFullLogWhileItsPhotoIsTaken() throws {
         let room = Room()
         let (phone, listen) = try armed(room)
         phone.engine.handleTrip(.motion)
-        XCTAssertTrue(pump(3) { phone.engine.sessionPhase == .watching }, "answered - a control")
+        XCTAssertTrue(comes { phone.engine.sessionPhase == .watching }, "answered - a control")
         phone.store.merge((1...(EventStore.maxIncidentEvents - 2)).map { minutes in
             let at = Date().addingTimeInterval(-86_400 - Double(minutes) * 60)
             return Event(startDate: at, endDate: at, triggeredSensors: [.touch], cloudSyncState: .localOnly)
@@ -427,9 +468,11 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
         XCTAssertTrue(phone.store.events.contains(where: \.isSignalLoss), "a control")
         XCTAssertEqual(incidents(phone).count, EventStore.maxIncidentEvents, "one has gone for it - a control")
         phone.camera.releaseStills()
-        XCTAssertTrue(pump(3) { phone.engine.sessionPhase == .watching }, "answered - a control")
+        XCTAssertTrue(comes { phone.engine.sessionPhase == .watching }, "answered - a control")
         let kept = phone.store.events.first { $0.id == noise.id }
-        XCTAssertEqual(kept?.wrongPINCount, 1, "its event, with the wrong PIN")
+        XCTAssertEqual(kept?.triggeredSensors, [.audio, .touch], "its event, with the typing")
+        XCTAssertNil(kept?.wrongPINCount)
+        XCTAssertEqual(incidents(phone).filter { $0.wrongPINCount == 1 }.count, 1, "and the wrong PIN's own")
         XCTAssertNotNil(kept?.mediaFilename, "and its photo")
         phone.engine.disarm()
     }
@@ -438,7 +481,8 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
     func testItsMessageWaitsForTheTyping() throws {
         let room = Room()
         let (phone, listen) = try armed(room, { $0.responseMode = .alert },
-                                        timing: { $0.alertDuration = 30; $0.disarmEntryTimeout = 60; $0.disarmActivityGrace = 60; $0.disarmWarningCap = 60 })
+                                        timing: { $0.alertDuration = 60; $0.disarmEntryTimeout = 600; $0.disarmEntryCeiling = 600
+                                                  $0.disarmActivityGrace = 600; $0.disarmWarningCap = 600 })
         phone.engine.noteDisarmCandidate()
         phone.engine.beginDisarmEntry()
         phone.engine.noteDisarmActivity()
@@ -447,7 +491,7 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
         XCTAssertEqual(incidents(phone).last?.persistentNoise, true, "its event - a control")
         XCTAssertFalse(phone.engine.alertActive, "it waits")
         phone.engine.endDisarmEntry()
-        XCTAssertTrue(pump(2) { phone.engine.alertActive }, "and comes")
+        XCTAssertTrue(comes { phone.engine.alertActive }, "and comes")
         phone.engine.disarm()
     }
 
@@ -578,10 +622,29 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
         XCTAssertEqual(clip.shareSentence(timestamp: at), "Malinois log entry on \(at): Sound, a noise that persists. Recording: Front 5.0 s.")
         var jolted = noise
         jolted.triggeredSensors = [.motion, .audio]
-        XCTAssertEqual(jolted.shareSentence(timestamp: at), "Malinois tamper event on \(at) - Device motion, Sound triggered.", "a jolt joined it")
+        XCTAssertEqual(jolted.shareSentence(timestamp: at), "Malinois tamper event on \(at) - Device motion triggered during a noise that persists.",
+                       "a jolt joined it")
         var typed = noise
         typed.wrongPINCount = 1
-        XCTAssertTrue(typed.shareSentence(timestamp: at).hasPrefix("Malinois tamper event on \(at) - "), "a wrong PIN joined it")
+        XCTAssertEqual(typed.shareSentence(timestamp: at), "Malinois tamper event on \(at) - Wrong PIN entered during a noise that persists.",
+                       "a wrong PIN joined it")
+    }
+
+    /// What joined a noise is told as in any other event, with Sound left out: the noise is named at the end, once. So it is with two tripwires, with a wrong PIN
+    /// beside one, with a run of trips, and with a clip. Red: "Device motion, Sound triggered", as if a sudden sound had been heard.
+    func testSharedWhatJoinedANoiseIsToldWithoutSound() {
+        func clause(_ sensors: [SensorType], _ change: (inout Event) -> Void = { _ in }) -> String {
+            var event = Event(startDate: Date(), endDate: Date(), triggeredSensors: sensors, cloudSyncState: .pending)
+            event.persistentNoise = true
+            change(&event)
+            return event.shareSentence(timestamp: "3:14 AM")
+        }
+        let during = " during a noise that persists."
+        XCTAssertEqual(clause([.touch, .audio, .motion]), "Malinois tamper event on 3:14 AM - Touch, Device motion triggered" + during)
+        XCTAssertEqual(clause([.motion, .audio]) { $0.wrongPINCount = 2 }, "Malinois tamper event on 3:14 AM - Device motion, wrong PIN entered 2 times" + during)
+        XCTAssertEqual(clause([.motion, .audio]) { $0.sustainedCount = 14 }, "Malinois tamper event on 3:14 AM - Device motion, sustained ×14 triggered" + during)
+        XCTAssertEqual(clause([.motion, .audio]) { ($0.mediaFilename, $0.primaryCamera, $0.primaryDuration) = ("clip.mov", "front", 5) },
+                       "Malinois tamper event on 3:14 AM - Device motion triggered\(during) Recording: Front 5.0 s.")
     }
 
     /// What Sound's switch says of it, in Settings and in Test Sensors (the developer's words, 2026-12-24).
@@ -595,12 +658,12 @@ final class Item290NoiseThatPersistsTests: XCTestCase {
     /// all, as before. Red: Sound's freed them all too.
     func testAJoinedTripOfSoundLeavesTheOtherTripwiresAlone() throws {
         let room = Room()
-        let (phone, _) = try armed(room) { $0.enabledSensors.remove(.camera) }
+        let (phone, _) = try armed(room, { $0.enabledSensors.remove(.camera) }, timing: { $0.floodWindow = 600; $0.sustainedIdleClear = 600 })
         let motion = Item290LatchingMonitor(type: .motion)
         phone.engine.replaceMonitorForTesting(motion)
         for trip in 1...12 {
             phone.engine.handleTrip(.audio)
-            XCTAssertTrue(Item290ArmedRig.pump(until: { phone.engine.sessionPhase == .watching }, timeout: 3), "trip \(trip) - a control")
+            XCTAssertTrue(comes { phone.engine.sessionPhase == .watching }, "trip \(trip) - a control")
         }
         let flood = try XCTUnwrap(incidents(phone).last { $0.sustainedCount != nil }, "a flood - a control")
         let before = motion.restingPlaces

@@ -28,21 +28,19 @@ final class Item279RateRowTests: XCTestCase {
         super.tearDown()
     }
 
-    /// Whatever this iPhone has of Pro, the row is the last, with no value and no warning, and a tap asks iOS once for the
+    /// The row is the last, with no value and no warning, and a tap asks iOS once for the
     /// review page and for nothing else. Red: no such row.
-    func testTheLastRowOpensTheReviewPageWithAndWithoutPro() throws {
-        for status in [ProEntitlements.Status.earlyAccess, .trial, .free, .pro] {
-            var opened: [URL] = []
-            let (shown, frames) = try shownOnScreen(overview(SettingsReadings(), status: status) { opened.append($0) },
-                                                    in: CGSize(width: 402, height: 1_200), then: { recorder in
-                recorder.actions[SettingsView.rateAction]?()
-                return false
-            })
-            XCTAssertTrue(shown.contains(Self.rate), "\(status): \(shown)")
-            XCTAssertEqual(opened, [AppLinks.review], "\(status)")
-            let rows = frames.filter { shown.contains($0.key) && $0.key.hasPrefix("Row: ") }
-            XCTAssertEqual(rows.max { $0.value.minY < $1.value.minY }?.key, Self.rate, "\(status): the last: \(rows)")
-        }
+    func testTheLastRowOpensTheReviewPage() throws {
+        var opened: [URL] = []
+        let (shown, frames) = try shownOnScreen(overview(SettingsReadings()) { opened.append($0) },
+                                                in: CGSize(width: 402, height: 1_200), then: { recorder in
+            recorder.actions[SettingsView.rateAction]?()
+            return false
+        })
+        XCTAssertTrue(shown.contains(Self.rate), "\(shown)")
+        XCTAssertEqual(opened, [AppLinks.review])
+        let rows = frames.filter { shown.contains($0.key) && $0.key.hasPrefix("Row: ") }
+        XCTAssertEqual(rows.max { $0.value.minY < $1.value.minY }?.key, Self.rate, "the last: \(rows)")
         XCTAssertEqual(SettingsView.rateHint, "Opens the App Store and closes Settings.", "VoiceOver's, after the row's name")
     }
 
@@ -67,16 +65,14 @@ final class Item279RateRowTests: XCTestCase {
     // MARK: - Helpers
 
     /// Settings' overview alone, with what iOS says in `readings`; `opened` gets each address it asks iOS to open.
-    private func overview(_ readings: SettingsReadings, status: ProEntitlements.Status = .trial,
-                          opened: @escaping (URL) -> Void) -> some View {
+    private func overview(_ readings: SettingsReadings, opened: @escaping (URL) -> Void) -> some View {
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements(resolvedAs: status)
         let cloud = CloudExfiltrator()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return NavigationStack { SettingsOverview(path: .constant([])) }
-            .environmentObject(settings).environmentObject(cloud).environmentObject(entitlements)
+            .environmentObject(settings).environmentObject(cloud)
             .environmentObject(engine).environmentObject(readings)
             .environment(\.openURL, OpenURLAction { url in
                 opened(url)

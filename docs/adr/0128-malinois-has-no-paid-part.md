@@ -1,6 +1,6 @@
 # ADR 0128: Malinois has no paid part, and no screen names Pro
 
-- **Status:** accepted; supersedes ADR 0009.
+- **Status:** accepted; supersedes ADR 0009. Points 5 to 7 are replaced by ADR 0129 (2026-12-27, 1.18): the check is out of the code.
 - **Date:** 2026-12-24
 
 ## Context

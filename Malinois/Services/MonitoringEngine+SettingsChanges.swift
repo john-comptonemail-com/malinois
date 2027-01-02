@@ -2,7 +2,7 @@
 //  MonitoringEngine+SettingsChanges.swift
 //  Malinois
 //
-//  The four changes Settings makes that iCloud or iOS answers later (BACKLOG 278; `SettingsChanges`): Verify iCloud
+//  The four changes Settings makes that iCloud or iOS answers later (`SettingsChanges`): Verify iCloud
 //  access, iCloud backup, Cross-device alerts and "Free up iCloud space". Each is begun here and goes on whether Settings
 //  stays open or not; one under way is not begun again, whichever Settings asks. Settings shows what is kept here.
 //
@@ -14,7 +14,7 @@ extension MonitoringEngine {
 
     /// Settings' Verify iCloud access: the engine's verification, as the first run's step runs it, and the no-account line
     /// when iCloud named no account before the device check (ADR 0113); not where iOS had none and has one again by the end,
-    /// of which the line would be untrue (full-214).
+    /// of which the line would be untrue.
     func startVerifyInSettings() {
         guard beginSettingsChange(.verify) else { return }
         let wasAbsent = cloud.accountState.isDefinitiveAbsence
@@ -25,9 +25,8 @@ extension MonitoringEngine {
         }
     }
 
-    /// Settings' iCloud backup switch (item 115): off needs fresh device authentication, then the engine records it
-    /// before uploads stop; on needs nothing. The engine changes it only while disarmed, checked again after Face ID
-    /// (item 116).
+    /// Settings' iCloud backup switch: off needs fresh device authentication, then the engine records it
+    /// before uploads stop; on needs nothing. The engine changes it only while disarmed, checked again after Face ID.
     func startCloudBackupChange(_ on: Bool) {
         guard on != settings.cloudBackup, beginSettingsChange(.backup) else { return }
         guard !on else {
@@ -45,24 +44,17 @@ extension MonitoringEngine {
 
     /// Settings' Cross-device alerts switch, which controls the account's subscriptions. Off requires fresh device
     /// authentication; the local preference is saved only after the server confirms, so cancellation changes nothing.
-    /// Without Pro only the preference changes, and where no account is verified (`alertsAreLocal`), off after the same
-    /// authentication.
+    /// Where no account is verified (`alertsAreLocal`), off after the same authentication.
     func startAlertsChange(_ on: Bool) {
         guard beginSettingsChange(.alerts) else { return }
-        guard entitlements.proActive else {
-            settings.notifyOtherDevices = on
-            settings.save()
-            finishSettingsChange(.alerts, line: nil)
-            return
-        }
         Task {
             var local = false
             let landed = await Self.changeCrossDeviceAlerts(
                 to: on, ask: { await NotificationPermission.requestIfUndetermined() },
-                readAgain: { await self.refreshNotificationHealth() },   // the row and Home's line (gemini-4-neon-m2.4, GPT-6-m3.2)
+                readAgain: { await self.refreshNotificationHealth() },   // the row and Home's line
                 change: { on in
                     local = await self.alertsAreLocalNow()
-                    guard local else { return await self.changeCrossDeviceAlerts(on) }   // it answers for the alert setup (GPT-6-m5.6)
+                    guard local else { return await self.changeCrossDeviceAlerts(on) }   // it answers for the alert setup
                     if !on {
                         guard await self.cloud.enrollment.ownerConfirms(SettingsChanges.alertsOffHereReason) else { return false }
                         local = self.alertsAreLocal   // the account back meanwhile: "off" would be the account's
@@ -83,7 +75,7 @@ extension MonitoringEngine {
         }
     }
 
-    /// Pure (unit-tested; full-81): whether the alerts switch is this iPhone's own: no account is verified here, none ever or
+    /// Pure (unit-tested): whether the alerts switch is this iPhone's own: no account is verified here, none ever or
     /// another one seen since, or iOS says that there is none. Then no change of the account's alerts can be made, and a
     /// switch that waited for one could never go off, nor the watch's alerts, which follow it (ADR 0043). A verified
     /// iPhone that only waits for iCloud is not one: its change waits with it.
@@ -105,7 +97,7 @@ extension MonitoringEngine {
 
     /// The switch's change, in its order: turned on, iOS's notification permission asked first if it never was, and the
     /// notifications read again at once (`readAgain`), whatever iCloud then answers, so the row below and Home no longer
-    /// offer "Allow" after the owner's answer (GPT-6-m3.2); then the change in iCloud (`change`). Answers whether it
+    /// offer "Allow" after the owner's answer; then the change in iCloud (`change`). Answers whether it
     /// landed.
     static func changeCrossDeviceAlerts(to enabled: Bool, ask: () async -> Void, readAgain: () async -> Void,
                                         change: (Bool) async -> Bool) async -> Bool {
@@ -116,11 +108,11 @@ extension MonitoringEngine {
         return await change(enabled)
     }
 
-    /// The Manual retention mode's explicit purge (32.R2), Pro only. The 30-day protection floor is enforced by the cloud
+    /// "Free up iCloud space…", the owner's explicit purge. The 30-day protection floor is enforced by the cloud
     /// entry point using server dates, independent of the phone clock. Through `freeUpICloudSpace`, which writes its entry
-    /// in the Event Log (item 235's A10).
+    /// in the Event Log.
     func startCleanUp(monthsOld months: Int) {
-        guard entitlements.proActive, beginSettingsChange(.cleanUp) else { return }
+        guard beginSettingsChange(.cleanUp) else { return }
         Task {
             let result = await freeUpICloudSpace(monthsOld: months)
             finishSettingsChange(.cleanUp, line: SettingsChanges.purgeNote(result), failed: result.failed)
@@ -129,21 +121,24 @@ extension MonitoringEngine {
 
     // MARK: - What is kept of them
 
-    /// The iCloud page is open. An alert setup still owed is tried again: disarmed, nothing else would (full-113).
+    /// The iCloud page is open. An alert setup still owed is tried again: disarmed, nothing else would.
     func iCloudPageOpened() {
         editSettingsChanges { $0.iCloudPageOpened() }
-        if alertSetupOwed { refreshAlertSetup() }
+        if alertSetupOwed { refreshAlertSetup() } else { lookAtTheAlerts(.settingsPage) }
     }
 
     func iCloudPageClosed() { editSettingsChanges { $0.iCloudPageClosed() } }
 
-    /// Settings is told to close, and may take a moment to go: what comes in it from here on has not been seen (mythos-117-4).
+    /// Settings is told to close, and may take a moment to go: what comes in it from here on has not been seen.
     func settingsToldToClose() { editSettingsChanges { $0.settingsToldToClose() } }
 
     /// The result of `change` is on screen: it goes when Settings next closes.
     func sawSettingsChange(_ change: SettingsChanges.Change) { editSettingsChanges { $0.saw(change) } }
 
-    func settingsOpened() { editSettingsChanges { $0.settingsOpened() } }
+    func settingsOpened() {
+        theSettingsAreTheOwners()   // behind the PIN: after a loss, what is there now is what the owner goes on from (ADR 0141)
+        editSettingsChanges { $0.settingsOpened() }
+    }
 
     /// Settings has closed, by Done, a swipe, or Malinois leaving the screen.
     func settingsClosed() {

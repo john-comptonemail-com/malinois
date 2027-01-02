@@ -345,7 +345,7 @@ final class Item290AlarmEndTests: XCTestCase {
             let phone = armed()
             sends(phone) { _ in true }
             let event = phone.store.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion], cloudSyncState: .pending))
-            await phone.engine.exfiltrate(event, as: whose, cloudAllowedOverride: true)
+            await phone.engine.exfiltrate(event, as: whose)
             XCTAssertEqual(isLoud(phone), starts, "\(whose)")
             phone.engine.disarm()
         }

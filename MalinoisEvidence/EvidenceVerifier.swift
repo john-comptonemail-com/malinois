@@ -2,7 +2,7 @@
 //  EvidenceVerifier.swift
 //  MalinoisEvidence
 //
-//  The verifier's rules (BACKLOG item 90): that Apple certified a key in Malinois on a genuine device, that a signature
+//  The verifier's rules: that Apple certified a key in Malinois on a genuine device, that a signature
 //  is that key's over a statement's hash, and what a key's signature counters say about the sequence. The app never
 //  judges a record with these; the Mac verifier does, outside the phone, and the app's tests check them. A rule that
 //  fails says what it found, as a fact: a counter nothing accounts for is "missing", never "tampered"; a verifier that
@@ -44,7 +44,7 @@ enum EvidenceProblem: Error, Equatable, Sendable {
     /// A file the bundle names that is not in it: its path in the bundle.
     case fileMissing(String)
     /// The format the index names, when it is not the format of what the bundle holds: "/2" exactly when the bundle holds
-    /// an unkept statement (ADR 0073's decision 6; item 193's codex-2, the owner's "a"). The label is the phone's word, not
+    /// an unkept statement (ADR 0073's decision 6). The label is the phone's word, not
     /// signed.
     case formatNotAsHeld(String)
 }
@@ -81,6 +81,10 @@ struct EvidenceCertifiedKey: Equatable, Sendable {
     let category: UInt32?
     let bundleVersion: String?
     let statement: EvidenceForm.KeyStatement
+
+    /// Whether the key is a development copy's (ADR 0130): Apple's development environment, or a build of a kind that Malinois
+    /// isn't given out by, which a project can also have certified in the production environment.
+    var isDevelopment: Bool { environment == .development || EvidenceAuthenticatorData.isTheDevelopersOwn(category) }
 }
 
 /// A signature that checks out under its key.
@@ -93,38 +97,38 @@ struct EvidenceSignedEntry: Equatable, Sendable {
     /// The statement signed, when the export carries it; nil when it carries only the statement's hash (another
     /// record's signature, kept so the counters can be accounted for).
     let statement: EvidenceForm.Statement?
+
+    /// Whether a build of a kind that Malinois isn't given out by made the signature (ADR 0130); known from iOS 27 only.
+    var isDevelopment: Bool { EvidenceAuthenticatorData.isTheDevelopersOwn(category) }
 }
 
 /// What one key's signature counters say about the sequence.
 struct EvidenceSequence: Equatable, Sendable {
-    /// A record whose revisions are not all here.
-    struct MissingRevisions: Equatable, Sendable {
-        let id: UUID
-        let revisions: [Int64]
-    }
-
     let keyID: Data
     /// The counters of the key's signatures here, ascending, each once.
     let counters: [UInt32]
     /// Counters before the last one here that are not here, which a retention statement accounts for.
     let retired: [ClosedRange<UInt32>]
+    /// Of those, the ones a statement of the key's own accounts for.
+    let retiredByItself: [ClosedRange<UInt32>]
+    /// The others, by the later key whose statement accounts for them, in the order of the keys' IDs: what another key says,
+    /// which a verifier names as that key's word (ADR 0131).
+    let retiredByLaterKeys: [EvidenceForm.KeyCounters]
     /// Counters before the last one here that are not here, which no retention statement accounts for and an unkept
-    /// statement of the key's own names below its own counter: made by App Attest and not kept by the phone (item 188,
-    /// ADR 0073). Information, not a problem.
+    /// statement of the key's own names below its own counter: made by App Attest and not kept by the phone
+    /// (ADR 0073). Information, not a problem.
     let unkept: [ClosedRange<UInt32>]
     /// Counters before the last one here that are not here, which nothing here accounts for: a fact, not an accusation
     /// (a signature the phone made and did not keep leaves one until its unkept statement names it, and on an earlier key
     /// for good).
     let missing: [ClosedRange<UInt32>]
     /// Counters carried by two different signed statements: App Attest's count went back, as a forced restart can take it, and
-    /// gave them out again (item 205, ADR 0077). Only the key can make either, so neither is forged. Information, not a problem.
+    /// gave them out again (ADR 0077). Only the key can make either, so neither is forged. Information, not a problem.
     let repeated: [UInt32]
+    /// The most signatures one counter carries, each signature once: 2 where the count went back once, and it can more often.
+    let mostAtOneCounter: Int
     /// Counters whose statement an earlier counter had already signed.
     let signedAgain: [UInt32]
-    /// Records whose revision numbers do not rise with their counters.
-    let revisionsOutOfOrder: [UUID]
-    /// Records with revisions below their highest one that are not here.
-    let missingRevisions: [MissingRevisions]
 }
 
 enum EvidenceVerifier {
@@ -137,7 +141,7 @@ enum EvidenceVerifier {
     }
 
     /// As `certify(attestation:statement:appID:roots:)`, for the app whose App ID has the SHA-256 `appIDHash`: what every
-    /// attestation carries, so a verifier can know an app's keys without its team ID (item 90, phase 5).
+    /// attestation carries, so a verifier can know an app's keys without its team ID.
     static func certify(attestation: Data, statement: Data, appIDHash: Data, roots: [Data]) throws -> EvidenceCertifiedKey {
         let object = try EvidenceCBOR.decode(attestation)
         guard let format = object["fmt"]?.textValue else { throw EvidenceProblem.unreadable("an attestation without its format") }
@@ -208,10 +212,10 @@ enum EvidenceVerifier {
     }
 
     /// What the counters of `keyID`'s signatures among `entries` say: the counters here, the gaps a retention statement
-    /// among `entries` accounts for, those the key's own unkept statements name, those nothing accounts for, and each
-    /// record's revisions. A retention statement counts only when signed by the key itself (for the counters before its
-    /// own) or by one of `followers`, the keys that follow it (`followers(of:among:)`); an unkept statement only when
-    /// signed by the key itself, for the counters before its own (item 188, ADR 0073).
+    /// among `entries` accounts for, those the key's own unkept statements name, and those nothing accounts for. A
+    /// retention statement counts only when signed by the key itself (for the counters before its own) or by one of
+    /// `followers`, the keys that follow it (`followers(of:among:)`); an unkept statement only when signed by the key
+    /// itself, for the counters before its own (ADR 0073).
     static func sequence(of entries: [EvidenceSignedEntry], keyID: Data, followers: Set<Data>) -> EvidenceSequence {
         // One signature listed twice is one signature.
         var listed = Set<Signed>()
@@ -234,8 +238,12 @@ enum EvidenceVerifier {
             if UInt64(counter) > next { gaps.append(UInt32(next)...(counter - 1)) }
             next = max(next, UInt64(counter) + 1)
         }
-        let coverage = merged(retiredCounters(of: keyID, in: entries, followers: followers))
-        let named = merged(unkeptCounters(of: keyID, in: entries))
+        var named = retiredCounters(of: keyID, in: entries, followers: followers)
+        let byItself = merged(named.removeValue(forKey: keyID) ?? [])
+        let byLater = named.sorted { $0.key.lexicographicallyPrecedes($1.key) }
+            .map { EvidenceForm.KeyCounters(keyID: $0.key, counters: merged($0.value)) }
+        let coverage = merged(byItself + byLater.flatMap(\.counters))
+        let namedUnkept = merged(unkeptCounters(of: keyID, in: entries))
         var retired: [ClosedRange<UInt32>] = []
         var unkept: [ClosedRange<UInt32>] = []
         var missing: [ClosedRange<UInt32>] = []
@@ -243,20 +251,29 @@ enum EvidenceVerifier {
             let parts = split(gap, by: coverage)
             retired += parts.inside
             for part in parts.outside {
-                let rest = split(part, by: named)
+                let rest = split(part, by: namedUnkept)
                 unkept += rest.inside
                 missing += rest.outside
             }
         }
-        let revisions = revisionReport(own)
-        return EvidenceSequence(keyID: keyID, counters: counters, retired: retired, unkept: unkept, missing: missing, repeated: repeated,
-                                signedAgain: signedAgain, revisionsOutOfOrder: revisions.outOfOrder,
-                                missingRevisions: revisions.missing)
+        // Whose word each retired counter is: the key's own first, then each later key's.
+        let ownWord = retired.map { split($0, by: byItself) }
+        var left = ownWord.flatMap(\.outside)
+        var retiredByLaterKeys: [EvidenceForm.KeyCounters] = []
+        for later in byLater {
+            let parts = left.map { split($0, by: later.counters) }
+            left = parts.flatMap(\.outside)
+            let itsWord = parts.flatMap(\.inside)
+            if !itsWord.isEmpty { retiredByLaterKeys.append(EvidenceForm.KeyCounters(keyID: later.keyID, counters: itsWord)) }
+        }
+        return EvidenceSequence(keyID: keyID, counters: counters, retired: retired, retiredByItself: ownWord.flatMap(\.inside),
+                                retiredByLaterKeys: retiredByLaterKeys, unkept: unkept, missing: missing, repeated: repeated,
+                                mostAtOneCounter: hashesAt.values.map(\.count).max() ?? 0, signedAgain: signedAgain)
     }
 
     /// The P-256 point of the key `keyID`, from its attestation's certificate, when that certificate is for that key; nil
-    /// otherwise. No chain or time is judged: the phone checks its own file's signatures with it before acting on them
-    /// (item 182, codex-1 on ba2e282e), and a bundle's check judges the certification in full.
+    /// otherwise. No chain or time is judged: the phone checks its own file's signatures with it before acting on them,
+    /// and a bundle's check judges the certification in full.
     static func publicKey(ofAttestation attestation: Data, keyID: Data) -> Data? {
         guard let object = try? EvidenceCBOR.decode(attestation),
               let leafDER = object["attStmt"]?["x5c"]?.arrayValue?.first?.bytesValue,
@@ -289,8 +306,9 @@ enum EvidenceVerifier {
     }
 
     /// Whether `chain` (the key's certificate first) holds to one of `roots` at `moment`, by the Security framework's
-    /// basic X.509 rules, with no network fetch.
-    private static func chainHolds(_ chain: [Data], roots: [Data], at moment: Date) -> Bool {
+    /// basic X.509 rules, with no network fetch. False too where macOS gives no answer: the Mac verifier asks it about
+    /// Apple's own root first (`MalinoisVerifier.macOSJudgesCertificates`).
+    static func chainHolds(_ chain: [Data], roots: [Data], at moment: Date) -> Bool {
         let certificates = chain.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
         let anchors = roots.compactMap { SecCertificateCreateWithData(nil, $0 as CFData) }
         // Every certificate given must be one: a root or chain entry that is not is not quietly left out.
@@ -312,11 +330,12 @@ enum EvidenceVerifier {
         return x + y == point.dropFirst()
     }
 
-    /// The counters of `keyID` the retention statements among `entries` name: a statement of one of `followers` may
-    /// retire any, the key's own only those signed before the statement itself, and any other key's none.
+    /// The counters of `keyID` the retention statements among `entries` name, by the key that signed each statement: a
+    /// statement of one of `followers` may retire any, the key's own only those signed before the statement itself, and any
+    /// other key's none.
     private static func retiredCounters(of keyID: Data, in entries: [EvidenceSignedEntry],
-                                        followers: Set<Data>) -> [ClosedRange<UInt32>] {
-        var ranges: [ClosedRange<UInt32>] = []
+                                        followers: Set<Data>) -> [Data: [ClosedRange<UInt32>]] {
+        var ranges: [Data: [ClosedRange<UInt32>]] = [:]
         for entry in entries {
             guard case .retention(let retention)? = entry.statement else { continue }
             let own = entry.keyID == keyID
@@ -324,10 +343,12 @@ enum EvidenceVerifier {
             for retired in retention.retired where retired.keyID == keyID {
                 for range in retired.counters {
                     guard own else {
-                        ranges.append(range)
+                        ranges[entry.keyID, default: []].append(range)
                         continue
                     }
-                    if entry.counter > range.lowerBound { ranges.append(range.lowerBound...min(range.upperBound, entry.counter - 1)) }
+                    if entry.counter > range.lowerBound {
+                        ranges[keyID, default: []].append(range.lowerBound...min(range.upperBound, entry.counter - 1))
+                    }
                 }
             }
         }
@@ -335,7 +356,7 @@ enum EvidenceVerifier {
     }
 
     /// The counters of `keyID` its own unkept statements among `entries` name, each below the statement's own counter
-    /// (item 188, ADR 0073): no other key's statement names them, a key that follows it included.
+    /// (ADR 0073): no other key's statement names them, a key that follows it included.
     private static func unkeptCounters(of keyID: Data, in entries: [EvidenceSignedEntry]) -> [ClosedRange<UInt32>] {
         entries.flatMap { entry -> [ClosedRange<UInt32>] in
             guard entry.keyID == keyID, case .unkept(let unkept)? = entry.statement else { return [] }
@@ -345,7 +366,7 @@ enum EvidenceVerifier {
         }
     }
 
-    /// Ranges sorted, with overlapping and touching ones joined: the signer keeps its keys' counters so too (item 188).
+    /// Ranges sorted, with overlapping and touching ones joined: the signer keeps its keys' counters so too.
     static func merged(_ ranges: [ClosedRange<UInt32>]) -> [ClosedRange<UInt32>] {
         var joined: [ClosedRange<UInt32>] = []
         for range in ranges.sorted(by: { $0.lowerBound < $1.lowerBound }) {
@@ -377,26 +398,4 @@ enum EvidenceVerifier {
     /// The highest revision whose missing predecessors are listed: a genuine phone's are a handful; a statement naming
     /// more is reported only this far.
     static let revisionsListed: Int64 = 10_000
-
-    /// Records whose revisions do not rise with their counters, and those missing a revision below their highest.
-    private static func revisionReport(_ own: [EvidenceSignedEntry])
-        -> (outOfOrder: [UUID], missing: [EvidenceSequence.MissingRevisions]) {
-        var revisions: [UUID: [(counter: UInt32, revision: Int64)]] = [:]
-        for entry in own {
-            if case .record(let record)? = entry.statement {
-                revisions[record.id, default: []].append((entry.counter, record.revision))
-            }
-        }
-        var outOfOrder: [UUID] = []
-        var missing: [EvidenceSequence.MissingRevisions] = []
-        for (id, list) in revisions {
-            let ordered = list.sorted { $0.counter < $1.counter }
-            if zip(ordered, ordered.dropFirst()).contains(where: { $0.revision >= $1.revision }) { outOfOrder.append(id) }
-            let present = Set(list.map(\.revision))
-            let highest = max(1, min(present.max() ?? 1, revisionsListed))
-            let absent = (1..<highest).filter { !present.contains($0) }
-            if !absent.isEmpty { missing.append(EvidenceSequence.MissingRevisions(id: id, revisions: absent)) }
-        }
-        return (outOfOrder.sorted { $0.uuidString < $1.uuidString }, missing.sorted { $0.id.uuidString < $1.id.uuidString })
-    }
 }

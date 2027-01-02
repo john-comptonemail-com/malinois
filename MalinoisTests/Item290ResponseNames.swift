@@ -55,11 +55,11 @@ extension MonitoringEngine {
 
     /// A full send by a test, as a trip's own, no alarm having run out.
     @discardableResult
-    func exfiltrate(_ event: Event, cloudAllowedOverride: Bool? = nil, disarmSignal: Bool = true) async -> Bool {
-        await exfiltrate(event, as: .ofATrip(after: 0), cloudAllowedOverride: cloudAllowedOverride, disarmSignal: disarmSignal)
+    func exfiltrate(_ event: Event, disarmSignal: Bool = true) async -> Bool {
+        await exfiltrate(event, as: .ofATrip(after: 0), disarmSignal: disarmSignal)
     }
-    func exfiltrateInBackground(_ event: Event, cloudAllowedOverride: Bool? = nil) {
-        exfiltrateInBackground(event, as: .ofATrip(after: 0), cloudAllowedOverride: cloudAllowedOverride)
+    func exfiltrateInBackground(_ event: Event) {
+        exfiltrateInBackground(event, as: .ofATrip(after: 0))
     }
 
     /// What a trip's end does with the warning, as the tests know it.
@@ -142,8 +142,8 @@ extension MonitoringEngine {
 
 extension MonitoringCloudCoordinator {
     @discardableResult
-    func exfiltrate(_ event: Event, cloudAllowedOverride: Bool? = nil, disarmSignal: Bool = true) async -> Bool {
-        await exfiltrate(event, as: .ofATrip(after: 0), cloudAllowedOverride: cloudAllowedOverride, disarmSignal: disarmSignal)
+    func exfiltrate(_ event: Event, disarmSignal: Bool = true) async -> Bool {
+        await exfiltrate(event, as: .ofATrip(after: 0), disarmSignal: disarmSignal)
     }
 }
 
@@ -154,8 +154,8 @@ extension Alarm {
 
 extension MonitoringTripResponder {
     /// The extra photos as a test asks for them: of the armed session that is live now, and of no alarm.
-    func captureBlackoutEvidence(for logged: Event, cloudAllowed: Bool) async {
-        await captureBlackoutEvidence(for: logged, of: nil, in: armSession, cloudAllowed: cloudAllowed)
+    func captureBlackoutEvidence(for logged: Event) async {
+        await captureBlackoutEvidence(for: logged, of: nil, in: armSession)
     }
 
     func captureFloodEvidence(_ sensors: [SensorType], armedSession: String?) async {

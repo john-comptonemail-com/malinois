@@ -102,25 +102,21 @@ final class Item118DownloadOfferTests: XCTestCase {
     private struct Rig {
         let engine: MonitoringEngine
         let store: EventStore
-        let entitlements: ProEntitlements
     }
 
     private func makeRig() -> Rig {
         let settings = AppSettings(alarm: true)
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
-        XCTAssertTrue(entitlements.proActive, "the offer is a Pro feature")
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return Rig(engine: engine, store: store, entitlements: entitlements)
+        return Rig(engine: engine, store: store)
     }
 
     private func detail(_ event: Event, _ rig: Rig) -> some View {
         NavigationStack { EventDetailView(event: event) }
             .environmentObject(rig.store)
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
     }
 
     /// The texts the reporting views of `view` show when it is laid out on a 17 Pro (item 82's

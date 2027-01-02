@@ -2,15 +2,15 @@
 //  OnScreenText.swift
 //  Malinois
 //
-//  What a laid-out screen shows, for the tests that host a real screen (item 120). SwiftUI gives a
+//  What a laid-out screen shows, for the tests that host a real screen. SwiftUI gives a
 //  unit test no accessibility elements, so the text of a notice or badge cannot be read off a
 //  rendered screen; instead each one built with `reportedOnScreen(_:)` tells a recorder in the
 //  environment when it appears and disappears. Likewise a button built with `reportedAction(_:_:)`
 //  hands the recorder its action, for a test to press, and the share sheet tells it what it was
-//  handed (item 90, phase 4); a PIN pad's keys and a dialog iOS draws do the same (item 232).
+//  handed; a PIN pad's keys and a dialog iOS draws do the same.
 //  `reportedAction` takes an action written beside the button's, which can go on working when the button's
 //  does not. `reportedTap(_:)` and `reportedSwitch(_:)` hand over the button's or the switch's own, and
-//  `onPress(_:reportedAs:_:)` lets a test put a finger down on a Touch layer and lift it (BACKLOG 290).
+//  `onPress(_:reportedAs:_:)` lets a test put a finger down on a Touch layer and lift it.
 //  Debug only: in Release the modifiers are the view itself, but for `onPress`, which is then SwiftUI's
 //  `onChange` alone, and nothing else here is compiled.
 //
@@ -18,7 +18,7 @@
 import SwiftUI
 
 extension View {
-    /// Tells a test that lays out this screen that `text` is on it (item 120). Nothing in Release.
+    /// Tells a test that lays out this screen that `text` is on it. Nothing in Release.
     func reportedOnScreen(_ text: String) -> some View {
         #if DEBUG
         modifier(OnScreenReport(text: text))
@@ -28,7 +28,7 @@ extension View {
     }
 
     /// Tells a test that lays out this screen where this part of it is laid out, under `key`, without adding a shown text
-    /// (BACKLOG item 271's B: Home's middle part, so a test can check it is centred when it fits). Nothing in Release.
+    /// (Home's middle part, so a test can check it is centred when it fits). Nothing in Release.
     func reportedFrame(_ key: String) -> some View {
         #if DEBUG
         modifier(OnScreenFrame(key: key))
@@ -38,7 +38,7 @@ extension View {
     }
 
     /// Tells a test that lays out this screen a fact about it that is not drawn, under `fact`, read as a shown text is
-    /// (BACKLOG item 253's T4: whether a PIN pad's caller lets it offer Face ID or Touch ID, which a simulator cannot
+    /// (whether a PIN pad's caller lets it offer Face ID or Touch ID, which a simulator cannot
     /// show). Nothing in Release.
     func reportedFact(_ fact: String) -> some View {
         #if DEBUG
@@ -48,8 +48,8 @@ extension View {
         #endif
     }
 
-    /// Lets a test that lays out this screen press the button `label` names, with `action`, the button's own (item
-    /// 90, phase 4): a unit test has no accessibility elements to activate. Nothing in Release.
+    /// Lets a test that lays out this screen press the button `label` names, with `action`, the button's own:
+    /// a unit test has no accessibility elements to activate. Nothing in Release.
     func reportedAction(_ label: String, _ action: @escaping @MainActor () -> Void) -> some View {
         #if DEBUG
         modifier(OnScreenAction(label: label, action: action))
@@ -58,10 +58,10 @@ extension View {
         #endif
     }
 
-    /// As `reportedAction(_:_:)`, for a button whose action changes while it stays on screen (item 232: a PIN pad's
+    /// As `reportedAction(_:_:)`, for a button whose action changes while it stays on screen (a PIN pad's
     /// keys submit by themselves or wait for ✓ as the pad's state has it). A test presses the action as the screen last
     /// drew it, as a finger would, where `reportedAction` keeps the one the button first appeared with. The button also
-    /// tells where it was last laid out, under `label` (the end look's finding 1 on 1.15's PIN screens: a test checks
+    /// tells where it was last laid out, under `label` (a test checks
     /// that the keys do not move while the owner types). Nothing in Release.
     func reportedActionAsDrawn(_ label: String, _ action: @escaping @MainActor () -> Void) -> some View {
         #if DEBUG
@@ -72,7 +72,7 @@ extension View {
     }
 
     /// Lets a test that lays out this screen press the button `label` names through the button's OWN action, as it was last
-    /// drawn (BACKLOG 290). While the button is greyed there is nothing to press, as for a finger, and `greyedReport(_:)` is
+    /// drawn. While the button is greyed there is nothing to press, as for a finger, and `greyedReport(_:)` is
     /// told. It goes on the button itself, before `buttonStyle(_:)`: the style set after it draws the button as before. Not for
     /// an alert's button, which iOS draws. A test knows a button by its label alone, so two that can follow each other on
     /// screen have a label each. Nothing in Release.
@@ -84,7 +84,7 @@ extension View {
         #endif
     }
 
-    /// As `reportedTap(_:)`, for a switch: a test turns it over through the switch's OWN binding (BACKLOG 290). Greyed, it is
+    /// As `reportedTap(_:)`, for a switch: a test turns it over through the switch's OWN binding. Greyed, it is
     /// told so too, and can still be turned over: what stands behind a greyed switch has a guard of its own, which a test
     /// asks. Nothing in Release.
     func reportedSwitch(_ label: String) -> some View {
@@ -97,7 +97,7 @@ extension View {
 
     /// Runs `action` at the two ends of a press: `down` is the screen's own `GestureState`, on while a finger is down. A test
     /// can't set that state or make a gesture, so it gives the two ends under `label` ("Touch: down", "Touch: up"), and they
-    /// come in by the same `onChange` as a finger's (BACKLOG 290). In Release it is that `onChange` alone.
+    /// come in by the same `onChange` as a finger's. In Release it is that `onChange` alone.
     func onPress(_ down: Bool, reportedAs label: String, _ action: @escaping @MainActor (Bool) -> Void) -> some View {
         #if DEBUG
         modifier(OnScreenPress(down: down, label: label, action: action))
@@ -107,7 +107,7 @@ extension View {
     }
 
     /// Lets a test that lays out this screen choose from a menu iOS draws, which it can't open: each of `choices` under the
-    /// menu's `name` ("Arming delay: 30 sec"), with what choosing it does (item 278). Nothing in Release.
+    /// menu's `name` ("Arming delay: 30 sec"), with what choosing it does. Nothing in Release.
     func reportedChoices(_ name: String, _ choices: [String], _ choose: @escaping @MainActor (String) -> Void) -> some View {
         #if DEBUG
         modifier(OnScreenChoices(name: name, choices: choices, choose: choose))
@@ -117,7 +117,7 @@ extension View {
     }
 
     /// Tells a test that lays out this screen that a dialog iOS draws is up, under `title`, and lets it press the
-    /// dialog's button `label` names, or its Cancel ("Cancel: " and the title) (item 232): a confirmation is not a
+    /// dialog's button `label` names, or its Cancel ("Cancel: " and the title): a confirmation is not a
     /// view, so it neither appears nor can be pressed in a unit test. Either press closes the dialog first, as iOS
     /// does; the button then runs `action`. Nothing in Release.
     func reportedDialog(_ title: String, isPresented: Binding<Bool>, button label: String,
@@ -133,23 +133,29 @@ extension View {
 #if DEBUG
 /// The text of every reporting notice and badge on screen, in the order they appeared, and where each
 /// was last laid out (in the window's coordinates), since appearing is not the same as being visible
-/// (Codex's W1: a badge pushed above the top of the screen still appears). Also the buttons a test may
-/// press, and what each share sheet the screen opened was handed (item 90, phase 4). A PIN pad's keys are
+/// (a badge pushed above the top of the screen still appears). Also the buttons a test may
+/// press, and what each share sheet the screen opened was handed. A PIN pad's keys are
 /// placed too, under their labels, though they are not shown texts.
 @MainActor
 final class OnScreenRecorder {
     private(set) var shown: [String] = []
     private(set) var frames: [String: CGRect] = [:]
     private(set) var actions: [String: @MainActor () -> Void] = [:]
-    /// Every label ever offered, withdrawn or not: a key drawn for an instant and taken away is still here (BACKLOG
-    /// 276's feature 5, item 272: no key shows while Face ID answers).
+    /// Every label ever offered, withdrawn or not: a key drawn for an instant and taken away is still here
+    /// (no key shows while Face ID answers).
     private(set) var offeredEver: Set<String> = []
     /// Every offer in the order it was made, so a test can read what was offered after a moment it marks, where
-    /// `offeredEver` spans the screen's whole life (gpt6.3-astra-f5b7: the keys after each exit of a pad's visit).
+    /// `offeredEver` spans the screen's whole life (the keys after each exit of a pad's visit).
     private(set) var offeredInOrder: [String] = []
     private(set) var shared: [[Any]] = []
 
-    func appeared(_ text: String) { shown.append(text) }
+    /// Every text that ever appeared, withdrawn or not: one that is drawn once and taken away is still here.
+    private(set) var shownInOrder: [String] = []
+
+    func appeared(_ text: String) {
+        shown.append(text)
+        shownInOrder.append(text)
+    }
 
     func disappeared(_ text: String) {
         if let index = shown.firstIndex(of: text) { shown.remove(at: index) }
@@ -168,7 +174,7 @@ final class OnScreenRecorder {
     }
 
     /// Takes `label` back, unless another control has offered it since: where one screen takes another's place (Change PIN's two
-    /// pads, whose keys have the same labels), the new one can come before the old one has gone (BACKLOG 290).
+    /// pads, whose keys have the same labels), the new one can come before the old one has gone.
     func withdrew(_ label: String, by offerer: AnyObject? = nil) {
         if let offerer, let last = offerers[label], last != ObjectIdentifier(offerer) { return }
         actions[label] = nil

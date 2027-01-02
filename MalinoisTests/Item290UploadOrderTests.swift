@@ -211,9 +211,15 @@ final class Item290UploadOrderTests: XCTestCase {
     func testARefusalIsAnAnswerAndATimeoutIsNone() {
         let answers: [CKError.Code] = [.quotaExceeded, .serverRejectedRequest, .permissionFailure, .limitExceeded, .zoneNotFound, .invalidArguments]
         let none: [CKError.Code] = [.networkFailure, .networkUnavailable, .serverResponseLost, .serviceUnavailable, .requestRateLimited,
-                                    .zoneBusy, .accountTemporarilyUnavailable]
+                                    .zoneBusy, .accountTemporarilyUnavailable, .internalError]   // the last: a save that ended without a word on its record
         for code in answers { XCTAssertTrue(CloudExfiltrator.wereAnswered([CKError(code)]), "an answer: \(code.rawValue)") }
         for code in none { XCTAssertFalse(CloudExfiltrator.wereAnswered([CKError(code)]), "no answer: \(code.rawValue)") }
+        // The same inside a partial failure, as CloudKit hands over a record's own error.
+        func inPart(_ code: CKError.Code) -> CKError {
+            CKError(.partialFailure, userInfo: [CKPartialErrorsByItemIDKey: [CKRecord.ID(recordName: "x"): CKError(code)]])
+        }
+        for code in answers { XCTAssertTrue(CloudExfiltrator.wereAnswered([inPart(code)]), "an answer, in part: \(code.rawValue)") }
+        for code in none { XCTAssertFalse(CloudExfiltrator.wereAnswered([inPart(code)]), "no answer, in part: \(code.rawValue)") }
         XCTAssertFalse(CloudExfiltrator.wereAnswered([CKError(.quotaExceeded), CKError(.networkFailure)]), "one save without an answer")
         XCTAssertFalse(CloudExfiltrator.wereAnswered([]), "nothing failed")
     }
@@ -580,7 +586,12 @@ final class Item290UploadOrderTests: XCTestCase {
             let underWay = await Rig.waitUntil(timeout: 5) { phone.saves.attempts.count == 3 }
             XCTAssertTrue(underWay, "three uploads under way")
             XCTAssertEqual(Set(phone.saves.attempts.flatMap { $0 }), underWayNames, "a control: the newest three")
-            if stop == "the account notice" { phone.cloud.noteAccountChanged() } else { phone.settings.cloudBackup = false }
+            if stop == "the account notice" {
+                phone.cloud.accountIdentityForTesting = { nil }   // nobody is signed in yet: named, the account would bring the next run (1.18)
+                phone.cloud.noteAccountChanged()
+            } else {
+                phone.settings.cloudBackup = false
+            }
             gate.open()
             await started.value
             await Rig.waitUntil(timeout: 10) { !phone.engine.pendingSweepActive }

@@ -94,8 +94,7 @@ final class Item57WatchReviewTests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.notifyOtherDevices = true
         var sent: [WatchAlertMessage] = []
-        let relay = WatchAlertRelay(store: store, settings: settings,
-                                    entitlements: ProEntitlements(resolvedAs: .trial), send: { sent.append($0) })
+        let relay = WatchAlertRelay(store: store, settings: settings, send: { sent.append($0) })
         relay.start()
         let meanwhile = event()
         store.add(meanwhile)   // a trip while the log is still sealed: news
@@ -347,6 +346,7 @@ final class Item57WatchReviewTests: XCTestCase {
 
     /// Each held wake gets an expiration handler, and the activation result reaches the rule.
     func testEachHeldWakeCanExpire() throws {
+        try skipWithoutTheRepository()
         let delegate = try text("MalinoisWatch/WatchAppDelegate.swift")
         XCTAssertTrue(delegate.contains("linkTask.expirationHandler"))
         XCTAssertTrue(delegate.contains("activationFailed:"))

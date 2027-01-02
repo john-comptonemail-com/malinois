@@ -53,7 +53,6 @@ final class Item92GuidedAccessScreenTests: XCTestCase {
         settings.requireGuidedAccess = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .free),
                                                           timing: timing))
         engines.append(engine)
         return engine

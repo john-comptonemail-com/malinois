@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Malinois 1.16 (95) — adversarial review report
 
 **Model:** deepseek/deepseek-v4.1-flash-1214 (DeepSeek V4.1 Flash 1214) · **Reasoning effort:** high · **Date:** 20 December 2026

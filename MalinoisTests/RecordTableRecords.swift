@@ -64,7 +64,7 @@ enum TableRecords {
 
     // MARK: - Every fixed kind
 
-    /// The fixed kinds of 1.17, 51. 1.16 had 33: those marked are new in 1.17.
+    /// The fixed kinds of 1.18, 65. 1.16 had 33 and 1.17 had 51: those marked are new since.
     static let fixed = [
         "armed", "disarmed", "gaLifted", "cameraError", "armingCancelled", "armingInterrupted", "thermalSerious", "thermalCritical",
         "soundUnavailable", "soundRestored", "motionStalled", "motionNotBack" /* new */, "reinstalled", "pinChanged",
@@ -77,6 +77,11 @@ enum TableRecords {
         "settingOff.biometricUnlock.changed", /* new */
         "covered", /* and all below: new */ "coversCapped", "voiceOverOn", "voiceOverOnWhileArming", "assistiveTouchOn",
         "assistiveTouchOnWhileArming", "guidedAccessEndedWhileArming", "stayedDisarmed",
+        // New in 1.18.
+        "visionNoPictures", "soundUnavailableRepeatedly", "visionUnavailableRepeatedly", "biometricRefused.log", "biometricRefused.test",
+        "iCloudOffOrSignedOut", "iCloudAvailableAgain", "sirenInterrupted", "sirenInterruptedNoCause", "armingLeftUntouched", "iCloudAlertsOff", "iCloudAlertsPartlyOff",
+        "eventsNotSaved",
+        "newSigningKey",
     ]
     private static let endsOrArms: Set<String> = ["armed", "disarmed", "armingCancelled", "reArmSkipped", "reinstalled"]
 
@@ -93,7 +98,7 @@ enum TableRecords {
 
     /// The settings that a change's kind can name switched on or off, and the values of those set to one.
     static let switched = ["motion", "power", "proximity", "audio", "vision", "camera", "requireGuidedAccess", "otherDeviceAlerts",
-                           "jammingResponse", "biometricUnlock"]
+                           "jammingResponse", "biometricUnlock", "clipAudio" /* new in 1.18 */]
     static let setTo: [(setting: String, values: [String])] = [
         ("responseMode", ["alert", "stealth", "siren"]),
         ("sensitivity.motion", ["low", "medium", "high"]), ("sensitivity.audio", ["low", "medium", "high"]),
@@ -102,6 +107,8 @@ enum TableRecords {
         ("cameraReadiness", ["instant", "auto", "battery"]),
         ("illumination", ["off", "auto", "on"]),
         ("cloudRetention", ["forever", "manual", "months1", "months3", "months6", "months12"]),
+        // New in 1.18.
+        ("cameraPosition", ["front", "rear", "auto", "both"]), ("captureMode", ["photo", "clip", "clip5", "untilClear"]),
     ]
     static let pads = ["log", "settings", "test", "arm", "changePIN", "deleteSetAside", "stopReArm", "resume"]
     /// A hundred years in seconds, the most that a kind's length may say.
@@ -133,6 +140,11 @@ enum TableRecords {
         for purge in ["iCloudMediaPurged", "iCloudMediaAutoPurged"] {
             records += ["1.1.0", "6.37.1", "12.1000000.1"].map { entry("\(purge).\($0)") }
         }
+        // New in 1.18, these two and the clean-ups that were cut off or never confirmed.
+        for away in ["timeAway", "timeAwayBeforeStop"] {
+            records += ["2.1", "6.252", "9.3840", "1000000." + century].map { entry("\(away).\($0)") }
+        }
+        for purge in ["iCloudMediaPurgeStopped", "iCloudMediaPurgeUnconfirmed"] { records += ["1", "6", "12"].map { entry("\(purge).\($0)") } }
         records += ["1", "12", "1000000"].flatMap { [entry("iCloudCopiesMissing." + $0), entry("iCloudCopiesMissing.\($0).backupOff")] }
         records += [entry("restoredFromBackup.0", ["restored": at(0)]),
                     entry("restoredFromBackup.1772000000", ["restored": at(1_772_000_000)]),
@@ -156,6 +168,11 @@ enum TableRecords {
         "iCloudMediaAutoPurged.0.1.0", "iCloudMediaAutoPurged.6.37.2", "iCloudCopiesMissing.", "iCloudCopiesMissing.0",
         "iCloudCopiesMissing.01", "iCloudCopiesMissing.1000001", "iCloudCopiesMissing.5.backupOn", "restoredFromBackup.",
         "restoredFromBackup.-1", "restoredFromBackup.007", "restoredFromBackup.32503680001",
+        "timeAway", "timeAway.", "timeAway.9", "timeAway.1.60", "timeAway.9.0", "timeAway.09.60", "timeAway.9.060", "timeAway.9.60.1",
+        "timeAway.1000001.60", "timeAway.9.3153600001", "timeAwayBeforeStop.1.60", "timeAwayBeforeStop.9", "timeAwayBeforeStop.9.-60",
+        "biometricRefused.", "biometricRefused.settings", "settingSet.cameraPosition.top", "settingSet.captureMode.clip3",
+        "settingSet.clipAudio.on", "iCloudMediaPurgeStopped.", "iCloudMediaPurgeStopped.0", "iCloudMediaPurgeStopped.13",
+        "iCloudMediaPurgeStopped.06", "iCloudMediaPurgeStopped.6.1", "iCloudMediaPurgeUnconfirmed.0", "iCloudMediaPurgeUnconfirmed.13",
     ]
     static var refusedKinds: [TableRecord] { refused.map { entry($0) } }
 
@@ -346,14 +363,21 @@ enum TableRecords {
         let entry = made(lasting: 0, kind: "armed") {
             ($0.armedSession, $0.motionJoltBarMicroG, $0.motionSensitivity, $0.cancelCount) = (session, 900_000, "medium", 3)
             ($0.motionReadings, $0.coverCount) = (1, 3)
+            ($0.soundHadNoReadings, $0.visionHadNoCamera, $0.armedByItself, $0.volumeWentBelowHalf) = (true, true, true, true)
+            ($0.soundWasNotAllowed, $0.motionWasNotAllowed, $0.armedOnBattery) = (true, true, true)
         }
         let stop = made(lasting: 7_200) {
             ($0.interrupted, $0.interruptionCause, $0.armedSession) = (true, "terminated", session)
         }
         let times = ["start": start, "end": start.addingTimeInterval(7_200)]
         let noise = made([.audio]) { ($0.persistentNoise, $0.armedSession) = (true, session) }   // ADR 0127
+        let moved = made([.motion]) {
+            ($0.visionWatchedTheMove, $0.camerasLost, $0.armedSession) = (true, ["front", "rear"], session)
+            ($0.primaryCamera, $0.secondaryCamera) = ("front", "rear")
+        }
         return [TableRecord(name: "every field, a trip", event: trip), TableRecord(name: "every field, a copy", event: copy),
                 TableRecord(name: "every field, a noise that persists", event: noise),
+                TableRecord(name: "every field, a phone that was moved", event: moved),
                 TableRecord(name: "every field, an entry", event: entry), TableRecord(name: "every field, an interruption", event: stop, times: times)]
     }
 

@@ -104,14 +104,17 @@ final class Item290ResponseRulesTests: XCTestCase {
 
     /// 7 phases, a long clip or none, 4 counts of each kind on both sides of each limit, a flood's record open or not, a record of the tripwire's own in the last
     /// minute or none: 896 trips and 14 wrong PINs. Each gets the record it got before, but for change 2: a trip that would join a flood has its own where its
-    /// tripwire had none in the last minute and is not over its own limit. Red: those joined.
+    /// tripwire had none in the last minute and is not over its own limit. Red: those joined. And since 1.18 a wrong PIN during a photo or clip has its own.
+    /// Red: it joined.
     func testEachTripAndWrongPINGetsItsRecord() {
-        var seen: [String: Int] = [:], ofChange2 = 0
+        var seen: [String: Int] = [:], ofChange2 = 0, ofItsOwnNow = 0
         for phase in Self.phases {
             for untilClear in [false, true] {
                 let now = facts(phase, capturingUntilClear: untilClear)
                 let wrongPIN = ResponseTable.kept(.aWrongPINArrives, now).record
-                XCTAssertEqual(wrongPIN, Before.wrongPIN(capturingUntilClear: untilClear, phase: phase), "a wrong PIN at \(phase), a long clip: \(untilClear)")
+                let before = Before.wrongPIN(capturingUntilClear: untilClear, phase: phase)
+                if before == .joinsTheCapture { ofItsOwnNow += 1 }
+                XCTAssertEqual(wrongPIN, before == .joinsTheCapture ? .ofAWrongPIN : before, "a wrong PIN at \(phase), a long clip: \(untilClear)")
                 seen["PIN \(wrongPIN)", default: 0] += 1
                 for facts in 0..<64 {
                     let ofItsTripwire = [1, 10, 11, 40][facts & 3], ofAll = [1, 15, 16, 40][facts >> 2 & 3], inAFlood = facts & 16 != 0, hadItsOwn = facts & 32 != 0
@@ -132,7 +135,8 @@ final class Item290ResponseRulesTests: XCTestCase {
         }
         XCTAssertEqual(seen.values.reduce(0, +), 896 + 14, "every combination - a control")
         XCTAssertEqual(ofChange2, 8, "change 2's: on the armed screen and under the card, 1 and 10 of its own, 16 and 40 in all - a control")
-        XCTAssertEqual(Set(seen.keys), ["PIN none", "PIN joinsTheCapture", "PIN ofAWrongPIN", "trip none", "trip joinsTheCapture", "trip itsOwn",
+        XCTAssertEqual(ofItsOwnNow, 8, "1.18's: while a trip is answered, and in every phase with a long clip - a control")
+        XCTAssertEqual(Set(seen.keys), ["PIN none", "PIN ofAWrongPIN", "trip none", "trip joinsTheCapture", "trip itsOwn",
                                         "trip beginsAFlood", "trip joinsTheFlood"], "every answer is met - a control")
     }
 
@@ -393,7 +397,6 @@ final class Item290ResponseRulesTests: XCTestCase {
         var now: Situation
         var alarm = Alarm()
         var loss: NetworkLoss?
-        private static let start = Date(timeIntervalSince1970: 1_800_000_000)
         private static let now = ContinuousClock.now
 
         mutating func ask(_ moment: ShownMoment) {
@@ -417,8 +420,8 @@ final class Item290ResponseRulesTests: XCTestCase {
             case .somethingJoins: ask(.somethingJoinsTheCapture)
             case .aFloodBegins: ask(.aFloodBegins)
             case .aFloodGoesOn: ask(.aFloodGoesOn)
-            case .theNetworkGoes: if loss == nil { loss = NetworkLoss(since: Self.start) }
-            case .twoSecondsPass: now.noneHasShownForTwoSeconds = loss?.hasLasted(2, at: Self.start.addingTimeInterval(2)) ?? false
+            case .theNetworkGoes: if loss == nil { loss = NetworkLoss(began: Self.now) }
+            case .twoSecondsPass: now.noneHasShownForTwoSeconds = loss?.hasLasted(2, at: Self.now + .seconds(2)) ?? false
             case .itIsGoneForLong: ask(.theNetworkHasBeenGoneForLong)
             case .theNetworkReturns:
                 loss = nil
@@ -527,7 +530,7 @@ final class Item290ResponseRulesTests: XCTestCase {
 
     /// A phone is armed while the network is gone: what an earlier armed session did about the loss is not this one's.
     func testAnArmForgetsWhatWasDoneAboutALoss() {
-        var loss = NetworkLoss(since: Date())
+        var loss = NetworkLoss(began: .now)
         loss.hasHadItsAlarm = true
         loss.isCovered = true
         loss.wasLookedAt = true

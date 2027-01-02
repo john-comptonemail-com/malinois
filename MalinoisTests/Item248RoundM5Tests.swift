@@ -217,7 +217,7 @@ final class Item248RoundM5Tests: XCTestCase {
         XCTAssertFalse(lines.contains(ArmCheck.iCloudFullLine), "the arm check: \(lines)")
         let home = try shownOnScreen(HomeView()
             .environmentObject(rig.engine).environmentObject(rig.settings).environmentObject(cloud)
-            .environmentObject(rig.store).environmentObject(rig.entitlements)).shown
+            .environmentObject(rig.store)).shown
         XCTAssertFalse(home.contains(ArmCheck.iCloudFullLine), "Home: \(home)")
         XCTAssertNil(savedRefusal(), "none saved (since 1.15)")
     }
@@ -377,7 +377,6 @@ final class Item248RoundM5Tests: XCTestCase {
         let engine: MonitoringEngine
         let store: EventStore
         let settings: AppSettings
-        let entitlements: ProEntitlements
         let enrollment: CloudEnrollment
         let enrollmentFile: URL
     }
@@ -476,14 +475,14 @@ final class Item248RoundM5Tests: XCTestCase {
         }
         arm.engine.testAlertWatchReadyForTesting = watch
         arm.engine.testAlertWatchSendForTesting = { message in calls.watchSent.append(message) }
-        let rig = Rig(engine: arm.engine, store: arm.store, settings: arm.settings, entitlements: arm.entitlements,
+        let rig = Rig(engine: arm.engine, store: arm.store, settings: arm.settings,
                       enrollment: enrollment, enrollmentFile: file)
         return (rig, cloud, calls)
     }
 
     /// Round l's rig: no camera or microphone tripwire, the volume and passcode stood in, a minute's countdown.
     private func makeArmRig(cloud: CloudExfiltrator = CloudExfiltrator(), configure: (AppSettings) -> Void = { _ in })
-        -> (engine: MonitoringEngine, store: EventStore, settings: AppSettings, entitlements: ProEntitlements) {
+        -> (engine: MonitoringEngine, store: EventStore, settings: AppSettings) {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
@@ -492,16 +491,15 @@ final class Item248RoundM5Tests: XCTestCase {
         settings.enabledSensors = [.touch, .motion]
         configure(settings)
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         engine.simulateConnectivityForTesting(online: true)
         engine.outputVolumeForTesting = { 1.0 }
         engine.devicePasscodeMissingForTesting = false
         engine.settingsWereResetForTesting = false
-        return (engine, store, settings, entitlements)
+        return (engine, store, settings)
     }
 
     /// An installation whose enrollment file holds bytes that do not decode, Pro, alerts on, iCloud's account ready and
@@ -549,7 +547,7 @@ final class Item248RoundM5Tests: XCTestCase {
     private func settingsScreen(_ rig: Rig, _ cloud: CloudExfiltrator) -> some View {
         SettingsView()
             .environmentObject(rig.settings).environmentObject(cloud)
-            .environmentObject(rig.entitlements).environmentObject(rig.engine)
+            .environmentObject(rig.engine)
             .environmentObject(rig.store).environmentObject(CameraController())
     }
 

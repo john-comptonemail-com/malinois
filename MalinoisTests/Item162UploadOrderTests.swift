@@ -68,7 +68,7 @@ final class Item162UploadOrderTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: policy)
         cloud.accountIdentityForTesting = { "account-A" }
         let enrolled = await cloud.enrollCloudAccess().granted
-        try XCTSkipUnless(enrolled, "the enrollment could not be written")
+        XCTAssertTrue(enrolled, "the enrollment could not be written")
         let fact = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch])
         policy.registerLocalEvent(fact)
         let sent = Sent()
@@ -143,7 +143,6 @@ final class Item162UploadOrderTests: XCTestCase {
         let cloud = CloudExfiltrator()
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         var event = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch])
         store.add(event)

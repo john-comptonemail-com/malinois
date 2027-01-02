@@ -5,9 +5,8 @@
 //  App Attest's authenticator data (WebAuthn's layout): the hash of the App ID, a flags byte, the key's signature
 //  counter, then, in a key's attestation only, the credential (Apple's environment, the key ID and the key), and last
 //  Apple's extensions. From iOS 27 the extensions name the build's channel and version in the attestation and in every
-//  signature; and every signature sets the "credential follows" flag with no credential after it (Phase 0, on the
-//  iPhone Air, iOS 27.0.1), so a signature's data is never read as carrying one. Shared by the app and the Mac verifier
-//  (BACKLOG item 90).
+//  signature; and every signature sets the "credential follows" flag with no credential after it (seen on an
+//  iPhone Air, iOS 27.0.1), so a signature's data is never read as carrying one. Shared by the app and the Mac verifier.
 //
 
 import Foundation
@@ -51,6 +50,18 @@ struct EvidenceAuthenticatorData: Equatable, Sendable {
         return EvidenceAuthenticatorData(appIDHash: header.appIDHash, flags: header.flags, counter: header.counter, environment: nil,
                                          credentialID: nil, credentialKey: nil,
                                          extensions: try extensions(Data(bytes.dropFirst(37)), flags: header.flags))
+    }
+
+    /// The kinds of build on Apple's list (0 to 10) that Malinois is given out by.
+    static let testFlightCategory: UInt32 = 2
+    static let appStoreCategory: UInt32 = 4
+
+    /// Whether a build of the kind `category` is one that Malinois isn't given out by, so one that only its developer can have
+    /// made: every kind on Apple's list but the App Store's and TestFlight's, from Xcode's to the one for registered devices
+    /// (ADR 0130). One that states no kind, as before iOS 27, or a number Apple adds later, is not taken for one.
+    static func isTheDevelopersOwn(_ category: UInt32?) -> Bool {
+        guard let category, category <= 10 else { return false }
+        return category != testFlightCategory && category != appStoreCategory
     }
 
     /// Apple's launch validation category (from iOS 27): how the build was signed, as Apple's list numbers it (2

@@ -64,7 +64,6 @@ final class Item65RegressionTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: camera,
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: timing))
         return Rig(engine: engine, camera: camera, store: store, settings: settings)
     }
@@ -148,6 +147,33 @@ final class Item65RegressionTests: XCTestCase {
                        "the record names the interruption, not 'the camera failed'")
         XCTAssertEqual(rig.camera.stills.count, 2, "one failed shot, one retry")
         rig.engine.disarm()
+    }
+
+    /// The interruption lasts longer than the two minutes in which its photo may be tried again: none is taken once it ends, whichever way the iPhone's clock was set
+    /// meanwhile. Within them it is, the last second included. Red: a photo all the same, since the time was read on the clock that can be set.
+    func testAPhotoIsNotTriedAgainAfterTwoMinutesOnTheSteadyClock() throws {
+        for (seconds, tries) in [(121, 1), (120, 2), (119, 2)] {
+            let rig = makeRig { $0.captureMode = .photo; $0.cameraPosition = .front }
+            rig.camera.warmUpDelay = 0.4
+            rig.camera.stillFailuresRemaining = 1
+            let ahead = Duration.seconds(10_000)   // a clock of the test's own from the start: the photo's time is taken on it too
+            rig.engine.lapseClockForTesting = { ContinuousClock.now + ahead }
+            arm(rig)
+            rig.engine.handleTrip(.motion)
+            XCTAssertTrue(pump(until: { rig.engine.state == .triggered }, timeout: 2), "the response is in flight")
+            pump(until: { false }, timeout: 0.1)
+            rig.camera.onSessionEvent?(.interrupted(.anotherApp))
+            XCTAssertTrue(pump(until: { rig.engine.state == .armed && rig.engine.tripResponder.captureRetry != nil }, timeout: 5), "one may be tried again - a control")
+            let failedAt = try XCTUnwrap(rig.engine.tripResponder.captureRetry?.failedAt)
+            XCTAssertLessThan(ContinuousClock.now + ahead - failedAt, .seconds(60), "on the test's clock")
+            XCTAssertGreaterThanOrEqual(ContinuousClock.now + ahead - failedAt, .zero, "on the test's clock")
+            rig.engine.lapseClockForTesting = { failedAt + .seconds(seconds) }   // it stands: no second of the test's own time counts
+            rig.camera.onSessionEvent?(.interruptionEnded)
+            pump(until: { rig.camera.stills.count == 2 }, timeout: 1.5)
+            XCTAssertEqual(rig.camera.stills.count, tries, "\(seconds) seconds later")
+            XCTAssertNil(rig.engine.tripResponder.captureRetry, "\(seconds) seconds later")
+            rig.engine.disarm()
+        }
     }
 
     // MARK: - BACKLOG 265's group 6, part 9: the iPad's shared screen

@@ -42,7 +42,6 @@ final class Item144MotionStallTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         return Rig(engine: engine, store: store)
@@ -154,7 +153,7 @@ final class Item144MotionStallTests: XCTestCase {
     /// No alert anywhere: iCloud sends no disarm alert for it, and the watch relay sends nothing.
     func testTheRecordRaisesNoAlertOnAnotherDeviceOrTheWatch() {
         XCTAssertFalse(CloudExfiltrator.disarmSignalWanted(kind: "motionStalled"), "no disarm alert through iCloud")
-        XCTAssertTrue(WatchAlertRelay.alerts(for: [stateEvent("motionStalled")], alertsOn: true, proActive: true).isEmpty,
+        XCTAssertTrue(WatchAlertRelay.alerts(for: [stateEvent("motionStalled")], alertsOn: true).isEmpty,
                       "nothing relayed to the watch")
     }
 

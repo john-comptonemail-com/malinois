@@ -2,9 +2,9 @@
 //  FirstArmBriefingView.swift
 //  Malinois
 //
-//  The one-time screen before the first arm (BACKLOG 131): how to disarm, when Guided Access is on for the arm how
-//  to end it, turning Voice Control off (item 144 (e), once for every install), and under Guided Access turning its
-//  Side Button off (item 153, once for every install) and what it keeps the iPhone from doing in an emergency (1.17's W1, once
+//  The one-time screen before the first arm: how to disarm, when Guided Access is on for the arm how
+//  to end it, turning Voice Control off (once for every install), and under Guided Access turning its
+//  Side Button off (once for every install) and what it keeps the iPhone from doing in an emergency (once
 //  for every install). Shown over the Guided Access step once Start countdown has
 //  asked for it; its one button acknowledges what it showed and starts the countdown.
 //
@@ -12,7 +12,7 @@
 import Combine
 import SwiftUI
 
-/// The one-time screen before the first arm (item 131), in the owner's approved wording (`FirstArmBriefing`). Its
+/// The one-time screen before the first arm (`FirstArmBriefing`). Its
 /// text scrolls at any text size, and its button stays in view below it. While a camera runs it shows the REC badge,
 /// in a row of its own, as the arming screens do (guideline 2.5.14).
 struct FirstArmBriefingView: View {
@@ -38,7 +38,7 @@ struct FirstArmBriefingView: View {
                     section(FirstArmBriefing.guidedAccessHeading,
                             [FirstArmBriefing.guidedAccessText, FirstArmBriefing.forgotPasscodeText])
                 }
-                // Right after the way to end Guided Access, which a call for help needs first (W1).
+                // Right after the way to end Guided Access, which a call for help needs first.
                 if parts.emergencyCalls {
                     section(FirstArmBriefing.emergencyCallsHeading, [FirstArmBriefing.emergencyCallsText])
                 }
@@ -48,7 +48,7 @@ struct FirstArmBriefingView: View {
                 if parts.voiceControl {
                     section(FirstArmBriefing.voiceControlHeading, [FirstArmBriefing.voiceControlText])
                 }
-                // Last: the least pressing part before a first arm (the owner, 2026-11-14; item 242's round q).
+                // Last: the least pressing part before a first arm.
                 if parts.noDelete {
                     section(FirstArmBriefing.noDeleteHeading, [FirstArmBriefing.noDeleteText])
                 }

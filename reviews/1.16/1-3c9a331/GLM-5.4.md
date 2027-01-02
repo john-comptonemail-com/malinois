@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 Model: GLM-5.4 (openrouter, z-ai/glm-5.4) | Reasoner: glm | Reasoning effort: not shown to me by the harness, so I cannot state it | Date: 2026-12-20 | A short report from a partial review: work was stopped on the owner's instruction; the alerts audit's result arrived afterwards and is included.
 
 # Review of Malinois 1.16 (95): short report

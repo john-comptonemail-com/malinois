@@ -200,7 +200,7 @@ final class MonitoringArmingFlowTests: XCTestCase {
             camera.holdVideoAccess = true
         }
         let engine = MonitoringEngine(settings: settings, eventStore: store, cloud: cloud, camera: camera,
-            entitlements: ProEntitlements(resolvedAs: .trial), timing: Self.timing,
+            timing: Self.timing,
             protectedDataAvailable: { true }, thermalState: { .nominal })
         let rig = Rig(engine, camera: camera, observations: observations)
         rigs.append(rig)

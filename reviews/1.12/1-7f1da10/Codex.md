@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Codex — independent adversarial review
 
 **Date:** 10 November 2026  

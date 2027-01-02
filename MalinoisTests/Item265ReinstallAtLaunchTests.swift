@@ -66,7 +66,7 @@ final class Item265ReinstallAtLaunchTests: XCTestCase {
 
     /// The launch's services, as `MalinoisApp` builds them, on the test's folder, with the Keychain's answer given.
     private func launch(reinstallSuspected: Bool) -> MalinoisApp.Services {
-        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true),
                                                 relaySend: { _ in }, reinstallSuspected: reinstallSuspected)
         TestIsolation.track(services.engine)
         return services

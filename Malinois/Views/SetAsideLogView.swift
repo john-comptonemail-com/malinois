@@ -2,12 +2,12 @@
 //  SetAsideLogView.swift
 //  Malinois
 //
-//  A set-aside event log's screen and its row in the Event Log (BACKLOG item 122; the owner, 2026-11-07: "as you
-//  recommend, wording approved"). The screen reads the file when it opens and never writes it: the records it could read,
-//  each opening read only, a mark on a record the event log also has, and no iCloud badge on it (item 214), Share of the
+//  A set-aside event log's screen and its row in the Event Log.
+//  The screen reads the file when it opens and never writes it: the records it could read,
+//  each opening read only, a mark on a record the event log also has, and no iCloud badge on it, Share of the
 //  whole file with the photos and clips it names, and Delete, which removes it and at once the photos and clips only it
 //  names. The Event Log opens with the PIN or, where the owner turned that on, a face or finger, and so does this screen;
-//  Delete asks for the PIN itself, every time, and then for a confirmation (item 232: a face or finger opens what is read,
+//  Delete asks for the PIN itself, every time, and then for a confirmation (a face or finger opens what is read,
 //  and deletes nothing).
 //
 
@@ -35,19 +35,24 @@ struct SetAsideLogRow: View {
     }
 }
 
-/// A set-aside log's own screen (item 122's decision 1 (a)): the records it could read, read only; nothing goes back into
-/// the log, so what the phone signed about them stays true.
+/// A set-aside log's own screen: the records it could read, read only. Nothing goes back into the event log from here: a start did that as it set the log
+/// aside (`EventStore.takeBack`), and for a log that an earlier version set aside none does.
 struct SetAsideLogView: View {
-    /// Where the Delete PIN pad's REC row is, for a test (BACKLOG 276's C′).
+    /// Where the Delete PIN pad's REC row is, for a test.
     static let deletePadBadgePlace = "the set-aside log's Delete PIN pad"
+    /// Under what a test presses its Share.
+    static let shareAction = "Share the set-aside log"
+    #if DEBUG
+    /// What a test puts before Share makes the ZIP, which takes a moment only with large clips.
+    static var beforeTheZIPForTesting: (@MainActor () async -> Void)?
+    #endif
 
     let log: SetAsideLog
     @EnvironmentObject private var eventStore: EventStore
     @EnvironmentObject private var engine: MonitoringEngine
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.scenePhase) private var scenePhase
     @State private var reading: SetAsideLog.Reading?
-    /// Delete's steps: its PIN pad, then its confirmation (item 232).
+    /// Delete's steps: its PIN pad, then its confirmation.
     @State private var deleteSteps = SetAsideLogDeleteSteps()
     /// While Delete runs: the screen leaves for the Event Log once it is done.
     @State private var deleting = false
@@ -57,13 +62,17 @@ struct SetAsideLogView: View {
     @State private var sharedZIP: URL?
     /// While Share makes the ZIP, before its sheet opens.
     @State private var preparing = false
+    /// The last Share made no ZIP: the screen says so until the next one.
+    @State private var notShared = false
 
     var body: some View {
         List {
             Section {
-                Text(SetAsideLogWords.explanation)
+                let words = SetAsideLogWords.explanation(itsRecordsAreBack: eventStore.logsReadInPart[log.id] != nil)
+                Text(words)
                     .font(.footnote)
                     .foregroundStyle(.secondary)
+                    .reportedOnScreen(words)
             }
             if let reading {
                 if reading.records.isEmpty {
@@ -97,7 +106,7 @@ struct SetAsideLogView: View {
                         .reportedTap(SetAsideLogWords.deleteButton)
                         .disabled(deleting)
                 } else {
-                    // No Delete while its note could not be saved (ADR 0099's decision 4; the owner's words, W-j1).
+                    // No Delete while its note could not be saved (ADR 0099's decision 4).
                     Text(SetAsideLogWords.deleteUnavailable)
                         .foregroundStyle(.secondary)
                         .reportedOnScreen(SetAsideLogWords.deleteUnavailable)
@@ -105,6 +114,18 @@ struct SetAsideLogView: View {
             }
         }
         .listStyle(.plain)
+        // Above the list and not in it: Share is at the top, and a long log would have scrolled the line away.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if notShared {
+                Label { Text(SetAsideLogWords.notShared).reportedOnScreen(SetAsideLogWords.notShared) }
+                      icon: { Image(systemName: "exclamationmark.triangle").foregroundStyle(.orange) }
+                    .font(.footnote)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal)
+                    .padding(.vertical, 8)
+                    .background(.bar)
+            }
+        }
         .confirmationDialog(SetAsideLogWords.deleteTitle, isPresented: $deleteSteps.confirming, titleVisibility: .visible) {
             Button(SetAsideLogWords.deleteButton, role: .destructive, action: delete)
         } message: {
@@ -125,10 +146,7 @@ struct SetAsideLogView: View {
             .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher, reportedAs: Self.deletePadBadgePlace)
         }
         // Only the background: Control Centre or a call's banner over Malinois closes nothing, as on Home.
-        .onChange(of: scenePhase) { _, phase in
-            guard phase == .background else { return }
-            deleteSteps.malinoisLeftTheScreen()
-        }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in deleteSteps.malinoisLeftTheScreen() }
         .navigationTitle(SetAsideLogWords.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -140,30 +158,39 @@ struct SetAsideLogView: View {
                         Image(systemName: "square.and.arrow.up")
                     }
                     .accessibilityLabel("Share")
+                    .reportedAction(Self.shareAction, startShare)
                 }
             }
         }
         .task(id: log.id) { reading = await Task.detached { [log] in SetAsideLog.read(log) }.value }
         .sheet(item: $sharing, onDismiss: finishShare) { ShareSheet(items: $0.items) }
+        .keepsTheScreenOpen(while: preparing || sharing != nil)
     }
 
     /// Makes the ZIP off the main thread (a log's clips can be large), then opens the sheet with it alone.
     private func startShare() {
         guard sharing == nil, !preparing else { return }
         preparing = true
+        notShared = false
         let mediaDirectory = eventStore.mediaDirectory
         Task {
-            // Not a photo or clip the current log names, nor one a capture still being saved names (item 241's A4,
-            // gpt6-astra-r1 and -m1); no ZIP when what is being saved cannot be read.
+            #if DEBUG
+            await Self.beforeTheZIPForTesting?()
+            #endif
+            // Not a photo or clip the current log names, nor one a capture still being saved names;
+            // no ZIP when what is being saved cannot be read.
             guard let liveMedia = await eventStore.mediaSetAsideShareLeavesOut() else {
-                preparing = false
+                (preparing, notShared) = (false, true)
                 return
             }
             let zip = await Task.detached { [log] in
                 try? SetAsideLogShare.zip(of: log, mediaDirectory: mediaDirectory, liveMedia: liveMedia)
             }.value
             preparing = false
-            guard let zip else { return }
+            guard let zip else {
+                notShared = true
+                return
+            }
             sharedZIP = zip
             sharing = ShareRequest(items: [zip])
         }
@@ -174,15 +201,15 @@ struct SetAsideLogView: View {
         deleteSteps.padHasGone()
     }
 
-    /// Deletes the log, and at once the photos and clips only it names (item 122's decision 3 (a)), then leaves for the Event
+    /// Deletes the log, and at once the photos and clips only it names, then leaves for the Event
     /// Log, which lists what is left, and says so when Delete may have left the log's photos and clips or deleted nothing:
-    /// the store keeps that answer for it (item 227's DS-5). The Delete is the engine's, which writes its status entry
-    /// (item 234): no screen deletes through the store.
+    /// the store keeps that answer for it. The Delete is the engine's, which writes its status entry:
+    /// no screen deletes through the store.
     private func delete() {
         guard !deleting else { return }
         deleting = true
         Task {
-            _ = await engine.deleteSetAsideLog(log)   // the delete and its status entry, one step (item 234)
+            _ = await engine.deleteSetAsideLog(log)   // the delete and its status entry, one step
             deleting = false
             dismiss()
         }

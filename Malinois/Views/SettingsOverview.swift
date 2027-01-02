@@ -2,8 +2,8 @@
 //  SettingsOverview.swift
 //  Malinois
 //
-//  What Settings opens on: a row for each page, with its present value or what is wrong there (BACKLOG item 278; approved by
-//  the owner, 2026-12-21: "Settings - looks good"). `SettingsFacts` holds the rule for what a row may say.
+//  What Settings opens on: a row for each page, with its present value or what is wrong there.
+//  `SettingsFacts` holds the rule for what a row may say.
 //
 
 import SwiftUI
@@ -14,7 +14,6 @@ struct SettingsOverview: View {
     @Binding var path: [SettingsPage]
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var cloud: CloudExfiltrator
-    @EnvironmentObject private var entitlements: ProEntitlements
     @EnvironmentObject private var engine: MonitoringEngine
     @EnvironmentObject private var readings: SettingsReadings
     @ObservedObject private var enrollment = CloudEnrollment.shared
@@ -22,8 +21,7 @@ struct SettingsOverview: View {
     @State private var isShort = false
 
     var body: some View {
-        let facts = SettingsFacts(settings: settings, entitlements: entitlements, engine: engine, readings: readings,
-                                  cloud: cloud, enrollment: enrollment)
+        let facts = SettingsFacts(settings: settings, engine: engine, readings: readings, cloud: cloud, enrollment: enrollment)
         Form {
             Section {
                 row(.tripwires, facts.tripwiresRow)
@@ -56,7 +54,7 @@ struct SettingsOverview: View {
     }
 }
 
-/// The overview's last row (item 279; RULED, 2026-12-21): the App Store's review page for Malinois, on the owner's tap alone.
+/// The overview's last row: the App Store's review page for Malinois, on the owner's tap alone.
 /// Its arrow points out of the app, where the others point to a page; VoiceOver says it in words.
 struct SettingsRateRow: View {
     @Environment(\.openURL) private var openURL
@@ -79,7 +77,7 @@ struct SettingsRateRow: View {
 }
 
 extension SettingsView {
-    /// What VoiceOver says after the row's name (R3): leaving Malinois closes Settings, everything in it saved.
+    /// What VoiceOver says after the row's name: leaving Malinois closes Settings, everything in it saved.
     static let rateHint = "Opens the App Store and closes Settings."
     /// The row, under which a test presses it. Never drawn.
     static let rateAction = "Settings: Rate Malinois"

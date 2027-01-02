@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # GPT-6.2 Astra · November 25, 2026
 
 Independent review of Malinois 1.14 (92), snapshot `a8ef135`. I wrote and ran eight focused tests against a scratch copy of the app on a private iPhone 17 Pro simulator running iOS 27.0. Each test passed by reproducing the behavior described below. These are the counts from Xcode's result summaries.

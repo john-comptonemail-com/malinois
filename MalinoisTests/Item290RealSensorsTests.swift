@@ -50,14 +50,16 @@ enum IOSMethods {
 @MainActor
 final class DeviceMotionStandIn {
     /// How often readings were asked for.
-    private(set) var starts = 0
+    var starts: Int { asked.count }
+    /// Whoever asked, one after the other: a reading that was on its way as they were stopped is still taken.
+    private var asked: [CMDeviceMotionHandler] = []
     private var deliver: CMDeviceMotionHandler?
 
     init() throws {
         let manager: AnyClass = type(of: MotionMonitor.manager), name = "DeviceMotionStandIn"
         let isThere: @convention(block) (CMMotionManager) -> Bool = { _ in true }
         let start: @convention(block) (CMMotionManager, OperationQueue, @escaping CMDeviceMotionHandler) -> Void = { _, _, handler in
-            self.starts += 1
+            self.asked.append(handler)
             self.deliver = handler
         }
         let stop: @convention(block) (CMMotionManager) -> Void = { _ in self.deliver = nil }
@@ -69,6 +71,9 @@ final class DeviceMotionStandIn {
 
     /// One reading, of a phone that lies still in this pose.
     func read(gravity: CMAcceleration) { deliver?(Reading(gravity), nil) }
+
+    /// One for the request `n`, counted from 0, that the main actor takes only now, whatever has been asked for or stopped since.
+    func readLate(_ n: Int, gravity: CMAcceleration = CMAcceleration(x: 0, y: 0, z: -1)) { asked[n](Reading(gravity), nil) }
 
     private final class Reading: CMDeviceMotion {
         private let pose: CMAcceleration
@@ -94,8 +99,14 @@ final class MicrophoneStandIn {
     var level: Float = -50
     /// How often a recorder was told to record: what makes iOS ask, where it was never asked.
     var asks = 0
+    /// The microphones that iOS offers: the iPhone's own, and one that somebody plugged in.
+    let own: AVAudioSessionPortDescription, headsets: AVAudioSessionPortDescription
+    /// Those that Malinois asked iOS for, in order.
+    private(set) var askedFor: [AVAudioSessionPortDescription] = []
 
     init() throws {
+        own = try IOSMethods.made(AVAudioSessionPortDescription.self)
+        headsets = try IOSMethods.made(AVAudioSessionPortDescription.self)
         let mayRecord: @convention(block) (AVAudioApplication) -> Int = { _ in self.permission.rawValue }
         let record: @convention(block) (AVAudioRecorder) -> Bool = { _ in
             self.asks += 1
@@ -117,6 +128,18 @@ final class MicrophoneStandIn {
         try IOSMethods.exchange("averagePowerForChannel:", of: recorder, for: imp_implementationWithBlock(averagePower), by: name)
         try IOSMethods.exchange("setCategory:mode:options:error:", of: session, for: imp_implementationWithBlock(setCategory), by: name)
         try IOSMethods.exchange("setActive:withOptions:error:", of: session, for: imp_implementationWithBlock(setActive), by: name)
+        // And the choice of the microphone, asked for on the main thread alone.
+        let offered: @convention(block) (AVAudioSession) -> NSArray = { _ in [self.headsets, self.own] }
+        let choose: @convention(block) (AVAudioSession, AVAudioSessionPortDescription?, UnsafeMutableRawPointer?) -> Bool = { _, port, _ in
+            if let port { self.askedFor.append(port) }
+            return true
+        }
+        let kind: @convention(block) (AVAudioSessionPortDescription) -> NSString = { port in
+            (port === self.own ? AVAudioSession.Port.builtInMic : .headsetMic).rawValue as NSString
+        }
+        try IOSMethods.exchange("availableInputs", of: session, for: imp_implementationWithBlock(offered), by: name)
+        try IOSMethods.exchange("setPreferredInput:error:", of: session, for: imp_implementationWithBlock(choose), by: name)
+        try IOSMethods.exchange("portType", of: AVAudioSessionPortDescription.self, for: imp_implementationWithBlock(kind), by: name)
     }
 }
 
@@ -312,6 +335,57 @@ final class Item290RealSensorsTests: XCTestCase {
         XCTAssertTrue(pump(until: { incidents(phone, .motion) == 1 }, timeout: 3), "somebody picks it up: \(incidents(phone, .motion))")
     }
 
+    /// The readings stop and are asked for again, and one of the old request is taken only now, as on a busy iPhone. Motion is not back for that, and the log
+    /// doesn't say so; but it was measured, so somebody who picks the phone up in it is an event. The first one of the new request ends the outage. Red: the late one
+    /// did.
+    func testALateReadingDoesNotSayThatMotionIsBack() throws {
+        let sensor = try DeviceMotionStandIn()
+        let phone = phone(.motion)
+        let motion = try XCTUnwrap(phone.engine.motionMonitorForTesting)
+        var uptime: TimeInterval = 1_000
+        motion.uptimeForTesting = { uptime }
+        phone.engine.outageClockForTesting = { uptime }
+        motion.calibrationReadingsForTesting = Array(repeating: 0.004, count: 30)
+        Item265ArmingRig.arm(phone)
+        defer { phone.engine.disarm() }
+        sensor.read(gravity: CMAcceleration(x: 0, y: 0, z: -1))
+        XCTAssertTrue(pump(until: { motion.recentTrace().count == 1 }, timeout: 2), "a control: the watch reads")
+        let old = sensor.starts - 1
+        uptime += MotionMonitor.stallThreshold + 2
+        XCTAssertTrue(pump(until: { phone.store.events.contains { $0.stateChange == "motionStalled" } }, timeout: 5), "a control: the stop is found")
+        let isBack = { phone.store.events.contains { $0.sensorSummary.hasPrefix("Motion tripwire working again") } }
+        sensor.readLate(old)
+        pump(until: { false }, timeout: 0.3)
+        XCTAssertFalse(isBack(), "nothing has come of the new request yet")
+        sensor.readLate(old, gravity: CMAcceleration(x: 0, y: 1, z: 0))   // stood upright
+        XCTAssertTrue(pump(until: { incidents(phone, .motion) == 1 }, timeout: 3), "a late reading is evidence all the same")
+        XCTAssertFalse(isBack(), "and still says nothing of the new request")
+        sensor.read(gravity: CMAcceleration(x: 0, y: 1, z: 0))
+        XCTAssertTrue(pump(until: isBack, timeout: 3), "its first one")
+    }
+
+    /// Recalibrate in Test sensors, and a reading of the test before is taken during the new countdown: it counts for nothing and lights no row. Red: one more on
+    /// the count, and a flash.
+    func testALateReadingAfterRecalibrateCountsNothing() throws {
+        let sensor = try DeviceMotionStandIn()
+        let phone = phone(.motion)
+        let motion = try XCTUnwrap(phone.engine.motionMonitorForTesting)
+        motion.calibrationReadingsForTesting = Array(repeating: 0.004, count: 30)
+        phone.engine.startDryRun()
+        defer { phone.engine.stopDryRun() }
+        XCTAssertTrue(pump(until: { phone.engine.lastCalibration != nil }, timeout: 8), "a control: the test watches")
+        let old = sensor.starts - 1
+        sensor.read(gravity: CMAcceleration(x: 0, y: 1, z: 0))
+        XCTAssertTrue(pump(until: { phone.engine.dryRunCounts[.motion] == 1 }, timeout: 2), "a control: it trips")
+        phone.engine.recalibrateDryRun()
+        sensor.readLate(old, gravity: CMAcceleration(x: 0, y: 1, z: 0))
+        pump(until: { false }, timeout: 0.3)
+        XCTAssertNotNil(phone.engine.dryRunCountdown, "a control: the countdown runs")
+        XCTAssertEqual(phone.engine.dryRunCounts[.motion], 1)
+        XCTAssertNil(phone.engine.dryRunTrips[.motion], "no flash")
+        XCTAssertEqual(motion.recentTrace(), [], "and nothing for a graph")
+    }
+
     // MARK: - Sound
 
     /// Sound is on and iOS was never asked for the microphone. Arming must not make iOS ask: under Guided Access the question is
@@ -363,6 +437,31 @@ final class Item290RealSensorsTests: XCTestCase {
         microphone.level = -10
         XCTAssertTrue(pump(until: { incidents(phone, .audio) > 0 }, timeout: 4), "and it hears")
         microphone.level = -50
+    }
+
+    /// Somebody plugs a headset with a microphone, or an adapter that gives silence, into an armed phone: iOS then listens through that one, and Sound would no
+    /// longer hear the room. Sound asks for the iPhone's own microphone as it begins, and again when a device is connected while it listens. Not for another
+    /// change of the sound's way, which its own request brings about, and not once it is disarmed. Whether iOS keeps to it, only a phone shows. Red: it never
+    /// asked.
+    func testSoundAsksForTheIPhonesOwnMicrophone() throws {
+        let microphone = try MicrophoneStandIn()
+        let phone = phone(.audio)
+        Item265ArmingRig.arm(phone)
+        XCTAssertEqual(phone.engine.lastCalibration?.audioQuality, "Quiet", "MicrophoneStandIn: Sound heard the room - a control")
+        let first = microphone.askedFor
+        XCTAssertFalse(first.isEmpty, "as it began")
+        IOSNotice.newAudioOutput()
+        XCTAssertTrue(pump(until: { microphone.askedFor.count > first.count }, timeout: 2), "as something was plugged in")
+        let asked = microphone.askedFor
+        XCTAssertTrue(asked.allSatisfy { $0 === microphone.own }, "for the iPhone's own, each time")
+        NotificationCenter.default.post(name: AVAudioSession.routeChangeNotification, object: AVAudioSession.sharedInstance(),
+                                        userInfo: [AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.override.rawValue])
+        _ = pump(until: { microphone.askedFor.count > asked.count }, timeout: 0.5)
+        XCTAssertEqual(microphone.askedFor.count, asked.count, "another change of the sound's way")
+        phone.engine.disarm()
+        IOSNotice.newAudioOutput()
+        _ = pump(until: { microphone.askedFor.count > asked.count }, timeout: 0.5)
+        XCTAssertEqual(microphone.askedFor.count, asked.count, "disarmed")
     }
 
     // MARK: - The clocks

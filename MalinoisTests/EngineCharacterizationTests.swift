@@ -70,7 +70,6 @@ final class EngineCharacterizationTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: camera,
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: timing))
         return Rig(engine: engine, camera: camera, store: store, settings: settings)
     }
@@ -634,7 +633,7 @@ final class EngineCharacterizationTests: XCTestCase {
         rig.engine.handleTrip(.motion)
         XCTAssertTrue(pump(until: { rig.camera.clips.count == 1 }, timeout: 3), "the clip starts")
         let started = Date()
-        pump(until: { Date().timeIntervalSince(started) >= 4.2 }, timeout: 5)   // past the capture's suppression
+        pump(until: { Date().timeIntervalSince(started) >= 4.6 }, timeout: 5)   // past the capture's suppression, and the wait after the warning's end
         for _ in 0...VisionMonitor.settleFrames { vision.ingest(Self.scene) }   // re-anchored and settled
         vision.ingest(Self.handAcross)   // movement in the capture's frames
         XCTAssertTrue(pump(until: { rig.camera.clipEnds == 1 }, timeout: 8), "the clip ends")
@@ -846,11 +845,9 @@ final class EngineCharacterizationTests: XCTestCase {
         XCTAssertTrue(rig.store.events.contains { $0.stateChange == "disarmed" }, "so does disarming")
     }
 
-    /// First-arm Guided Access auto-lift (BACKLOG 68): with the requirement on and Guided Access
-    /// off (the simulator has none), a fresh install's first arm is not blocked — it auto-lifts,
-    /// logs the gaLifted record like a manual lift, and going live spends it, so the next arm
-    /// blocks again.
-    func testTheFirstArmAutoLiftsGuidedAccessAndTheNextArmRequiresIt() {
+    /// With the requirement on and Guided Access off (the simulator has none), each arm of a fresh install waits for it, the first one too since 1.18 (ADR 0010). One
+    /// tap lifts it, for that arm alone: the next one waits again.
+    func testEachArmRequiresGuidedAccessAndOneTapLiftsItForThatArm() {
         let key = "com.malinois.onboarding.hasArmedOnce"
         let saved = UserDefaults.standard.object(forKey: key)
         UserDefaults.standard.removeObject(forKey: key)   // a fresh install
@@ -860,18 +857,19 @@ final class EngineCharacterizationTests: XCTestCase {
         }
         let rig = makeRig { $0.requireGuidedAccess = true }
         rig.engine.beginArming()
-        XCTAssertTrue(rig.engine.guidedAccessLiftedThisArm, "the first arm auto-lifts the requirement")
-        XCTAssertFalse(rig.engine.armingBlockedByGuidedAccess, "so the countdown is available with no tap")
-        XCTAssertTrue(rig.store.events.contains { $0.stateChange == "gaLifted" },
-                      "and the lift is on the record, like a manual one")
+        XCTAssertTrue(rig.engine.armingBlockedByGuidedAccess, "the first arm too")
+        XCTAssertFalse(rig.store.events.contains { $0.stateChange == "gaLifted" })
+        rig.engine.liftGuidedAccessRequirementForThisArm()
+        XCTAssertFalse(rig.engine.armingBlockedByGuidedAccess, "one tap")
+        XCTAssertTrue(rig.store.events.contains { $0.stateChange == "gaLifted" }, "which is on the record")
         rig.engine.confirmGuidedAccessAndStartGrace()
         XCTAssertTrue(pump(until: { rig.engine.state == .armed }, timeout: 5), "the first arm goes live")
-        XCTAssertTrue(OnboardingState.hasArmedOnce, "the first watch going live spends the auto-lift")
+        XCTAssertTrue(OnboardingState.hasArmedOnce)
         rig.engine.disarm()
 
         rig.engine.beginArming()
         XCTAssertTrue(rig.engine.armingBlockedByGuidedAccess, "the second arm requires Guided Access again")
-        XCTAssertFalse(rig.engine.guidedAccessLiftedThisArm, "no auto-lift the second time")
+        XCTAssertFalse(rig.engine.guidedAccessLiftedThisArm)
         rig.engine.cancelArming()
     }
 
@@ -1722,11 +1720,11 @@ final class EngineCharacterizationTests: XCTestCase {
     /// for the whole log by itself, so the restore is marked done first: the empty log decides.
     func testTheLaunchPullOfAnEmptyLogAsksForTheWholeLog() {
         let rig = makeRig()
-        rig.store.completeRestore()   // before the Pro check's answer starts the pull
+        rig.store.completeRestore()   // before the start's own step begins the pull
         XCTAssertNil(rig.store.restoreOwedSince)
         var limits: [Int] = []
         rig.engine.cloudFetchForTesting = { limit in limits.append(limit); return ([], true) }
-        XCTAssertTrue(pump(until: { !limits.isEmpty }, timeout: 3), "the launch pull runs once the Pro check answers")
+        XCTAssertTrue(pump(until: { !limits.isEmpty }, timeout: 3), "the launch pull runs in the start's own step")
         XCTAssertEqual(limits.first, EventStore.maxEvents)
     }
 
@@ -1767,18 +1765,32 @@ final class EngineCharacterizationTests: XCTestCase {
         XCTAssertNotNil(rig.engine.notificationNotice, "alerts on: it is")
     }
 
-    /// A background push on the free tier reports "no data", never "failed", whatever the last
-    /// fetch did: the free tier has no iCloud to pull from (pushResult's `pro`; ME100).
-    func testABackgroundPushOnTheFreeTierNeverReportsAFailedFetch() async {
+    /// iOS answers the registration for alerts only after Malinois has read the notifications' settings. Home and Settings say it at once, with nobody asking again,
+    /// and take it back as a later answer is a good one. Red: they went on as if alerts could come.
+    func testALateAnswerOnTheRegistrationIsSaidAtOnce() async {
+        let delegate = AppDelegate()
+        defer { RemotePushCoordinator.shared.registrationFailed = false }
+        let rig = makeRig { $0.notifyOtherDevices = true }
+        await rig.engine.refreshNotificationHealth()
+        XCTAssertNil(rig.engine.notificationNotice, "a control")
+        delegate.application(UIApplication.shared, didFailToRegisterForRemoteNotificationsWithError: CocoaError(.featureUnsupported))
+        let isSaid = await Item265Rig.waitUntil(timeout: 3) { rig.engine.notificationNotice != nil }
+        XCTAssertTrue(isSaid)
+        delegate.application(UIApplication.shared, didRegisterForRemoteNotificationsWithDeviceToken: Data([1]))
+        let isTakenBack = await Item265Rig.waitUntil(timeout: 3) { rig.engine.notificationNotice == nil }
+        XCTAssertTrue(isTakenBack)
+    }
+
+    /// A background push on a phone whose iCloud access was never verified could read nothing, and iOS is told that it failed: "no
+    /// data" would say that iCloud was read and held nothing new.
+    func testABackgroundPushThatCouldNotReadICloudReportsAFailedFetch() async {
         let cloud = CloudExfiltrator()
-        _ = await cloud.fetchRecentEvents()   // no account here: the fetch fails
-        XCTAssertTrue(cloud.lastFetchFailed)
+        XCTAssertFalse(cloud.enrollment.verified, "a control: never verified")
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(), cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .free),
                                                           timing: Self.fastTiming))
         let result = await engine.handleRemotePush()
-        XCTAssertEqual(result, .noData)
+        XCTAssertEqual(result, .failed)
     }
 
     /// Sixteen triggers inside the flood window, from three tripwires that are on taking turns so none
@@ -1796,7 +1808,7 @@ final class EngineCharacterizationTests: XCTestCase {
         rig.engine.evidencePushForTesting = { _ in .init(syncState: .synced, metaFailureWasInterference: nil) }
         arm(rig)
         // Fifteen incidents earlier in this armed session, the last of them 61 seconds ago.
-        rig.engine.tripResponder.recentTriggerTimes = Array(repeating: Date().addingTimeInterval(-61),
+        rig.engine.tripResponder.recentTriggerTimes = Array(repeating: .now - .seconds(61),
                                                             count: MonitoringEngine.aggregateFloodThreshold)
         let sensors: [SensorType] = [.motion, .power, .touch]   // on, as a new install has them
         XCTAssertTrue(rig.settings.enabledSensors.isSuperset(of: sensors), "a control: the phone can make this sequence")
@@ -1823,7 +1835,7 @@ final class EngineCharacterizationTests: XCTestCase {
         XCTAssertGreaterThan(flood.first?.endDate ?? .distantPast, ended ?? .distantFuture, "and ends with it")
 
         let stills = rig.camera.stills.count
-        rig.engine.tripResponder.lastFloodCapture = Date().addingTimeInterval(-21)
+        rig.engine.tripResponder.lastFloodCapture = .now - .seconds(21)
         rig.engine.handleTrip(.touch)
         XCTAssertTrue(pump(until: { rig.camera.stills.count == stills + 1 && !rig.engine.tripResponder.cadenceCaptureBusy }, timeout: 3),
                       "after twenty seconds the flood's next photo - a control")

@@ -77,7 +77,8 @@ final class Item120ReviewTests: XCTestCase {
     /// with a photo the set-aside log refers to as well; the byte limit then deleted that photo.
     /// Built as a crash leaves it: the event's birth line in the journal, the capture's attachment
     /// intent and photo, and the log written with the photo and then damaged. A launch sets the log
-    /// aside and brings the event back with its photo; the byte limit evicts it. The photo is kept.
+    /// aside and brings the event back with its photo. The byte limit leaves it alone while that log is kept: the photo
+    /// stays, and its event goes on naming it.
     func testTheByteLimitKeepsAPhotoASetAsideLogRefersTo() throws {
         let fm = FileManager.default
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
@@ -108,11 +109,11 @@ final class Item120ReviewTests: XCTestCase {
         let relaunched = EventStore()
         XCTAssertTrue(relaunched.logWasQuarantined, "the damaged log is set aside")
         XCTAssertEqual(relaunched.events.first { $0.id == born.id }?.mediaFilename, photo,
-                       "the journal and the intent bring the event back with its photo")
+                       "the event is back with its photo")
         relaunched.mediaBudgetForTesting = 1
         relaunched.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch], cloudSyncState: .localOnly))
-        XCTAssertTrue(pump(until: { relaunched.events.first { $0.id == born.id }?.mediaFilename == nil }, timeout: 5),
-                      "the byte limit evicts the photo from the current log")
+        XCTAssertTrue(pump(until: { relaunched.byteCapPruneIdleForTesting }, timeout: 5), "the byte limit has looked")
+        XCTAssertEqual(relaunched.events.first { $0.id == born.id }?.mediaFilename, photo, "the event names its photo still")
         relaunched.drainIOForTesting()
         XCTAssertTrue(fm.fileExists(atPath: crash.appendingPathComponent("Media").appendingPathComponent(photo).path),
                       "the byte limit deleted a photo the set-aside log refers to")
@@ -190,7 +191,6 @@ final class Item120ReviewTests: XCTestCase {
         prepare(store)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .free),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.beginArming()
         engine.confirmGuidedAccessAndStartGrace()

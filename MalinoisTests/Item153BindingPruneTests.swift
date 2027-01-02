@@ -48,7 +48,7 @@ final class Item153BindingPruneTests: XCTestCase {
     private func verified() async throws -> CloudEnrollment {
         let enrollment = CloudEnrollment(file: file, authenticate: { _ in true })
         let ok = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(ok, "the enrollment could not be written")
+        XCTAssertTrue(ok, "the enrollment could not be written")
         return enrollment
     }
 
@@ -130,7 +130,7 @@ final class Item153BindingPruneTests: XCTestCase {
     private func makeEngine(store: EventStore, enrollment: CloudEnrollment) -> MonitoringEngine {
         TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                              cloud: CloudExfiltrator(enrollment: enrollment),
-                                             camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                             camera: FakeCamera(),
                                              timing: EngineCharacterizationTests.fastTiming))
     }
 
@@ -241,7 +241,7 @@ final class Item153BindingPruneTests: XCTestCase {
         settings.captureMode = .photo
         settings.cameraPosition = .front
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: timing))
         engine.beginArming()
         engine.confirmGuidedAccessAndStartGrace()
@@ -340,7 +340,7 @@ final class Item153BindingPruneTests: XCTestCase {
         settings.cameraPosition = .front
         let camera = FakeCamera()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: camera,
                                                           timing: timing))
         engine.beginArming()
         engine.confirmGuidedAccessAndStartGrace()
@@ -500,7 +500,7 @@ final class Item153BindingPruneTests: XCTestCase {
 
     private func makeEngine(store: EventStore, cloud: CloudExfiltrator) -> MonitoringEngine {
         TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
-                                             camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                             camera: FakeCamera(),
                                              timing: EngineCharacterizationTests.fastTiming))
     }
 }

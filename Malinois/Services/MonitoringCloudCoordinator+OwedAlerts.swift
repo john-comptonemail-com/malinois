@@ -2,7 +2,7 @@
 //  MonitoringCloudCoordinator+OwedAlerts.swift
 //  Malinois
 //
-//  The owed "disarmed" alerts (BACKLOG 265's group 3, part 2; docs/design/owner-told.md, part 2): a disarm's or a
+//  The owed "disarmed" alerts: a disarm's or a
 //  cancelled countdown's alert that failed after its record landed is owed, and the pending sweep sends it again.
 //
 
@@ -12,7 +12,7 @@ extension MonitoringCloudCoordinator {
 
     /// Reads the settings store's owed list once the settings have loaded (the engine's `settingsDidResolve`), joins at
     /// its end any alert owed before then, and saves the two. Never before: until the settings load, the store may stand
-    /// its defaults in for the owner's values, and a write then would replace the owner's list (-18).
+    /// its defaults in for the owner's values, and a write then would replace the owner's list.
     func loadOwedDisarmAlerts() {
         guard !owedDisarmAlertsLoaded else { return }
         owedDisarmAlertsLoaded = true
@@ -23,7 +23,7 @@ extension MonitoringCloudCoordinator {
     }
 
     /// A disarm's alert failed after its record landed: its event joins the owed list, once, at its end, the oldest
-    /// dropped past `owedDisarmAlertsLimit`. The upload notes it before its row is marked synced (-20).
+    /// dropped past `owedDisarmAlertsLimit`. The upload notes it before its row is marked synced.
     func noteOwedDisarmAlert(_ id: UUID) {
         let next = Self.addingOwedDisarmAlert(id, to: owedDisarmAlerts)
         guard next != owedDisarmAlerts else { return }
@@ -40,7 +40,7 @@ extension MonitoringCloudCoordinator {
     /// The owed alerts that may go alone in a sweep pass now, oldest first: the event in the log, its row synced (a row
     /// pending again, after an encrypted-data reset say, goes as an ordinary upload, its alert behind its record), a
     /// disarm or a cancelled countdown, allowed by the backup rules and not held on this phone for good. What asks for a
-    /// sweep and the follow-up's count read these; a pass also asks `authorizeUpload` under its lease (-6, -18, -35).
+    /// sweep and the follow-up's count read these; a pass also asks `authorizeUpload` under its lease.
     func owedAlertRows() -> [Event] {
         guard !owedDisarmAlerts.isEmpty else { return [] }
         let owed = Set(owedDisarmAlerts)
@@ -55,8 +55,8 @@ extension MonitoringCloudCoordinator {
 
     /// An owed alert sent alone in a sweep pass, by its record name: what the pass reads of it, as of an upload. It went:
     /// the pass's own progress, as a row landing is, and it leaves the list at the pass's end. It failed: a failure in a
-    /// row for the closed door, and it stays owed (-35), with a mark of its own in the run's order (`UploadRules`). Its
-    /// record landed before, so it counts as landed for the late disarms' stand-in rule (-6).
+    /// row for the closed door, and it stays owed, with a mark of its own in the run's order (`UploadRules`). Its
+    /// record landed before, so it counts as landed for the late disarms' stand-in rule.
     func sweepOwedAlert(_ event: Event) async -> SweepUploadOutcome {
         let refusalsBefore = refusalsNoted
         let answer = await cloud.pushDisarmSignal(event)
@@ -69,7 +69,7 @@ extension MonitoringCloudCoordinator {
                                   refused: refused, transient: sweepTransient)
     }
 
-    /// A "disarmed" alert's answer as the refusals read it (part 3(b); -34): refused for a full iCloud, it notes one,
+    /// A "disarmed" alert's answer as the refusals read it: refused for a full iCloud, it notes one,
     /// unless a newer refusal was noted since its save began. A reset it met was flagged by the sender; the caller acts on
     /// it.
     func noteAlertAnswer(_ answer: CloudExfiltrator.AlertAnswer, refusalsBefore: Int) {
@@ -77,7 +77,7 @@ extension MonitoringCloudCoordinator {
         noteRefusal(quota: true)
     }
 
-    /// The owed list at a sweep pass's end (-6, -18, -29): an alert that went in the pass leaves it, behind its record or
+    /// The owed list at a sweep pass's end: an alert that went in the pass leaves it, behind its record or
     /// alone or as the stand-in (`sent`); one the pass muted leaves once the pass's late alert went; one whose event is
     /// gone from the log leaves once the log has been read; one held on this phone for good, or bound to an account other
     /// than the pass's, leaves unsent. One that failed, one the backup rules hold back and one the pass did not reach stay.

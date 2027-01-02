@@ -111,6 +111,7 @@ states.
 
 - *The first two bullets, as they stood after 1.14's round d3, are superseded by ADR 0092, which states the current
   rule: every request for a sweep is owed one, and an owed sweep runs only when something still waits.*
+- *Since 1.18 (2026-12-28):* a disarm that didn't get through is tried again while Malinois runs (ADR 0092).
 - It uploads whatever this phone has not yet got into iCloud, on Pro only. It starts at launch, at each return to the
   foreground, when a network path comes back, from the Event Log (opening it, pull-to-refresh, Retry), after Verify
   iCloud access, after an encrypted-data reset or the iCloud-copies check has requeued records, for late evidence and

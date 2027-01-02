@@ -136,15 +136,15 @@ final class Item166ReviewTests: XCTestCase {
 
     // MARK: - A1 (codex-1): the count limit's report survives a kill
 
-    /// An engine over `store` whose Pro check has answered `pro`, with `enrollment`'s grant; evidence pushes stay
-    /// pending (no CloudKit in the Simulator).
-    private func engine(over store: EventStore, enrollment: CloudEnrollment, pro: ProEntitlements) -> MonitoringEngine {
+    /// An engine over `store` with `enrollment`'s grant; evidence pushes stay pending (no CloudKit in the Simulator).
+    /// `kept`: to the test's end, as every test's engine is; one that is not goes with its last use, as at a kill.
+    private func engine(over store: EventStore, enrollment: CloudEnrollment, kept: Bool = true) -> MonitoringEngine {
         let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
-                                                          cloud: CloudExfiltrator(enrollment: enrollment),
-                                                          camera: FakeCamera(), entitlements: pro,
-                                                          timing: EngineCharacterizationTests.fastTiming))
+        let engine = MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(enrollment: enrollment),
+                                      camera: FakeCamera(),
+                                      timing: EngineCharacterizationTests.fastTiming)
+        if kept { TestIsolation.track(engine) }
         engine.evidencePushForTesting = { _ in .init(syncState: .pending, metaFailureWasInterference: nil) }
         return engine
     }
@@ -186,22 +186,24 @@ final class Item166ReviewTests: XCTestCase {
 
         // A launch whose engine hears the limit's removals; an incident is recorded.
         let first = EventStore(switchesForTesting: switches)
-        let firstPro = ProEntitlements(resolvedAs: .trial)
-        engine(over: first, enrollment: enrollment, pro: firstPro).watchCountEvictions()
+        var launched: MonitoringEngine? = engine(over: first, enrollment: enrollment, kept: false)
+        weak let running = launched
+        launched?.watchCountEvictions()
         let incident = Event(startDate: now, endDate: now, triggeredSensors: [.touch], cloudSyncState: .pending)
         enrollment.registerLocalEvent(incident)
         first.add(incident)
         // The cut: the file queue writes the smaller log and deletes the photo before the main actor turns again.
         first.drainIOForTesting()
         XCTAssertFalse(fm.fileExists(atPath: photo.path), "the photo is gone")
-        firstPro.resolveForTesting(as: .free)   // the app is killed here: that launch's engine reports nothing more
+        launched = nil   // the app is killed here: that launch's engine reports nothing more
+        XCTAssertNil(running, "it is gone - a control")
 
         // The next launch reads the files.
         let next = EventStore(switchesForTesting: switches)
         next.drainIOForTesting()
         XCTAssertFalse(next.events.contains { $0.id == oldest.id }, "the incident is gone")
         XCTAssertTrue(next.removalsAwaitingReport.contains(oldest.id), "its report is still owed")
-        engine(over: next, enrollment: enrollment, pro: ProEntitlements(resolvedAs: .trial)).watchCountEvictions()
+        engine(over: next, enrollment: enrollment).watchCountEvictions()
         let reported = await eventually { next.events.contains { $0.stateChange == "unsyncedRemoved" } }
         XCTAssertTrue(reported, "the log keeps the record that an unsent incident was removed")
         XCTAssertEqual(next.events.filter { $0.stateChange == "unsyncedRemoved" }.count, 1, "once")
@@ -209,13 +211,13 @@ final class Item166ReviewTests: XCTestCase {
         next.drainIOForTesting()   // its save lands before the test ends, and with it the marker's allowance
     }
 
-    /// A removal made before the engine listens (as the launch trims are, until the Pro check answers) is owed on disk
+    /// A removal made before the engine listens (as the launch trims are, until its start's own step) is owed on disk
     /// too: the next launch reports it once, and the launch after that owes nothing, a report that has run being retired.
     /// No earlier launch is left running here to retire it in its place.
     func testAReportOwedBeforeTheEngineListensIsMadeOnceAndThenRetired() async throws {
         let (enrollment, oldest, _) = try await logAtTheIncidentLimit()
         do {
-            let first = EventStore(switchesForTesting: switches)   // the Pro check has not answered: no engine listens
+            let first = EventStore(switchesForTesting: switches)   // no engine listens yet
             let now = Date()
             first.add(Event(startDate: now, endDate: now, triggeredSensors: [.touch], cloudSyncState: .pending))
             first.drainIOForTesting()
@@ -223,7 +225,7 @@ final class Item166ReviewTests: XCTestCase {
         }   // the app ends before it answers
         let next = EventStore(switchesForTesting: switches)
         XCTAssertTrue(next.removalsAwaitingReport.contains(oldest.id), "the report is owed at the next launch")
-        engine(over: next, enrollment: enrollment, pro: ProEntitlements(resolvedAs: .trial)).watchCountEvictions()
+        engine(over: next, enrollment: enrollment).watchCountEvictions()
         let reported = await eventually {
             next.events.contains { $0.stateChange == "unsyncedRemoved" } && next.removalsAwaitingReport.isEmpty
         }
@@ -253,7 +255,7 @@ final class Item166ReviewTests: XCTestCase {
         settings.requireGuidedAccess = false
         let cloud = CloudExfiltrator(enrollment: enrollment)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.simulateConnectivityForTesting(online: true)
         try? await Task.sleep(for: .milliseconds(200))   // the launch sweep finds no identity and ends
@@ -602,7 +604,7 @@ final class Item166ReviewTests: XCTestCase {
         settings.requireGuidedAccess = false
         let cloud = CloudExfiltrator(enrollment: enrollment)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         try? await Task.sleep(for: .milliseconds(200))   // the launch sweep finds no identity and ends
         cloud.accountIdentityForTesting = { "account-a" }
@@ -919,7 +921,7 @@ final class Item166ReviewTests: XCTestCase {
             await engine.retryPendingSync()
             returned.raised = true
         }
-        let ended = await eventually(within: 5) { returned.raised }
+        let ended = await eventually(within: 10) { returned.raised }   // five seconds of it for the alerts, which can't be set up here (1.18)
         XCTAssertTrue(ended, "the pass ended at the read's deadline")
         XCTAssertTrue(read.cancelled, "and the read itself was cancelled")
         XCTAssertEqual(store.events.first { $0.id == capture.id }?.mediaDiscardUnchecked, true, "the check is still owed")
@@ -957,7 +959,7 @@ final class Item166ReviewTests: XCTestCase {
             await engine.retryPendingSync()
             returned.raised = true
         }
-        let ended = await eventually(within: 5) { returned.raised }
+        let ended = await eventually(within: 10) { returned.raised }   // five seconds of it for the alerts, which can't be set up here (1.18)
         XCTAssertTrue(ended, "the pass ended at the read's deadline")
         let check = try XCTUnwrap(held.first(CKFetchRecordsOperation.self) { $0.desiredKeys == [] },
                                   "the check ran on its own operation")
@@ -1208,7 +1210,7 @@ final class Item166ReviewTests: XCTestCase {
         XCTAssertTrue(store.hasReadTheLog, "the restored log was read")
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let verified = await enrollment.enroll(account: "account-a", resolve: { "account-a" })
         XCTAssertTrue(verified, "verified again after the restore")
@@ -1240,7 +1242,7 @@ final class Item166ReviewTests: XCTestCase {
         let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let capture = try twoCameraCapture(minutesAgo: 5, withFilesIn: store.mediaDirectory)
         enrollment.registerLocalEvent(capture)   // no account verified yet: held, tied to no account
@@ -1293,7 +1295,7 @@ final class Item166ReviewTests: XCTestCase {
         let enrollment = CloudEnrollment(file: image.appendingPathComponent("grant/state.json"), authenticate: { _ in true })
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return (engine, store, enrollment)
     }
@@ -1334,7 +1336,7 @@ final class Item166ReviewTests: XCTestCase {
         XCTAssertTrue(store.hasReadTheLog, "the restored log was read")
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         store.drainIOForTesting()
         let written = try grantOnDisk(grant.appendingPathComponent("state.json"))   // Codex's note on e191c72
@@ -1376,7 +1378,7 @@ final class Item166ReviewTests: XCTestCase {
         let enrollment = CloudEnrollment(file: root.appendingPathComponent("grant/state.json"), authenticate: { _ in true })
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           protectedDataAvailable: { phone.unlocked }))
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: logURL.path)
@@ -1677,7 +1679,7 @@ final class Item166ReviewTests: XCTestCase {
         defer { EventStore.rootOverrideForTesting = root }
         let relaunched = EventStore(switchesForTesting: switches)
         XCTAssertTrue(relaunched.removalsAwaitingReport.contains(oldest.id), "the report a launch before owed is kept")
-        engine(over: relaunched, enrollment: enrollment, pro: ProEntitlements(resolvedAs: .trial)).watchCountEvictions()
+        engine(over: relaunched, enrollment: enrollment).watchCountEvictions()
         let reported = await eventually { relaunched.events.contains { $0.stateChange == "unsyncedRemoved" } }
         XCTAssertTrue(reported, "the log keeps the record that an unsent incident was removed")
         relaunched.drainIOForTesting()

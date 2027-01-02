@@ -2,7 +2,7 @@
 //  BootStamp.swift
 //  Malinois
 //
-//  Tells a device restart apart from an app kill after the fact (BACKLOG 53). An armed
+//  Tells a device restart apart from an app kill after the fact. An armed
 //  session that ends without a clean disarm used to be logged as a bare "interrupted"; a
 //  stamp taken when the session arms and compared at the next launch says whether the
 //  device rebooted in between — the one interruption nobody can block from inside an app.

@@ -250,7 +250,7 @@ enum RecordTable {
             "row cut to": EventRow.summaryLineLimit(for: event).map { "\($0) line" } ?? "never",
             "row red": EventRow.summaryColor(for: event) == nil ? "no" : "yes",
             "duration shown": EventDetailView.showsDuration(for: event) ? "yes" : "no",
-            "recording": event.durationSummary.isEmpty ? "none" : event.durationSummary,
+            "recording": RecordRules.showsRecording(event) ? event.durationSummary : "none",
             // An entry's record makes no alert, so the app never asks this about one.
             "alert words": isAnEntry(event) ? "none"
                 : naming(times, in: alert.body) + (alert.playsSound ? " Sound." : " No sound.") + (alert.timeSensitive ? " Time Sensitive." : ""),
@@ -314,7 +314,7 @@ enum RecordTable {
         answers["held back by a later end"] = handedOut([stop, entry, event]).filter { $0 != stop.id }.first == entry.id ? "yes" : "no"
         // The Watch, told two hours later.
         let later = event.startDate.addingTimeInterval(7_200)
-        answers["alert on the Watch"] = list(WatchAlertRelay.alerts(for: [event], alertsOn: true, proActive: true, now: later).map { alert in
+        answers["alert on the Watch"] = list(WatchAlertRelay.alerts(for: [event], alertsOn: true, now: later).map { alert in
             let when = alert.at == event.startDate ? "at its start" : alert.at == later ? "as it is sent" : "otherwise"
             return "\(alert.kind.rawValue), timed \(when)"
         })
@@ -333,7 +333,7 @@ enum RecordTable {
         // Placed: merged into a log with a newer and an older row.
         let merged = EventStore.merged(local: [beside(60), beside(-60)], incoming: [event])
         answers["placed in the log"] = merged.first?.id == event.id ? "first" : "by its own time"
-        answers["only written while disarmed"] = (event.stateChange.map(Event.isWrittenOnlyWhileDisarmed) ?? false) ? "yes" : "no"
+        answers["only written while disarmed"] = RecordRules.isWrittenOnlyWhileDisarmed(event) ? "yes" : "no"
         answers["stays by its kind"] = event.staysByItsKind ? "yes" : "no"
         answers["may be a missed upload"] = event.mayBeAMissedUpload ? "yes" : "no"
         return answers
@@ -479,8 +479,8 @@ extension RecordTable {
         try JSONEncoder().encode(log).write(to: folder.appendingPathComponent("events.json"))
     }
 
-    /// A log with every limit just met (500 incidents, 100 entries, 100 entries of other devices) and the record among them, newer than
-    /// half of each: what the launch then removes says which limit counts it, or that it goes before older ones.
+    /// A log with every limit just met (500 incidents, 100 of other devices' beside them, 100 entries, 100 entries of other devices) and the record among
+    /// them, newer than half of each: what the launch then removes says which limit counts it, or that it goes before older ones.
     private static func atTheLimit(_ event: Event) async throws -> String {
         try await inAFolderOfItsOwn { folder in
             func rows(_ count: Int, _ kind: String?, of device: String? = nil) -> [Event] {
@@ -491,8 +491,8 @@ extension RecordTable {
                 }
             }
             let incidents = rows(EventStore.maxIncidentEvents, nil), entries = rows(EventStore.maxAuditEvents, "soundRestored")
-            let others = rows(EventStore.maxMirroredAuditEvents, "soundRestored", of: "iPad")
-            let pools = [incidents, entries, others]
+            let others = rows(EventStore.maxMirroredAuditEvents, "soundRestored", of: "iPad"), copies = rows(EventStore.maxMirroredIncidentEvents, nil, of: "iPad")
+            let pools = [incidents, copies, entries, others]
             let newer: [Event] = pools.flatMap { $0.prefix($0.count / 2) }, older: [Event] = pools.flatMap { $0.suffix($0.count - $0.count / 2) }
             let log = newer + [event] + older
             try save(log, in: folder)
@@ -502,6 +502,7 @@ extension RecordTable {
             switch log.filter({ !left.contains($0.id) }).map(\.id) {
             case [event.id]: return "it goes before older ones"
             case [incidents[incidents.count - 1].id]: return "with the incidents"
+            case [copies[copies.count - 1].id]: return "with other devices' incidents"
             case [entries[entries.count - 1].id]: return "with the entries"
             case [others[others.count - 1].id]: return "with other devices' entries"
             default: return "otherwise"
@@ -543,8 +544,8 @@ extension RecordTable {
         try await inAFolderOfItsOwn { folder in
             try save([event], in: folder)
             let store = EventStore()
-            let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                                              camera: FakeCamera(), entitlements: ProEntitlements.unresolvedForTesting()))
+            let engine = TestIsolation.trackHeld(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
+                                                                  camera: FakeCamera()))
             UserDefaults.standard.removeObject(forKey: MonitoringEngine.calmDisarmsKey)
             engine.noteDisarmForRatingRequest(watchStartedAt: event.startDate.addingTimeInterval(-60))
             store.drainIOForTesting()

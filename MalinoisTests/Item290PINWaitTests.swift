@@ -169,7 +169,7 @@ final class Item290PINWaitTests: XCTestCase {
 
     /// A PIN, and twelve wrong ones in a row: a wait of an hour, set at these clocks.
     private func lockOut(awake: TimeInterval, asleep: TimeInterval) throws {
-        try XCTSkipUnless(KeychainService.setPIN(Self.pin), "Keychain unavailable in this build")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN(Self.pin))
         KeychainService.resetAttempts()
         KeychainService.clocksForTesting = (awake: awake, asleep: asleep)
         for _ in 0..<12 { _ = KeychainService.recordFailure() }

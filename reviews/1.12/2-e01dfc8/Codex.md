@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Malinois 1.12 (87): guarantee review
 
 Reviewed by Codex, 11 November 2026.

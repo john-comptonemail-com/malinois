@@ -202,7 +202,7 @@ final class Item190DownloadCheckTests: XCTestCase {
         let shown = try XCTUnwrap(held(record.id, rig))
         let recorder = OnScreenRecorder()
         let screen = NavigationStack { EventDetailView(event: shown) }
-            .environmentObject(rig.store).environmentObject(rig.engine).environmentObject(rig.entitlements)
+            .environmentObject(rig.store).environmentObject(rig.engine)
         try await onScreen(screen, recorder) {
             try await waitUntil("the download offered") { recorder.actions[Self.download] != nil }
             XCTAssertFalse(recorder.shown.contains(Self.refusedNote), "not before any download")
@@ -225,7 +225,7 @@ final class Item190DownloadCheckTests: XCTestCase {
         let shown = try XCTUnwrap(held(record.id, rig))
         let recorder = OnScreenRecorder()
         let screen = NavigationStack { EventDetailView(event: shown) }
-            .environmentObject(rig.store).environmentObject(rig.engine).environmentObject(rig.entitlements)
+            .environmentObject(rig.store).environmentObject(rig.engine)
         try await onScreen(screen, recorder) {
             try await waitUntil("the download offered") { recorder.actions[Self.download] != nil }
             recorder.actions[Self.download]?()
@@ -370,7 +370,7 @@ final class Item190DownloadCheckTests: XCTestCase {
     // MARK: - The launch
 
     func testTheLaunchHandsTheEngineTheSignerThatSignsTheLog() {
-        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true),
                                                 relaySend: { _ in })
         XCTAssertTrue(services.engine.downloadSigner === services.evidenceSigning.signer,
                       "downloads compared with what the log's signer signed")
@@ -382,25 +382,22 @@ final class Item190DownloadCheckTests: XCTestCase {
     private struct Rig {
         let store: EventStore
         let engine: MonitoringEngine
-        let entitlements: ProEntitlements
         let signer: EvidenceSigner
         let keys: FakeKeyService
     }
 
-    /// A store, an engine on Pro, and a signer of the store's log whose key is certified, the records in `baseline` held
+    /// A store, an engine, and a signer of the store's log whose key is certified, the records in `baseline` held
     /// before it (never signed); the engine handed the signer, as the launch hands it.
     private func makeRig(baseline: [UUID] = []) async throws -> Rig {
         let store = EventStore()
         let keys = FakeKeyService(chain: try TestAttestationChain())
         let signer = launchSigner(for: store, keys: keys)
         await signer.certifyIfNeeded(records: baseline)
-        let entitlements = ProEntitlements(resolvedAs: .trial)
-        XCTAssertTrue(entitlements.proActive, "the download is a Pro feature")
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.downloadSigner = signer
-        return Rig(store: store, engine: engine, entitlements: entitlements, signer: signer, keys: keys)
+        return Rig(store: store, engine: engine, signer: signer, keys: keys)
     }
 
     /// A signer of `store`'s log, with its signature file and media folder, as a launch makes one.

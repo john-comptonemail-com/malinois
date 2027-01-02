@@ -56,7 +56,7 @@ protocol SensorMonitor: AnyObject {
     func rearmAndRebaseline()
 
     /// The app is back in the foreground after a suspension it could not watch through — a
-    /// Guided Access lock, an answered call (review 3, R3.3). A monitor whose state can change
+    /// Guided Access lock, an answered call. A monitor whose state can change
     /// silently while suspended compares the live state with its baseline here; a state that
     /// changed while nobody could watch IS the event. The default does nothing.
     func resumeAfterSuspension()
@@ -67,11 +67,12 @@ protocol SensorMonitor: AnyObject {
     func recentTrace() -> [Double]
 
     /// Empties what `recentTrace()` returns. The engine calls it on every monitor at each start of Test sensors and of
-    /// each arm's calibration, so no reading of an earlier test or armed session reaches a record (BACKLOG 276's astra-2).
+    /// each arm's calibration, so no reading of an earlier test or armed session reaches a record.
     func clearReadings()
 
     /// A live reading for the dry-run / test view — the current value plus the
-    /// trip threshold. Nil for sensors with nothing continuous to show (e.g. touch).
+    /// trip threshold. Nil for sensors with nothing continuous to show (e.g. touch), and for Motion and Sound without a reading in the last three
+    /// seconds: the row then has a dash, and not the last one for as long as the test runs.
     func liveReading() -> SensorReading?
 }
 
@@ -99,6 +100,11 @@ struct SensorReading {
     let level: Double
     /// True when the current value is at or past the trip point.
     let hot: Bool
+
+    /// The row of a tripwire that has given nothing for `RecentReadings.maxAge`: for Motion the arming list's words (`ArmCheck.motionReadingsLine`).
+    static func stopped(_ sensor: SensorType) -> SensorReading {
+        SensorReading(value: "-", detail: "\(sensor.displayName) gets no readings, so it can't trip.", level: 0, hot: false)
+    }
 }
 
 /// Human-readable calibration result, surfaced after the 3-second calibration and
@@ -115,4 +121,31 @@ struct CalibrationSummary {
         motionQuality != MonitoringEngine.motionNotCalibratedWords && audioQuality != MonitoringEngine.microphoneUnavailableWords
             && audioQuality != AudioMonitor.heardNothing
     }
+}
+
+/// A tripwire's last readings, for the graph of an event and for Test sensors. Each only while it is recent: once it is older than `maxAge` an event would show
+/// what was before the tripwire stopped as if it were its own. By the age, asked as the readings are, and not by emptying them where a tripwire stops or
+/// Malinois comes back to the front: it goes on reading under Control Center, and whoever opened that first would take the run-up out of the graph.
+struct RecentReadings {
+    /// As long as a graph itself. The microphone starts anew now and then, within two seconds: what it heard just before stays in.
+    static let maxAge: Duration = .seconds(3)
+    let capacity: Int
+    /// By the clock that goes on while the iPhone sleeps: by the uptime clock the readings of an hour ago would still be fresh. A reading's time is when
+    /// Malinois took it, which on a busy iPhone can be later than it was measured.
+    private var readings: [(value: Double, at: ContinuousClock.Instant)] = []
+
+    init(capacity: Int) { self.capacity = capacity }
+
+    mutating func append(_ value: Double, at now: ContinuousClock.Instant) {
+        readings.append((value, now))
+        if readings.count > capacity { readings.removeFirst() }
+    }
+
+    /// Those an event at `now` may show.
+    func recent(at now: ContinuousClock.Instant) -> [Double] { readings.filter { now - $0.at <= Self.maxAge }.map(\.value) }
+
+    /// None since they were emptied, however long ago.
+    var isEmpty: Bool { readings.isEmpty }
+
+    mutating func removeAll() { readings.removeAll() }
 }

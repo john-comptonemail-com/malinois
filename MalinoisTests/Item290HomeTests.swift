@@ -980,7 +980,7 @@ final class Item290HomeTests: XCTestCase {
 
     /// The app's scene phase, set by the test.
     private final class Phase: ObservableObject {
-        @Published var value: ScenePhase = .active
+        @Published var value: ScenePhase = .active { didSet { IOSNotices.send(value, after: oldValue) } }
     }
 
     private struct PhaseHost<Content: View>: View {
@@ -994,7 +994,6 @@ final class Item290HomeTests: XCTestCase {
         let store: EventStore
         let settings: AppSettings
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
     }
 
     private func makeRig(settings: AppSettings = AppSettings(alarm: true),
@@ -1002,11 +1001,10 @@ final class Item290HomeTests: XCTestCase {
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let cloud = CloudExfiltrator()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return Rig(engine: engine, store: store, settings: settings, cloud: cloud, entitlements: entitlements)
+        return Rig(engine: engine, store: store, settings: settings, cloud: cloud)
     }
 
     private func homeContent(_ rig: Rig) -> some View {
@@ -1015,7 +1013,6 @@ final class Item290HomeTests: XCTestCase {
             .environmentObject(rig.settings)
             .environmentObject(rig.cloud)
             .environmentObject(rig.store)
-            .environmentObject(rig.entitlements)
             .environmentObject(CameraController())   // as the app hands its screens one (the Debug rows read it)
     }
 
@@ -1057,7 +1054,6 @@ final class Item290HomeTests: XCTestCase {
             .environmentObject(rig.settings)
             .environmentObject(rig.cloud)
             .environmentObject(rig.store)
-            .environmentObject(rig.entitlements)
             .environmentObject(CameraController())
             .environment(\.scenePhase, .active)
     }

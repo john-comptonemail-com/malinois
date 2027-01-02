@@ -3,7 +3,7 @@
 //  Malinois
 //
 //  What stands above the entries of the Event Log, and scrolls with them: when the log was last opened, what came since then, and how
-//  many entries it has (BACKLOG 290; ADR 0124). Behind the PIN alone: Malinois puts it neither on Home nor in an alert, in iCloud or in a share.
+//  many entries it has (ADR 0124). Behind the PIN alone: Malinois puts it neither on Home nor in an alert, in iCloud or in a share.
 //
 
 import SwiftUI
@@ -15,14 +15,12 @@ struct EventLogHeader: View {
 
     /// This visit's read of iCloud.
     enum ICloudRead {
-        /// There is none without Pro.
-        case none
         /// It runs, has not run to its end, or cannot.
         case notFinished
         case finished
     }
 
-    init(store: EventStore, iCloud: ICloudRead = .none) {
+    init(store: EventStore, iCloud: ICloudRead) {
         self.store = store
         self.iCloud = iCloud
         openings = store.openings
@@ -147,7 +145,7 @@ extension EventLogHeader {
         /// Not while it is not known what was seen.
         let since: Row?
         let total: Row
-        /// Only while an entry of this phone's own dropped out that nobody had read: every log is full in time, and that alone is no news.
+        /// Only while an entry dropped out that nobody had read, this phone's own or another device's: every log is full in time, and that alone is no news.
         let dropped: Row?
 
         /// In the order they are read, and heard.
@@ -155,22 +153,31 @@ extension EventLogHeader {
         var spoken: String { rows.map { $0.label + ": " + $0.value }.joined(separator: ". ") }
 
         /// `seen`: the seen mark as it is now, which has all but what came while the log is open.
-        init?(visit: LogOpenings.Visit?, events: [Event], seen: Set<UUID>?, iCloud: ICloudRead = .none, now: Date = Date(),
+        init?(visit: LogOpenings.Visit?, events: [Event], seen: Set<UUID>?, iCloud: ICloudRead, now: Date = Date(),
               calendar: Calendar = .autoupdatingCurrent, locale: Locale = .autoupdatingCurrent) {
             guard let oldest = events.last else { return nil }
             func day(_ date: Date) -> String { Self.day(date, now: now, calendar: calendar, locale: locale) }
             switch visit?.last {
             case nil, .never?: opened = nil
-            case .at(let time)?:
-                opened = Row(label: "Last opened", value: Self.moment(time, now: now, calendar: calendar, locale: locale))
+            case .at(let time, let openFor)?:
+                opened = Row(label: "Last opened", value: Self.moment(time, now: now, calendar: calendar, locale: locale) + Self.length(openFor))
             case .notKnown?: opened = Row(label: "Last opened", value: Self.notKnown)
             }
             // Left out, and never "Nothing", while it is not known what was seen.
             let new = events.filter { visit?.unseen.contains($0.id) == true || seen?.contains($0.id) == false }
-            since = opened == nil || seen == nil ? nil : Row(label: "Since then", value: Self.sinceThen(new, iCloud: iCloud),
-                                                             room: new.isEmpty && iCloud == .finished ? Self.nothingHere : nil)
+            // Where a part of the log could not be read, nothing new isn't known. Where a read's entry had no place here, this device's log alone is spoken of.
+            let isNotKnown = new.isEmpty && visit?.partIsMissing == true, known: ICloudRead = visit?.copiesDidNotStay == true ? .notFinished : iCloud
+            since = opened == nil || seen == nil ? nil : Row(label: "Since then", value: isNotKnown ? Self.notKnown : Self.sinceThen(new, iCloud: known),
+                                                             room: new.isEmpty && known == .finished && !isNotKnown ? Self.nothingHere : nil)
             total = Row(label: "Total", value: "\(events.count) since \(day(oldest.startDate))")
-            dropped = visit?.unreadDropped == true ? Row(label: "Log full", value: "Unread entries dropped out", warns: true) : nil
+            dropped = Self.dropped(visit).map { Row(label: "Log full", value: $0, warns: true) }
+        }
+
+        /// With this phone's own among them the row speaks of entries alone; with other devices' alone it says so, or it would read as if this phone's
+        /// were gone.
+        private static func dropped(_ visit: LogOpenings.Visit?) -> String? {
+            if visit?.unreadDropped == true { return "Unread entries dropped out" }
+            return visit?.unreadCopiesDropped == true ? "Unread entries from other devices dropped out" : nil
         }
 
         static let notKnown = "Unknown"
@@ -179,10 +186,18 @@ extension EventLogHeader {
         /// Events and status entries as the log's limits tell them apart. With none, and iCloud not read in this visit, it speaks of this device alone:
         /// another device's events may be there.
         static func sinceThen(_ entries: [Event], iCloud: ICloudRead) -> String {
-            let status = entries.filter { $0.isStateChange || $0.interrupted == true }.count, events = entries.count - status
-            let parts = [events > 0 ? "\(events) event\(events == 1 ? "" : "s")" : nil, status > 0 ? "\(status) status" : nil]
+            let status = entries.filter(RecordRules.isAnEntry).count, events = entries.count - status
+            let entry = events > 0 ? "other entr" : "entr"
+            let parts = [events > 0 ? "\(events) event\(events == 1 ? "" : "s")" : nil, status > 0 ? "\(status) \(entry)\(status == 1 ? "y" : "ies")" : nil]
             if entries.isEmpty { return iCloud == .notFinished ? Self.nothingHere : "Nothing" }
             return parts.compactMap { $0 }.joined(separator: ", ")
+        }
+
+        /// ", for 14 min", from an hour ", for 1 h 4 min"; nothing under a minute, or where it is not known.
+        static func length(_ openFor: TimeInterval?) -> String {
+            let minutes = Int((openFor ?? 0) / 60), hours = minutes / 60, rest = minutes % 60
+            guard minutes > 0 else { return "" }
+            return ", for " + [hours > 0 ? "\(hours) h" : nil, rest > 0 ? "\(rest) min" : nil].compactMap { $0 }.joined(separator: " ")
         }
 
         /// "Today, 3:14 AM", "Yesterday, …", else the day.

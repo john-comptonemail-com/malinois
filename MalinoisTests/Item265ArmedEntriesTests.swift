@@ -232,8 +232,8 @@ final class Item265ArmedEntriesTests: XCTestCase {
     /// the 20% entry written, none (controls); an arm unplugged at exactly 10% writes the 10% entry alone (a guard; the
     /// end look's astra-16 and Gemini 4 Neon's mutation 1: either comparison made strict).
     func testEachThresholdIncludesItsEdge() {
-        XCTAssertEqual(MonitoringEngine.batteryEntryKind(level: 0.10, state: .unplugged, logged: []), Event.batteryLow10Kind)
-        XCTAssertEqual(MonitoringEngine.batteryEntryKind(level: 0.20, state: .unplugged, logged: []), Event.batteryLow20Kind)
+        XCTAssertEqual(MonitoringEngine.batteryEntryKind(level: 0.10, state: .unplugged, logged: []), .batteryLow10)
+        XCTAssertEqual(MonitoringEngine.batteryEntryKind(level: 0.20, state: .unplugged, logged: []), .batteryLow20)
         XCTAssertNil(MonitoringEngine.batteryEntryKind(level: 0.21, state: .unplugged, logged: []), "21%")
         XCTAssertNil(MonitoringEngine.batteryEntryKind(level: 0.20, state: .unplugged, logged: [Event.batteryLow20Kind]),
                      "20%, its entry written")
@@ -348,7 +348,7 @@ final class Item265ArmedEntriesTests: XCTestCase {
             let copy = try XCTUnwrap(CloudExfiltrator.stateEvent(from: CKRecordMaker.state(kind: kind)), kind)
             XCTAssertEqual(copy.stateChange, kind)
             XCTAssertFalse(Event.isWrittenOnlyWhileDisarmed(kind), "\(kind): in its armed session's ZIP window")
-            XCTAssertEqual(WatchAlertRelay.alerts(for: [copy], alertsOn: true, proActive: true), [], "\(kind): no watch")
+            XCTAssertEqual(WatchAlertRelay.alerts(for: [copy], alertsOn: true), [], "\(kind): no watch")
         }
         XCTAssertNil(CloudExfiltrator.stateEvent(from: CKRecordMaker.state(kind: "outputConnected." + String(repeating: "x", count: 80))),
                      "a name longer than the rule allows: dropped")

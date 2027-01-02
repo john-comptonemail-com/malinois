@@ -20,7 +20,7 @@ extension MonitoringCloudCoordinator {
     nonisolated static let cloudCheckNewest = 10
     nonisolated static let cloudCheckSpread = 10
 
-    /// How many captures awaiting a discard check (item 166's codex-24) one sweep pass asks iCloud about, in one fetch: a
+    /// How many captures awaiting a discard check one sweep pass asks iCloud about, in one fetch: a
     /// few record names each (two cameras, two schema generations), well within what one CloudKit fetch takes.
     nonisolated static let discardCheckBatchSize = 20
 
@@ -50,11 +50,11 @@ extension MonitoringCloudCoordinator {
         missing >= 2 && missing * 2 > sampled
     }
 
-    /// What the check does about deleted copies (item 87).
+    /// What the check does about deleted copies.
     enum CloudWipeResponse: Equatable { case reupload, differentAccount, unknownAccount }
 
     /// Pure (unit-tested): the response, from the account this installation is verified for and the
-    /// current one (item 152's lead 13; before 1.8.2, the account remembered at the first check). The
+    /// current one (before 1.8.2, the account remembered at the first check). The
     /// records go back up only to the account they went to; to another one never (the owner's
     /// evidence must not land in someone else's iCloud), and with either account unknown the check
     /// only reports.
@@ -69,44 +69,49 @@ extension MonitoringCloudCoordinator {
     /// conclusive changes nothing. It looks for, and puts back, only the records bound to the account this installation
     /// is verified for, so an older account's records, absent from the new one by design, are not taken for a deletion.
     /// It looks at two groups, the newest records and some spread over the older ones, each judged by
-    /// `cloudCopiesDeleted`; when either reads deleted, it asks about the rest too and sends again only what iCloud no
-    /// longer has (ADR 0114). The records of a batch that got no answer are asked about at the next check, whatever its
-    /// groups read. One check runs at a time: another asked meanwhile starts none, except the one owed since the unlock's
-    /// wait, which runs after it.
+    /// `cloudCopiesDeleted`; when either reads deleted, it asks about the rest too and sends again what iCloud no
+    /// longer has and every event with a photo or clip (ADR 0114). The records of a batch that got no answer are asked about at the next check, whatever its
+    /// groups read, and are none of them. One check runs at a time: for all that are asked for meanwhile one more runs after it, since its
+    /// answer can be older than what they ask about, or none. After one without an answer the next goes by the records that were there at that one.
     func checkCloudCopies() async {
-        guard entitlements.proActive else { return }
         // While the event log's reading waits none of its records is in memory to look for: made again once it is read
-        // (`theReadingsWaitEnded`; round d4).
+        // (`theReadingsWaitEnded`).
         guard !eventStore.isWaitingForUnlock else { cloudCopiesCheckOwedAfterTheReading = true; return }
-        guard !cloudCopiesCheckRunning else { return }
+        guard !cloudCopiesCheckRunning else { cloudCopiesCheckOwedAfterTheRunningOne = true; return }
         cloudCopiesCheckRunning = true
         defer { cloudCopiesCheckEnded() }
         let enrollment = cloud.enrollment
         guard let enrolled = enrollment.enrolledAccount else { return }   // nothing went up from an unverified one
-        let bound = eventStore.events.filter { enrollment.isBound($0, to: enrolled) }
-        let groups = Self.cloudCheckGroups(bound, newest: Self.cloudCheckNewest, spread: Self.cloudCheckSpread)
+        let ours = eventStore.events.filter { enrollment.isBound($0, to: enrolled) }
+        // The records an earlier check could not ask about, still synced at the generation it read: asked about now, whatever the groups say, and left out of them.
+        // Missing, they are of the deletion that was found then, and would pass for a second one, with every photo sent once more.
+        let unanswered = unansweredCopies
+        let owed = Self.cloudCheckSample(ours, limit: .max).filter { unanswered[$0.id] == ($0.receiptEpoch ?? 0) }, areOwed = Set(owed.map(\.id))
+        let bound = ours.filter { !areOwed.contains($0.id) }
+        // After a check without an answer, of the records that it could pick from: what was sent since is no proof that the others are there.
+        // One record alone could never show a deletion (`cloudCopiesDeleted`), so then of all.
+        let before = recordsOfACheckWithoutAnAnswer.map { ids in bound.filter { ids.contains($0.id) } } ?? bound, there = before.count > 1 ? before : bound
+        let groups = Self.cloudCheckGroups(there, newest: Self.cloudCheckNewest, spread: Self.cloudCheckSpread)
         let sample = groups.newest + groups.older
-        guard !sample.isEmpty else { return }
-        // Each record under every name it can have: evidence 1.0 uploaded is still under 1.0's.
-        guard let present = await cloudPresence(sample.flatMap(CloudExfiltrator.cloudRecordNames(for:))) else { return }
+        recordsOfACheckWithoutAnAnswer = sample.isEmpty ? nil : Set(Self.cloudCheckSample(there, limit: .max).map(\.id))   // until the answer is there
+        guard !(sample.isEmpty && owed.isEmpty) else { return }
+        // Each record under every name it can have: evidence 1.0 uploaded is still under 1.0's. With nothing but owed ones there is no group to ask about.
+        guard let present = sample.isEmpty ? [] : await cloudPresence(sample.flatMap(CloudExfiltrator.cloudRecordNames(for:))) else { return }
+        recordsOfACheckWithoutAnAnswer = nil
         let missing = Self.missingCopies(sample, present: present)
         let found = [groups.newest, groups.older].contains { group in
             Self.cloudCopiesDeleted(sampled: group.count, missing: group.filter { missing.contains($0.id) }.count)
         }
-        // The records an earlier check could not ask about, still synced at the generation it read.
-        let unanswered = unansweredCopies
-        let owed = Self.cloudCheckSample(bound, limit: .max).filter { unanswered[$0.id] == ($0.receiptEpoch ?? 0) }
         guard found || !owed.isEmpty else { return }   // no group reads deleted and nothing owed: nothing to say
         let current = await cloudAccountName()
         switch Self.cloudWipeResponse(enrolledAccount: enrolled, currentAccount: current) {
         case .reupload:
             // Only what iCloud no longer has goes up again: the rest asked about too, in batches, or only the records
             // owed; a batch with no answer sends nothing, its records asked about at the next check. The records bound
-            // to that account only (item 152's lead 13), never a mirror, and only while still synced at the receipt
-            // generation looked for, so a recovery already under way is not voided again.
+            // to that account only, never a mirror (`putBack`).
             let sampled = Set(sample.map(\.id))
-            let rest = (found ? Self.cloudCheckSample(bound, limit: .max) : owed).filter { !sampled.contains($0.id) }
-            var gone = found ? missing : missing.intersection(owed.map(\.id))
+            let rest = (found ? Self.cloudCheckSample(ours, limit: .max) : owed).filter { !sampled.contains($0.id) }
+            var gone = found ? missing : []   // one missing alone is no deletion
             var noAnswer: [UUID: Int] = [:]
             for start in stride(from: 0, to: rest.count, by: Self.cloudCheckSampleSize) {
                 let batch = Array(rest[start..<min(start + Self.cloudCheckSampleSize, rest.count)])
@@ -117,23 +122,22 @@ extension MonitoringCloudCoordinator {
                 gone.formUnion(Self.missingCopies(batch, present: answered))
             }
             noteUnansweredCopies(noAnswer, asked: sampled.union(rest.map(\.id)))
-            let generation = Dictionary((sample + rest).map { ($0.id, $0.receiptEpoch ?? 0) }, uniquingKeysWith: { first, _ in first })
-            let requeued = eventStore.requeueForReupload { event in
-                gone.contains(event.id) && event.cloudSyncState == .synced && enrollment.isBound(event, to: enrolled)
-                    && (event.receiptEpoch ?? 0) == generation[event.id]
+            // Where a deletion is found, what an event had noted of its photos and clips says nothing of what iCloud has: its record can be there again without them, sent
+            // alone since, for a mark or a count, in an earlier run too. So each such event goes up whole, in one change of the log with the records that are gone, before
+            // anything is sent: a stop of Malinois leaves either all of it or the deletion to be found again. A photo that is there after all goes up a second time, under
+            // its name.
+            let again = putBack(ours, lacking: found ? gone.union(withPhotosNoted(ours)) : gone, account: enrolled), recordsGone = again.intersection(gone).count
+            if recordsGone > 0 {
+                cloudReuploadCount = recordsGone
+                refreshCloudReuploadNotice()
+                // On the record too, for Home's line goes at the next ARM.
+                logStateChange(.news(.copiesMissing(recordsGone, backupOn: settings.cloudBackup)))
+                Log.engine.warning("Cloud copies missing (\(gone.count, privacy: .public) of \(sample.count + rest.count, privacy: .public)); requeued \(recordsGone, privacy: .public)")
+            } else if found {
+                // Each sent again meanwhile by another recovery: nothing to say, as no notice ever said "0 of them". Nor of one that lacked its photos alone.
+                Log.engine.info("Cloud copies missing (\(gone.count, privacy: .public)); none requeued")
             }
-            // None queued again (each sent again meanwhile by another recovery): nothing to say (astra-d21), as no
-            // notice ever said "0 of them".
-            guard requeued > 0 else {
-                if found { Log.engine.info("Cloud copies missing (\(gone.count, privacy: .public)); none requeued") }
-                return
-            }
-            cloudReuploadCount = requeued
-            refreshCloudReuploadNotice()
-            // On the record too, for Home's line goes at the next ARM (BACKLOG 290's number 25).
-            logStateChange(Event.LogNews.copiesMissing(requeued, backupOn: settings.cloudBackup).kind)
-            Log.engine.warning("Cloud copies missing (\(gone.count, privacy: .public) of \(sample.count + rest.count, privacy: .public)); requeued \(requeued, privacy: .public)")
-            sweepAfterTheRunningOne()   // a sweep running now chose its records before these (round d3, as GPT-6-d.2)
+            if !again.isEmpty { sweepAfterTheRunningOne() }   // a sweep running now chose its records before these
         case .differentAccount where found:
             cloudResetNotice = "This phone's records are not in the iCloud account it is signed into, which is not "
                 + "the one it used before. Malinois uploaded none of them to this account; they are still on this phone."
@@ -144,6 +148,29 @@ extension MonitoringCloudCoordinator {
         case .differentAccount, .unknownAccount:
             break   // only records owed, and the account not the verified one: asked again at a later check
         }
+    }
+
+    /// Puts those of `asked` that iCloud lacks back to wait, their receipts void, and says which. Also one that waits already, or has come to since iCloud was asked, for a
+    /// mark or a count: with its old receipts it would go up without its photo, and read as synced. Only while it is at the receipts' generation that `asked` has, so that a
+    /// recovery already under way isn't voided again.
+    private func putBack(_ asked: [Event], lacking: Set<UUID>, account: String) -> Set<UUID> {
+        let generation = Dictionary(asked.filter { lacking.contains($0.id) }.map { ($0.id, $0.receiptEpoch ?? 0) }, uniquingKeysWith: { first, _ in first })
+        var again: Set<UUID> = []
+        eventStore.requeueForReupload { event in
+            guard cloud.enrollment.isBound(event, to: account), generation[event.id] == event.receiptEpoch ?? 0 else { return false }
+            again.insert(event.id)
+            return true
+        }
+        return again
+    }
+
+    /// The events of `events`, this phone's own, that have photos or clips noted as landed in iCloud. Not one that the clean-up's period is past: its photos may be gone on
+    /// purpose.
+    private func withPhotosNoted(_ events: [Event]) -> Set<UUID> {
+        let cleanedUp = MonitoringEngine.recordedProtection()?.cloudRetention?.autoMonths.map { CloudExfiltrator.purgeCutoff(monthsOld: $0, now: Date()) }
+        return Set(events.filter { event in
+            !event.isMirrored && event.keptLocal != true && event.uploadedMedia?.isEmpty == false && cleanedUp.map { event.startDate > $0 } ?? true
+        }.map(\.id))
     }
 
     /// The records a check found iCloud's copies deleted for and could not ask about, a batch of the rest unanswered, by
@@ -176,7 +203,7 @@ extension MonitoringCloudCoordinator {
         Set(events.filter { !CloudExfiltrator.cloudRecordNames(for: $0).contains(where: present.contains) }.map(\.id))
     }
 
-    /// A check ended: an unlock's owed check asked while it ran runs now.
+    /// A check ended: where others were asked for while it ran, one runs now for them all.
     private func cloudCopiesCheckEnded() {
         cloudCopiesCheckRunning = false
         guard cloudCopiesCheckOwedAfterTheRunningOne else { return }
@@ -194,13 +221,13 @@ extension MonitoringCloudCoordinator {
     }
 
     /// The launch check's notice in the words for the backup switch as it is now: turned back on, as it asks, it no
-    /// longer asks (Codex's codex-1 on 76). Nothing when the check queued nothing.
+    /// longer asks. Nothing when the check queued nothing.
     func refreshCloudReuploadNotice() {
         guard let count = cloudReuploadCount else { return }
         cloudResetNotice = Self.cloudReuploadNotice(requeued: count, backupOn: settings.cloudBackup)
     }
 
-    /// Item 166's codex-24 (the owner's option (b)): a locally discarded capture with no current receipt is marked
+    /// A locally discarded capture with no current receipt, or the file of one of its two cameras with none, is marked
     /// lost only once iCloud says it holds none of its files, including after cloud loss voids an already-pruned
     /// capture's receipts. What iCloud holds becomes the
     /// capture's record instead. Asked at each sweep pass, under the pass's lease (no identity lookup of its own), in one
@@ -222,17 +249,17 @@ extension MonitoringCloudCoordinator {
     }
 
     /// How many captures await a discard check this phone can ask iCloud about (bound to the verified account): a pass
-    /// whose check met a transient failure comes back for them, as for a record still to upload (item 166's codex-28).
+    /// whose check met a transient failure comes back for them, as for a record still to upload.
     var discardChecksOwed: Int {
         guard let account = cloud.enrollment.enrolledAccount else { return 0 }
         return eventStore.capturesAwaitingDiscardCheck.filter { cloud.enrollment.isBound($0, to: account) }.count
     }
 
-    /// Whether a capture the byte limit discards with no record of a landed file needs iCloud asked before it is marked
-    /// lost (item 166's codex-24): not one that can never have gone up, marked to stay on this phone (recorded while
+    /// Whether a capture the byte limit discards needs iCloud asked, of the files with no record that they landed, before one is marked
+    /// lost: not one that can never have gone up, marked to stay on this phone (recorded while
     /// iCloud backup was off, or while the switch could not be read: ADR 0097) or tied to no account (the binding every
     /// upload needs); those are marked at once. A record the restore's rebuild tied
-    /// to no account is not one of those: its upload history is unknown (codex-29), and its check is owed.
+    /// to no account is not one of those: its upload history is unknown, and its check is owed.
     func discardNeedsACheck(_ event: Event) -> Bool {
         switch cloud.enrollment.uploadHoldReason(for: event) {
         case .backupOff?: return false
@@ -254,7 +281,7 @@ extension MonitoringCloudCoordinator {
         return await cloud.presentRecordNames(names)
     }
 
-    /// The same under a lease the caller holds (codex-24's check, under the sweep pass's lease).
+    /// The same under a lease the caller holds (the sweep pass's).
     private func cloudPresence(_ names: [String], lease: CloudEnrollment.Lease) async -> Set<String>? {
         #if DEBUG
         if let presence = cloudPresenceForTesting { return await presence(names) }

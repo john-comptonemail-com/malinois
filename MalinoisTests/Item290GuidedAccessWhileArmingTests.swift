@@ -122,6 +122,6 @@ final class Item290GuidedAccessWhileArmingTests: XCTestCase {
         let record = CloudExfiltrator.makeStateRecord(entry, kind: Self.kind, deviceName: "iPhone Air")
         XCTAssertEqual(CloudExfiltrator.stateEvent(from: record)?.stateChange, Self.kind)
         XCTAssertFalse(CloudExfiltrator.disarmSignalWanted(kind: Self.kind), "no alert through iCloud")
-        XCTAssertTrue(WatchAlertRelay.alerts(for: [entry], alertsOn: true, proActive: true).isEmpty, "nor to the watch")
+        XCTAssertTrue(WatchAlertRelay.alerts(for: [entry], alertsOn: true).isEmpty, "nor to the watch")
     }
 }

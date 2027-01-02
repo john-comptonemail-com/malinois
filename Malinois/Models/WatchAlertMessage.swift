@@ -2,7 +2,7 @@
 //  WatchAlertMessage.swift
 //  Malinois
 //
-//  One alert the armed iPhone sends straight to its paired Apple Watch (item 57, ADR 0043). Shared
+//  One alert the armed iPhone sends straight to its paired Apple Watch (ADR 0043). Shared
 //  by the iPhone app and the watch app; pure and Foundation-only.
 //
 
@@ -45,21 +45,21 @@ struct WatchAlertMessage: Equatable, Sendable {
         switch kind {
         case .tamper: "Tamper detected on your device."
         case .disarm: "Malinois was disarmed, or arming was cancelled, on one of your devices."
-        case .test: "Test alert: Malinois alerts reach this device."   // T3 (`TestAlert.alertBody`; a test keeps them equal)
+        case .test: "Test alert: Malinois alerts reach this device."   // `TestAlert.alertBody`; a test keeps them equal
         }
     }
 
     /// The text the watch shows for an alert shown on its own: the iCloud alert's fixed text with its
     /// event's time, on time or late ("... at 9:04 PM."), and its date if that was another day
-    /// (BACKLOG 134, ADR 0051; until 1.8 (73) only when more than a minute late). Alert text: no
-    /// em-dash (B16).
+    /// (ADR 0051; until 1.8 (73) only when more than a minute late). Alert text: no
+    /// em-dash.
     func body(deliveredAt now: Date) -> String {
         guard kind != .test else { return body }   // a test is shown as sent, with no time (ADR 0102)
         return "\(body.dropLast()) at \(Self.when(at, now: now))."
     }
 
     /// A relayed alert whose event is more than this old when the watch handles it is not shown on
-    /// its own: the watch sums it up with the others (BACKLOG 134, ADR 0051). A fixed hour.
+    /// its own: the watch sums it up with the others (ADR 0051). A fixed hour.
     static let summarizedAfter: TimeInterval = 3600
 
     /// Pure (unit-tested). Whether the watch sums this alert up rather than showing it on its own: its
@@ -74,7 +74,7 @@ struct WatchAlertMessage: Equatable, Sendable {
 
     /// Pure (unit-tested). Whether the watch drops this alert unshown: a test that is stale at `now` (ADR 0102). A test is
     /// never summed up nor held as owed, since the watch's saved lists keep each alert's kind, which an earlier build of
-    /// the watch app could not read (the second path inventory's D18). A real alert is never dropped for being late.
+    /// the watch app could not read. A real alert is never dropped for being late.
     func isDropped(handledAt now: Date) -> Bool {
         kind == .test && now.timeIntervalSince(at) > Self.testDroppedAfter
     }
@@ -88,7 +88,7 @@ struct WatchAlertMessage: Equatable, Sendable {
             : "\(date.formatted(.dateTime.month(.abbreviated).day())), \(time)"
     }
 
-    /// Whether the watch shows this alert Time Sensitive (the owner's ruling, 2026-10-12; ADR 0045):
+    /// Whether the watch shows this alert Time Sensitive (ADR 0045):
     /// the tamper alert breaks through Focus and Sleep, as on the iPhone; the disarm alert does not.
     var isTimeSensitive: Bool { kind == .tamper || kind == .test }   // a test arrives as a tamper alert does (ADR 0102)
 

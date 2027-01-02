@@ -12,7 +12,9 @@
   its report has run; the entry's allowance is spent only once the entry is saved, and the bindings' pruning keeps the
   records a report still owed names (ADR 0099's decision 1). The 2026-10-26 amendment's "retired once its report has
   run" is read so.
-- **Decision 2's incident order amended by ADR 0114 (1.15) and ADR 0117 (1.16)**, each noted at decision 2.
+- **Decision 2's incident order amended by ADR 0114 (1.15) and ADR 0117 (1.16)**, each noted at decision 2. **Since 1.18 the whole
+  order stands in ADR 0133,** which also gives other devices' incidents 100 places beside the 500, so decisions 1 to 3 hold as it has them.
+- **Decision 5's media-byte policy replaced by ADR 0146, 2026-12-28** (1.18; accepted by the developer, 2026-12-28).
 - **Date:** 2026-10-10
 
 ## Context

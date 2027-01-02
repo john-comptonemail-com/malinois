@@ -28,41 +28,24 @@ final class Item290ArmedEndTests: XCTestCase {
 
     // MARK: - The terms and the number
 
-    /// The trial runs out while the phone is armed. What the disarm writes goes where the session's other entries went, whichever of
-    /// its steps writes it: the session's Pro holds until the session is over, and no step has to be handed it. Red: it was taken back
-    /// at the start, and an entry whose step had not been handed it stayed on the phone.
-    func testWhatTheDisarmWritesGoesOnTheSessionsTerms() {
-        let phone = Item290ArmedRig.phone()
-        Item290ArmedRig.arm(phone)
-        phone.entitlements.resolveForTesting(as: .free)
-        XCTAssertTrue(phone.engine.cloudAllowed, "armed on Pro - a control")
-        var allowed: [String: Bool] = [:]
-        let listening = phone.store.$events.sink { [engine = phone.engine] events in
-            if let kind = events.first?.stateChange, allowed[kind] == nil { allowed[kind] = engine.cloudAllowed }
-        }
-        defer { listening.cancel() }
-        phone.engine.disarm()
-        XCTAssertEqual(allowed["disarmed"], true, "as \"disarmed\" is written")
-        XCTAssertFalse(phone.engine.armedPro, "over with the session")
-        XCTAssertFalse(phone.engine.cloudAllowed, "what comes later goes by Pro as it is now")
-    }
-
-    /// The same of another screen that is still over Malinois at the disarm: its length goes on its entry on the session's Pro, though the trial has run
-    /// out meanwhile (owed since the armed session's branch met the covered screens').
-    func testTheDisarmEndsAnotherScreensEntryOnTheSessionsTerms() throws {
+    /// Another screen that is still over Malinois at the disarm: its entry gets its length, and "disarmed" comes after it. The length is there
+    /// before "disarmed" is written, so that a stop between the two leaves no entry of a covered screen without its end.
+    func testTheDisarmEndsAnotherScreensEntryBeforeItsOwn() throws {
         let phone = Item290ArmedRig.phone()
         Item290ArmedRig.arm(phone)
         phone.engine.handleScenePhase(false)
         XCTAssertTrue(Item290ArmedRig.pump(until: { phone.store.events.first?.stateChange == Event.coveredKind }, timeout: 4), "its entry - a control")
         let entry = try XCTUnwrap(phone.store.events.first)
-        phone.entitlements.resolveForTesting(as: .free)
-        var allowed: Bool?
-        let listening = phone.store.$events.sink { [engine = phone.engine] events in
-            if let now = events.first(where: { $0.id == entry.id }), now.endDate > now.startDate, allowed == nil { allowed = engine.cloudAllowed }
+        XCTAssertEqual(entry.endDate, entry.startDate, "with no length yet - a control")
+        var then: Event?
+        let listening = phone.store.$events.sink { events in
+            if then == nil, events.contains(where: { $0.stateChange == "disarmed" }) { then = events.first { $0.id == entry.id } }
         }
         defer { listening.cancel() }
         phone.engine.disarm()
-        XCTAssertEqual(allowed, true, "as its length is written")
+        XCTAssertGreaterThan(try XCTUnwrap(then, "heard - a control").endDate, entry.startDate, "its length is there as \"disarmed\" is written")
+        let ended = try XCTUnwrap(phone.store.events.first { $0.id == entry.id })
+        XCTAssertGreaterThan(ended.endDate, ended.startDate, "its length is written")
         let kinds = phone.store.events.prefix(2).map(\.stateChange)
         XCTAssertEqual(kinds, ["disarmed", Event.coveredKind], "and \"disarmed\" comes after it")
     }
@@ -247,22 +230,21 @@ final class Item290ArmedEndTests: XCTestCase {
         let session = phone.engine.armSession
         let record = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion], sustainedCount: 3)
         phone.store.add(record)
-        responder.captureRetry = MonitoringTripResponder.CaptureRetry(eventID: record.id, camera: .front, failedAt: Date(),
-                                                                      cloudAllowed: true, session: session, interruptionEnded: false)
+        responder.captureRetry = MonitoringTripResponder.CaptureRetry(eventID: record.id, camera: .front, failedAt: .now,
+                                                                      session: session, interruptionEnded: false)
         let again = Timer.commonMode(interval: 60, repeats: false) { }
         responder.cameraRestart = again
         responder.lastCameraRuntimeErrorAt = Date()
         let quiet = Timer.commonMode(interval: 60, repeats: false) { }
         responder.sustainedClearTimer = quiet
         responder.sustainedEvent = record
-        responder.lastFloodCapture = Date()
-        responder.lastFloodPersist = Date()
-        responder.sensorTripTimes = [.motion: [Date()]]
-        responder.recentTriggerTimes = [Date()]
+        responder.lastFloodCapture = .now
+        responder.lastFloodPersist = .now
+        responder.sensorTripTimes = [.motion: [.now]]
+        responder.recentTriggerTimes = [.now]
         responder.recentTrips = [.motion: Date()]
         responder.latchedSensors = [.motion]
         responder.tripsDuringCapture = [session: [.motion]]
-        responder.wrongPINsDuringCapture = [session: 2]
         responder.cadenceCaptureBusy = true
         XCTAssertNotNil(responder.refractoryTimer, "the sweep runs - a control")
 
@@ -283,7 +265,6 @@ final class Item290ArmedEndTests: XCTestCase {
         XCTAssertEqual(responder.recentTrips, [:], "the trips not answered")
         XCTAssertEqual(responder.latchedSensors, [], "the tripwires that wait")
         XCTAssertEqual(responder.tripsDuringCapture, [session: [.motion]], "a late answer's trips stay")
-        XCTAssertEqual(responder.wrongPINsDuringCapture, [session: 2], "and its wrong PINs")
         XCTAssertTrue(responder.cadenceCaptureBusy, "and its hold on the camera")
         responder.cadenceCaptureBusy = false
     }

@@ -51,7 +51,6 @@ final class Item153ResumeTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         return Rig(engine: engine, store: store)
@@ -141,7 +140,7 @@ final class Item153ResumeTests: XCTestCase {
         let record = CloudExfiltrator.makeStateRecord(statusEvent(kind), kind: kind, deviceName: "iPhone Air")
         XCTAssertEqual(CloudExfiltrator.stateEvent(from: record)?.stateChange, kind)
         XCTAssertFalse(CloudExfiltrator.disarmSignalWanted(kind: kind), "no disarm alert through iCloud")
-        XCTAssertTrue(WatchAlertRelay.alerts(for: [statusEvent(kind)], alertsOn: true, proActive: true).isEmpty,
+        XCTAssertTrue(WatchAlertRelay.alerts(for: [statusEvent(kind)], alertsOn: true).isEmpty,
                       "nothing relayed to the watch")
     }
 

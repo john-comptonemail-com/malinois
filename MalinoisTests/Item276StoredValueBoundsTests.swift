@@ -46,12 +46,11 @@ final class Item276StoredValueBoundsTests: XCTestCase {
         super.tearDown()
     }
 
-    /// The stored values these tests write and the trial's debug start, cleared. XCTest's setUp and tearDown are not
-    /// main-actor isolated but run on the main thread (item 97); only statics are touched, so no test is sent across.
+    /// The stored values these tests write, cleared. XCTest's setUp and tearDown are not main-actor isolated but run on the main
+    /// thread; only statics are touched, so no test is sent across.
     nonisolated private static func clearTheirValues() {
         MainActor.assumeIsolated {
             for key in keys { UserDefaults.standard.removeObject(forKey: key) }
-            ProEntitlements.debugTrialStartOverride = nil
         }
     }
 
@@ -59,15 +58,14 @@ final class Item276StoredValueBoundsTests: XCTestCase {
     /// them again and every test passed).
     nonisolated private static func assertTheirValuesCleared() {
         MainActor.assumeIsolated {
-            XCTAssertNil(ProEntitlements.debugTrialStartOverride, "the trial's debug start cleared")
             for key in keys { XCTAssertNil(UserDefaults.standard.object(forKey: key), "\(key) cleared") }
         }
     }
 
     /// A disarmed engine on a store of its own, its entitlement unresolved, so nothing reaches iCloud.
     private func disarmedEngine(store: EventStore = EventStore()) -> MonitoringEngine {
-        TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                             camera: FakeCamera(), entitlements: ProEntitlements.unresolvedForTesting()))
+        TestIsolation.trackHeld(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
+                                                 camera: FakeCamera()))
     }
 
     // MARK: - C1: the watch's owed alerts
@@ -160,8 +158,8 @@ final class Item276StoredValueBoundsTests: XCTestCase {
             armed.armedSession = session
             store.add(armed)
         }
-        _ = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                                 camera: FakeCamera(), entitlements: ProEntitlements.unresolvedForTesting()))
+        _ = TestIsolation.trackHeld(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
+                                                     camera: FakeCamera()))
         let record = try XCTUnwrap(store.events.first { $0.interrupted == true }, "the launch wrote its record",
                                    file: file, line: line)
         XCTAssertTrue(record.startDate.timeIntervalSinceReferenceDate.isFinite, "a real start", file: file, line: line)
@@ -195,12 +193,13 @@ final class Item276StoredValueBoundsTests: XCTestCase {
     }
 
     /// f6c15 and the mutation gpt6.3-astra's look found unguarded (1970 read for a time that is not finite): a saved
-    /// last-run time that is NaN or an infinity is read as none, and taken away. A guard: passes before the round's fixes.
+    /// last-run time that is NaN or an infinity is read as none, and taken away with the start's other marks. A guard: passes before the round's fixes.
     func testANonFiniteLastRunIsReadAsNone() {
         let engine = disarmedEngine()
         for saved in [Double.nan, -Double.nan, Double.infinity, -Double.infinity] {
             UserDefaults.standard.set(saved, forKey: MonitoringEngine.armedLastRanKey)
             XCTAssertNil(engine.saved.readAtAStart(startUp: nil).lastRan, "\(saved)")
+            engine.saved.startHasRead(SavedSession.Outcome())
             XCTAssertNil(UserDefaults.standard.object(forKey: MonitoringEngine.armedLastRanKey), "taken away (\(saved))")
         }
     }
@@ -244,7 +243,7 @@ final class Item276StoredValueBoundsTests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         engine.simulateGuidedAccessForTesting(on: true)
@@ -373,20 +372,6 @@ final class Item276StoredValueBoundsTests: XCTestCase {
         }
         XCTAssertEqual(MonitoringEngine.restoredBrightness(previous: 0.7), 0.7, "a real level, as it was")
         XCTAssertEqual(MonitoringEngine.restoredBrightness(previous: 0.1), 0.4, "the floor")
-    }
-
-    /// A Pro trial whose start reads as plus infinity or as a time past any calendar (a damaged or edited store; the
-    /// debug override stands in for the stored start here), which the trial takes for a clock moved back, so the trial
-    /// is active: its days left are the trial's length at most, and nothing traps. Not reached while the Early-Access
-    /// program is open. Red: the days left's conversion to a whole number trapped.
-    func testATrialStartPastAnyCalendarLeavesTheDaysLeftWithinTheTrial() {
-        let entitlements = ProEntitlements(resolvedAs: .trial)
-        for start in [Date(timeIntervalSince1970: .infinity), Date(timeIntervalSince1970: 1e300)] {
-            ProEntitlements.debugTrialStartOverride = start
-            XCTAssertEqual(entitlements.trialDaysRemaining, ProEntitlements.trialDays, "\(start.timeIntervalSince1970)")
-        }
-        ProEntitlements.debugTrialStartOverride = Date().addingTimeInterval(-10 * 86_400)
-        XCTAssertEqual(entitlements.trialDaysRemaining, ProEntitlements.trialDays - 10, "a real start, as before")
     }
 
     // MARK: - The last round (Mythos 5.2's follow-up look; the owner's "a", 2026-12-17)

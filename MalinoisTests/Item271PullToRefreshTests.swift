@@ -478,20 +478,18 @@ final class Item271PullToRefreshTests: XCTestCase {
         let store: EventStore
         let settings: AppSettings
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
     }
 
     /// A Pro phone with a fresh store, as Home's round p tests build it: the pulls through the test seam need no lease.
     private func makeRig() -> Rig {
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let cloud = CloudExfiltrator()
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         addTeardownBlock { @MainActor in store.drainIOForTesting() }
-        return Rig(engine: engine, store: store, settings: settings, cloud: cloud, entitlements: entitlements)
+        return Rig(engine: engine, store: store, settings: settings, cloud: cloud)
     }
 
     /// The engine's own launch work given 300 ms to end before a test counts Home's pulls.
@@ -541,7 +539,7 @@ final class Item271PullToRefreshTests: XCTestCase {
     private func home(_ rig: Rig) -> some View {
         HomeView()
             .environmentObject(rig.engine).environmentObject(rig.settings).environmentObject(rig.cloud)
-            .environmentObject(rig.store).environmentObject(rig.entitlements)
+            .environmentObject(rig.store)
     }
 
     /// A record mirrored from another device, `seconds` into a fixed day.

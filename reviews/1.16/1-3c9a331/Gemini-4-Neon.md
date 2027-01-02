@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 Model: Gemini 4 Neon (`google/gemini-4-neon`) | Reasoning effort: high (`1.00`) | Date: 2026-12-20
 
 # Adversarial Review of Malinois 1.16 (95) — Reviewer `neon`

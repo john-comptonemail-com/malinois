@@ -66,15 +66,14 @@ final class Item52BeatTrimTests: XCTestCase {
         return records.map(\.id)
     }
 
-    private func makeEngine(store: EventStore? = nil, retention: CloudRetention = .months12,
-                            entitlement: ProEntitlements.Status = .trial) -> MonitoringEngine {
+    private func makeEngine(store: EventStore? = nil, retention: CloudRetention = .months12) -> MonitoringEngine {
         let store = store ?? EventStore()
         let settings = AppSettings(alarm: true)
         settings.cloudRetention = retention
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         return TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                    camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: entitlement),
+                                                    camera: FakeCamera(),
                                                     timing: EngineCharacterizationTests.fastTiming))
     }
 
@@ -246,14 +245,6 @@ final class Item52BeatTrimTests: XCTestCase {
         let armed = store.events.first { $0.stateChange == "armed" }
         XCTAssertNotNil(armed)
         XCTAssertEqual(MonitoringEngine.beatSessions().map(\.id), armed.map { [$0.id] })
-        engine.disarm()
-    }
-
-    /// A free watch never beats, so it never joins the list.
-    func testAFreeWatchDoesNotJoinTheList() {
-        let engine = makeEngine(entitlement: .free)
-        goLive(engine)
-        XCTAssertEqual(MonitoringEngine.beatSessions(), [])
         engine.disarm()
     }
 

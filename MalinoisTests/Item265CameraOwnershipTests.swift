@@ -1161,7 +1161,7 @@ final class Item265CameraOwnershipTests: XCTestCase {
         cameras.append(camera)
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: camera, entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: camera,
                                                           timing: timing))
         engine.chargingForTesting = charging
         return Rig(engine: engine, camera: camera, store: store, settings: settings)

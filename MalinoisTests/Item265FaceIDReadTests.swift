@@ -67,7 +67,8 @@ final class Item265FaceIDReadTests: XCTestCase {
     /// cleared, no offer and no caption. Red: off and deleted.
     func testASealedReadLeavesTheUnlockAlone() throws {
         try KeychainTestEntitlement.require()
-        KeychainService.recordEnrolledBiometricState(Self.enrolled)
+        KeychainService.clearEnrolledBiometricState()   // none that an earlier test left stands for this one (f6p3)
+        XCTAssertTrue(KeychainService.recordEnrolledBiometricState(Self.enrolled), "a control")
         let settings = optedIn(errSecInteractionNotAllowed)
         XCTAssertEqual(check(settings), .sealed)
         XCTAssertTrue(settings.biometricUnlock, "the unlock still on")
@@ -88,7 +89,8 @@ final class Item265FaceIDReadTests: XCTestCase {
     /// deleted, W26 on the pad; Settings' switch turned off and on then binds afresh. Red: off and deleted.
     func testALastingFailureShowsItsCaptionAndDeletesNothing() throws {
         try KeychainTestEntitlement.require()
-        KeychainService.recordEnrolledBiometricState(Self.enrolled)
+        KeychainService.clearEnrolledBiometricState()   // as above
+        XCTAssertTrue(KeychainService.recordEnrolledBiometricState(Self.enrolled), "a control")
         let settings = optedIn(errSecIO)
         XCTAssertEqual(check(settings), .lasting)
         XCTAssertTrue(settings.biometricUnlock, "the setting on")

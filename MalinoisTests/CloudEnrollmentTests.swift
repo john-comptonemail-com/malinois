@@ -198,7 +198,9 @@ final class CloudEnrollmentTests: XCTestCase {
         XCTAssertFalse(gate.authorizeUpload(event: local, lease: lease))
         XCTAssertFalse(gate.authorizeRecord(local.id, lease: lease))
     }
-    func testRegistrationFailureLeavesEvidenceHeld() async throws {
+    /// The storage is full as an event is made. While Malinois runs it knows whose the event is, and it may go to that account; opened again
+    /// before the note could be saved, it doesn't, and the event stays (ADR 0076, as amended).
+    func testARecordWhoseNoteCannotBeSavedMayGoToItsAccountUntilMalinoisIsClosed() async throws {
         let path = file()
         let auth = AuthState()
         let gate = CloudEnrollment(file: path, authenticate: { _ in true }, persist: { data, url in
@@ -209,9 +211,11 @@ final class CloudEnrollmentTests: XCTestCase {
         auth.allowed = false
         let local = event()
         gate.registerLocalEvent(local)
-        auth.allowed = true
         let lease = try XCTUnwrap(gate.authorize(account: "account-a"))
-        XCTAssertFalse(gate.authorizeUpload(event: local, lease: lease))
+        XCTAssertTrue(gate.authorizeUpload(event: local, lease: lease))
+        let reopened = CloudEnrollment(file: path)
+        let later = try XCTUnwrap(reopened.authorize(account: "account-a"))
+        XCTAssertFalse(reopened.authorizeUpload(event: local, lease: later))
     }
     func testSessionOwnershipSurvivesRestartAndDoesNotMoveAccounts() async throws {
         let path = file()
@@ -256,7 +260,7 @@ final class CloudEnrollmentTests: XCTestCase {
         cloud.accountIdentityForTesting = { "account-a" }
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
-            cloud: cloud, camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+            cloud: cloud, camera: FakeCamera(),
             timing: EngineCharacterizationTests.fastTiming))
         engine.requiresCloudLeaseForTesting = true
         return (gate, engine, store)

@@ -1,6 +1,11 @@
 # ADR 0123: The warning stands on the light for a photo or clip, and Vision waits when a light of Malinois's own goes off
 
 - **Status:** accepted (the developer, 2026-12-23; BACKLOG 290; the design `docs/design/1.17/warning-light.md`)
+- **Amended 2026-12-29** (1.18; BACKLOG 290): decision 5 holds for every light of Malinois's own. With the front
+  camera, which alone sees the screen, Vision also waits when an ordinary warning ends and when the Calibrated card
+  gives way to the dark screen. At first a warning's end was left out, since the wait costs about three seconds of
+  Vision each time. In a dark room its end can look like a movement, whose event brings the next warning, and that
+  costs more.
 - **Date:** 2026-12-23
 
 ## Context

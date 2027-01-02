@@ -137,7 +137,7 @@ final class Item290DurationRowTests: XCTestCase {
     private func rows(_ event: Event, on phone: Item290ArmedPhone) throws -> [String] {
         let screen = try shownOnScreen(NavigationStack { EventDetailView(event: event) }
             .environmentObject(phone.store).environmentObject(phone.engine).environmentObject(phone.engine.cloud)
-            .environmentObject(phone.settings).environmentObject(phone.entitlements))
+            .environmentObject(phone.settings))
         XCTAssertTrue(screen.shown.contains(event.isStateChange ? "Entry" : "Triggered by"), "the screen's facts are laid out - a control: \(screen.shown)")
         return screen.shown.filter { $0.hasPrefix("Duration") || $0.hasPrefix("Recording") }
             .sorted { (screen.frames[$0]?.minY ?? 0) < (screen.frames[$1]?.minY ?? 0) }

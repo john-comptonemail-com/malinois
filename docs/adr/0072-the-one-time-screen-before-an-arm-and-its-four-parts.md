@@ -51,7 +51,12 @@ two settings on it.
    Home (under Guided Access item 92's screen hold applies, as on Home). A minute without a touch on the screen cancels
    the arm back to Home, disarmed, with the parts still due and no record (the countdown never started); any touch, a
    scroll included, starts the minute afresh, and "I understand" ends it with the countdown. The screen comes again at
-   the next arm.
+   the next arm. **Amended 2026-12-27** (1.18; the developer, 2026-12-24 and 2026-12-28): an entry says so, "Arming stopped: the “Before you arm” screen was
+   left untouched for a minute", and Home gives the time (ADR 0125), since whoever walked away believed that the phone was armed. The entry has the
+   time at which the minute was over, not that at which Malinois notices it: the iPhone can sleep on this screen. One that nobody has read stands for
+   ten minutes, so that nobody fills the log with them. **Amended 2026-12-28** (1.18; the developer): where Malinois ended on this screen, as iOS can do
+   while the iPhone sleeps, that entry was never written. The next start says it then, as after a countdown: "Arming did not complete: Malinois ended before
+   the phone was armed" (ADR 0115).
 8. The words are the developer's approved ones (`FirstArmBriefing`): the first two parts' of 2026-10-18, Voice Control's
    of 2026-10-21, the Side Button's of 2026-11-04.
 
@@ -84,3 +89,25 @@ iPhone can't call emergency services, Crash Detection doesn't work, and alarms a
 has to end first. Due as the Side Button part is: with Guided Access on for the arm, until it is acknowledged, never for an
 automatic re-arm, and never seeded, so an owner who armed before 1.17 sees it once too. It stands right after the way to end Guided
 Access. The cost: one more tap, once, for every owner who arms under Guided Access. Tests: `Item290SecondRoundTests`.
+
+## Amendment (2026-12-27, 1.18; accepted by the developer, 2026-12-28): how Guided Access is ended on iOS 18
+
+A triple-click of the side (or Home) button ends it. For iOS 18 Apple's two pages disagree: the one on Guided Access (https://support.apple.com/en-us/111795) has a
+double-click there, and the iPhone User Guide for iOS 18 (https://support.apple.com/guide/iphone/lock-iphone-to-one-app-iph7fad0d10/18.0/ios/18.0) a triple-click with the
+passcode, and a double-click only where Face ID or Touch ID may end it, which Malinois advises against. The parts on ending Guided Access and on emergency calls add
+"If that does nothing on iOS 18, double-click." there, which holds by either page, and only there: Malinois knows its iOS, so nobody else reads an exception that is not
+theirs. The arming screen's third step gets the same sentence. The four other texts that name the click, on the camera's and the microphone's permission, on a PIN's reset and under the links, have it inside their brackets: at the end, after "then start Guided Access", it would
+seem to be about the start, which takes a triple-click on every iOS. One place writes both (`EndingGuidedAccess`). A web page can't know its
+reader's iOS and shows the sentence to everybody. Tests: `Item290EndingGuidedAccessTests`.
+
+The button behind which Side Button and Volume Buttons are is called "Session Settings" since iOS 26 and "Options" on iOS 18; the app uses the name of its own
+iOS. After its first time Guided Access starts at once and never shows that button, so the arming screen says how to reach it once Guided Access is on. The
+developer noticed that this way wasn't told where people need it.
+
+## Amendment (2026-12-30, 1.18; the developer): Guided Access begun while the screen is up
+
+The parts were chosen once, at Start countdown. Whoever then began Guided Access with the screen up and tapped "I understand" had the countdown, and
+"Emergency calls and alarms", "How to end Guided Access" and "Side Button" waited for the next arm. Now "I understand" acknowledges what was shown and looks once
+more at what is due, by Guided Access as it is then; what is new comes in the same place, before the countdown. The button answers for the
+page that it stands on: a second tap on the one that is going doesn't answer the next (the last review of 1.18). Two readers found it, each on its own.
+Test: `Item290SecondRoundTests`.

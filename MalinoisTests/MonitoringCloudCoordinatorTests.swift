@@ -43,7 +43,6 @@ final class MonitoringCloudCoordinatorTests: XCTestCase {
         var cloudHostSessionPhase: SessionPhase {
             SessionPhase(state: cloudHostState, sensorsStarted: cloudHostArmedSince != nil)
         }
-        var cloudHostAllowsUpload = true
         var cloudHostArmedPro = true
         var cloudHostArmedSince: Date?
         var cloudHostConnectionSeenWhileArmed = true
@@ -65,8 +64,8 @@ final class MonitoringCloudCoordinatorTests: XCTestCase {
         func cloudCarryOut(_ shown: Shown) { escalations += 1 }
         var cloudHostLiveArmedSessionName: String?   // item 258's mythos-7: these tests' records name no session
         func cloudRefreshNotificationHealth() async { notificationRefreshes += 1 }
-        func cloudRecordBackupChange(_ kind: String) { backupRecords.append(kind) }
-        func cloudLogStatusEntry(_ kind: String, id: UUID, armedSession: String) { backupRecords.append(kind) }
+        func cloudRecordBackupChange(_ kind: StatusKind) { backupRecords.append(kind.text) }
+        func cloudLogStatusEntry(_ kind: StatusKind, id: UUID, armedSession: String) { backupRecords.append(kind.text) }
         var armedChecks = 0
         func cloudHostArmedCheck() { armedChecks += 1 }
         func cloudWriteOwedReinstallRecord() { reinstallWrites += 1 }
@@ -164,7 +163,7 @@ final class MonitoringCloudCoordinatorTests: XCTestCase {
         let connectivity = ConnectivityMonitor()
         connectivity.simulateForTesting(online: true)
         let coordinator = MonitoringCloudCoordinator(settings: settings, eventStore: store, cloud: cloud,
-            entitlements: ProEntitlements(resolvedAs: .trial), timing: Self.timing, connectivity: connectivity,
+            timing: Self.timing, connectivity: connectivity,
             thermalState: { .nominal })
         let host = Host()
         coordinator.host = host
@@ -186,7 +185,7 @@ final class MonitoringCloudCoordinatorTests: XCTestCase {
         settings.requireGuidedAccess = false
         // Deliberately NOT TestIsolation.track: that static array retains engines strongly.
         let value = MonitoringEngine(settings: settings, eventStore: store, cloud: cloud, camera: FakeCamera(),
-            entitlements: ProEntitlements(resolvedAs: .trial), timing: Self.timing,
+            timing: Self.timing,
             protectedDataAvailable: { true }, thermalState: { .nominal })
         value.simulateConnectivityForTesting(online: true)
         let rig = EngineRig(value)

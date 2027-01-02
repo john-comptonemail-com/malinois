@@ -61,7 +61,7 @@ reach between trips (mythos-7). A network that came and went wrote a Signal loss
    opens at its first stall, timed from the last real reading, and ends at the first reading after it. Vision's opens
    30 s after it stopped, once it had run in that armed session: stood down on battery under Battery mode Auto, or iOS
    interrupting the camera while Malinois is in front; it ends at the first frame Vision evaluates with the camera
-   warm and its tap up. Sound's 30 s threshold pauses across a suspension and starts again on the return.
+   warm and its tap up. Sound's 30 s threshold pauses across a suspension and starts again on the return; Vision's goes on there (1.18).
    **Amended in 1.17:** a third cause, the camera that did not start. Each time the engine asks for the camera with Vision
    to watch, whether Vision has run in that armed session or not, a stop begins, and ends with nothing written when the
    camera runs; so however a start fails, it is Vision's outage after 30 s: "Vision tripwire unavailable while armed: the
@@ -87,7 +87,20 @@ reach between trips (mythos-7). A network that came and went wrote a Signal loss
    after the camera is free ends it. A camera let go within the 30 s writes nothing, and what follows has its own
    cause. Where the clip has the microphone, Sound's 30 s run too, its recorder left alone, and its existing entries
    say it. A frame that the camera handed over before a stop ends no outage (full-191). Versions before 1.17 cannot
-   read Motion's and Vision's new kinds on another device.
+   read Motion's and Vision's new kinds on another device. **Amended 2026-12-27** (1.18; the developer, 2026-12-28): stops of less than 30 s are added up and told once in an armed
+   session (ADR 0148). **Amended 2026-12-28** (1.18; the developer, 2026-12-27 and 2026-12-28, in place of 36 a): a camera that runs and gives Vision no
+   picture for 30 s is Vision's outage, whatever keeps the pictures away: "Vision tripwire unavailable while armed: the camera ran, but Vision got no pictures from it". A
+   picture that arrives counts, though Vision leaves it out, as around a photo's light. One silence has one beginning and one deadline: the 30 s run from the last picture, or
+   from the request for the camera, its start included, and only a photo or clip of Malinois's own begins them anew. iOS's interruption, the change to battery and another
+   request don't, nor does a photo or clip whose time ran out as it lets the camera go. Whatever happens first once they are over tells of them: the timer, the check every
+   five minutes, the next picture, a photo, another request, iOS's interruption, the change to battery, or the disarm; at most three outages in an armed session, as above.
+   Time off the screen is left out, and what passed before it counts on after the return. The entry names iOS or the charger only where pictures still came until then, at
+   most five seconds before; a longer silence keeps the cause that it had. Where Vision was not to watch and needs the camera no more, as with the charger gone again on a
+   phone that was armed on battery, nothing is told. All of it is one value with one table (`VisionWatch`). (Until the looks at 1.18's cures there were two records of it, and
+   between them a time could be lost.)
+   Whether Vision was to watch is noted as monitoring begins too, for a charger that came during the countdown. And a silence of Sound whose last silent reading comes just
+   before the 30 s are over is told as it ends, together with its end, but for the third. Such an entry has the time at which it is written, not that of the last picture or
+   reading.
 5. **A network that swallows requests** (question 5, A; 2 A; 32 a). (a) The full upload's record failing on the
    network is judged at once, before its photos, by today's rule, against the copy the upload was handed and while its
    lease holds; it goes loud once, and the upload's end never judges that failure again. The photos are still tried.

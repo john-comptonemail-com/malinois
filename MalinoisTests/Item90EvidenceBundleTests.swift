@@ -2,16 +2,15 @@
 //  Item90EvidenceBundleTests.swift
 //  MalinoisTests
 //
-//  BACKLOG item 90, phase 4: the export bundle's layout and its check, shared by the app's export and the Mac verifier
-//  (the owner's rulings of 2026-10-31). The phone writes one folder: the index, each key's statement and Apple's
-//  attestation, every signature in the phone's order (the statements shown in full beside them, every other as its
-//  hash), its unsigned notes and the shared record's attachments. A check certifies each key, checks every signature,
-//  accounts for each key's counters up to the export statement (a retention statement counting only from the key or a
-//  key that follows it), finds the shared record's revisions up to the one the export names, and hashes the attachments
-//  against the latest revision; what it cannot read or account for, it names as a fact, every file its layout does not
-//  name among them (BACKLOG 187's codex-1), with every name in a folder listed, those beginning "._" too, and anything
-//  but a plain file under a name the layout lists (187's round B). Keys certified by test chains made at run time.
-//  Written before the code, red at that commit (against compile-only stubs).
+//  The export bundle's layout and its check, shared by the app's export and the Mac verifier (ADR 0070). The phone
+//  writes one folder: the index, each key's statement and Apple's attestation, every signature in the phone's order
+//  (the statements shown in full beside them, every other as its hash), its unsigned notes and the shared record's
+//  attachments. A check certifies each key, checks every signature, accounts for each key's counters up to the export
+//  statement (a retention statement counting only from the key or a key that follows it), finds the shared record's
+//  revisions up to the one the export names, and hashes the attachments against the latest revision; what it cannot
+//  read or account for, it names as a fact, every file its layout does not name among them, with every name in a folder
+//  listed, those beginning "._" too, and anything but a plain file under a name the layout lists. Keys certified by
+//  test chains made at run time.
 //
 
 import XCTest
@@ -75,7 +74,7 @@ final class Item90EvidenceBundleTests: XCTestCase {
         XCTAssertEqual(try bytes("attachments/primary.jpg"), photo)
         XCTAssertEqual(try bytes("attachments/thumbnail.jpg"), thumbnail)
         XCTAssertEqual(try bytes("attachments/motionTrace.bin"), trace)
-        // And nothing else but the README beside the index (phase 5): no statement for the one shown as its hash alone.
+        // And nothing else but the README beside the index: no statement for the one shown as its hash alone.
         let statements = phone.signatures.filter(\.shown).map(statementPath)
         XCTAssertEqual(statements.count, 6)
         XCTAssertEqual(Set(try FileManager.default.subpathsOfDirectory(atPath: folder.path)),
@@ -84,8 +83,8 @@ final class Item90EvidenceBundleTests: XCTestCase {
                             "attachments/motionTrace.bin"] + statements))
     }
 
-    /// Phase 5 (the owner, 2026-10-31: "wording approved"): every bundle carries a README beside its index, in the
-    /// approved words, which no check reads: changed or removed, the report is the same.
+    /// Every bundle carries a README beside its index, in the approved words, which no check reads: changed or removed,
+    /// the report is the same.
     func testEveryBundleCarriesItsReadmeWhichNoCheckReads() throws {
         let phone = try standardPhone()
         let folder = try written(try contents(phone))
@@ -98,9 +97,7 @@ final class Item90EvidenceBundleTests: XCTestCase {
         XCTAssertEqual(try check(folder, phone), report, "removed: the same report")
     }
 
-    /// The README's words as the owner approved them (2026-10-31; its sentence on what the verifier prints, 2026-11-04:
-    /// "a"; the armed session's status entries, 2026-11-17, item 252): a change to them is a change for the owner to
-    /// approve.
+    /// The README's words as the developer approved them: a change to them is a change for the developer to approve.
     private static let approvedReadme = [
         "This folder contains one event that Malinois, an iPhone app, recorded and signed on the phone: the event's record as "
             + "it was signed, the status entries of the armed session it belongs to, if any (when the phone was armed and "
@@ -114,7 +111,8 @@ final class Item90EvidenceBundleTests: XCTestCase {
         "",
         "    malinois-verify \"Malinois evidence 2026-10-31 1302.zip\"",
         "",
-        "It prints what it checked, then PASS or the problems it found. What a check can and cannot show is "
+        "It prints what it checked, then its result. Only PASS is a pass. Build the verifier from the newest release: an older "
+            + "one can print PASS where a newer one doesn't. What a check can and cannot show is "
             + "in the repository's SECURITY.md (\"Evidence someone else can check\").",
         "",
         "This README is not signed, and the verifier does not read it: get the verifier from the repository, not from a "
@@ -190,8 +188,7 @@ final class Item90EvidenceBundleTests: XCTestCase {
 
     /// The check of a ZIP from an iPhone in ordinary use, in the sizes a real one has: Apple's certification with its receipt, the
     /// signatures of 200 events, and the signed statement that 600 events are gone, a full log's. A limit of the check's set below
-    /// one of them would call every genuine ZIP's key uncertified, read none of its signatures, or leave that statement out
-    /// (BACKLOG 290, the audit's 328, 329 and 334).
+    /// one of them would call every genuine ZIP's key uncertified, read none of its signatures, or leave that statement out.
     func testAFullPhonesBundleChecksOut() throws {
         let phone = try TestPhone()
         let key = try phone.certifyKey(receipt: Data(repeating: 0x5A, count: 4_000))
@@ -253,7 +250,7 @@ final class Item90EvidenceBundleTests: XCTestCase {
         }
     }
 
-    /// A statement that signed records left the phone's log other than by its limit (item 182) is named in the report,
+    /// A statement that signed records left the phone's log other than by its limit (ADR 0069) is named in the report,
     /// for a verifier to say so.
     func testAStatementThatSignedRecordsLeftTheLogIsNamedInTheReport() throws {
         let phone = try TestPhone()
@@ -272,10 +269,10 @@ final class Item90EvidenceBundleTests: XCTestCase {
         XCTAssertEqual(try check(try written(try contents(try standardPhone())), phone).absences, [])
     }
 
-    /// The export statement names every statement its bundle shows (item 182, the owner's "B"): one sent as its hash
-    /// alone, by someone passing the bundle on, is named, and its counter still counts. After a restore, when each of the
-    /// phone's two keys counts from 1, the other key's statement at the same counter doesn't stand in for it: the Mac check
-    /// would pass with an entry hidden (BACKLOG 290, the audit's 327).
+    /// The export statement names every statement its bundle shows: one sent as its hash alone, by someone passing the
+    /// bundle on, is named, and its counter still counts. After a restore, when each of the phone's two keys counts
+    /// from 1, the other key's statement at the same counter doesn't stand in for it: if it did, the Mac check would
+    /// pass with an entry hidden.
     func testAStatementTheExportNamesAsShownMustBeShown() throws {
         let phone = try TestPhone()
         let key = try phone.certifyKey()
@@ -304,9 +301,9 @@ final class Item90EvidenceBundleTests: XCTestCase {
                        [EvidenceForm.KeyCounters(keyID: before.keyID, counters: [2...2])], "hidden, whatever the other key shows")
     }
 
-    /// And the other way (item 190, codex-1 and deepseek-4): a statement shown in full that the export does not name was
-    /// put in by someone passing the bundle on, its line marked shown and its statement copied from another bundle of the
-    /// phone's; named, the export's own line apart, an earlier share's export statement among them.
+    /// And the other way: a statement shown in full that the export does not name was put in by someone passing the
+    /// bundle on, its line marked shown and its statement copied from another bundle of the phone's; named, the
+    /// export's own line apart, an earlier share's export statement among them.
     func testAStatementShownThatTheExportDoesNotNameIsNamed() throws {
         let phone = try TestPhone()
         let key = try phone.certifyKey()
@@ -331,7 +328,7 @@ final class Item90EvidenceBundleTests: XCTestCase {
         XCTAssertEqual(try check(try written(try contents(phone)), phone).unnamed, [])
     }
 
-    /// Every key must be the export's or one it follows, by the key statements' `follows` (item 190, codex-1): a restore's
+    /// Every key must be the export's or one it follows, by the key statements' `follows`: a restore's
     /// keys are the phone's, in the order made; another phone's key, certified by Apple as every phone's is, and a key the
     /// export's key does not follow, are named.
     func testAKeyThatIsNeitherTheExportsNorOneItFollowsIsNamed() throws {
@@ -373,11 +370,10 @@ final class Item90EvidenceBundleTests: XCTestCase {
         XCTAssertNil(report.chainBreak, "the export's chain ends at a key that follows none: it stops nowhere")
     }
 
-    /// Item 190's deepseek-1 on 29d6501: a backup edited to take out the last key's lines and keep the earlier keys': the
-    /// next key follows the key taken out, which the bundle does not hold, so the export's chain stops there and the
-    /// earlier keys cannot be tied to it. They are still named, the history being cut, and the check says where the chain
-    /// stops (`chainBreak`), so that a verifier names them as cut off by that key, not as another phone's (the owner's
-    /// "b").
+    /// A backup edited to take out the last key's lines and keep the earlier keys': the next key follows the key taken
+    /// out, which the bundle does not hold, so the export's chain stops there and the earlier keys cannot be tied to
+    /// it. They are still named, the history being cut, and the check says where the chain stops (`chainBreak`), so
+    /// that a verifier names them as cut off by that key, not as another phone's.
     func testWhereTheExportsChainStopsAtAKeyTheBundleLacksIsSaid() throws {
         let phone = try TestPhone()
         let first = try phone.certifyKey()
@@ -414,7 +410,7 @@ final class Item90EvidenceBundleTests: XCTestCase {
         XCTAssertEqual(EvidenceBundle.gaps(in: [UInt32.max - 1...UInt32.max], present: [UInt32.max]), [UInt32.max - 1...UInt32.max - 1])
     }
 
-    /// codex-6 on 73441cbe: the check takes one pass through the ranges named and the counters shown, however many: 20,000
+    /// The check takes one pass through the ranges named and the counters shown, however many: 20,000
     /// of each is a moment's work, not four hundred million steps.
     func testTheShownCheckTakesOnePassThroughLongLists() {
         let counters = (0..<20_000).map { UInt32($0 * 2 + 1) }
@@ -487,6 +483,8 @@ final class Item90EvidenceBundleTests: XCTestCase {
         let farReport = try check(try written(try contents(far)), far)
         XCTAssertEqual(farReport.missingRevisions.count, 9_999)
         XCTAssertEqual(farReport.missingRevisions.last, 10_000)
+        XCTAssertEqual(farReport.missingRevisionCount, 999_999, "counted, however few are listed")
+        XCTAssertEqual(missing.missingRevisionCount, 1)
         // A revision newer than the one the export names: not in order.
         let newer = try TestPhone()
         try newer.certifyKey()
@@ -516,7 +514,7 @@ final class Item90EvidenceBundleTests: XCTestCase {
     }
 
     /// Each photo, clip and trace against what the last revision signed: one changed, missing, left out or never signed is named,
-    /// and so is one that is there and can't be read, as a sender can store it (BACKLOG 290, the audit's 330).
+    /// and so is one that is there and can't be read, as a sender can store it.
     func testEachAttachmentIsCheckedAgainstTheLatestRevision() throws {
         let phone = try standardPhone()
         // The photo gone from the phone (the storage cap), and a file the latest revision does not sign.
@@ -606,8 +604,8 @@ final class Item90EvidenceBundleTests: XCTestCase {
                        .chainNotTrusted, "another root")
         XCTAssertEqual(try EvidenceBundle.check(folder, appID: "TESTTEAM00.com.example.other", roots: [phone.chain.rootDER]).keys.first?.problem,
                        .otherApp, "another app")
-        // Phase 5 (the owner's ruling of 2026-10-31, "1 - a"): the Mac verifier gives the App ID's hash, as every
-        // attestation carries it, so the published source never holds the team ID; the same report either way.
+        // The Mac verifier gives the App ID's hash, as every attestation carries it, so the published source never
+        // holds the team ID; the same report either way.
         XCTAssertEqual(try EvidenceBundle.check(folder, appIDHash: TestApp.sha256(Data(TestApp.id.utf8)), roots: [phone.chain.rootDER]),
                        try EvidenceBundle.check(folder, appID: TestApp.id, roots: [phone.chain.rootDER]), "the app's hash")
         XCTAssertEqual(try EvidenceBundle.check(folder, appIDHash: TestApp.sha256(Data("TESTTEAM00.com.example.other".utf8)),
@@ -644,7 +642,7 @@ final class Item90EvidenceBundleTests: XCTestCase {
         let original = try String(contentsOf: index, encoding: .utf8)
         let hex = TestApp.hex(phone.keys[0].keyID)
         let refused: [(String, EvidenceProblem, String)] = [
-            // "/2" is a bundle that holds an unkept statement (item 188, ADR 0073): a newer format is "/3".
+            // "/2" is a bundle that holds an unkept statement (ADR 0073): a newer format is "/3".
             (original.replacingOccurrences(of: "bundle/1", with: "bundle/3"), .unknownFormat("malinois-evidence-bundle/3"), "a newer format"),
             (original.replacingOccurrences(of: #","keys""#, with: #", "keys""#), .formNotFixed, "whitespace"),
             (original.replacingOccurrences(of: "6F1E2D3C", with: "6f1e2d3c"), .formNotFixed, "a UUID not as the phone writes it"),
@@ -672,6 +670,32 @@ final class Item90EvidenceBundleTests: XCTestCase {
         try FileManager.default.removeItem(at: index)
         try Data(original.utf8).write(to: index)
         XCTAssertNoThrow(try check(folder, phone), "the phone's own index")
+    }
+
+    /// The index names each attachment's file by the attachment's own name, alone or with one short extension, and a name has up to 32 letters
+    /// and digits. Somebody who passes a ZIP on can edit the index, which isn't signed: a file's name of any other kind could lead the
+    /// check to a file beside the bundle's folder and have it called the photo (1.14's reviews, C6: no test held these four).
+    func testAnAttachmentsFileInTheIndexGoesByTheAttachmentsOwnName() throws {
+        let phone = try standardPhone()
+        let folder = try written(try contents(phone))
+        try photo.write(to: folder.deletingLastPathComponent().appendingPathComponent("beside"))   // the very bytes signed
+        let index = folder.appendingPathComponent("bundle.json")
+        let original = try String(contentsOf: index, encoding: .utf8)
+        let listed = #"{"name":"thumbnail","file":"thumbnail.jpg"}"#
+        XCTAssertTrue(original.contains(listed) && original.contains(#""primary.jpg""#), "a control")
+        func check(_ text: String) throws -> EvidenceBundle.Report {
+            try Data(text.utf8).write(to: index)
+            return try self.check(folder, phone)
+        }
+        func naming(_ name: String) -> String { original.replacingOccurrences(of: listed, with: #"{"name":"\#(name)","file":"\#(name).jpg"}"#) }
+        let longest = String(repeating: "a", count: 32)
+        XCTAssertNoThrow(try check(naming(longest)), "a name of 32 letters - a control")
+        for (text, why) in [(original.replacingOccurrences(of: #""primary.jpg""#, with: #""../../beside""#), "a file beside the bundle's folder"),
+                            (original.replacingOccurrences(of: #""primary.jpg""#, with: #""another8jpg""#), "a file by another name"),
+                            (naming(longest + "a"), "a name of 33 letters"), (naming("thumb-nail"), "a name with a mark in it")] {
+            XCTAssertNotEqual(text, original, "a control: \(why)")
+            assertRefused(.formNotFixed, why) { try check(text) }
+        }
     }
 
     func testOnlyPlainFilesInTheBundleAreRead() throws {
@@ -710,11 +734,11 @@ final class Item90EvidenceBundleTests: XCTestCase {
                        ["primary.jpg", "thumbnail.jpg", "motionTrace.bin"].map {
                            EvidenceBundle.AttachmentOutcome.unreadable(.unreadable("attachments/\($0) is not a plain file in the bundle"))
                        })
-        XCTAssertEqual(linked.unlisted, ["attachments"], "the link named, and what it points to never listed (item 187)")
+        XCTAssertEqual(linked.unlisted, ["attachments"], "the link named, and what it points to never listed")
     }
 
-    /// Codex's codex-1 on 07b7134 (item 187's round B): a name on the layout's list counts only as a plain file. The
-    /// README, which no check reads, passed whatever it was, so a folder named README.txt hid whatever it held.
+    /// A name on the layout's list counts only as a plain file. The README, which no check reads, passed whatever it
+    /// was, so a folder named README.txt hid whatever it held.
     func testANameOnTheLayoutsListCountsOnlyAsAPlainFile() throws {
         let phone = try standardPhone()
         let folder = try written(try contents(phone))
@@ -731,9 +755,8 @@ final class Item90EvidenceBundleTests: XCTestCase {
         XCTAssertEqual(try check(folder, phone).unlisted, [EvidenceBundle.readmeName], "a link in the README's place")
     }
 
-    /// Item 187's round B (Claude's, found while fixing Codex's findings on 07b7134): Foundation's folder listings on
-    /// macOS leave out every name that begins "._", so a photo added under such a name, beside the index or in
-    /// `attachments/`, passed the Mac's check unseen. Every name in the bundle is listed now.
+    /// Foundation's folder listings on macOS leave out every name that begins "._", so a photo added under such a name,
+    /// beside the index or in `attachments/`, passed the Mac's check unseen. Every name in the bundle is listed now.
     func testANameBeginningWithADotAndAnUnderscoreIsListedToo() throws {
         let phone = try standardPhone()
         let folder = try written(try contents(phone))
@@ -743,7 +766,7 @@ final class Item90EvidenceBundleTests: XCTestCase {
         XCTAssertEqual(try check(folder, phone).unlisted, ["._unsigned-photo.jpg", "attachments/._unsigned-photo.jpg"])
     }
 
-    /// Item 187 (codex-1): a folder of the bundle that cannot be listed is a problem, never taken as empty.
+    /// A folder of the bundle that cannot be listed is a problem, never taken as empty.
     func testAFolderOfTheBundleThatCannotBeListedIsAProblem() throws {
         let phone = try standardPhone()
         let folder = try written(try contents(phone))
@@ -755,12 +778,11 @@ final class Item90EvidenceBundleTests: XCTestCase {
         XCTAssertEqual(report.unlisted, [])
     }
 
-    /// Codex's codex-1 on 09d997f: the check read only the files the index lists, so a photo added to a bundle on its way
-    /// passed unseen, in `attachments/` or anywhere else in it, while SECURITY.md says a passing check covers each photo,
-    /// clip and trace in the ZIP. Every file and folder in the bundle must now be one its layout names, and any other is
-    /// named; Finder's own `.DS_Store` files, which it leaves in a folder it shows, are named apart and not judged (the
-    /// owner's "codex-1 a"). A photo is hidden neither in a folder with that file's name, nor in one named as a folder of the
-    /// layout inside another (BACKLOG 290, the audit's 331 and 332).
+    /// The check once read only the files the index lists, so a photo added to a bundle on its way passed unseen, in
+    /// `attachments/` or anywhere else in it, while SECURITY.md says a passing check covers each photo, clip and trace
+    /// in the ZIP. Every file and folder in the bundle must now be one its layout names, and any other is named;
+    /// Finder's own `.DS_Store` files, which it leaves in a folder it shows, are named apart and not judged. A photo is
+    /// hidden neither in a folder with that file's name, nor in one named as a folder of the layout inside another.
     func testEveryFileInTheBundleIsOneItsLayoutNames() throws {
         let phone = try standardPhone()
         let folder = try written(try contents(phone))
@@ -809,7 +831,7 @@ final class Item90EvidenceBundleTests: XCTestCase {
         // Lines that are not notes are named, and the rest still read.
         let url = folder.appendingPathComponent("notes.jsonl")
         let lines = try String(contentsOf: url, encoding: .utf8)
-        // An earlier build's note of records set aside is not one the phone writes (codex-2 on 5fa9ec18, the owner's "a").
+        // An earlier build's note of records set aside is not one the phone writes.
         let notNotes = [#"{"kind":"setAside","records":3,"at":null}"#,
                         #"{"kind":"keyLost","kee":"\#(String(repeating: "5e", count: 32))","at":1}"#, #"{"kind":"keyLost","key":null}"#]
         try (#"{"kind":"keyFound","key":null,"at":1}"# + "\n" + lines + notNotes.map { $0 + "\n" }.joined())
@@ -823,6 +845,261 @@ final class Item90EvidenceBundleTests: XCTestCase {
         try FileManager.default.removeItem(at: folder.appendingPathComponent("signatures.jsonl"))
         XCTAssertEqual(try EvidenceBundle.check(folder, appID: TestApp.id, roots: []).problems,
                        [.fileMissing("signatures.jsonl"), .fileMissing("notes.jsonl")])
+    }
+
+    // MARK: - A development copy's keys and signatures (ADR 0130)
+
+    /// A key of Apple's development environment is found wherever it stands among the keys: alone, before a production key,
+    /// after one and between two; among production keys of every kind none is.
+    func testADevelopmentKeyIsFoundWhereverItStandsAmongTheKeys() throws {
+        let cases: [(String, [TestBuild])] = [
+            ("alone", [.development]), ("before iOS 27", [.developmentBeforeIOS27]), ("before a production key", [.development, .appStore]),
+            ("after one", [.appStore, .development]), ("between two", [.testFlight, .development, .beforeIOS27]),
+            ("none", [.appStore, .testFlight, .beforeIOS27]),
+        ]
+        for (name, builds) in cases {
+            let phone = try TestPhone()
+            for build in builds {
+                phone.build = build
+                try phone.certifyKey(follows: phone.keys.last?.keyID)
+                try phone.sign(record(shared, Int64(phone.keys.count)), shown: true)
+            }
+            try phone.sign(export(shared, Int64(builds.count)), shown: true)
+            let report = try check(try written(try contents(phone, attachments: [])), phone)
+            let expected = zip(phone.keys, builds).filter { $0.1.environment == TestApp.development }.map(\.0.keyID)
+            XCTAssertEqual(report.keys.compactMap(\.key).count, builds.count, "\(name): every key certified - a control")
+            XCTAssertEqual(report.developmentKeys, expected, name)
+        }
+    }
+
+    /// Apple's production environment alone does not say that the copy came from the App Store or TestFlight: a signature
+    /// a development build made under such a key, only its fingerprint shown, and such a key made by a development build,
+    /// are both found. So is every other kind on Apple's list by which Malinois isn't given out, from 0 to 10: only the App
+    /// Store's and TestFlight's are. One that states no kind, or one that Apple adds later, is not taken for such a build.
+    func testADevelopmentBuildIsFoundUnderAProductionKey() throws {
+        func found(key: TestBuild, signature: TestBuild) throws -> Bool {
+            let phone = try TestPhone(build: key)
+            try phone.certifyKey()
+            phone.build = .appStore
+            try phone.sign(record(shared, 1), shown: true)
+            phone.build = signature
+            try phone.sign(record(other, 1))
+            phone.build = .appStore
+            try phone.sign(export(shared, 1), shown: true)
+            let report = try check(try written(try contents(phone, attachments: [])), phone)
+            // Each checks out, with the kind it was made with: a refused one would be found nowhere either.
+            XCTAssertEqual(report.keys.compactMap(\.key).map(\.category), [key.kind])
+            XCTAssertEqual(report.signatures.map { $0.entry?.category }, [4, signature.kind, 4])
+            return report.keys.contains { report.developmentKeys.contains($0.keyID) }
+        }
+        let developmentBuild = TestBuild(environment: TestApp.production, kind: 3)
+        XCTAssertTrue(try found(key: .appStore, signature: developmentBuild), "a signature")
+        XCTAssertTrue(try found(key: developmentBuild, signature: .appStore), "the key")
+        for kind in (UInt32(0)...12).map(Optional.some) + [.max, nil] {
+            let build = TestBuild(environment: TestApp.production, kind: kind)
+            let expected = [0, 1, 3, 5, 6, 7, 8, 9, 10].contains(kind)
+            XCTAssertEqual(try found(key: build, signature: .appStore), expected, "a key of kind \(kind.map(String.init) ?? "none")")
+            XCTAssertEqual(try found(key: .appStore, signature: build), expected, "a signature of kind \(kind.map(String.init) ?? "none")")
+        }
+    }
+
+    // MARK: - A bundle made to be read slowly, or to be counted wrong (ADR 0131)
+
+    /// The index's files are compared once through, and a statement that many lines name is read once to learn the
+    /// format, before any signature counts: neither list makes the check slow by its length.
+    func testTheIndexAndTheLinesAreReadOnceThrough() throws {
+        func folder() throws -> URL {
+            let folder = base.appendingPathComponent("long-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder.appendingPathComponent("statements"), withIntermediateDirectories: true)
+            return folder
+        }
+        func write(_ attachments: Int, keys: [String] = [], in folder: URL) throws {
+            let list = (0..<attachments).map { #"{"name":"a\#($0)","file":"a\#($0)"}"# }.joined(separator: ",")
+            let ids = keys.map { "\"\($0)\"" }.joined(separator: ",")
+            try Data(#"{"format":"malinois-evidence-bundle/1","record":"\#(shared.uuidString)","keys":[\#(ids)],"attachments":[\#(list)]}"#.utf8)
+                .write(to: folder.appendingPathComponent("bundle.json"))
+        }
+        let files = try TestGrowth.ofTime(from: 300) { count in
+            let made = try folder()
+            try write(count, in: made)
+            return { _ = try EvidenceBundle.check(made, appID: TestApp.id, roots: []) }
+        }
+        XCTAssertLessThan(files, 40, "ten times the files, ten times the time")
+        // A key or a file listed twice is refused, wherever it stands: the index is not the phone's then.
+        let ids = (0..<50).map { String(format: "%064x", $0) }
+        for repeated in [ids[0], ids[49]] {
+            let made = try folder()
+            try write(0, keys: ids + [repeated], in: made)
+            XCTAssertThrowsError(try EvidenceBundle.check(made, appID: TestApp.id, roots: [])) { XCTAssertEqual($0 as? EvidenceProblem, .formNotFixed) }
+        }
+        let lines = try TestGrowth.ofTime(from: 5) { count in
+            let made = try folder()
+            try write(0, in: made)
+            let statement = Data(#"{"a":[\#(Array(repeating: "0", count: 20_000).joined(separator: ","))]}"#.utf8)
+            let hash = TestApp.hex(TestApp.sha256(statement))
+            try statement.write(to: made.appendingPathComponent("statements/\(hash).json"))
+            let line = #"{"key":"\#(String(repeating: "ab", count: 32))","assertion":"","hash":"\#(hash)","shown":true}"# + "\n"
+            try Data(String(repeating: line, count: count).utf8).write(to: made.appendingPathComponent("signatures.jsonl"))
+            return { _ = try EvidenceBundle.check(made, appID: TestApp.id, roots: []) }
+        }
+        XCTAssertLessThan(lines, 4, "ten lines or a hundred, the one statement is read once")
+    }
+
+    /// An attachment of another length than the one signed is another file, said without reading it, so one of any size
+    /// costs nothing: here it could not be read at all. One of the length signed is read, and named where it can't be.
+    func testAnAttachmentOfAnotherLengthIsNotRead() throws {
+        for (bytes, outcome) in [(photo + Data([0]), EvidenceBundle.AttachmentOutcome.differs),
+                                 (photo, .unreadable(.unreadable("attachments/primary.jpg cannot be read")))] {
+            let phone = try standardPhone()
+            let folder = try written(try contents(phone))
+            let file = folder.appendingPathComponent("attachments/primary.jpg")
+            try bytes.write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+            let report = try check(folder, phone)
+            XCTAssertEqual(report.attachments.first, found("primary", outcome), "\(bytes.count) bytes")
+        }
+    }
+
+    /// A file is read only as long as it was when its length was looked at: one that has grown since is not read as it is.
+    func testAFileThatGrewSinceItsLengthWasLookedAtIsNotRead() throws {
+        let file = base.appendingPathComponent("grown.json")
+        try Data("0123456789".utf8).write(to: file)
+        XCTAssertEqual(EvidenceBundle.bytes(ofFileAt: file, length: 10), Data("0123456789".utf8))
+        XCTAssertNil(EvidenceBundle.bytes(ofFileAt: file, length: 9), "a byte more")
+        XCTAssertNil(EvidenceBundle.bytes(ofFileAt: file, length: 11), "a byte less")
+        // One that has grown much is not read through: a byte past the length is enough to tell.
+        try Data(count: 1 << 20).write(to: file)
+        let handle = try FileHandle(forReadingFrom: file)
+        XCTAssertNil(try EvidenceBundle.bytes(from: handle, length: 10))
+        XCTAssertEqual(try handle.offset(), 11)
+        try Data().write(to: file)
+        XCTAssertEqual(EvidenceBundle.bytes(ofFileAt: file, length: 0), Data(), "an empty one, as a phone without notes writes it")
+        XCTAssertNil(EvidenceBundle.bytes(ofFileAt: base.appendingPathComponent("absent.json"), length: 0))
+    }
+
+    /// One signature on several lines is one signature: each other line names the line that counts, the first that shows
+    /// its statement, or the first; and a record named gone on two lines is named once.
+    func testALineThatRepeatsASignatureNamesTheLineThatCounts() throws {
+        let phone = try TestPhone()
+        try phone.certifyKey()
+        try phone.sign(record(shared, 1), shown: true)                                                                    // line 1
+        try phone.sign(record(other, 1))                                                                                  // line 2
+        try phone.sign(.absence(EvidenceForm.Absence(signedAt: 1, app: "1.18 (100)", records: [
+            EvidenceForm.Absent(id: retiredRecord, revision: 1, startDate: nil)])), shown: true)                          // line 3
+        let (first, second, third) = (phone.signatures[0], phone.signatures[1], phone.signatures[2])
+        let hidden = EvidenceBundle.Signature(key: first.key, assertion: first.assertion, statement: first.statement, shown: false)
+        phone.signatures = [hidden, first, second, third, first, third, second]
+        try phone.sign(export(shared, 1), shown: true)
+        let report = try check(try written(try contents(phone, attachments: [])), phone)
+        XCTAssertEqual(report.repeatedLines, [1: 2, 5: 2, 6: 4, 7: 3])
+        XCTAssertEqual(report.absences.count, 1, "the record named gone is named once")
+        XCTAssertEqual(report.revisions.count, 1, "the record is read from the line that shows it, though a line without it comes first")
+        XCTAssertEqual(report.missingRevisions, [])
+    }
+
+    /// Counters a later key's statement retired are told apart from those the key's own did, each with the later key that
+    /// says so; one its own statement names too counts as its own.
+    func testCountersALaterKeyRetiredAreNamedWithThatKey() throws {
+        let phone = try TestPhone()
+        let first = try phone.certifyKey()
+        for _ in 1...4 { try phone.sign(record(UUID(), 1), kept: false) }          // A1 to A4
+        try phone.sign(retention([(first.keyID, [1...2])]), shown: true)            // A5
+        try phone.sign(record(shared, 1), shown: true)                              // A6
+        let second = try phone.certifyKey(follows: first.keyID)
+        try phone.sign(retention([(first.keyID, [2...3])]), shown: true)            // B1
+        let third = try phone.certifyKey(follows: second.keyID)
+        try phone.sign(retention([(first.keyID, [4...4])]), shown: true)            // C1
+        try phone.sign(export(shared, 1), shown: true)                              // C2
+        let report = try check(try written(try contents(phone, attachments: [])), phone)
+        let sequence = try XCTUnwrap(report.sequences.first)
+        XCTAssertEqual(sequence.retired, [1...4])
+        XCTAssertEqual(sequence.missing, [])
+        XCTAssertEqual(sequence.retiredByItself, [1...2])
+        XCTAssertEqual(sequence.retiredByLaterKeys.sorted { $0.counters[0].lowerBound < $1.counters[0].lowerBound },
+                       [EvidenceForm.KeyCounters(keyID: second.keyID, counters: [3...3]),
+                        EvidenceForm.KeyCounters(keyID: third.keyID, counters: [4...4])])
+    }
+
+    /// A record that began more than a day before the key that first signed it was certified is said to, when Apple's
+    /// certificate and the phone's own time of the key both say so: either alone could be a clock, or another life of
+    /// Apple's certificate. One that began in that last day, as the first event after a restore does, one after it, and one
+    /// without a start are not; nor is any whose first revision the bundle doesn't show, since its key isn't known then.
+    func testARecordThatBeganLongBeforeItsKeyIsFound() throws {
+        let certified = Int64(TestApp.date(2026, 10, 31, 1, 0).timeIntervalSince1970) * 1_000
+        let day: Int64 = 86_400_000
+        func found(_ start: EvidenceJSON, keyMade: Int64, first: Int64 = 1) throws -> Bool {
+            let phone = try TestPhone()
+            try phone.certifyKey(signedAt: keyMade)
+            try phone.sign(.record(EvidenceForm.Record(id: shared, revision: first, signedAt: certified, app: "1.18 (100)",
+                                                       facts: [EvidenceJSON.Member("startDate", start)], attachments: [])), shown: true)
+            // A later key's own time is no matter: the first signature is the older key's.
+            try phone.certifyKey(follows: phone.keys.last?.keyID, at: TestApp.date(2026, 11, 20), signedAt: certified + 20 * day)
+            try phone.sign(export(shared, first), shown: true)
+            return try check(try written(try contents(phone, attachments: [])), phone).beganBeforeItsKey
+        }
+        let cases: [(EvidenceJSON, Bool)] = [(.int(certified - 2 * day), true), (.int(certified - day - 60_000), true),
+                                             (.int(certified - day + 60_000), false), (.int(certified + 1), false), (.null, false)]
+        for (start, expected) in cases { XCTAssertEqual(try found(start, keyMade: certified), expected, "\(start)") }
+        XCTAssertFalse(try found(.int(certified - 2 * day), keyMade: certified - 2 * day + 1), "the phone made the key at the event")
+        XCTAssertFalse(try found(.int(certified - day + 60_000), keyMade: certified + 5 * day), "Apple's certificate says less than a day")
+        XCTAssertFalse(try found(.int(certified - 2 * day), keyMade: certified, first: 2), "the key of revision 1 isn't known")
+    }
+
+    // MARK: - The history a check compares and prints (ADR 0131)
+
+    /// The shared record's revisions come in the order the keys' own statements prove, whatever order the unsigned index
+    /// lists the keys in; and the lines that count are in that order too, each signature once.
+    func testTheRevisionsComeInTheOrderTheKeysProve() throws {
+        for swapped in [false, true] {
+            let phone = try TestPhone()
+            let older = try phone.certifyKey()
+            try phone.sign(record(shared, 1), shown: true)
+            let newer = try phone.certifyKey(follows: older.keyID)
+            try phone.sign(record(shared, 2), shown: true)
+            try phone.sign(export(shared, 2), shown: true)
+            let keys = swapped ? phone.bundleKeys.reversed() : phone.bundleKeys
+            let bundle = EvidenceBundle.Contents(record: shared, keys: keys, signatures: Array(phone.signatures.reversed().dropFirst()) + [phone.signatures[2]],
+                                                 notes: [], attachments: [])
+            let report = try check(try written(bundle), phone)
+            XCTAssertEqual(report.revisions.map(\.revision), [1, 2], "the index \(swapped ? "swapped" : "as made")")
+            XCTAssertTrue(report.revisionsInOrder)
+            XCTAssertEqual(report.recordsOutOfOrder, [])
+            XCTAssertEqual(report.counted.compactMap(\.entry).map(\.keyID), [older.keyID, newer.keyID, newer.keyID])
+            // Without its export no chain is proven, but each key still comes after the one it follows.
+            let cut = EvidenceBundle.Contents(record: shared, keys: keys, signatures: Array(phone.signatures.prefix(2)), notes: [], attachments: [])
+            XCTAssertEqual(try check(try written(cut), phone).revisions.map(\.revision), [1, 2])
+        }
+    }
+
+    /// The most signatures one counter carries is kept: two is what a count that went back once leaves, and a report must not
+    /// say two where there are three.
+    func testTheMostSignaturesOnOneCounterAreCounted() throws {
+        for (times, most) in [(1, 1), (2, 2), (3, 3)] {
+            let phone = try TestPhone()
+            try phone.certifyKey()
+            try phone.sign(record(shared, 1), shown: true)
+            for turn in 1...times {
+                if turn > 1 { phone.rollBackCount(by: 1) }
+                try phone.sign(record(UUID(), 1))
+            }
+            try phone.sign(export(shared, 1), shown: true)
+            XCTAssertEqual(try check(try written(try contents(phone, attachments: [])), phone).sequences.first?.mostAtOneCounter, most)
+        }
+    }
+
+    /// The revisions missing are counted to the last, and listed only as far as the limit: a gap past it is a gap.
+    func testAMissingRevisionIsCountedHoweverFarItLies() {
+        func missing(_ shown: Set<Int64>, upTo highest: Int64) -> [Int64] {
+            let found = EvidenceBundle.missingRevisions(shown, upTo: highest)
+            return [Int64(found.listed.count), found.count]
+        }
+        let many = Set(1...EvidenceVerifier.revisionsListed)
+        XCTAssertEqual(missing(many.union([10_002]), upTo: 10_002), [0, 1])
+        XCTAssertEqual(missing(many, upTo: 10_001), [0, 1])
+        XCTAssertEqual(missing(many.union([10_001, 10_002]), upTo: 10_002), [0, 0])
+        XCTAssertEqual(missing([1, 3], upTo: 3), [1, 1])
+        XCTAssertEqual(missing([1], upTo: .max), [9_999, .max - 1])
+        XCTAssertEqual(missing([], upTo: 0), [0, 0])
     }
 
     // MARK: - Helpers
@@ -840,7 +1117,7 @@ final class Item90EvidenceBundleTests: XCTestCase {
         try phone.sign(retention([(key.keyID, [1...1])]), shown: true)                     // 5
         try phone.sign(record(shared, 2, attachments: latestAttachments), shown: true)     // 6
         try phone.sign(record(disarmed, 1), shown: true)                                   // 7
-        // Naming what it shows, as the phone's export does (item 182, the owner's "B").
+        // Naming what it shows, as the phone's export does.
         try phone.sign(export(shared, 2, shown: [EvidenceForm.KeyCounters(keyID: key.keyID, counters: [2...2, 4...7])]),
                        shown: true)                                                        // 8
         return phone
@@ -916,6 +1193,22 @@ final class Item90EvidenceBundleTests: XCTestCase {
     }
 }
 
+/// How a test phone's copy of Malinois was installed: what Apple writes into its key's certification, and from iOS 27 into
+/// each signature (the kinds as Apple numbers them: 2 TestFlight, 3 development, 4 App Store).
+struct TestBuild {
+    let environment: Data
+    /// The kind of build; nil as before iOS 27, which names none.
+    let kind: UInt32?
+
+    static let development = TestBuild(environment: TestApp.development, kind: 3)
+    /// A development copy before iOS 27: only its key's environment tells.
+    static let developmentBeforeIOS27 = TestBuild(environment: TestApp.development, kind: nil)
+    static let appStore = TestBuild(environment: TestApp.production, kind: 4)
+    static let testFlight = TestBuild(environment: TestApp.production, kind: 2)
+    /// The App Store's or TestFlight's copy before iOS 27.
+    static let beforeIOS27 = TestBuild(environment: TestApp.production, kind: nil)
+}
+
 /// A phone's signing history, made with a test chain: its keys certified in order, each signing with a counter that rises
 /// from 1, and the signatures its file keeps, in the order made.
 final class TestPhone {   // also the Mac verifier's tests (Item90VerifierTests)
@@ -924,29 +1217,36 @@ final class TestPhone {   // also the Mac verifier's tests (Item90VerifierTests)
     /// What the file keeps, in order; a test may change it.
     var signatures: [EvidenceBundle.Signature] = []
     private var counters: [Data: UInt32] = [:]
-    /// The App ID's hash its keys are certified and sign for: the test app's, or Malinois's own (item 187).
+    /// The App ID's hash its keys are certified and sign for: the test app's, or Malinois's own.
     let appIDHash: Data?
+    /// The copy of Malinois on it, for the keys and signatures made from here on; a test may change it between two.
+    var build: TestBuild
 
-    init(appIDHash: Data? = nil) throws {
+    init(appIDHash: Data? = nil, build: TestBuild = .development) throws {
         chain = try TestAttestationChain()
         self.appIDHash = appIDHash
+        self.build = build
     }
 
-    /// Another phone, its keys certified by `chain` as Apple certifies every phone's (item 190, codex-1).
+    /// Another phone, its keys certified by `chain` as Apple certifies every phone's.
     init(chain: TestAttestationChain, appIDHash: Data? = nil) {
         self.chain = chain
         self.appIDHash = appIDHash
+        build = .development
     }
 
     /// A new key certified by the chain, its statement naming the key it follows after a restore, or none, with Apple's receipt
     /// when a test gives one.
     @discardableResult
-    func certifyKey(follows: Data? = nil, app: String = "1.10 (81)", receipt: Data = Data()) throws -> TestCertifiedKey {
+    func certifyKey(follows: Data? = nil, app: String = "1.10 (81)", receipt: Data = Data(),
+                    at certifiedAt: Date = TestApp.date(2026, 10, 31, 1, 0), signedAt: Int64 = 1_793_000_000_000) throws -> TestCertifiedKey {
         var shape = TestAttestationShape()
         shape.appIDHash = appIDHash
         shape.receipt = receipt
-        let made = try chain.certify(at: TestApp.date(2026, 10, 31, 1, 0), shape: shape) { keyID in
-            EvidenceForm.bytes(.key(EvidenceForm.KeyStatement(keyID: keyID, signedAt: 1_793_000_000_000, app: app, follows: follows)))
+        shape.environment = build.environment
+        shape.extensions = build.kind.map { TestCBOR.iOS27Extensions(category: $0) }
+        let made = try chain.certify(at: certifiedAt, shape: shape) { keyID in
+            EvidenceForm.bytes(.key(EvidenceForm.KeyStatement(keyID: keyID, signedAt: signedAt, app: app, follows: follows)))
         }
         keys.append(made)
         return made
@@ -960,11 +1260,12 @@ final class TestPhone {   // also the Mac verifier's tests (Item90VerifierTests)
         counters[key.keyID] = counter
         let bytes = EvidenceForm.bytes(statement)
         let assertion = try TestAttestation.assertion(by: key.key, formHash: TestApp.sha256(bytes), counter: counter,
-                                                      appIDHash: appIDHash)
+                                                      appIDHash: appIDHash, flags: build.kind == nil ? 0x40 : 0xC0,
+                                                      extensions: build.kind.map { TestCBOR.iOS27Extensions(category: $0) })
         if kept { signatures.append(EvidenceBundle.Signature(key: key.keyID, assertion: assertion, statement: bytes, shown: shown)) }
     }
 
-    /// The newest key's count goes back by `steps`, as a forced restart took App Attest's back on the owner's phone (item 205).
+    /// The newest key's count goes back by `steps`, as a forced restart can take App Attest's back (ADR 0077).
     func rollBackCount(by steps: UInt32) {
         guard let key = keys.last else { return }
         counters[key.keyID] = (counters[key.keyID] ?? 0) - min(steps, counters[key.keyID] ?? 0)

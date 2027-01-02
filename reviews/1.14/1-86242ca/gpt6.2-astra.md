@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # GPT-6.2-astra — 2026-11-17 — independent review of Malinois 1.14 (92), `86242ca`
 
 **Tests run.** Six new XCTest probes in a scratch copy, on a dedicated iPhone 17 Pro simulator running iOS 27.0. Both runs used `xcodebuild -scheme Malinois` with individual `-only-testing` selections. The assertions describe the behavior of this snapshot, so a passing probe confirms the finding. The test names appear with the findings below.

@@ -26,7 +26,7 @@ final class Item276AlarmConditionsTests: XCTestCase {
         super.tearDown()
     }
 
-    // MARK: - The phone alone (the free tier: nothing uploads, so only the network rules can sound the siren)
+    // MARK: - The phone alone (iCloud backup off: nothing uploads, so only the network rules can sound the siren)
 
     private struct Rig {
         let engine: MonitoringEngine
@@ -34,7 +34,7 @@ final class Item276AlarmConditionsTests: XCTestCase {
         let store: EventStore
     }
 
-    /// A free-tier phone in Stealth with the switch on, armed at once, as `configure` then sets it.
+    /// A phone in Stealth with iCloud backup off and the switch on, armed at once, as `configure` then sets it.
     private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
                          _ configure: (AppSettings) -> Void = { _ in }) -> Rig {
         let settings = AppSettings(alarm: true)
@@ -47,7 +47,7 @@ final class Item276AlarmConditionsTests: XCTestCase {
         let camera = FakeCamera()
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: camera, entitlements: ProEntitlements(resolvedAs: .free),
+                                                          camera: camera,
                                                           timing: timing, protectedDataAvailable: { true }))
         return Rig(engine: engine, camera: camera, store: store)
     }

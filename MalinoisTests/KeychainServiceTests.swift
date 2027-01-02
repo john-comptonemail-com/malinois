@@ -25,8 +25,7 @@ final class KeychainServiceTests: XCTestCase {
     func testSetVerifyRoundTripAndLength() throws {
         // Keychain writes need the app's entitlements; an unsigned test build
         // (CODE_SIGNING_ALLOWED=NO) can't use the Keychain, so skip there.
-        try XCTSkipUnless(KeychainService.setPIN("4821"),
-                          "Keychain unavailable in this build — round-trip skipped")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         XCTAssertTrue(KeychainService.verify("4821"))
         XCTAssertFalse(KeychainService.verify("0000"), "wrong PIN must reject")
         XCTAssertEqual(KeychainService.pinLength, 4)
@@ -77,8 +76,7 @@ final class KeychainServiceTests: XCTestCase {
     }
 
     func testRateLimitLocksOutAfterRepeatedFailures() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4321"),
-                          "Keychain unavailable in this build — rate-limit test skipped")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4321"))
         KeychainService.resetAttempts()
         XCTAssertEqual(KeychainService.lockoutRemaining(), 0)
 
@@ -98,8 +96,7 @@ final class KeychainServiceTests: XCTestCase {
     /// lockout. Before this, only `PINEntryView` counted failures, so a non-UI caller got
     /// unlimited guesses and the lockout check inside `verify` could never fire.
     func testVerifyAloneEngagesLockoutWithNoUIInvolved() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4321"),
-                          "Keychain unavailable in this build — rate-limit test skipped")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4321"))
         KeychainService.resetAttempts()
         XCTAssertEqual(KeychainService.lockoutRemaining(), 0)
 
@@ -121,8 +118,7 @@ final class KeychainServiceTests: XCTestCase {
     /// remembered to call resetAttempts(). Sub-threshold failures, then a success, then more
     /// sub-threshold failures must never sum across the success into a lockout.
     func testVerifySuccessClearsTheFailureCounterAtTheService() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4321"),
-                          "Keychain unavailable in this build — success-reset test skipped")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4321"))
         KeychainService.resetAttempts()
 
         for _ in 0..<3 { _ = KeychainService.verify("0000") }      // below the 5 threshold
@@ -232,8 +228,7 @@ final class KeychainServiceTests: XCTestCase {
     /// (the old path did — silently bricking the PIN), and presence must classify absent so
     /// the device-authenticated `.lostHash` recovery engages instead of an unwinnable pad.
     func testLostSaltFailsClosedWithoutMintingAndRoutesToRecovery() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"),
-                          "Keychain unavailable in this build — salt regression skipped")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         KeychainService.resetAttempts()
         XCTAssertTrue(KeychainService.verify("4821"), "sanity: the fresh PIN verifies")
 
@@ -257,8 +252,7 @@ final class KeychainServiceTests: XCTestCase {
     /// salt over the gap, and presence must classify absent so `.lostHash` recovery engages
     /// instead of an unwinnable pad.
     func testLegacyLostSaltFailsClosedWithoutMintingAndRoutesToRecovery() throws {
-        try XCTSkipUnless(KeychainService.setLegacyPINForTesting("4821"),
-                          "Keychain unavailable in this build — legacy salt regression skipped")
+        try KeychainTestEntitlement.needs(KeychainService.setLegacyPINForTesting("4821"))
         KeychainService.resetAttempts()
         XCTAssertTrue(KeychainService.verify("4821"), "sanity: the legacy PIN verifies with its salt")
         // A successful legacy verify upgrades the hash to v2 in place — re-install the
@@ -278,19 +272,6 @@ final class KeychainServiceTests: XCTestCase {
         KeychainService.resetAttempts()
     }
 
-    /// Membership survives even explicit test-only credential cleanup.
-    func testEarlyAccessMarkerRoundTripsAndSurvivesThePINWipe() throws {
-        KeychainService.clearEarlyAccessMemberForTesting()
-        XCTAssertFalse(KeychainService.earlyAccessMember)
-        try XCTSkipUnless(KeychainService.markEarlyAccessMember(),
-                          "Keychain unavailable in this build — round-trip skipped")
-        defer { KeychainService.clearEarlyAccessMemberForTesting() }
-        XCTAssertTrue(KeychainService.earlyAccessMember)
-        XCTAssertTrue(KeychainService.markEarlyAccessMember(), "marking twice is a no-op, not a failure")
-        KeychainService.wipeStalePINData()
-        XCTAssertTrue(KeychainService.earlyAccessMember, "test-only credential cleanup does not affect membership")
-    }
-
     func testPriorEvidenceWithoutSetupMarkerRequiresRecovery() {
         XCTAssertEqual(KeychainService.recoveryKind(pinPresence: .absent, hasCompletedSetup: false,
                                                     containerHasPriorEvents: true), .lostHash)
@@ -307,7 +288,7 @@ final class KeychainServiceTests: XCTestCase {
     /// Setting a new PIN clears the old lockout: the owner, who has just authenticated to set it,
     /// is not locked out of the new PIN by the old one's failures (test-suite audit, KC23).
     func testANewPINClearsTheOldLockout() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         defer { KeychainService.resetAttempts() }
         for _ in 0..<5 { _ = KeychainService.recordFailure() }
         XCTAssertGreaterThan(KeychainService.lockoutRemaining(), 0, "locked out")
@@ -320,7 +301,7 @@ final class KeychainServiceTests: XCTestCase {
     /// current one (PBKDF2), so an install from before 1.0's change does not keep the weaker
     /// hash for good (test-suite audit, KC26).
     func testACorrectPINUpgradesALegacyHash() throws {
-        try XCTSkipUnless(KeychainService.setLegacyPINForTesting("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setLegacyPINForTesting("4821"))
         defer { KeychainService.resetAttempts() }
         KeychainService.resetAttempts()
         XCTAssertEqual(KeychainService.storedHashLengthForTesting, 32, "the old format")
@@ -330,7 +311,7 @@ final class KeychainServiceTests: XCTestCase {
     }
 
     func testKeychainReadFailureCannotReplacePINOrMutateLockout() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         defer {
             KeychainService.readStatusForTesting = nil
             KeychainService.resetAttempts()
@@ -390,7 +371,7 @@ final class KeychainServiceTests: XCTestCase {
 
     @MainActor
     func testResetRequiresAuthenticationAndCancellationKeepsPIN() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         defer { KeychainService.resetAttempts() }
         let permission = PINResetPermission()
         XCTAssertFalse(permission.savePIN("1357"))
@@ -406,7 +387,7 @@ final class KeychainServiceTests: XCTestCase {
 
     @MainActor
     func testAuthenticatedReplacementPreservesOldPINOnWriteFailure() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         defer {
             KeychainService.failWritesForTesting = false
             KeychainService.resetAttempts()
@@ -425,7 +406,7 @@ final class KeychainServiceTests: XCTestCase {
 
     @MainActor
     func testUnreadableStorageCannotGrantOrUseResetPermission() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         defer { KeychainService.readStatusForTesting = nil; KeychainService.resetAttempts() }
         let permission = PINResetPermission()
         KeychainService.readStatusForTesting = errSecInteractionNotAllowed
@@ -441,7 +422,7 @@ final class KeychainServiceTests: XCTestCase {
     }
 
     func testExistingPINRepairsMarkerAndKeepsSurvivingLockout() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         defer { KeychainService.markSetupCompleted(); KeychainService.resetAttempts() }
         UserDefaults.standard.removeObject(forKey: "com.malinois.setupCompleted")
         for _ in 0..<5 { _ = KeychainService.recordFailure() }
@@ -465,7 +446,7 @@ final class KeychainServiceTests: XCTestCase {
     }
 
     func testDamagedCredentialFragmentsStillRequireRecoveryWithoutMarker() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         defer { _ = KeychainService.setPIN("4821"); KeychainService.resetAttempts() }
         KeychainService.removeSaltForTesting()
         UserDefaults.standard.removeObject(forKey: "com.malinois.setupCompleted")
@@ -557,7 +538,7 @@ final class KeychainServiceTests: XCTestCase {
         let marker = String(Double(Int.random(in: 1_000_000...9_999_999)))   // a time no real entry carries
         KeychainService.writeLastEntryForTesting(marker)
         defer { KeychainService.removeLastEntryForTesting() }
-        try XCTSkipUnless(KeychainService.lastCorrectEntry != nil, "Keychain unavailable in this build")
+        try KeychainTestEntitlement.needs(KeychainService.lastCorrectEntry != nil)
         XCTAssertEqual(KeychainService.lastCorrectEntry?.timeIntervalSince1970, Double(marker),
                        "the marker is in the suite's own service")
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
@@ -582,7 +563,7 @@ final class KeychainServiceTests: XCTestCase {
     /// and the armed pad records nothing, even when the pad's ticker had not yet shown the lockout. Red at the step's
     /// red commit: every refusal read as a wrong guess, and the armed pad recorded one.
     func testALockoutInForceChecksNoPINAndRecordsNothing() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4321"), "Keychain unavailable in this build")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4321"))
         defer { KeychainService.resetAttempts(); KeychainService.wipeStalePINData() }
         KeychainService.resetAttempts()
         for _ in 0..<5 { _ = KeychainService.recordFailure() }
@@ -595,7 +576,7 @@ final class KeychainServiceTests: XCTestCase {
     /// A sealed Keychain (the phone locked, the item unreadable) compares no PIN either: not checked, not counted, not
     /// recorded.
     func testASealedKeychainChecksNoPINAndRecordsNothing() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4321"), "Keychain unavailable in this build")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4321"))
         defer { KeychainService.readStatusForTesting = nil; KeychainService.resetAttempts(); KeychainService.wipeStalePINData() }
         KeychainService.resetAttempts()
         KeychainService.readStatusForTesting = -25308   // errSecInteractionNotAllowed: sealed
@@ -606,7 +587,7 @@ final class KeychainServiceTests: XCTestCase {
 
     /// A real wrong guess is counted and recorded, and the right PIN is neither: the rule the two tests above narrow.
     func testARealWrongGuessIsCountedAndRecorded() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4321"), "Keychain unavailable in this build")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4321"))
         defer { KeychainService.resetAttempts(); KeychainService.wipeStalePINData() }
         KeychainService.resetAttempts()
         XCTAssertEqual(KeychainService.verifyEntry("0000"), .wrong)

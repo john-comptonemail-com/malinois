@@ -2,7 +2,7 @@
 //  AlertRewrite.swift
 //  Malinois
 //
-//  How a cross-device alert would be worded from its record (item 76, ADR 0017): the words come
+//  How a cross-device alert would be worded from its record (ADR 0017): the words come
 //  from the Event Log's own (`Event.sensorSummary`), so an alert and the log never disagree. Since
 //  1.5.1 the alert extension reads no record and shows the push's own text (ADR 0039), and since 1.8
 //  it compiles only its own file: this stays in the app for a Debug-only preview, where the tests
@@ -11,7 +11,7 @@
 
 import Foundation
 
-/// What the receiving iPhone shows for one cross-device push (item 76).
+/// What the receiving iPhone shows for one cross-device push.
 struct AlertRewrite: Equatable {
     let title: String
     let body: String
@@ -36,24 +36,23 @@ struct AlertRewrite: Equatable {
     /// Pure (unit-tested): the alert for a tamper record captured on another device. A trip seen
     /// only by the camera (a shadow, a cat) is a banner without sound at the ordinary level; every
     /// other tamper alert, an interruption and a wrong PIN included, keeps its sound and is Time
-    /// Sensitive (the owner's rulings, 2026-09-28).
+    /// Sensitive.
     static func forTamper(_ event: Event, deviceName: String?) -> AlertRewrite {
         let title = title(deviceName: deviceName)
-        let wrongPIN = (event.wrongPINCount ?? 0) > 0
-        if event.triggeredSensors == [.vision], event.interrupted != true, !wrongPIN {
+        if event.triggeredSensors == [.vision], !RecordRules.isASentenceAlready(event) {
             return AlertRewrite(title: title, body: "The camera saw movement.", playsSound: false, timeSensitive: false)
         }
         // An interruption or a wrong PIN already reads as a sentence in the log; a trip reads as
         // the tripwires that fired.
         let summary = event.sensorSummary
         let sentence = summary.hasSuffix(".") ? summary : summary + "."   // a stop's record ends its own (ADR 0100)
-        let body = event.interrupted == true || wrongPIN ? sentence : "Tamper detected: \(summary)."
+        let body = RecordRules.isASentenceAlready(event) ? sentence : "Tamper detected: \(summary)."
         return AlertRewrite(title: title, body: body, playsSound: true, timeSensitive: true)
     }
 
     /// Pure (unit-tested): the alert for a disarm, or a cancelled countdown, on another device. The
-    /// title names the device, so the body says it once, "Malinois was disarmed." (the owner's
-    /// ruling, 2026-09-28); without a usable name the body keeps the sentence the push was sent
+    /// title names the device, so the body says it once, "Malinois was disarmed.";
+    /// without a usable name the body keeps the sentence the push was sent
     /// with. Its sound and its ordinary level stay as they were.
     static func forDisarm(deviceName: String?) -> AlertRewrite {
         let body = usableName(deviceName) == nil ? "Malinois was disarmed on one of your devices." : "Malinois was disarmed."

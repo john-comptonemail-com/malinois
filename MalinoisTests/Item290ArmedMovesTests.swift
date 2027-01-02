@@ -85,7 +85,7 @@ final class Item290ArmedMovesTests: XCTestCase {
     /// counted, its marks and the log stay as they are, and the screens are told nothing (a guard: so it was before this stage).
     func testARefusedARMTapChangesNothing() {
         let counted = SessionTally(signalLosses: 2, lapses: 3, entriesLogged: ["volume"], thermalKindsLogged: ["thermalSerious"],
-                                   lastMotionTrip: Date(timeIntervalSince1970: 1_800_000_000), connectionSeen: true, bothCamerasFailed: true)
+                                   lastMotionTrip: .now, connectionSeen: true, bothCamerasFailed: true)
         for stage in Self.stages where stage != .disarmed {
             let phone = Item290ArmedRig.phone(at: stage)
             phone.engine.tally = counted
@@ -234,7 +234,7 @@ final class Item290ArmedMovesTests: XCTestCase {
         Item290ArmedRig.arm(phone)
         phone.engine.handleEnteredBackground()
         phone.engine.handleScenePhase(true)
-        phone.engine.tripNoteMotion(at: Date())
+        phone.engine.tripNoteMotion()
         XCTAssertEqual(phone.engine.tally.lapses, 1, "its time off the screen is counted")
         XCTAssertEqual(phone.engine.tally.thermalKindsLogged, ["thermalSerious"], "and its heat record")
         XCTAssertNotNil(phone.engine.tally.lastMotionTrip, "and when Motion last tripped")
@@ -246,6 +246,7 @@ final class Item290ArmedMovesTests: XCTestCase {
         phone.engine.tally.guidedAccessWhileArming = true
         phone.engine.tally.entriesLogged = ["volume"]
         phone.engine.tally.bothCamerasFailed = true
+        phone.engine.tally.theListSaidLowVolume = true
         for (count, fresh) in zip(Mirror(reflecting: phone.engine.tally).children, Mirror(reflecting: SessionTally()).children) {
             XCTAssertNotEqual("\(count.value)", "\(fresh.value)", "\(count.label ?? "a count") is filled - a control")
         }
@@ -260,24 +261,24 @@ final class Item290ArmedMovesTests: XCTestCase {
 
     // MARK: - Test Sensors
 
-    /// Test Sensors shows an owner on Pro its Pro rows to its end, even when the trial runs out meanwhile, and lends that answer to
-    /// nothing else: what goes to iCloud goes by an armed session's Pro, or by Pro as it is now. Red: it was lent to uploads.
-    func testTestSensorsKeepsItsProToItself() {
+    /// Test Sensors tries what is switched on, Sound and both cameras among it, for as long as it is open; on a disarmed phone without it
+    /// neither is in use.
+    func testTestSensorsUsesWhatIsSwitchedOnToItsEndAlone() {
         let phone = Item290ArmedRig.phone {
             $0.cameraPosition = .both
             $0.enabledSensors = [.touch, .motion, .audio]
         }
+        phone.engine.applyEnabledAndSensitivity()
+        XCTAssertEqual(phone.engine.monitors[.audio]?.isEnabled, false, "a disarmed phone")
+        XCTAssertEqual(phone.engine.effectiveCameraPosition, .front, "a disarmed phone")
         phone.engine.startDryRun()
         XCTAssertTrue(phone.engine.dryRunActive, "Test Sensors runs - a control")
-        XCTAssertEqual(phone.engine.monitors[.audio]?.isEnabled, true, "Sound, Pro's, among its rows - a control")
-        phone.entitlements.resolveForTesting(as: .free)
-        phone.engine.applyEnabledAndSensitivity()   // were the switches applied again, by the visit's Pro
-        XCTAssertEqual(phone.engine.effectiveCameraPosition, .both, "its rows go on as they were opened")
-        XCTAssertEqual(phone.engine.monitors[.audio]?.isEnabled, true, "Sound among them")
-        XCTAssertFalse(phone.engine.armedPro, "no armed session has Pro")
-        XCTAssertFalse(phone.engine.cloudAllowed, "and nothing goes to iCloud on the test's account")
+        XCTAssertEqual(phone.engine.monitors[.audio]?.isEnabled, true, "Sound among its rows")
+        XCTAssertEqual(phone.engine.effectiveCameraPosition, .both, "and both cameras")
         phone.engine.stopDryRun()
         XCTAssertEqual(phone.engine.effectiveCameraPosition, .front, "over with the test")
+        phone.engine.applyEnabledAndSensitivity()
+        XCTAssertEqual(phone.engine.monitors[.audio]?.isEnabled, false, "Sound too")
     }
 
     /// A start of both cameras that fails in Test Sensors is that visit's, and one that failed in an armed session is that
@@ -318,7 +319,6 @@ final class Item290ArmedMovesTests: XCTestCase {
             XCTAssertEqual(engine.heartbeatSession, session.watch?.id, "at \(stage)")
             XCTAssertEqual(engine.showingCalibrationReview, stage == .card, "at \(stage)")
             XCTAssertEqual(engine.tripResponder.isHandlingTrigger, stage == .responding, "at \(stage)")
-            XCTAssertEqual(engine.armedPro, stage.isUnderWay, "at \(stage): Pro as this arm took it")
             XCTAssertEqual(engine.armingFlow.graceEndsAt != nil, stage == .countdown, "at \(stage)")
             XCTAssertEqual(engine.armSession, session.number, "at \(stage)")
             phone.camera.releaseStills()

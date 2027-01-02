@@ -40,7 +40,7 @@ final class Item152BiometricBindingTests: XCTestCase {
 
     /// The Keychain tests skip on an unsigned build, as the suite's others do (a run script counts a skip as a failure).
     private func requireKeychain() throws {
-        try XCTSkipUnless(KeychainService.recordEnrolledBiometricState(Data("probe".utf8)), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.recordEnrolledBiometricState(Data("probe".utf8)))
         KeychainService.clearEnrolledBiometricState()
     }
 

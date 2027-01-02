@@ -63,16 +63,14 @@ final class Item144VoiceControlBriefingTests: XCTestCase {
 
     private var voiceControlAcknowledged: Bool { UserDefaults.standard.bool(forKey: Self.voiceControlKey) }
 
-    private func engine() -> (engine: MonitoringEngine, entitlements: ProEntitlements, settings: AppSettings) {
+    private func engine() -> (engine: MonitoringEngine, settings: AppSettings) {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return (engine, entitlements, settings)
+        return (engine, settings)
     }
 
     // MARK: - The rule
@@ -168,14 +166,12 @@ final class Item144VoiceControlBriefingTests: XCTestCase {
     func testTheAutomaticReArmNeverShowsTheVoiceControlPart() {
         acknowledgments(disarm: true, guidedAccess: true, voiceControl: false)
         UserDefaults.standard.set(true, forKey: Self.pendingReArmKey)
-        let entitlements = ProEntitlements.unresolvedForTesting()
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
-                                                          cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
-        entitlements.resolveForTesting(as: .free)
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: EventStore(),
+                                                              cloud: CloudExfiltrator(), camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming))
+        engine.letTheStartsStepGoForTesting()
         let deadline = Date().addingTimeInterval(3)
         while engine.state != .arming && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertEqual(engine.state, .arming, "the owed re-arm starts its countdown")

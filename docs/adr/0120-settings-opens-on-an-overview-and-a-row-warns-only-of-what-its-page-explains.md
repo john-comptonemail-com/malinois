@@ -1,6 +1,7 @@
 # ADR 0120: Settings opens on an overview, and a row warns only of what its page explains
 
 - **Status:** accepted; superseded in part by ADR 0128 (2026-12-24, below)
+- **Decision 3 widened by ADR 0149** (1.18, BACKLOG 290): a minute without a touch closes Settings too, from any page.
 - **Date:** 2026-12-22
 
 ## Context
@@ -52,3 +53,15 @@ and "Free up iCloud space" could be started twice. The developer approved the ov
 ## Superseded in part (2026-12-24) by ADR 0128
 
 The row "Malinois Pro" is gone, so Settings opens on eight rows. "Backup is Pro" is left in the code for now; no install shows it.
+Since ADR 0129 (1.18) it is out of the code, with every other text on Pro.
+
+## Amendment (2026-12-27, 1.18; accepted by the developer, 2026-12-28): the tripwires' count, Device motion, and a note that is not a warning
+
+- The Tripwires row counts the four tripwires that have a switch. Touch has none (ADR 0015); with the four off the row
+  says "Touch only".
+- Device motion, on, that can't trip is among the faults that decision 2 speaks of: first on the row, and in the arming list's words under its
+  switch. Settings looks for its readings from its opening to its close, as the arming screen does. An arm has a look of its own, which Settings'
+  close leaves alone.
+- What a photo or clip does to Stealth's dark screen was half a sentence in its caption. Since 1.18 the page has a note of its own while Stealth is
+  chosen and a photo can light the room, as the developer proposed; it is plain, since all works as it is set.
+- Tests: `Item290ScreensSettingsTests`.

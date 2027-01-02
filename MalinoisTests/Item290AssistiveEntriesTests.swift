@@ -297,7 +297,7 @@ final class Item290AssistiveEntriesTests: XCTestCase {
             let copy = try XCTUnwrap(CloudExfiltrator.stateEvent(from: CKRecordMaker.state(kind: kind)), kind)
             XCTAssertEqual(copy.sensorSummary, words)
             let own = Event(startDate: Date(), endDate: Date(), triggeredSensors: [], cloudSyncState: .pending, stateChange: kind)
-            XCTAssertEqual(WatchAlertRelay.alerts(for: [own], alertsOn: true, proActive: true), [], "no watch alert")
+            XCTAssertEqual(WatchAlertRelay.alerts(for: [own], alertsOn: true), [], "no watch alert")
             XCTAssertFalse(CloudExfiltrator.disarmSignalWanted(kind: kind), "no alert through iCloud")
             XCTAssertEqual(EventRow.placeholderIcon(for: kind), "accessibility")
         }

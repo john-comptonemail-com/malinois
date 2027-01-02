@@ -2,11 +2,11 @@
 //  EvidenceForm.swift
 //  MalinoisEvidence
 //
-//  The statements evidence signing signs (BACKLOG item 90), in format "malinois-evidence/1": a revision of a record, a
+//  The statements evidence signing signs, in format "malinois-evidence/1": a revision of a record, a
 //  retention statement (the log's limit retired these signatures with their records), the statement Apple's
 //  certification of a key covers, an export statement, an absence statement (signed records that left the log other
-//  than by its limit, item 182), and an unkept statement (signatures App Attest made that the phone's file did not keep,
-//  item 188). Each is a JSON object in the fixed form (`EvidenceJSON`) whose members come in a fixed
+//  than by its limit), and an unkept statement (signatures App Attest made that the phone's file did not keep).
+//  Each is a JSON object in the fixed form (`EvidenceJSON`) whose members come in a fixed
 //  order, every member always present (null when it has no value); hashes and key IDs in lowercase hex; times in
 //  milliseconds since 1970 by the phone's clock, which the statement states as the phone's. The phone signs a
 //  statement's SHA-256; a verifier checks the bytes against it, then reads them here. Shared by the app and the Mac
@@ -22,14 +22,14 @@
 //               restore from a backup, or null)
 //    export:    format, type "export", record (the shared record's UUID), revision (its latest revision in the bundle),
 //               signedAt, app, shown ([{key, counters}], as a retention statement's: the statements its bundle shows in
-//               full; item 182, the owner's "B") (phase 4: a bundle's last signature, so a verifier can tell it stops
+//               full) (a bundle's last signature, so a verifier can tell it stops
 //               where the log did, and that nothing it shows was hidden)
 //    absence:   format, type "absence", signedAt, app, records ([{id, revision, startDate}]: each signed record that left
 //               the log other than by its limit, the revision last signed and its start, or null; IDs in ascending
-//               order, each once. Item 182, the owner's ruling of 2026-10-31, "a": its signatures stay in the file)
+//               order, each once. Its signatures stay in the file)
 //    unkept:    format, type "unkept", signedAt, app, counters ([[first, last], ...], as a retention statement's: counters
 //               of the key that signs it, each below its own, that App Attest made and the phone's file did not keep.
-//               Item 188, ADR 0073: a verifier counts them as accounted for, and says so)
+//               ADR 0073: a verifier counts them as accounted for, and says so)
 //
 
 import Foundation
@@ -62,7 +62,7 @@ enum EvidenceForm {
         let attachments: [Attachment]
     }
 
-    /// The signatures the log's limit retired with their records (the refinement of 2026-10-21): per key, their
+    /// The signatures the log's limit retired with their records: per key, their
     /// counters, so a verifier can tell a counter the limit removed from one nothing accounts for.
     struct Retention: Equatable, Sendable {
         let signedAt: Int64
@@ -88,14 +88,14 @@ enum EvidenceForm {
         let follows: Data?
     }
 
-    /// An export of a record (phase 4): the bundle's last signature, naming the record and its latest revision in it.
+    /// An export of a record: the bundle's last signature, naming the record and its latest revision in it.
     struct Export: Equatable, Sendable {
         let record: UUID
         let revision: Int64
         let signedAt: Int64
         let app: String
-        /// Per key, the counters of every statement the bundle shows in full (item 182; the owner's ruling of 2026-10-31,
-        /// "B"): whether a bundle shows a statement is not signed, so a verifier reports one named here that is not.
+        /// Per key, the counters of every statement the bundle shows in full:
+        /// whether a bundle shows a statement is not signed, so a verifier reports one named here that is not.
         let shown: [KeyCounters]
 
         init(record: UUID, revision: Int64, signedAt: Int64, app: String, shown: [KeyCounters] = []) {
@@ -107,7 +107,7 @@ enum EvidenceForm {
         }
     }
 
-    /// Signed records that left the log other than by its limit (item 182; the owner's ruling of 2026-10-31, "a"): the
+    /// Signed records that left the log other than by its limit: the
     /// log's limit removes records, and a retention statement says so; a signed record that leaves any other way (an app
     /// fault, an edited backup restored, a phone opened up) is named here, and a verifier reports it.
     struct Absence: Equatable, Sendable {
@@ -124,8 +124,8 @@ enum EvidenceForm {
         let startDate: Int64?
     }
 
-    /// Signatures App Attest made under the key that signs this statement and the phone's file did not keep (item 188;
-    /// ADR 0073): the app stopped between a signature and its line, or before it could write a line the file had refused.
+    /// Signatures App Attest made under the key that signs this statement and the phone's file did not keep
+    /// (ADR 0073): the app stopped between a signature and its line, or before it could write a line the file had refused.
     /// Their counters, as ranges, each below the statement's own: a verifier counts them as accounted for only when the
     /// key itself signed it, and reports them as made by App Attest and not kept by the phone, not as missing.
     struct Unkept: Equatable, Sendable {
@@ -386,4 +386,86 @@ enum EvidenceForm {
         let follows: Data? = try top[5] == .null ? nil : hash(top[5])
         return KeyStatement(keyID: try hash(top[2]), signedAt: try time(top[3]), app: try app(top[4]), follows: follows)
     }
+}
+
+/// How the app itself goes on with a record's fact once a revision has signed it: what a verifier tells an addition from a
+/// change by (ADR 0131). Kept beside the statements' form, so that the app's tests hold it to the facts a record signs
+/// (`Event.evidenceFacts`): a fact without its place here fails them.
+enum EvidenceFactRule: Sendable {
+    /// Given as the record is made, and never changed: what kind of entry it is, when it began, and what was so at that moment.
+    case fixed
+    /// Given as the record is made; the app may take it back later, never add it: a noise that persists becomes Sound's own event.
+    case mayGo
+    /// Set at any time, and never changed or taken back: the owner's mark, why the first shot has no photo, which stays when a
+    /// later one brings it, and that Vision was watching a movement, which can join an event already signed.
+    case kept
+    /// Reasons by camera: one may come at any time and change as the app learns more, and no camera's goes.
+    case keptByCamera
+    /// A list that only grows, from its first: an entry made without a tripwire never gets one.
+    case grows
+    /// A list that can begin at any time, and only grows: the cameras whose photo or clip is gone.
+    case gathers
+    /// A number that only rises: a later end, a higher count.
+    case rises
+    /// A number given as the record is made, which only rises: a run of activity is one from its first trip.
+    case risesFromItsFirst
+    /// A number that rises, and falls by one at a time, none being zero: a covered screen counted among the short ones gets an
+    /// entry of its own.
+    case countedAndTakenBack
+    /// Changed and taken back as the app learns more: a camera's name and a clip's length follow the file.
+    case updated
+
+    static let ofFacts: [String: EvidenceFactRule] = [
+        "startDate": .fixed, "endDate": .rises, "triggeredSensors": .grows, "stateChange": .fixed, "interrupted": .fixed,
+        "interruptionCause": .fixed, "sustainedCount": .risesFromItsFirst, "wrongPINCount": .rises, "cancelCount": .rises, "ownerAttributed": .kept,
+        "capturedOffline": .fixed, "thermalState": .fixed, "captureFailure": .kept, "captureFailuresByCamera": .keptByCamera,
+        "primaryCamera": .updated, "primaryDuration": .updated, "secondaryCamera": .updated, "secondaryDuration": .updated,
+        "mediaDiscarded": .kept, "visionReferenceTakenAt": .fixed, "motionJoltBarMicroG": .fixed, "motionSensitivity": .fixed,
+        "motionReadings": .fixed, "coverCount": .countedAndTakenBack, "persistentNoise": .mayGo,
+        // The seven of 1.18 (ADR 0132). The first four and the last are known as their entry is made, and are on it before it is saved and signed: whoever sets
+        // one on an entry that may be signed already gives it `kept` here, or a genuine entry is asked about.
+        "soundHadNoReadings": .fixed, "visionHadNoCamera": .fixed, "armedByItself": .fixed, "volumeWentBelowHalf": .fixed,
+        "visionWatchedTheMove": .kept, "camerasLost": .gathers, "armedOnBattery": .fixed,
+    ]
+
+    /// Whether the app goes from `earlier` to `later`, as two revisions sign the fact. Unset, null or false, is one value.
+    func allows(from earlier: EvidenceJSON, to later: EvidenceJSON) -> Bool {
+        if earlier == later || !(earlier.isSet || later.isSet) { return true }
+        switch self {
+        case .fixed: return false
+        case .mayGo: return !later.isSet
+        case .kept: return !earlier.isSet
+        case .updated: return true
+        case .keptByCamera:
+            guard case .object(let before) = earlier, case .object(let after) = later else { return !earlier.isSet }
+            return Set(before.map(\.key)).isSubset(of: after.map(\.key))
+        case .grows:
+            guard case .array(let before) = earlier, case .array(let after) = later else { return false }
+            return !before.isEmpty && before.allSatisfy(after.contains)
+        case .gathers:
+            guard case .array(let after) = later else { return false }
+            guard case .array(let before) = earlier else { return !earlier.isSet }
+            return before.allSatisfy(after.contains)
+        case .rises:
+            guard case .int(let before) = earlier, case .int(let after) = later else { return !earlier.isSet }
+            return after > before
+        case .risesFromItsFirst:
+            guard case .int(let before) = earlier, case .int(let after) = later else { return false }
+            return before > 0 && after > before
+        case .countedAndTakenBack:
+            guard let before = Self.count(earlier), let after = Self.count(later) else { return false }
+            return after > before || after == before - 1
+        }
+    }
+
+    /// A count as signed, none being zero; nil for what is no number.
+    private static func count(_ value: EvidenceJSON) -> Int64? {
+        if case .int(let number) = value { return number }
+        return value.isSet ? nil : 0
+    }
+}
+
+extension EvidenceJSON {
+    /// Whether a fact with this value is set: neither null nor false, as the phone signs one it does not set.
+    var isSet: Bool { self != .null && self != .bool(false) }
 }

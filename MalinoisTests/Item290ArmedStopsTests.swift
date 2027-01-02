@@ -7,8 +7,8 @@
 //  disarm, a cancel and a launch, the event log, its journal and the ten saved settings are kept as they are then, and
 //  Malinois is opened again on them. The promise: no armed session without its end in the log, and no stop without its
 //  session. What each stop leaves is written out, today's gaps too, each said to be one. A forced restart is harder: iOS puts a
-//  saved setting on the iPhone's storage a little later, where the journal's line is at once. One test shows what a restart in
-//  that moment costs; how long the moment is, no test can say. Written on 1.16.1's code and true of it.
+//  saved setting on the iPhone's storage a little later, where the journal's line is at once. Since 1.18 a small file of the armed
+//  session is there at once too (ADR 0139), and its writes are among those here; the restarts are in Item290PowerCutTests. Written on 1.16.1's code.
 //
 
 import XCTest
@@ -33,7 +33,7 @@ final class Item290ArmedStopsTests: XCTestCase {
     /// and nothing that is not one of the ten.
     func testTheWatcherSeesEachWriteAsItIsMade() throws {
         let phone = Item290ArmedRig.phone()
-        let writes = Item290Writes(of: phone.store, in: try folder())
+        let writes = Item290Writes(of: phone.store, in: try folder(), file: phone.engine.saved.file)
         defer { writes.finish() }
         let defaults = UserDefaults.standard
         defaults.set(true, forKey: Item290Mark.countdown.rawValue)
@@ -61,6 +61,7 @@ final class Item290ArmedStopsTests: XCTestCase {
         ("saved startUpRead", "a stop of no session (closed), re-arm owed"),
         ("removed countdown", "a stop of no session (closed), re-arm owed"),
         ("saved session", "a stop of a session not in the log (closed), re-arm owed"),
+        ("saved the file", "a stop of a session not in the log (closed), re-arm owed"),
         ("wrote armed", "a stop of its session (closed), re-arm owed")
     ]
 
@@ -74,22 +75,24 @@ final class Item290ArmedStopsTests: XCTestCase {
         ("wrote resumed", "a stop of its session (closed), re-arm owed")
     ]
 
-    /// The five-minute check, then the disarm. The last gap: a stop just after "disarmed" is recorded beside it, and re-arms.
+    /// The five-minute check, then the disarm. From "disarmed" on the session is over, whatever is left of it. Red: a stop just after it was recorded beside it,
+    /// and the phone armed itself again.
     private static let theCheckAndTheDisarm: Writes = [
         ("saved lastRan", "a stop of its session (closed), re-arm owed"),
-        ("wrote disarmed", "a stop of its session (closed), re-arm owed"),
+        ("wrote disarmed", "no record"),
         ("removed armed", "no record"),
         ("removed session", "no record"),
         ("removed startUp", "no record"),
         ("removed startUpRead", "no record"),
-        ("removed lastRan", "no record")
+        ("removed lastRan", "no record"),
+        ("removed the file", "no record")
     ]
 
     /// An armed session that never leaves the screen: an arm, the five-minute check and the disarm, stopped after each write.
     /// "disarmed" is on disk before the armed mark goes: with neither, the log would have an armed session and no end of it.
     func testAStopAfterAnyWriteOfAnArmedSessionOnScreen() throws {
         let phone = Item290ArmedRig.phone()
-        let writes = Item290Writes(of: phone.store, in: try folder())
+        let writes = Item290Writes(of: phone.store, in: try folder(), file: phone.engine.saved.file)
         Item290ArmedRig.arm(phone)
         phone.engine.runArmedCheck()
         phone.engine.disarm()
@@ -100,7 +103,7 @@ final class Item290ArmedStopsTests: XCTestCase {
     /// The same with a departure and its return in it, stopped after each write.
     func testAStopAfterAnyWriteOfAnArmedSession() throws {
         let phone = Item290ArmedRig.phone()
-        let writes = Item290Writes(of: phone.store, in: try folder())
+        let writes = Item290Writes(of: phone.store, in: try folder(), file: phone.engine.saved.file)
         Item290ArmedRig.arm(phone)
         phone.engine.handleEnteredBackground()
         phone.engine.handleScenePhase(true)
@@ -116,7 +119,7 @@ final class Item290ArmedStopsTests: XCTestCase {
     /// is gone the next start says that arming did not complete, beside the cancel's own entry.
     func testAStopAfterAnyWriteOfACancelledCountdown() throws {
         let phone = Item290ArmedRig.phone { $0.gracePeriodSeconds = 60 }
-        let writes = Item290Writes(of: phone.store, in: try folder())
+        let writes = Item290Writes(of: phone.store, in: try folder(), file: phone.engine.saved.file)
         phone.engine.beginArming()
         phone.engine.confirmGuidedAccessAndStartGrace()
         XCTAssertEqual(phone.engine.state, .arming, "the countdown runs - a control")
@@ -142,7 +145,7 @@ final class Item290ArmedStopsTests: XCTestCase {
         phone.engine.confirmGuidedAccessAndStartGrace()
         phone.engine.handleEnteredBackground()
         Item290ArmedRig.pump(until: { false }, timeout: 1.3)
-        let writes = Item290Writes(of: phone.store, in: try folder())
+        let writes = Item290Writes(of: phone.store, in: try folder(), file: phone.engine.saved.file)
         phone.engine.handleScenePhase(true)
         writes.finish()
         XCTAssertEqual(phone.engine.state, .disarmed, "it stays disarmed - a control")
@@ -156,26 +159,27 @@ final class Item290ArmedStopsTests: XCTestCase {
     // MARK: - A launch, and the re-arm that follows it
 
     /// The launch after a stop while armed, then its automatic re-arm to the armed screen, stopped again after each write: the
-    /// first stop's record is never lost, and until the phone is armed again a re-arm is always owed. From the launch's first
-    /// write on the start-up time is gone, so a second stop there takes the cause with it: "closed" or "restarted" is not known.
+    /// first stop's record is never lost nor written twice, and until the phone is armed again a re-arm is always owed. The record is the launch's first
+    /// write, and everything that it read goes after it. Red: the start-up time went first, and a second stop there lost the cause.
     func testAStopAfterAnyWriteOfALaunchAndItsReArm() throws {
         let armed = try stopWhileArmed()
         let (phone, folder) = try Item290ArmedRig.launch(after: armed, unlocked: false, grace: 0)
-        let writes = Item290Writes(of: phone.store, in: folder)
+        let writes = Item290Writes(of: phone.store, in: folder, file: phone.engine.saved.file)
         phone.engine.handleScenePhase(true)   // on screen: the waiting launch does its part
-        XCTAssertEqual(phone.engine.state, .disarmed, "the re-arm waits for Pro - a control")
-        phone.entitlements.resolveForTesting(as: .trial)
+        XCTAssertEqual(phone.engine.state, .disarmed, "the re-arm waits for the start's own step - a control")
+        phone.engine.letTheStartsStepGoForTesting()
         XCTAssertTrue(Item290ArmedRig.pump(until: { phone.engine.state == .armed }, timeout: 5), "re-armed - a control")
         writes.finish()
         phone.engine.disarm()
         try check(writes, [
-            ("removed startUp", "a stop of its session (cause not known), re-arm owed"),
-            ("removed startUpRead", "a stop of its session (cause not known), re-arm owed"),
-            ("removed lastRan", "a stop of its session (cause not known), re-arm owed"),
-            ("wrote a stop", "a stop of its session (cause not known), re-arm owed"),
-            ("saved reArmOwed", "a stop of its session (cause not known), re-arm owed"),
+            ("wrote a stop", "no record, re-arm owed"),
+            ("saved reArmOwed", "no record, re-arm owed"),
             ("removed armed", "no record, re-arm owed"),
             ("removed session", "no record, re-arm owed"),
+            ("removed startUp", "no record, re-arm owed"),
+            ("removed startUpRead", "no record, re-arm owed"),
+            ("removed lastRan", "no record, re-arm owed"),
+            ("removed the file", "no record, re-arm owed"),
             ("saved lastReArm", "no record, re-arm owed"),
             ("saved reArming", "a stop of no session (cause not known), re-arm owed"),
             ("saved startUp", "a stop of no session (cause not known), re-arm owed"),
@@ -187,39 +191,35 @@ final class Item290ArmedStopsTests: XCTestCase {
             ("removed reArming", "a stop of no session (closed), re-arm owed"),
             ("removed countdown", "a stop of no session (closed), re-arm owed"),
             ("saved session", "a stop of a session not in the log (closed), re-arm owed"),
+            ("saved the file", "a stop of a session not in the log (closed), re-arm owed"),
             ("wrote armed", "a stop of its session (closed), re-arm owed")
         ])
     }
 
     /// The iPhone locked while armed, which is a departure and has its record, then forced to restart; and the launch after that
-    /// stopped again after each write. f17, a stated limit (the design's section 7), tested and not changed: stopped a second time
-    /// in the launch's first three writes, the restart is told by nobody. The departure's record stands, and a re-arm is owed.
-    /// Stopped after the departure's mark has gone, the stop has a record again, a second one once the first is written, which no
-    /// longer knows the cause.
-    func testASecondStopCanHideARestart() throws {
+    /// stopped again after each write, the first of which is the restart's record. Red: stopped a second time in the launch's first three writes, the
+    /// restart was told by nobody, a limit that 1.17 stated.
+    func testASecondStopHidesNoRestart() throws {
         let away = try stopWhileArmed(leavingTheScreen: true)
-        let now = try XCTUnwrap(BootStamp.current(), "the start-up time - a control")
-        var marks = away.marks   // armed before the iPhone's present start-up: that one was a day earlier
-        marks[.startUp] = NSNumber(value: now.bootTime - 86_400)
-        marks[.startUpRead] = NSNumber(value: now.bootTime - 3_600)
-        XCTAssertNotNil(marks[.leftScreen], "the departure has its record - a control")
-        let restarted = Item290Stop(after: "a restart off the screen", marks: marks, journal: away.journal, log: away.log)
+        XCTAssertNotNil(away.marks[.leftScreen], "the departure has its record - a control")
+        let restarted = try away.withARestartSince()
         let (phone, folder) = try Item290ArmedRig.launch(after: restarted, unlocked: false)
-        let writes = Item290Writes(of: phone.store, in: folder)
+        let writes = Item290Writes(of: phone.store, in: folder, file: phone.engine.saved.file)
         phone.engine.handleScenePhase(true)
         writes.finish()
         let told = phone.store.events.filter { $0.interrupted == true && !Item290Found.isADeparture($0) }
         XCTAssertEqual(told.map(\.interruptionCause), [InterruptionCause.rebooted.rawValue], "left alone, the launch tells of the restart")
         try check(writes, [
+            ("wrote a stop", "no record, re-arm owed"),
+            ("saved reArmOwed", "no record, re-arm owed"),
+            ("removed armed", "no record, re-arm owed"),
+            ("removed session", "no record, re-arm owed"),
             ("removed startUp", "no record, re-arm owed"),
             ("removed startUpRead", "no record, re-arm owed"),
             ("removed lastRan", "no record, re-arm owed"),
-            ("removed leftScreen", "a stop of its session (cause not known), re-arm owed"),
-            ("wrote a stop", "a stop of its session (cause not known), re-arm owed"),
-            ("saved reArmOwed", "a stop of its session (cause not known), re-arm owed"),
-            ("removed armed", "no record, re-arm owed"),
-            ("removed session", "no record, re-arm owed")
-        ], departureStandsAfter: ["removed startUp", "removed startUpRead", "removed lastRan"])
+            ("removed leftScreen", "no record, re-arm owed"),
+            ("removed the file", "no record, re-arm owed")
+        ])
     }
 
     /// The right PIN on the re-arm's countdown. A stop just after its entry still re-arms, as in 1.16: the phone protects itself
@@ -227,45 +227,27 @@ final class Item290ArmedStopsTests: XCTestCase {
     func testAStopAfterAnyWriteOfAReArmStoppedWithThePIN() throws {
         let owed = Item290Stop(after: "a launch that never came on screen", marks: [.reArmOwed: NSNumber(value: true)],
                                journal: nil, log: nil)
-        let (phone, folder) = try Item290ArmedRig.launch(after: owed, entitlements: ProEntitlements(resolvedAs: .trial))
+        let (phone, folder) = try Item290ArmedRig.launch(after: owed, held: false)
         XCTAssertTrue(Item290ArmedRig.pump(until: { phone.engine.state == .arming }, timeout: 3), "the re-arm's countdown - a control")
         XCTAssertTrue(phone.engine.armWasAutoRecovered, "begun by Malinois - a control")
-        let writes = Item290Writes(of: phone.store, in: folder)
+        let writes = Item290Writes(of: phone.store, in: folder, file: phone.engine.saved.file)
         phone.engine.disarm()
         writes.finish()
         try check(writes, [
             ("wrote armingCancelled", "a stop of no session (closed), re-arm owed"),
+            ("removed lastReArm", "a stop of no session (closed), re-arm owed"),
             ("removed reArming", "arming did not complete"),
             ("removed countdown", "no record"),
             ("removed startUp", "no record"),
-            ("removed startUpRead", "no record"),
-            ("removed lastReArm", "no record")
+            ("removed startUpRead", "no record")
         ])
-    }
-
-    // MARK: - A forced restart before iOS has stored the marks
-
-    /// The "armed" line is on the iPhone's storage as soon as it is written; the marks saved a moment before it may not be. A forced
-    /// restart in that moment leaves an armed session without its end, no record of the stop, and no re-arm. Every mark of an armed
-    /// session rests on the same saving (the design's Appendix K). A stop made by hand, since the Simulator has no such restart.
-    func testARestartBeforeTheMarksAreStoredLosesTheStop() throws {
-        let phone = Item290ArmedRig.phone()
-        let writes = Item290Writes(of: phone.store, in: try folder())
-        Item290ArmedRig.arm(phone)
-        writes.finish()
-        phone.engine.disarm()
-        let armed = try XCTUnwrap(writes.stops.first { $0.after == "wrote armed" }, "the \"armed\" line - a control")
-        let restarted = Item290Stop(after: "a restart just after it", marks: [:], journal: armed.journal, log: armed.log)
-        let again = try Item290ArmedRig.openedAgain(after: restarted)
-        XCTAssertEqual(again.says, "no record", "no stop and no re-arm: what such a restart costs")
-        XCTAssertEqual(again.sessionsWithoutAnEnd.count, 1, "the armed session has no end in the log")
     }
 
     // MARK: - A full disk
 
     /// A disarm on a full disk. The right PIN never waits for storage, so the phone is disarmed and stays so; the entry is in
     /// memory alone, and Home says that new events aren't being saved. Closed before a save works, the log has an armed session
-    /// with no end: what SECURITY.md says of a full disk.
+    /// with no end, and the next start says that entries may be missing.
     func testOnAFullDiskADisarmsRecordIsLostAndNothingReArms() throws {
         let switches = EventStore.SwitchesForTesting()
         let phone = Item290ArmedRig.phone(store: EventStore(switchesForTesting: switches))
@@ -280,12 +262,13 @@ final class Item290ArmedStopsTests: XCTestCase {
         XCTAssertTrue(Item290ArmedRig.pump(until: { phone.store.persistDegraded }, timeout: 3),
                       "Home says that new events aren't being saved")
         let again = try Item290ArmedRig.openedAgain(after: .now(after: "a disarm on a full disk", in: try folder()))
-        XCTAssertEqual(again.says, "no record", "no false stop, and no re-arm of a phone its owner disarmed")
+        XCTAssertEqual(again.says, "eventsNotSaved", "no false stop, no re-arm of a phone its owner disarmed, and the word that something is missing")
         XCTAssertEqual(again.sessionsWithoutAnEnd.count, 1, "what a full disk costs: the session's end")
     }
 
-    /// A launch after a stop, on a full disk, then a second stop: the first one's record is lost, and the re-arm it owes is not.
-    func testOnAFullDiskAStopsRecordIsLostAndItsReArmIsNot() throws {
+    /// A launch after a stop, on a full disk, then a second stop: the first one's record waits in the settings, and the next start writes it. Red: it was lost, and
+    /// the re-arm alone was left.
+    func testOnAFullDiskAStopsRecordWaitsForTheNextStart() throws {
         let armed = try stopWhileArmed()
         let switches = EventStore.SwitchesForTesting()
         let (phone, folder) = try Item290ArmedRig.launch(after: armed, switches: switches, unlocked: false)
@@ -295,15 +278,14 @@ final class Item290ArmedStopsTests: XCTestCase {
         XCTAssertTrue(phone.store.events.contains { $0.interrupted == true }, "recorded, in memory - a control")
         phone.store.drainIOForTesting()
         let again = try Item290ArmedRig.openedAgain(after: .now(after: "a launch on a full disk", in: folder))
-        XCTAssertEqual(again.says, "no record, re-arm owed", "the phone still protects itself again")
-        XCTAssertEqual(again.sessionsWithoutAnEnd.count, 1, "what a full disk costs: the stop's record")
+        XCTAssertEqual(again.says, "a stop of its session (closed), re-arm owed")
+        XCTAssertEqual(again.sessionsWithoutAnEnd, [])
     }
 
     // MARK: - The log still locked
 
-    /// Malinois comes on screen a moment before the log can be read, as just after a restart. The stop's record waits for the reading,
-    /// and a second stop in that moment does not lose it: the next start writes it, once, with the first one's times; the re-arm stays owed
-    /// (audit-19). Red: it was lost, and nothing in the log said that the armed session had ended.
+    /// Malinois comes on screen a moment before the log can be read, as just after a restart. The start waits for the reading and takes nothing away, so a second
+    /// stop in that moment loses nothing: the next start tells it, once, with its cause (audit-19).
     func testASecondStopWhileTheLogIsLockedKeepsTheFirstOnesRecord() throws {
         let armed = try stopWhileArmed()
         let (phone, folder, _) = try launchWithTheLogLocked(after: armed)
@@ -313,30 +295,33 @@ final class Item290ArmedStopsTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)   // for the test to read it
         let second = Item290Stop.now(after: "a launch before the log could be read", in: folder)
         XCTAssertEqual(second.log, armed.log, "a log that could not be read is not written over")
-        let foundAt = Date()
-        Item290ArmedRig.pump(until: { false }, timeout: 1.2)
         let (next, folder2) = try Item290ArmedRig.launch(after: second)
         let again = Item290Found(before: second.records, events: next.store.events, marks: Item290Mark.saved(),
                                  homeSaysInterrupted: next.engine.recoveredInterruptedSession)
         XCTAssertEqual(again.says, "a stop of its session (closed), re-arm owed")
         XCTAssertEqual(again.sessionsWithoutAnEnd, [])
-        let record = try XCTUnwrap(again.written.first, "its record - a control")
-        XCTAssertLessThanOrEqual(record.endDate, foundAt, "recorded as found by the start before this one")
         next.store.drainIOForTesting()
-        XCTAssertTrue(Item290ArmedRig.pump(until: { Item290Mark.saved()[.stopsToRecord] == nil }, timeout: 3), "it waits no more, once it is on disk")
         let third = try Item290ArmedRig.openedAgain(after: .now(after: "the record on disk", in: folder2))
         XCTAssertEqual(third.says, "no record, re-arm owed", "once")
     }
 
-    /// Stopped again just after that start had written it, before the log was saved: the start after writes no second one.
+    /// A stop that waits in the settings, since a full disk took no record of it, or as 1.17 left it for a log that it could not read. The next start writes it with
+    /// the time at which it was found, and the one after that, stopped before the mark had gone, writes no second one.
     func testARecordThatWaitedIsWrittenOnceWhateverComesNext() throws {
-        let (phone, folder, _) = try launchWithTheLogLocked(after: try stopWhileArmed())
+        let armed = try stopWhileArmed(), switches = EventStore.SwitchesForTesting()
+        let (phone, folder) = try Item290ArmedRig.launch(after: armed, switches: switches, unlocked: false)
         phone.store.drainIOForTesting()
-        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: folder.appendingPathComponent(Item290Stop.logName).path)
+        try Item290ArmedRig.fillTheDisk(switches, in: folder)
+        phone.engine.handleScenePhase(true)
+        phone.store.drainIOForTesting()
+        let foundAt = Date()
         let waiting = try XCTUnwrap(Item290Mark.saved()[.stopsToRecord], "it waits - a control")
-        let (next, nextFolder) = try Item290ArmedRig.launch(after: .now(after: "a launch before the log could be read", in: folder))
+        Item290ArmedRig.pump(until: { false }, timeout: 1.2)
+        let (next, nextFolder) = try Item290ArmedRig.launch(after: .now(after: "a launch on a full disk", in: folder))
         XCTAssertEqual(next.store.events.filter { $0.interrupted == true }.count, 1, "written by the next start - a control")
+        XCTAssertLessThanOrEqual(try XCTUnwrap(next.store.events.first { $0.interrupted == true }).endDate, foundAt, "as found by the start before this one")
         next.store.drainIOForTesting()
+        XCTAssertTrue(Item290ArmedRig.pump(until: { Item290Mark.saved()[.stopsToRecord] == nil }, timeout: 3), "it waits no more, once it is on disk")
         let written = Item290Stop.now(after: "its record written", in: nextFolder)
         var marks = written.marks
         marks[.stopsToRecord] = waiting   // as a stop before the mark had gone leaves it
@@ -345,11 +330,11 @@ final class Item290ArmedStopsTests: XCTestCase {
         XCTAssertEqual(again.says, "no record, re-arm owed")
         XCTAssertEqual(again.events.filter { $0.interrupted == true }.count, 1, "one stop, one record")
 
-        // On Pro each record is an alert on the owner's other devices: this one was sent as it was written.
+        // Each record is an alert on the owner's other devices: this one was sent as it was written.
         let sent = Sent()
         for (stop, count) in [(Item290Stop(after: "not yet written", marks: marks, journal: nil, log: nil), 1), (third, 0)] {
             sent.stops = 0
-            let (listening, _) = try Item290ArmedRig.launch(after: stop, entitlements: ProEntitlements(resolvedAs: .trial), unlocked: false)
+            let (listening, _) = try Item290ArmedRig.launch(after: stop, held: false, unlocked: false)
             listening.engine.cloudCoordinator.factPushedForTesting = { if $0.interrupted == true { sent.stops += 1 } }
             listening.engine.handleScenePhase(true)
             XCTAssertEqual(sent.stops, count, "sent, \(stop.after)")
@@ -448,14 +433,13 @@ final class Item290ArmedStopsTests: XCTestCase {
         }
     }
 
-    /// The log can't be read yet at the first start after the restart, and that one is stopped too: the next still knows that Malinois had left the screen. Red: it
-    /// begins at the photo's end.
+    /// The log can't be read yet at the first start after the restart, and that one is stopped too: the next still knows that Malinois had left the screen.
     func testAStopThatWaitedForTheLogBeginsWithTheDepartureToo() throws {
         let (stop, departure) = try restart(after: [.trip(from: -2, to: 6), .departure(0)], isAway: true)
         let (phone, folder, _) = try launchWithTheLogLocked(after: stop)
         phone.store.drainIOForTesting()
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: folder.appendingPathComponent(Item290Stop.logName).path)
-        XCTAssertNotNil(Item290Mark.saved()[.stopsToRecord], "it waits - a control")
+        XCTAssertNotNil(Item290Mark.saved()[.leftScreen], "nothing was taken away - a control")
         XCTAssertEqual(try beginning(after: .now(after: "a start before the log could be read", in: folder), departure), 0, accuracy: 0.01)
     }
 
@@ -477,14 +461,12 @@ final class Item290ArmedStopsTests: XCTestCase {
             XCTAssertNil(Item290Mark.saved()[.leftScreen], "back from \(number)")
         }
         phone.engine.disarm()
-        let left = try XCTUnwrap(sixth, "a control"), startUp = try XCTUnwrap(BootStamp.current(), "the start-up time - a control")
+        let left = try XCTUnwrap(sixth, "a control")
         let fifth = try XCTUnwrap(left.records.filter { $0.interrupted == true }.map(\.startDate).max(), "the fifth's record - a control")
         XCTAssertEqual(left.records.filter { $0.interrupted == true }.count, 5, "a control")
-        var marks = left.marks   // the iPhone started up again since
-        marks[.startUp] = NSNumber(value: startUp.bootTime - 86_400)
-        marks[.startUpRead] = NSNumber(value: startUp.bootTime - 3_600)
-        let found = try Item290ArmedRig.openedAgain(after: Item290Stop(after: left.after, marks: marks, journal: left.journal, log: left.log))
-        XCTAssertEqual(found.says, "a stop of its session (restarted), re-arm owed", "a control")
+        let found = try Item290ArmedRig.openedAgain(after: try left.withARestartSince())
+        XCTAssertTrue(found.says.hasPrefix("timeAwayBeforeStop.6.") && found.says.hasSuffix(" and a stop of its session (restarted), re-arm owed"),
+                      "the six, summed up (ADR 0134), and the stop - a control: \(found.says)")
         let stop = try XCTUnwrap(found.written.first { $0.interrupted == true }, "its record - a control")
         XCTAssertGreaterThan(stop.startDate, fifth, "not with the fifth departure")
     }
@@ -509,7 +491,7 @@ final class Item290ArmedStopsTests: XCTestCase {
             XCTAssertEqual(again.sessionsNothingIsSaidOf, [], "an armed session with neither end nor departure, stopped after: \(stop.after)",
                            file: file, line: line)
             // Between its ID's save and its "armed" entry a session has a name that no entry has yet.
-            XCTAssertEqual(again.stopsWithoutASession.count, stop.after == "saved session" ? 1 : 0,
+            XCTAssertEqual(again.stopsWithoutASession.count, ["saved session", "saved the file"].contains(stop.after) ? 1 : 0,
                            "a stop without its session, stopped after: \(stop.after)", file: file, line: line)
         }
         XCTAssertEqual(found, expected.map { $0.after + ": " + $0.says }, "opened again after each write", file: file, line: line)
@@ -529,14 +511,14 @@ final class Item290ArmedStopsTests: XCTestCase {
         return stop
     }
 
-    /// Malinois on screen while the log is still locked: the launch has done its part, but for the record.
+    /// Malinois on screen while the log is still locked: the launch waits, and has taken nothing away.
     private func launchWithTheLogLocked(after stop: Item290Stop) throws
         -> (phone: Item290ArmedPhone, folder: URL, lock: LockState) {
         let lock = LockState()
         let (phone, folder) = try Item290ArmedRig.launch(after: stop, unlocked: false, logSealed: lock)
         XCTAssertTrue(phone.store.isWaitingForUnlock, "the log's reading waits - a control")
         phone.engine.handleScenePhase(true)
-        XCTAssertNil(Item290Mark.saved()[.armed], "the launch did its part - a control")
+        XCTAssertEqual(Item290Mark.saved(), stop.marks, "the launch waits - a control")
         return (phone, folder, lock)
     }
 }

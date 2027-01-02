@@ -18,7 +18,6 @@ struct Item290ArmedPhone {
     let engine: MonitoringEngine
     let store: EventStore
     let settings: AppSettings
-    let entitlements: ProEntitlements
     let camera: FakeCamera
     let display: DisplayForTesting
 }
@@ -26,13 +25,12 @@ struct Item290ArmedPhone {
 @MainActor
 enum Item290ArmedRig {
 
-    /// A phone: Pro (the trial), Touch and Motion with no camera, one tripwire enough, no countdown, Guided Access not required,
+    /// A phone: Touch and Motion with no camera, one tripwire enough, no countdown, Guided Access not required,
     /// Stealth, no alarm on a suspected attack, online, its volume, battery and heat ones that write no entry, its screen at
     /// `brightness`; the settings then as `configure` leaves them. `unlocked` answers the launch's question whether the phone
     /// can be read, and `stored` stands for the stored settings. `configure` comes before the other two closures, so that a
     /// trailing one is it (Swift 6 matches them forward only).
-    static func phone(entitlements: ProEntitlements = ProEntitlements(resolvedAs: .trial),
-                      timing: EngineTiming = EngineCharacterizationTests.fastTiming, store given: EventStore? = nil,
+    static func phone(timing: EngineTiming = EngineCharacterizationTests.fastTiming, store given: EventStore? = nil,
                       settings stored: AppSettings? = nil, brightness: CGFloat = 0.8,
                       _ configure: (AppSettings) -> Void = { _ in },
                       thermal: @escaping @MainActor () -> ProcessInfo.ThermalState = { .nominal },
@@ -51,7 +49,7 @@ enum Item290ArmedRig {
         let store = given ?? EventStore()
         let camera = FakeCamera()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: camera, entitlements: entitlements, timing: timing,
+                                                          camera: camera, timing: timing,
                                                           protectedDataAvailable: unlocked, thermalState: thermal))
         let display = DisplayForTesting(brightness: brightness)
         engine.displayForTesting = display
@@ -61,7 +59,7 @@ enum Item290ArmedRig {
         engine.batteryForTesting = { (level: 0.9, state: .unplugged) }
         engine.devicePasscodeMissingForTesting = false
         engine.settingsWereResetForTesting = false
-        return Item290ArmedPhone(engine: engine, store: store, settings: settings, entitlements: entitlements,
+        return Item290ArmedPhone(engine: engine, store: store, settings: settings,
                                  camera: camera, display: display)
     }
 
@@ -69,6 +67,12 @@ enum Item290ArmedRig {
     @discardableResult
     static func pump(until condition: () -> Bool, timeout: TimeInterval) -> Bool {
         Item265ArmingRig.pump(until: condition, timeout: timeout)
+    }
+
+    /// Lets the main loop run what is ready, and waits for nothing.
+    static func letRunWhatIsReady() {
+        var turns = 0
+        while turns < 500, CFRunLoopRunInMode(.defaultMode, 0, true) == .handledSource { turns += 1 }
     }
 
     /// Arms through the countdown (0 s), calibration and the Calibrated card, to the armed screen.
@@ -111,20 +115,29 @@ enum Item290ArmedRig {
         store.events.filter { !$0.isMirrored && !$0.isStateChange && $0.interrupted != true }
     }
 
-    /// From here neither the log nor the journal in `folder` takes a record. A journal must be there: with none, a new one is made.
+    /// From here neither the log nor the journal in `folder` takes a record. A journal must be there: with none, a new one is made, and takes one line.
+    ///
+    /// So it has to stay there. A moment after a save of the log the journal is tidied up, and goes if the log has all of its lines. That may still be to come here, of a
+    /// save before this one: it leaves the journal alone.
     static func fillTheDisk(_ switches: EventStore.SwitchesForTesting, in folder: URL) throws {
+        switches.journalIsLeftAlone = true
+        letRunWhatIsReady()
         let journal = folder.appendingPathComponent(Item290Stop.journalName)
         if !FileManager.default.fileExists(atPath: journal.path) { try Data().write(to: journal) }
         switches.logSaveFails = true
         switches.journalOpenFails = true
     }
 
+    /// The log can be saved again. The journal's lines have a switch of their own, `journalOpenFails`.
+    static func makeRoomForTheLog(_ switches: EventStore.SwitchesForTesting) { (switches.logSaveFails, switches.journalIsLeftAlone) = (false, false) }
+
     // MARK: - Malinois opened again after a stop
 
-    /// Malinois as it starts on what was on disk at `stop`, in a folder of its own, Pro not known yet unless given, so a re-arm
-    /// it owes stays owed. With `unlocked` it does its launch's work at once; without, it waits for the unlock or the screen.
+    /// Malinois as it starts on what was on disk at `stop`, in a folder of its own, its start's own step held unless `held` says
+    /// otherwise, so a re-arm it owes stays owed. With `unlocked` it looks at what was left at once; without, it waits for the unlock or
+    /// the screen.
     static func launch(after stop: Item290Stop, timing: EngineTiming = EngineCharacterizationTests.fastTiming,
-                       entitlements: ProEntitlements = .unresolvedForTesting(), settings: AppSettings? = nil,
+                       held: Bool = true, settings: AppSettings? = nil,
                        switches: EventStore.SwitchesForTesting = EventStore.SwitchesForTesting(), unlocked: Bool = true,
                        logSealed lock: LockState? = nil, grace: Int = 60) throws -> (phone: Item290ArmedPhone, folder: URL) {
         let own = try XCTUnwrap(EventStore.rootOverrideForTesting, "the test's folder")
@@ -133,6 +146,8 @@ enum Item290ArmedRig {
         try (stop.journal ?? Data()).write(to: folder.appendingPathComponent(Item290Stop.journalName))
         let log = folder.appendingPathComponent(Item290Stop.logName)
         try stop.log?.write(to: log)
+        try stop.seen?.write(to: folder.appendingPathComponent(Item290Stop.seenName))
+        try stop.putFiles(in: folder)
         if lock != nil { try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: log.path) }
         TestIsolation.clearRecoveryFlags()
         Item290Mark.put(stop.marks)
@@ -141,8 +156,10 @@ enum Item290ArmedRig {
         let store: EventStore
         if let lock { store = EventStore(protectedDataAvailable: { lock.unlocked }, switchesForTesting: switches) }
         else { store = EventStore(switchesForTesting: switches) }
-        let phone = phone(entitlements: entitlements, timing: timing, store: store, settings: settings,
-                          { if settings == nil { $0.gracePeriodSeconds = grace } }, unlocked: { unlocked })
+        func start() -> Item290ArmedPhone {
+            Self.phone(timing: timing, store: store, settings: settings, { if settings == nil { $0.gracePeriodSeconds = grace } }, unlocked: { unlocked })
+        }
+        let phone = held ? TestIsolation.holdingTheStart(start()) : start()
         return (phone, folder)
     }
 
@@ -158,7 +175,7 @@ enum Item290ArmedRig {
 
 // MARK: - The ten settings
 
-/// The settings an armed session saves: ten (the design's Appendix E), under the names 1.16 saves them by, and since 1.17 an eleventh.
+/// The settings an armed session saves: ten (the design's Appendix E), under the names 1.16 saves them by, since 1.17 an eleventh, and since 1.18 a twelfth.
 /// Spelled out here: a name that changed would lose a phone's marks at its update.
 enum Item290Mark: String, CaseIterable {
     /// The armed mark, whose value is the brightness to give back.
@@ -182,6 +199,12 @@ enum Item290Mark: String, CaseIterable {
     case leftScreen = "com.malinois.armed.backgroundLapseLogged"
     /// The stops whose records wait for the log's reading (audit-19).
     case stopsToRecord = "com.malinois.recovery.stopsToRecord"
+    /// How often and how long Malinois was off the screen, from the sixth time on.
+    case timeOffScreen = "com.malinois.armedSession.timeOffScreen"
+    /// The live session's file counts no more, though it is still there.
+    case fileIsOver = "com.malinois.armedSession.fileIsOver"
+    /// The numbers of records that could not be saved.
+    case unsaved = "com.malinois.recovery.unsavedEntries"
 
     /// Those that are saved now.
     static func saved() -> [Item290Mark: NSObject] {
@@ -209,23 +232,62 @@ enum Item290Mark: String, CaseIterable {
 
 // MARK: - A stop
 
-/// What a stop of Malinois leaves at one moment: the last thing written before it, the ten settings, and the event log and its
-/// journal as they are on disk.
+/// What a stop of Malinois leaves at one moment: the last thing written before it, the ten settings, and the event log, its
+/// journal and the note of what was read as they are on disk.
 struct Item290Stop {
     static let journalName = "events.journal"
     static let logName = "events.json"
+    static let seenName = "seen.json"
 
     let after: String
     let marks: [Item290Mark: NSObject]
     let journal: Data?
     let log: Data?
+    /// The armed session's file and the renamed one, by name: "live-session.json" and "entries-missing.json".
+    var files: [String: Data] = [:]
+    /// The note of what was read, which a real phone keeps too. Nil where there is none: then nothing counts as read.
+    var seen: Data?
+
+    /// The same with the settings as `marks` has them: after a power cut iOS may have stored none of the last ones, and the files are there.
+    func afterAPowerCut(marks: [Item290Mark: NSObject] = [:]) -> Item290Stop {
+        Item290Stop(after: after + ", and the power gone", marks: marks, journal: journal, log: log, files: files, seen: seen)
+    }
 
     /// The stop now, of the Malinois whose store is in `folder`. The journal is read before the log: a line leaves it only once
     /// the log has the record.
     static func now(after: String, in folder: URL) -> Item290Stop {
         let journal = try? Data(contentsOf: folder.appendingPathComponent(journalName))
         let log = try? Data(contentsOf: folder.appendingPathComponent(logName))
-        return Item290Stop(after: after, marks: Item290Mark.saved(), journal: journal, log: log)
+        return Item290Stop(after: after, marks: Item290Mark.saved(), journal: journal, log: log, files: files(in: folder),
+                           seen: try? Data(contentsOf: folder.appendingPathComponent(seenName)))
+    }
+
+    /// The files, where a start looks for them.
+    func putFiles(in folder: URL) throws {
+        guard !files.isEmpty else { return }
+        let place = folder.appendingPathComponent("LiveSession", isDirectory: true)
+        try FileManager.default.createDirectory(at: place, withIntermediateDirectories: true)
+        for (name, content) in files { try content.write(to: place.appendingPathComponent(name)) }
+    }
+
+    /// The same where the iPhone has started up again since: what the settings and the file have of a start-up is of a day before the present one.
+    func withARestartSince() throws -> Item290Stop {
+        let now = try XCTUnwrap(BootStamp.current(), "the start-up time - a control")
+        let startUp = now.bootTime - 86_400, read = now.bootTime - 3_600
+        var marks = marks
+        if marks[.startUp] != nil { (marks[.startUp], marks[.startUpRead]) = (NSNumber(value: startUp), NSNumber(value: read)) }
+        let files = try files.mapValues { content in
+            var file = try XCTUnwrap(JSONSerialization.jsonObject(with: content) as? [String: Any], "the file - a control")
+            (file["startUp"], file["startUpRead"]) = (startUp, read)
+            return try JSONSerialization.data(withJSONObject: file)
+        }
+        return Item290Stop(after: after, marks: marks, journal: journal, log: log, files: files, seen: seen)
+    }
+
+    static func files(in folder: URL) -> [String: Data] {
+        let files = folder.appendingPathComponent("LiveSession", isDirectory: true)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: files.path)) ?? []
+        return names.reduce(into: [:]) { $0[$1] = try? Data(contentsOf: files.appendingPathComponent($1)) }
     }
 
     /// The records on disk, each once.
@@ -402,14 +464,18 @@ final class Item290Writes {
     private var marks: [Item290Mark: NSObject]
     private var known: Set<UUID>
     private var token: NSObjectProtocol?
+    private let file: LiveSessionFile?
 
-    init(of store: EventStore, in folder: URL) {
+    /// Given the armed session's `file`, its writes are among them.
+    init(of store: EventStore, in folder: URL, file: LiveSessionFile? = nil) {
+        self.file = file
         self.store = store
         self.folder = folder
         let start = Item290Stop.now(after: "the start", in: folder)
         marks = start.marks
         known = Set(start.records.map(\.id))
         store.journalSyncObserverForTesting = { [weak self] in self?.look() }
+        file?.changedForTesting = { [weak self] what in self?.look(also: what) }
         token = NotificationCenter.default.addObserver(forName: UserDefaults.didChangeNotification, object: nil,
                                                        queue: nil) { [weak self] _ in
             guard Thread.isMainThread else { return }   // another part of iOS, on a thread of its own: none of the ten
@@ -423,21 +489,23 @@ final class Item290Writes {
     /// Watches no longer.
     func finish() {
         store.journalSyncObserverForTesting = nil
+        file?.changedForTesting = nil
         if let token { NotificationCenter.default.removeObserver(token) }
         token = nil
     }
 
-    private func look() {
+    private func look(also change: String? = nil) {
         let now = Item290Stop.now(after: "", in: folder)
         let written = now.records.filter { !known.contains($0.id) }
         var what = written.map { "wrote " + Self.name($0) }
         for mark in Item290Mark.allCases where !mark.isTheSame(marks[mark], now.marks[mark]) {
             what.append((now.marks[mark] == nil ? "removed " : "saved ") + "\(mark)")
         }
+        if let change { what.append(change) }
         guard !what.isEmpty else { return }
         marks = now.marks
         known.formUnion(written.map(\.id))
-        stops.append(Item290Stop(after: what.joined(separator: " with "), marks: now.marks, journal: now.journal, log: now.log))
+        stops.append(Item290Stop(after: what.joined(separator: " with "), marks: now.marks, journal: now.journal, log: now.log, files: now.files, seen: now.seen))
     }
 
     private static func name(_ record: Event) -> String {
@@ -459,20 +527,26 @@ final class Item290LatchingMonitor: SensorMonitor {
     var onTrip: ((SensorType) -> Void)?
     private(set) var latched = false
     private(set) var restingPlaces = 0
+    /// How often it was told that Malinois is back on the screen, so that it compares with what was before.
+    private(set) var returnsToldOf = 0
+    /// Whether it runs. One that is put in once the phone is armed runs from the first.
+    private var runs: Bool
 
-    init(type: SensorType) { self.type = type }
+    init(type: SensorType, needsStart: Bool = false) { (self.type, runs) = (type, !needsStart) }
 
-    func start() { latched = false }
-    func stop() { latched = false }
+    func start() { (runs, latched) = (true, false) }
+    func stop() { (runs, latched) = (false, false) }
     func rearm() { latched = false }
     func rearmAndRebaseline() {
         restingPlaces += 1
         latched = false
     }
 
+    func resumeAfterSuspension() { returnsToldOf += 1 }
+
     /// Someone moves the phone. Answers whether the tripwire heard it.
     func move() -> Bool {
-        guard isEnabled, !latched else { return false }
+        guard runs, isEnabled, !latched else { return false }
         latched = true
         onTrip?(type)
         return true

@@ -1,6 +1,10 @@
 # ADR 0122: The armed session is one value, and changes by moves that are admitted whole or refused
 
 - **Status:** accepted (the developer, 2026-12-21, 2026-12-23 and 2026-12-24; BACKLOG 290); supersedes ADR 0089's decisions 1 and 4
+- **Amended 2026-12-27 by ADR 0129** (1.18): Pro's answer is no part of an attempt, nor of Test Sensors, any more. Which tripwires and
+  which camera are in use goes by an armed session being under way, or Test Sensors being open.
+- **Decision 11 changed by ADR 0139** (1.18, BACKLOG 290): beside the settings a small file says that a session is live, a start takes nothing away before it has
+  written what takes its place, and a session that the log calls disarmed is over. No re-arm follows a loss of the settings (ADR 0141).
 - **Date:** 2026-12-23
 
 ## Context
@@ -38,14 +42,15 @@ begin before a later check refused it.
    give and take it, going live and the end.
 10. **An answer has one start,** for a trip, for the trip that makes a flood and for a wrong PIN. Each keeps what is its own: when it began, and
     how it is photographed.
-11. **What a stop leaves for the next start has one file, `SavedSession`:** ten settings under the names 1.16 saves them by, and since 1.17
-    the stops whose records wait for the event log's reading. A departure is marked as recorded only once its record is on the storage. Each step of an arm, a departure, a disarm and a start has a function there; no
+11. **What a stop leaves for the next start has one file, `SavedSession`:** ten settings under the names 1.16 saves them by, since 1.17
+    the stops whose records wait for the event log's reading, and since 1.18 the times off the screen (ADR 0134). A departure is marked as recorded only once its record is on the storage. Each step of an arm, a departure, a disarm and a start has a function there; no
     copy of them all is written back, since Malinois can be stopped between any two writes. What a start does with what it finds is one table,
     decided before anything is written. A static rule holds that no other file names these settings.
 12. **It goes live on the screen alone** (the developer, 2026-12-22 and 2026-12-23). Off the screen iOS stops Malinois within seconds, and a phone whose countdown
     ran out there counted as armed with nothing watching. Now it waits: neither the countdown's end nor a calibration is admitted while
     Malinois is away, and a calibration under way is over. On the return a countdown with time left goes on. How long Malinois was
-    away is measured on a clock that no setting moves, and one time away is one departure, however often iOS says it. After that, **an arm the owner
+    away is measured on a clock that no setting moves, and one time away is one departure, however often iOS says it. **Amended 2026-12-28** (1.18; the developer, 2026-12-26 and 2026-12-28): the countdown's end is itself a moment on that clock, on the screen too, so it takes as long as it says,
+    whichever way the iPhone's is set, and no return moves it. After that, **an arm the owner
     started stays disarmed** (the developer, 2026-12-23): they have the phone in their hand and want to see what happened, and no screen after
     the countdown has a Cancel. A quiet entry says so at the return, for the first five departures of a run as the departures' own records.
     **An automatic re-arm goes on,** as only the PIN ends one: calibration begins anew, for its whole time on a clock that

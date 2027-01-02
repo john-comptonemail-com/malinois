@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Adversarial review of Malinois 1.13 (89) at `1aadc3c` — report of glm-5.3
 
 **Reviewer:** GLM-5.3 (OpenCode, model `z-ai/glm-5.3`).

@@ -77,7 +77,7 @@ final class Item176PrunedRequeueTests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-            camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+            camera: FakeCamera(),
             timing: EngineCharacterizationTests.fastTiming))
         let settled = await eventually { calls.lookups >= 2 && !engine.pendingSweepActive && !engine.cloudRestoreInProgress }
         XCTAssertTrue(settled)
@@ -144,13 +144,16 @@ final class Item176PrunedRequeueTests: XCTestCase {
         mirror.sourceDevice = "Other phone"
         var lost = capture()
         lost.mediaDiscarded = true
+        var oneLost = secondaryHeld
+        oneLost.camerasLost = ["rear"]
         let excluded = capture()
         // This reducer uses persisted filenames, not a filesystem existence check. The real pruning path is above.
         let cases: [(name: String, event: Event, check: Bool?, unchanged: Bool)] = [
             ("primary-only pruned identity", pruned, true, false),
             ("secondary-only pruned identity", secondaryPruned, true, false),
             ("primary local filename remains", primaryHeld, nil, false),
-            ("secondary local filename remains", secondaryHeld, nil, false),
+            ("secondary local filename remains, the primary's is gone", secondaryHeld, true, false),
+            ("one of two is gone and known to be lost", oneLost, nil, false),
             ("no capture identity", fact, nil, false),
             ("another device's mirror", mirror, nil, true),
             ("already confirmed lost", lost, nil, false),
@@ -158,7 +161,7 @@ final class Item176PrunedRequeueTests: XCTestCase {
         ]
         let chosen = Set(cases.dropLast().map { $0.event.id })
         let result = EventStore.requeuedForReupload(cases.map { $0.event }, only: chosen)
-        XCTAssertEqual(result.changed, 6, "only selected first-hand synced records become pending")
+        XCTAssertEqual(result.changed, 7, "only selected first-hand synced records become pending")
         XCTAssertEqual(result.events.count, cases.count)
         for (sample, after) in zip(cases, result.events) {
             XCTAssertEqual(after.mediaDiscardUnchecked, sample.check, sample.name)

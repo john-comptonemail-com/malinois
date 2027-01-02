@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Malinois 1.14 (92) at 86242ca: red-team review by Mythos
 
 Reviewer: Mythos 5.2 (claude-mythos-5-2), in Claude Code, 2026-11-17. Notes and proofs: `_REVIEW_NOTES_mythos/`.

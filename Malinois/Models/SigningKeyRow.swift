@@ -2,9 +2,9 @@
 //  SigningKeyRow.swift
 //  Malinois
 //
-//  The signing key in Settings (BACKLOG item 199, from item 198's Fable-2 and DeepSeek-2; the owner, 2026-11-07: "as you
-//  recommend, wording approved"). A check ties an evidence ZIP to the key that signed it; the row shows the owner that key,
-//  as the verifier prints a key, with Copy for the whole ID, so they can give it to someone before sending one. Before
+//  The signing key in Settings.
+//  A check ties an evidence ZIP to the key that signed it; the row shows the owner that key,
+//  as the verifier names a key, with Copy for the whole ID, so they can give it to someone before sending one. Before
 //  Apple has certified a key, it says the key waits for Apple. No row where this iPhone cannot sign.
 //
 
@@ -18,19 +18,19 @@ enum SigningKey: Equatable, Sendable {
     case waitingForApple
 }
 
-/// The Settings row for the signing key, in the owner's approved words. Pure, so the tests read it.
+/// The Settings row for the signing key. Pure, so the tests read it.
 enum SigningKeyRow {
     static let title = "Signing key"
     static let waiting = "Waiting for Apple to certify it (needs a network connection)"
-    /// Under the row while a key is certified: it names "these eight characters". "Each evidence ZIP", and "one" for the
-    /// ZIP in the sentence after, since item 218's Codex-4 (the owner, 2026-11-09: "as you recommend, wording approved"):
-    /// a set-aside log's ZIP, new in 1.12, is not signed, so "Each ZIP you share is signed with this key" did not hold.
-    static let footer = "Each evidence ZIP you share is signed with this key, and its check names the key by these eight characters. "
-        + "Give someone this ID before you send them one, and they can tell it was signed on this iPhone. Malinois makes "
-        + "a new key after it is deleted and installed again, on a new iPhone, or if Apple's App Attest loses this one."
+    /// Under the row while a key is certified. It asks for the whole ID, which Copy gives, and says where the check prints the
+    /// one to compare with it (ADR 0130): the eight characters in the row are too few. "Each evidence ZIP", and "one" for the
+    /// ZIP in the sentence after, since a set-aside log's ZIP is not signed.
+    static let footer = "Each evidence ZIP you share is signed with this key, and its check prints the whole ID under THE EXPORT. "
+        + "Give someone the whole ID (tap Copy) before you send them one, and they can tell it was signed on this iPhone. Malinois "
+        + "makes a new key after it is deleted and installed again, on a new iPhone, or if Apple's App Attest loses this one."
     static let copy = "Copy"
 
-    /// The row's value: a certified key's first eight characters as the verifier prints a key ("5521c718…"), or that it
+    /// The row's value: a certified key's first eight characters as the verifier names a key ("5521c718…"), or that it
     /// waits for Apple.
     static func value(_ key: SigningKey) -> String {
         switch key {

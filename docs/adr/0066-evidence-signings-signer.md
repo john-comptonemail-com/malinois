@@ -26,10 +26,33 @@ verifier reads a counter with no signature in the file as a signature removed, u
   asked while the event log is unread (waiting for the unlock, or failed to load), so the first certification lists the
   records the log holds, and those are never signed. The key's statement names the app's version and, after App Attest
   lost a key (a restore from a backup, or a move to a new iPhone), the key it follows.
+  Amended 2026-12-30 (1.18, BACKLOG 290): the list is the log as it was when Apple was first asked, and is kept with the key
+  that waits. What is recorded until Apple has answered is signed after that.
+  **Amended 2026-12-27** (1.18, BACKLOG 290): after such a loss the app also asks at the first signature that shows it,
+  whatever is being signed: a record, a statement of what the log's limit removed or of what is gone, or an export. It
+  asks once in a signing turn, and the new key signs what waited there, except where a record's own signature was the one
+  refused: that record, and any after it, are signed at the log's next write. The event log's lines never wait for Apple.
+  A turn that begins without a key asks for none, so without a network the next try is when the app comes forward. Until
+  then neither the statement of what the limit removed nor that of what is gone asked, so on a full log, where the
+  limit's statement comes first, a whole armed session after a move could stay unsigned.
+  **Amended 2026-12-28** (1.18, BACKLOG 290; approved, the developer, 2026-12-28, and the sentence "A key that waits
+  …" 2026-12-29), which answers count as the loss.
+  `invalidKey` does, as before. An iPhone answered `invalidInput` for a key that was gone as often as it was asked, after
+  a relaunch too, and `invalidKey` from the moment the app had made another, before Apple had certified it (iOS 27.3.1,
+  2026-12-28, an app deleted and installed again). So where App Attest answers `invalidInput` to a signature's request,
+  which is as it should be, the key that a loss calls for is made and saved, unless one waits already, and the same
+  signature is asked for once more. Given: nothing was wrong, the signature is kept like any other, and the new key waits
+  until it is needed. `invalidInput` again is a loss like `invalidKey`, since another iPhone or iOS may never answer
+  otherwise. Any other error, or no new key that can be made or saved, decides nothing: the key stays in use, and the
+  next write asks again. While the file can take no line, nothing is asked again. A key that waits for its first
+  certification is given up at any error of Apple's but `serverUnavailable`, as Apple's documentation asks, and the next
+  try makes another; it stays after `featureUnsupported`, an iPhone without App Attest, and comes back at the next start
+  where the file could not note that it was given up. The minute's wait after a failed try is only for that (ADR 0150).
 - **What is signed.** Each record first written after that first certification, this phone's own (never another
   device's copies), at each revision whose facts or attachments changed, once the write of the log that holds it is on
   disk. One pass at a time: a write that comes during a pass is taken when it ends, and an older write that arrives
-  late is ignored. A photo or clip is covered by its file's hash when the file is a plain file in the media folder; a
+  late is ignored. Amended 2026-12-30 (1.18, BACKLOG 290): and each record first written between the first request and
+  Apple's answer, once that has come. A photo or clip is covered by its file's hash when the file is a plain file in the media folder; a
   file no longer on the phone is left out, and one there but unreadable now makes the record wait. ADR 0069 adds a
   record's identity (section 2) and what the signer trusts in its own file (section 1).
 - **Where.** In a file of their own beside the event log (`evidence-signatures.jsonl`), one entry a line, appended and

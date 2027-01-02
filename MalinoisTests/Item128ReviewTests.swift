@@ -103,9 +103,8 @@ final class Item128ReviewTests: XCTestCase {
         camera.supportsMultiCam = true
         camera.omittedBothCameras = ["front"]
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: camera, entitlements: entitlements,
+                                                          camera: camera,
                                                           timing: EngineCharacterizationTests.fastTiming))
         var pushed: [UUID: Event] = [:]
         engine.evidencePushForTesting = { event in
@@ -139,8 +138,7 @@ final class Item128ReviewTests: XCTestCase {
         XCTAssertTrue(pruned.fullCaptureMayBeInICloud, "the rear photo is in iCloud")
         let shown = try shownOnScreen(NavigationStack { EventDetailView(event: pruned) }
             .environmentObject(store)
-            .environmentObject(engine)
-            .environmentObject(entitlements)).shown
+            .environmentObject(engine)).shown
         XCTAssertTrue(shown.contains(Self.offer), "no download offer for the uploaded rear photo: \(shown)")
     }
 
@@ -171,7 +169,7 @@ final class Item128ReviewTests: XCTestCase {
         let store = EventStore()
         store.mediaBudgetForTesting = 8
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: camera, entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: camera,
                                                           timing: EngineCharacterizationTests.fastTiming))
         defer { store.drainIOForTesting() }
         func referencedBytes() -> Int {

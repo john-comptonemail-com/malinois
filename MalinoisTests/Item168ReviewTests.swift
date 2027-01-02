@@ -38,7 +38,6 @@ final class Item168ReviewTests: XCTestCase {
         let settings: AppSettings
         let store: EventStore
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
     }
 
     override func setUp() {
@@ -94,21 +93,6 @@ final class Item168ReviewTests: XCTestCase {
         rig.engine.beginArming()
         defer { rig.engine.cancelArming() }
         XCTAssertTrue(try shownOnScreen(arming(rig)).shown.contains(notice), "the arming screen")
-    }
-
-    /// On the free tier, Home's iCloud row says Malinois uploads no evidence.
-    func testHomesFreeTierRowSaysMalinoisUploadsNoEvidence() throws {
-        let shown = try shownOnScreen(home(makeRig(tier: .free))).shown
-        XCTAssertTrue(shown.contains("iCloud backup is Pro - Malinois uploads no evidence"), "\(shown)")
-    }
-
-    /// On the free tier, the Event Log's banner says how many events were not uploaded.
-    func testTheEventLogsFreeTierBannerSaysTheEventsWereNotUploaded() throws {
-        let rig = makeRig(tier: .free)
-        rig.store.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [], cloudSyncState: .pending,
-                            stateChange: "armed"))
-        let shown = try shownOnScreen(NavigationStack { eventLog(rig) }).shown
-        XCTAssertTrue(shown.contains("iCloud backup is Pro - 1 event(s) not uploaded"), "\(shown)")
     }
 
     /// The backup-off record, here and as another device reads it back, says that what is recorded while backup is off
@@ -211,8 +195,9 @@ final class Item168ReviewTests: XCTestCase {
     func testTheBackupCaptionSaysEventsRecordedWhileOffAreNeverUploaded() throws {
         let shown = try settingsShownOnScreen(.iCloud)
         let caption = try XCTUnwrap(shown.first { $0.hasPrefix("Uploads this iPhone's events") }, "\(shown)")
-        XCTAssertTrue(caption.contains("Off: nothing new uploads (a file already being sent finishes), and events "
-                                       + "recorded while it is off are never uploaded, even after you turn it back on."),
+        XCTAssertTrue(caption.contains("Off: nothing new uploads but the Event Log's entry that says so (a file already being sent finishes). Events "
+                                       + "recorded while it is off are never uploaded, even after you turn it back on. Turning it off needs Face ID, "
+                                       + "Touch ID or your passcode. While it is off, "),
                       caption)
         XCTAssertFalse(caption.contains("stay on this iPhone"), caption)
     }
@@ -237,23 +222,22 @@ final class Item168ReviewTests: XCTestCase {
     // MARK: - Rig
 
     /// A disarmed install with its settings resolved; Guided Access not required.
-    private func makeRig(tier: ProEntitlements.Status = .trial) -> Rig {
+    private func makeRig() -> Rig {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let store = EventStore()
         let cloud = CloudExfiltrator()
-        let entitlements = ProEntitlements(resolvedAs: tier)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return Rig(engine: engine, settings: settings, store: store, cloud: cloud, entitlements: entitlements)
+        return Rig(engine: engine, settings: settings, store: store, cloud: cloud)
     }
 
     /// A launch that owes the automatic re-arm (its last attempt ten minutes ago), on a trial install verified on
-    /// "account-A" whose saves land at once. The recovery runs once the Pro check resolves, as on the phone, and counts
+    /// "account-A" whose saves land at once. The recovery runs in the start's own step, as on the phone, and counts
     /// down `grace` seconds, the owner's setting. `review`: the calibration review's length, for a test that acts during
-    /// it (the fast timing holds it 0.1 s, which a late poll can miss: item 168's deepseek-flash-2).
+    /// it (the fast timing holds it 0.1 s, which a late poll can miss).
     private func launchOwingAReArm(grace: Int = 60, review: TimeInterval? = nil) async -> Rig {
         UserDefaults.standard.set(true, forKey: Self.pendingReArmKey)
         UserDefaults.standard.set(Date().timeIntervalSince1970 - 600, forKey: Self.lastAttemptKey)
@@ -267,17 +251,16 @@ final class Item168ReviewTests: XCTestCase {
         settings.gracePeriodSeconds = grace
         settings.responseMode = .alert
         let store = EventStore()
-        let entitlements = ProEntitlements.unresolvedForTesting()
         var timing = EngineCharacterizationTests.fastTiming
         if let review { timing.calibrationReview = review }
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
-                                                          timing: timing, thermalState: { .nominal }))
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
+                                                              camera: FakeCamera(),
+                                                              timing: timing, thermalState: { .nominal }))
         let enrolled = await cloud.enrollCloudAccess().granted
         XCTAssertTrue(enrolled, "the verification succeeded")
         await engine.cloudAccessVerified()
-        entitlements.resolveForTesting(as: .trial)
-        return Rig(engine: engine, settings: settings, store: store, cloud: cloud, entitlements: entitlements)
+        engine.letTheStartsStepGoForTesting()
+        return Rig(engine: engine, settings: settings, store: store, cloud: cloud)
     }
 
     /// A Pro install verified for "owner" whose five synced records iCloud no longer holds, signed into `account` now
@@ -287,7 +270,7 @@ final class Item168ReviewTests: XCTestCase {
         let enrollment = CloudEnrollment(file: root.appendingPathComponent("enrollment-168-\(UUID().uuidString)/state.json"),
                                          authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         let store = EventStore()
         for minutes in 1...5 {
             let at = Date().addingTimeInterval(-Double(minutes) * 60)
@@ -297,7 +280,6 @@ final class Item168ReviewTests: XCTestCase {
         }
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment), camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.cloudAccountForTesting = account
         engine.cloudPresenceForTesting = { _ in [] }   // iCloud holds none of them
@@ -321,21 +303,11 @@ final class Item168ReviewTests: XCTestCase {
             .environmentObject(rig.settings)
             .environmentObject(rig.cloud)
             .environmentObject(rig.store)
-            .environmentObject(rig.entitlements)
     }
 
     private func arming(_ rig: Rig) -> some View {
         ArmingView()
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
             .environmentObject(rig.settings)
-    }
-
-    private func eventLog(_ rig: Rig) -> some View {
-        EventLogView()
-            .environmentObject(rig.store)
-            .environmentObject(rig.engine)
-            .environmentObject(rig.cloud)
-            .environmentObject(rig.entitlements)
     }
 }

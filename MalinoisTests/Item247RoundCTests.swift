@@ -100,6 +100,8 @@ final class Item247RoundCTests: XCTestCase {
         XCTAssertFalse(store.hasReadTheLog)
         XCTAssertNil(store.logReadAtLaunch)
         XCTAssertNil(store.seenIDs, "the seen mark waits for the history")
+        store.markSeenByATouch()
+        XCTAssertNil(store.seenIDs, "and a touch of the list makes none")
         XCTAssertFalse(store.loadFailed)
         XCTAssertFalse(store.logWasQuarantined)
         XCTAssertTrue(FileManager.default.fileExists(atPath: orphan.path), "the sweep removes nothing")
@@ -379,18 +381,20 @@ final class Item247RoundCTests: XCTestCase {
                       "brought back at the unlock")
     }
 
-    /// A guard, green either side: a log neither read nor set aside stays frozen beside a file read with it that is
-    /// sealed. Nothing of it is read again in this run, Home's red line stays, and the sealed file is left as it is.
+    /// A guard, green either side: a log neither read nor set aside stays frozen beside a file read with it that is sealed in
+    /// the moment after. Nothing of it is read again in this run, Home's red line stays, and the sealed file is left as it is.
+    /// (Sealed before that, the reading waits first: `Item290TakenBackTests`.)
     func testAFrozenLogStaysFrozenBesideASealedFile() throws {
         let root = try root()
         try Data("not json".utf8).write(to: root.appendingPathComponent("events.json"))
         let url = try file(EventStore.reportsOwedFileName)
         try Data("[]".utf8).write(to: url)
-        try seal(url)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: root.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: root.path) }
+        switches.afterTheLogIsRead = { try? self.seal(url) }
         let store = EventStore(protectedDataAvailable: { false }, switchesForTesting: switches)
         store.drainIOForTesting()
+        XCTAssertEqual(permissions(of: url), 0, "sealed - a control")
         XCTAssertTrue(store.loadFailed, "frozen, and Home says so")
         XCTAssertFalse(store.acceptsWrites)
         XCTAssertTrue(FileManager.default.fileExists(atPath: url.path), "the sealed file left as it is")
@@ -734,24 +738,23 @@ final class Item247RoundCTests: XCTestCase {
         return Event(startDate: at, endDate: at, triggeredSensors: [.motion], cloudSyncState: .localOnly)
     }
 
-    /// An engine on `store`, on the free tier, as the screens' rigs make one.
+    /// An engine on `store`, as the screens' rigs make one.
     private func engine(on store: EventStore) -> MonitoringEngine {
         TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                             camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
+                                             camera: FakeCamera(),
                                              timing: EngineCharacterizationTests.fastTiming))
     }
 
     /// What the real Home shows over `store`.
     private func home(_ store: EventStore) throws -> [String] {
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements(resolvedAs: .free)
         let cloud = CloudExfiltrator()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return try shownOnScreen(HomeView()
             .environmentObject(engine).environmentObject(settings).environmentObject(cloud)
-            .environmentObject(store).environmentObject(entitlements)).shown
+            .environmentObject(store)).shown
     }
 
     /// Spins the main run loop until `condition` is true or `timeout` passes.

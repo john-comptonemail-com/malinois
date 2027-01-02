@@ -48,37 +48,6 @@ final class Item141WordingTests: XCTestCase {
         XCTAssertTrue(try settingsShownOnScreen(.iCloud).contains(SettingsView.backupCaption), "the switch shows another caption")
     }
 
-    /// The free-tier footer: Malinois uploads nothing, and the iPhone's own backups can still hold the evidence.
-    func testTheFreeTierFooterDoesNotSayTheEvidenceIsOnlyOnThisDevice() throws {
-        XCTAssertFalse(SettingsView.freeTierNote.contains("device only"), SettingsView.freeTierNote)
-        XCTAssertTrue(SettingsView.freeTierNote.contains("own backups"), SettingsView.freeTierNote)
-        XCTAssertTrue(try settingsShownOnScreen(.iCloud, status: .free).contains(SettingsView.freeTierNote),
-                      "the footer shows other words")
-    }
-
-    /// On the free tier the countdown says Malinois uploads nothing, not that the evidence cannot reach iCloud.
-    func testTheFreeTierCountdownDoesNotSayTheEvidenceCannotReachICloud() throws {
-        XCTAssertFalse(ArmingView.freeTierNotice.contains("won't back up to iCloud"), ArmingView.freeTierNotice)
-        XCTAssertTrue(ArmingView.freeTierNotice.contains("own backups"), ArmingView.freeTierNotice)
-        let settings = AppSettings(alarm: true)
-        settings.gracePeriodSeconds = 60
-        settings.requireGuidedAccess = false
-        let entitlements = ProEntitlements(resolvedAs: .free)
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
-                                                          cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
-        engine.beginArming()
-        engine.confirmGuidedAccessAndStartGrace()
-        XCTAssertEqual(engine.state, .arming)
-        let shown = try shownOnScreen(ArmingView()
-            .environmentObject(engine)
-            .environmentObject(entitlements)
-            .environmentObject(settings)).shown
-        XCTAssertTrue(shown.contains(ArmingView.freeTierNotice), "\(shown)")
-        engine.cancelArming()
-    }
-
     // MARK: - fable-4: the storage setting covers every device
 
     func testTheStorageCaptionSaysItCoversEveryDevice() throws {
@@ -129,7 +98,7 @@ final class Item141WordingTests: XCTestCase {
             .appendingPathComponent("MalinoisItem141-" + UUID().uuidString).appendingPathComponent("enrollment.json"),
                                          authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         let store = EventStore()
         for minutes in (1...5).reversed() {
             let at = Date().addingTimeInterval(-Double(minutes) * 60)
@@ -142,7 +111,7 @@ final class Item141WordingTests: XCTestCase {
         settings.cloudBackup = backupOn
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.cloudAccountForTesting = "owner"
         engine.cloudPresenceForTesting = { _ in [] }

@@ -24,7 +24,6 @@ final class Item143VerifyPullTests: XCTestCase {
     private struct Rig {
         let engine: MonitoringEngine
         let store: EventStore
-        let entitlements: ProEntitlements
     }
 
     override func setUp() {
@@ -37,17 +36,16 @@ final class Item143VerifyPullTests: XCTestCase {
         super.tearDown()
     }
 
-    /// A new install: an empty log (so a restore is owed), Pro still being checked, iOS reporting an iCloud account.
+    /// A new install: an empty log (so a restore is owed), the start's own step held, iOS reporting an iCloud account.
     private func makeRig() async -> Rig {
         let store = EventStore()
         let cloud = CloudExfiltrator()
         cloud.accountStatusForTesting = .available
         await cloud.refreshAccountState()
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
-        return Rig(engine: engine, store: store, entitlements: entitlements)
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
+                                                              camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming))
+        return Rig(engine: engine, store: store)
     }
 
     /// Another device's tamper, as a pull from iCloud brings it.
@@ -82,7 +80,7 @@ final class Item143VerifyPullTests: XCTestCase {
             asked += 1
             return verified ? ([tamper], true) : ([], false)   // before verifying, a pull cannot reach iCloud
         }
-        rig.entitlements.resolveForTesting(as: .trial)   // the launch: the retry and the launch pull
+        rig.engine.letTheStartsStepGoForTesting()   // the launch: the retry and the launch pull
         await waitUntil { asked > 0 && !rig.engine.cloudRestoreInProgress }
         try? await Task.sleep(nanoseconds: 300_000_000)   // the launch pull's notifications refresh lands
         XCTAssertFalse(rig.engine.notificationAskDue, "no other device's record yet: no line")
@@ -106,7 +104,7 @@ final class Item143VerifyPullTests: XCTestCase {
             asked += 1
             return verified ? ([tamper], true) : ([], false)
         }
-        rig.entitlements.resolveForTesting(as: .trial)
+        rig.engine.letTheStartsStepGoForTesting()
         await waitUntil { asked > 0 && !rig.engine.cloudRestoreInProgress }
         XCTAssertNotNil(rig.store.restoreOwedSince, "the launch pull could not reach iCloud: the restore is still owed")
 
@@ -125,7 +123,7 @@ final class Item143VerifyPullTests: XCTestCase {
             asked.append(limit)
             return ([tamper], true)
         }
-        rig.entitlements.resolveForTesting(as: .trial)
+        rig.engine.letTheStartsStepGoForTesting()
         await waitUntil { !asked.isEmpty && !rig.engine.cloudRestoreInProgress }
         XCTAssertNil(rig.store.restoreOwedSince, "the launch pull reached iCloud: nothing owed")
         XCTAssertEqual(MonitoringEngine.launchSyncLimit(localEventCount: rig.store.events.count, restoreOwed: false,

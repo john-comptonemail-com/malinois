@@ -316,7 +316,7 @@ final class Item252RoundETests: XCTestCase {
     private func verifiedEnrollment() async throws -> CloudEnrollment {
         let enrollment = CloudEnrollment(file: Self.enrollmentFile(), authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return enrollment
     }
 
@@ -340,7 +340,6 @@ final class Item252RoundETests: XCTestCase {
         cloud.accountIdentityForTesting = { "owner" }   // iCloud names the verified account
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming,
                                                           protectedDataAvailable: { phone.unlocked }))
         engine.simulateConnectivityForTesting(online: true)
@@ -432,14 +431,13 @@ final class Item252RoundETests: XCTestCase {
     /// Home as shown over `store`.
     private func home(_ store: EventStore) throws -> [String] {
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements(resolvedAs: .free)
         let cloud = CloudExfiltrator()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return try shownOnScreen(HomeView()
             .environmentObject(engine).environmentObject(settings).environmentObject(cloud)
-            .environmentObject(store).environmentObject(entitlements)).shown
+            .environmentObject(store)).shown
     }
 
     @discardableResult

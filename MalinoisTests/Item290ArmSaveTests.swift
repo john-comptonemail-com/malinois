@@ -231,10 +231,10 @@ final class Item290ArmSaveTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// A phone on the free tier with no network and backup off, so that no upload and no clean-up saves the log by itself, and
+    /// A phone with no network and backup off, so that no upload and no clean-up saves the log by itself, and
     /// with a minute's countdown. Its saves of the log are counted.
     private func phone() -> Item265ArmingPhone {
-        let phone = Rig.phone(pro: false) {
+        let phone = Rig.phone {
             $0.gracePeriodSeconds = 60
             $0.responseMode = .alert
             $0.enabledSensors = [.touch, .motion]

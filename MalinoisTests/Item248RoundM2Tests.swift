@@ -155,9 +155,9 @@ final class Item248RoundM2Tests: XCTestCase {
         let phone = LockState()
         let store = EventStore(protectedDataAvailable: { phone.unlocked })
         XCTAssertTrue(store.isWaitingForUnlock, "the event log's reading waits")
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements.unresolvedForTesting(),
-                                                          protectedDataAvailable: { true }))
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
+                                                              camera: FakeCamera(),
+                                                              protectedDataAvailable: { true }))
         XCTAssertEqual(engine.state, .disarmed)
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
         phone.unlocked = true
@@ -295,7 +295,7 @@ final class Item248RoundM2Tests: XCTestCase {
         rig.engine.outputVolumeForTesting = { volume.level }
         rig.engine.beginArming()
         XCTAssertTrue(rig.engine.sirenVolumeLow, "low at the ARM tap")
-        let screen = try layOut(ArmingView().environmentObject(rig.engine).environmentObject(rig.entitlements)
+        let screen = try layOut(ArmingView().environmentObject(rig.engine)
             .environmentObject(rig.settings))
         defer { screen.close() }
         volume.level = 0.9
@@ -421,7 +421,6 @@ final class Item248RoundM2Tests: XCTestCase {
         let engine: MonitoringEngine
         let store: EventStore
         let settings: AppSettings
-        let entitlements: ProEntitlements
     }
 
     /// What the test's iCloud and watch stand-ins were asked, in order: "sub:" and an ID for a subscription saved,
@@ -504,16 +503,15 @@ final class Item248RoundM2Tests: XCTestCase {
         settings.enabledSensors = [.touch, .motion]
         configure(settings)
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         engine.simulateConnectivityForTesting(online: true)
         engine.outputVolumeForTesting = { 1.0 }
         engine.devicePasscodeMissingForTesting = false
         engine.settingsWereResetForTesting = false
-        return Rig(engine: engine, store: store, settings: settings, entitlements: entitlements)
+        return Rig(engine: engine, store: store, settings: settings)
     }
 
     /// The alert setup's calls (round k's), with the first subscription save held by a gate and then failing, every
@@ -567,7 +565,7 @@ final class Item248RoundM2Tests: XCTestCase {
     /// A new launch's engine, on the same phone's stored state.
     private func relaunch() -> MonitoringEngine {
         TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(), cloud: CloudExfiltrator(),
-                                             camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                             camera: FakeCamera(),
                                              timing: EngineCharacterizationTests.fastTiming, thermalState: { .nominal }))
     }
 

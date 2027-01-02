@@ -232,16 +232,15 @@ final class Item90ShareTests: XCTestCase {
         await signer.logWritten(generation: 1, events: [disarmed, record, armed])
         let exporter = EvidenceExporter(signer: signer, mediaDirectory: folder, temporaryDirectory: folder.appendingPathComponent("tmp"))
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements(resolvedAs: .free)
         let store = EventStore()
         // Before the engine is made, which would name them as of no armed session.
         for event in [armed, record, disarmed] { store.add(event) }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let recorder = OnScreenRecorder()
         let screen = NavigationStack { EventDetailView(event: record) }
-            .environmentObject(store).environmentObject(engine).environmentObject(entitlements)
+            .environmentObject(store).environmentObject(engine)
             .environment(\.evidenceExporter, exporter).environment(\.onScreenRecorder, recorder)
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
                                   "the test host has no window scene")
@@ -315,9 +314,8 @@ final class Item90ShareTests: XCTestCase {
         await signer.logWritten(generation: 1, events: store.events)
         XCTAssertEqual(signatures(), 3, "each of the three is signed - a control")
         let exporter = EvidenceExporter(signer: signer, mediaDirectory: media, temporaryDirectory: folder.appendingPathComponent("tmp"))
-        let entitlements = ProEntitlements(resolvedAs: .free)
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let recorder = OnScreenRecorder()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
@@ -325,7 +323,7 @@ final class Item90ShareTests: XCTestCase {
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
         let host = UIHostingController(rootView: NavigationStack { EventDetailView(event: event) }
-            .environmentObject(store).environmentObject(engine).environmentObject(entitlements)
+            .environmentObject(store).environmentObject(engine)
             .environment(\.evidenceExporter, exporter).environment(\.onScreenRecorder, recorder))
         window.rootViewController = host
         window.isHidden = false
@@ -402,7 +400,7 @@ final class Item90ShareTests: XCTestCase {
     func testTheLaunchHandsTheExporterTheSignerAndTheMediaFolder() {
         TestIsolation.setUp(folderPrefix: "Item90ShareLaunch")
         defer { TestIsolation.tearDown() }
-        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true),
                                                 relaySend: { _ in })
         XCTAssertTrue(services.evidenceExporter.signer === services.evidenceSigning.signer, "the signer that signs the log")
         XCTAssertEqual(services.evidenceExporter.mediaDirectory, services.eventStore.mediaDirectory)
@@ -430,14 +428,14 @@ final class Item90ShareTests: XCTestCase {
         defer { TestIsolation.tearDown() }
         let left = FileManager.default.temporaryDirectory.appendingPathComponent("MalinoisExport-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: left, withIntermediateDirectories: true)
-        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true),
                                                 relaySend: { _ in })
         var waited = 0
-        while FileManager.default.fileExists(atPath: left.path), waited < 1_000 {   // the sweep runs in the background
+        while FileManager.default.fileExists(atPath: left.path), waited < 12_000 {   // the sweep has the lowest priority, and waits for its turn
             waited += 1
             try await Task.sleep(for: .milliseconds(10))
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: left.path), "cleared at launch, within 10 seconds")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: left.path), "cleared at launch, within two minutes")
         withExtendedLifetime(services.evidenceSigning) {}
     }
 

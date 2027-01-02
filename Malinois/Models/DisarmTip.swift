@@ -2,7 +2,7 @@
 //  DisarmTip.swift
 //  Malinois
 //
-//  How the owner learns the way back in (item 107, ADR 0044). The armed screen is dark, so the
+//  How the owner learns the way back in (ADR 0044). The armed screen is dark, so the
 //  5-second hold has to be learned before it is needed: the arming screen's disarm card leads
 //  with it, the countdown repeats it, and until the owner has disarmed once from the black
 //  screen the tamper warning shows it too. After that first disarm the warning never shows it,
@@ -13,14 +13,14 @@
 
 import Foundation
 
-/// The disarm hold, in the words used wherever the owner is told about it (item 107).
+/// The disarm hold, in the words used wherever the owner is told about it.
 enum DisarmTip {
-    /// The arming screen card's headline. "The screen", not "the black screen" (owner, 2026-10-13):
+    /// The arming screen card's headline. "The screen", not "the black screen":
     /// on a charger the armed screen is dimmed, not black, and Alert mode shows the warning.
-    static let holdHeadline = "Press and hold anywhere on the screen for 5 seconds"   // one wording (item 240)
+    static let holdHeadline = "Press and hold anywhere on the screen for 5 seconds"   // one wording
     /// Under the countdown, in red: the last thing the owner reads before the screen goes dark.
     static let countdownReminder = "To disarm later: press and hold anywhere on the screen for 5 seconds, then enter your Malinois PIN."
-    /// Under the tamper warning until the owner's first disarm. Alert-screen text: no em-dash (B16).
+    /// Under the tamper warning until the owner's first disarm. Alert-screen text: no em-dash.
     static let alertTipText = "To disarm: press and hold anywhere on the screen for 5 seconds, then enter your Malinois PIN."
     /// Below the tip, so its disappearance after the first disarm is expected.
     static let alertTipFootnote = "This tip shows only until you first disarm."

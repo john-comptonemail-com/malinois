@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Adversarial review — Malinois 1.12 (87) — GLM
 
 Reviewed by: GLM (flash), 2026-11-10, per `_REVIEW_PROMPT.md` etiquette (prompt itself not read).

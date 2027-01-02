@@ -226,7 +226,7 @@ final class Item248RoundM3Tests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.cloudBackup = true
         settings.gracePeriodSeconds = 60   // the owed re-arm's countdown outlasts the test
-        let launch = try launchAfterAKill(settings: settings, cloud: cloud, entitlements: ProEntitlements(resolvedAs: .trial))
+        let launch = try launchAfterAKill(settings: settings, cloud: cloud)
         let offered = Offered()
         launch.engine.sweepUploadForTesting = { event in
             offered.ids.append(event.id)
@@ -256,7 +256,7 @@ final class Item248RoundM3Tests: XCTestCase {
         let settings = AppSettings.load()
         XCTAssertTrue(settings.awaitingUnlock, "the settings wait for the unlock")
         settings.useProtectedDataAnswerForTesting { false }
-        let launch = try launchAfterAKill(settings: settings, cloud: cloud, entitlements: ProEntitlements.unresolvedForTesting())
+        let launch = try TestIsolation.holdingTheStart(try launchAfterAKill(settings: settings, cloud: cloud))
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: canary.path)
         try await unlock(launch)
         let record = try XCTUnwrap(launch.store.events.first { $0.interrupted == true }, "the stop record")
@@ -365,6 +365,7 @@ final class Item248RoundM3Tests: XCTestCase {
     /// Home reads the notifications again when Settings closes, so a refusal just given shows there. Red: it did not.
     /// Settings' own two readings are `Item278SettingsChangesTests`', on a laid-out Settings (since 1.17).
     func testHomeReadsTheNotificationsAgainWhenSettingsCloses() throws {
+        try skipWithoutTheRepository()
         let home = try source("Malinois/Views/HomeView.swift")
         let sheet = try XCTUnwrap(home.range(of: ".sheet(isPresented: $showSettings"), "Home's Settings sheet")
         let after = home[sheet.upperBound...].prefix(240)
@@ -393,7 +394,7 @@ final class Item248RoundM3Tests: XCTestCase {
         }
         rig.engine.beginArming()
         let atTheTap = volume.reads
-        let screen = try layOut(ArmingView().environmentObject(rig.engine).environmentObject(rig.entitlements)
+        let screen = try layOut(ArmingView().environmentObject(rig.engine)
             .environmentObject(rig.settings))
         defer { screen.close() }
         let firstRead = await waitUntil(timeout: 3) { volume.reads > atTheTap }
@@ -475,7 +476,6 @@ final class Item248RoundM3Tests: XCTestCase {
         let engine: MonitoringEngine
         let store: EventStore
         let settings: AppSettings
-        let entitlements: ProEntitlements
         let enrollment: CloudEnrollment
     }
 
@@ -525,14 +525,14 @@ final class Item248RoundM3Tests: XCTestCase {
         }
         arm.engine.testAlertWatchReadyForTesting = watch
         arm.engine.testAlertWatchSendForTesting = { message in calls.watchSent.append(message) }
-        let rig = Rig(engine: arm.engine, store: arm.store, settings: arm.settings, entitlements: arm.entitlements,
+        let rig = Rig(engine: arm.engine, store: arm.store, settings: arm.settings,
                       enrollment: enrollment)
         return (rig, cloud, calls)
     }
 
     /// Round l's rig: no camera or microphone tripwire, the volume and passcode stood in, a minute's countdown.
     private func makeArmRig(cloud: CloudExfiltrator = CloudExfiltrator(), configure: (AppSettings) -> Void = { _ in })
-        -> (engine: MonitoringEngine, store: EventStore, settings: AppSettings, entitlements: ProEntitlements) {
+        -> (engine: MonitoringEngine, store: EventStore, settings: AppSettings) {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
@@ -541,22 +541,21 @@ final class Item248RoundM3Tests: XCTestCase {
         settings.enabledSensors = [.touch, .motion]
         configure(settings)
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         engine.simulateConnectivityForTesting(online: true)
         engine.outputVolumeForTesting = { 1.0 }
         engine.devicePasscodeMissingForTesting = false
         engine.settingsWereResetForTesting = false
-        return (engine, store, settings, entitlements)
+        return (engine, store, settings)
     }
 
     /// A launch after a kill of an armed session, while the event log's reading waits for the unlock and the engine's
     /// own answer is unlocked, as when the app is active an instant before the keys arrive (round m2's m.3 rig): the
     /// session's synced arm record in the sealed log, and its last check five minutes back.
-    private func launchAfterAKill(settings: AppSettings, cloud: CloudExfiltrator, entitlements: ProEntitlements)
+    private func launchAfterAKill(settings: AppSettings, cloud: CloudExfiltrator)
         throws -> Launch {
         let now = try XCTUnwrap(BootStamp.current())
         let session = UUID().uuidString
@@ -580,7 +579,7 @@ final class Item248RoundM3Tests: XCTestCase {
         XCTAssertTrue(store.isWaitingForUnlock, "the event log's reading waits")
         // The production timing, so an owed re-arm stays in its countdown while the test looks.
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           protectedDataAvailable: { true }, thermalState: { .nominal }))
         return Launch(engine: engine, store: store, phone: phone, log: log)
     }
@@ -621,7 +620,7 @@ final class Item248RoundM3Tests: XCTestCase {
     /// A new launch's engine, on the same phone's stored state.
     private func relaunch() -> MonitoringEngine {
         TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(), cloud: CloudExfiltrator(),
-                                             camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                             camera: FakeCamera(),
                                              timing: EngineCharacterizationTests.fastTiming, thermalState: { .nominal }))
     }
 

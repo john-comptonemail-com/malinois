@@ -46,7 +46,7 @@ final class Item173TemporaryThumbnailTests: XCTestCase {
     }
 
     private func launch() {
-        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true),
                                                 relaySend: { _ in })
         TestIsolation.track(services.engine)
     }

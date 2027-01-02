@@ -278,12 +278,13 @@ final class Item252RoundITests: XCTestCase {
 
     /// h.3 and N3: the log, damaged and sealed, is set aside at the unlock; the journal has an older incident; two
     /// incidents were made while the reading waited, the journal sealed too, as on a locked phone. They take their places above the journal's older one, the newest
-    /// first, and they are new, the older one history. At the red commit the older one went above them, and with no
+    /// first, and they are new, the older one history, as the note of what was read says. At the red commit the older one went above them, and with no
     /// readable record of what is new all three counted as seen.
     func testWithTheLogSetAsideAtTheUnlockTheRecordsOfTheWaitGoAboveTheJournalsOlderRow() async throws {
         let root = try root()
         let older = trip(0)
         try XCTUnwrap(EventStore.journalLine(for: older)).write(to: root.appendingPathComponent("events.journal"))
+        try JSONEncoder().encode([older.id]).write(to: root.appendingPathComponent(EventStore.seenFileName))   // read before; without it nothing counts as read
         let log = root.appendingPathComponent("events.json")
         try Data("not json".utf8).write(to: log)
         let journal = root.appendingPathComponent("events.journal")
@@ -329,8 +330,8 @@ final class Item252RoundITests: XCTestCase {
     }
 
     /// h.5: no readable record of what is new, a readable journal, and an incident made while the reading waited whose
-    /// journal line could not be written. At the unlock it is new; the log's older one is history. At the red commit it
-    /// was placed before the record of what is new was taken, and counted as seen.
+    /// journal line could not be written. At the unlock it is new, and so is the log's older one: nobody can say what was read (ADR 0140). At the red
+    /// commit it was placed before the record of what is new was taken, and counted as seen.
     func testARecordOfTheWaitStaysNewWhenNoSeenMarkCanBeRead() async throws {
         let history = trip(0)
         try plantLog([history])
@@ -348,7 +349,8 @@ final class Item252RoundITests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
         await unlock(phone, store)
         XCTAssertEqual(store.events.map(\.id), [made.id, history.id], "both, the new one first")
-        XCTAssertEqual(store.newRecordCount, 1, "the record of the wait is new")
+        XCTAssertFalse(store.hasBeenSeen(made.id), "the record of the wait is new")
+        XCTAssertEqual(store.newRecordCount, 2, "and so is the log's older one: nothing says what was read")
     }
 
     /// N5: no log, so the older history is empty; another file sealed made the launch wait; an incident was made while
@@ -535,7 +537,7 @@ final class Item252RoundITests: XCTestCase {
             .appendingPathComponent(UUID().uuidString).appendingPathComponent("state.json")
         let enrollment = CloudEnrollment(file: file, authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return enrollment
     }
 
@@ -545,7 +547,7 @@ final class Item252RoundITests: XCTestCase {
             .appendingPathComponent(UUID().uuidString).appendingPathComponent("state.json")
         let first = CloudEnrollment(file: file, authenticate: { _ in true })
         let verified = await first.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return file
     }
 
@@ -567,7 +569,6 @@ final class Item252RoundITests: XCTestCase {
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming, protectedDataAvailable: { false }))
         return Rig(engine: engine, store: store, settings: settings)
     }
@@ -584,7 +585,6 @@ final class Item252RoundITests: XCTestCase {
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming, protectedDataAvailable: { true }))
         engine.simulateConnectivityForTesting(online: true)
         engine.simulateGuidedAccessForTesting(on: false)
@@ -604,7 +604,6 @@ final class Item252RoundITests: XCTestCase {
                                                 beatRecords: { _, _ in [:] }, delete: { ids in .deletedAll(ids) })
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(switchesForTesting: switches), cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let handed = Names()
         engine.beatTrailsTrimForTesting = { sessions in

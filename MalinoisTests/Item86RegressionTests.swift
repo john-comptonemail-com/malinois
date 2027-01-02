@@ -13,7 +13,7 @@
 //  opposite (KeychainService and RootView, found live 2026-08-30): a lock-screen notification tap
 //  can make the app active in the instant before the keys arrive, where a healthy log would have
 //  been set aside. The rule now: bytes that can be read but not decoded are damaged whatever the
-//  lock state, and are set aside at once; bytes that cannot be read wait, and are set aside only
+//  lock state, and are set aside at once (since 1.18 not while another file of the launch's is still sealed); bytes that cannot be read wait, and are set aside only
 //  when UIKit says the phone is unlocked (at launch, at the unlock notice, or when the app becomes
 //  active and the read is tried again).
 //

@@ -33,10 +33,7 @@ final class MonitoringEngineTests: XCTestCase {
         return TestIsolation.track(MonitoringEngine(settings: settings,
                                                     eventStore: EventStore(),
                                                     cloud: CloudExfiltrator(),
-                                                    camera: CameraController(),
-                                                    // Pre-resolved: arming waits for the entitlement check, and
-                                                    // these tests are not testing StoreKit.
-                                                    entitlements: ProEntitlements(resolvedAs: .trial)))
+                                                    camera: CameraController()))
     }
 
     /// Runs `body` on an install that has armed before, so no arm in it is the first one and the first-arm Guided
@@ -129,7 +126,7 @@ final class MonitoringEngineTests: XCTestCase {
         let camera = FakeCamera()
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
-            cloud: CloudExfiltrator(), camera: camera, entitlements: ProEntitlements(resolvedAs: .trial),
+            cloud: CloudExfiltrator(), camera: camera,
             timing: EngineCharacterizationTests.fastTiming))
         let stored = expectation(description: "old capture saved before camera cleanup")
         let uploaded = expectation(description: "old response completed and handed off its evidence")
@@ -214,7 +211,7 @@ final class MonitoringEngineTests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.jammingResponse = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
-            cloud: CloudExfiltrator(), camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+            cloud: CloudExfiltrator(), camera: FakeCamera(),
             timing: EngineCharacterizationTests.fastTiming))
         // Let the entitlement callback's empty launch sync finish before installing the upload seam.
         try? await Task.sleep(nanoseconds: 200_000_000)
@@ -498,24 +495,6 @@ final class MonitoringEngineTests: XCTestCase {
         XCTAssertTrue(MonitoringEngine.armingBlocked(requireGuidedAccess: true,
                                                      guidedAccessOn: false, liftedThisArm: false),
                       "with the lift expired, the same configuration blocks again")
-    }
-
-    /// BACKLOG 68: the first arm on a fresh install auto-lifts the requirement, but only when it
-    /// would otherwise block. A user who already turned Guided Access on gets no lift and no
-    /// record; a second arm never auto-lifts.
-    func testFirstArmAutoLiftDecision() {
-        XCTAssertTrue(MonitoringEngine.shouldAutoLiftGuidedAccessOnFirstArm(
-            hasArmedOnce: false, requireGuidedAccess: true, guidedAccessOn: false),
-            "first arm, requirement on, Guided Access off: lift so the first run has no friction")
-        XCTAssertFalse(MonitoringEngine.shouldAutoLiftGuidedAccessOnFirstArm(
-            hasArmedOnce: false, requireGuidedAccess: true, guidedAccessOn: true),
-            "Guided Access already on: nothing to lift, no spurious record")
-        XCTAssertFalse(MonitoringEngine.shouldAutoLiftGuidedAccessOnFirstArm(
-            hasArmedOnce: true, requireGuidedAccess: true, guidedAccessOn: false),
-            "only the first arm")
-        XCTAssertFalse(MonitoringEngine.shouldAutoLiftGuidedAccessOnFirstArm(
-            hasArmedOnce: false, requireGuidedAccess: false, guidedAccessOn: false),
-            "no requirement, nothing to lift")
     }
 
     /// Eighth review M1 (option A): Settings is a WRITE surface — it must never open by
@@ -1038,35 +1017,6 @@ final class MonitoringEngineTests: XCTestCase {
         XCTAssertFalse(MonitoringEngine.keepsDeviceAwake(.disarmed))
     }
 
-    // MARK: - Arming must not snapshot an unresolved entitlement (review finding 2)
-
-    /// `beginArming` snapshots `armedPro` for the whole session, and `ProEntitlements.status`
-    /// starts `.free` while StoreKit resolves. Arming inside that window produced a session with
-    /// no Sound, no Vision, no multi-cam and short clips — for its entire duration, even though
-    /// entitlement resolved milliseconds later, and with nothing on screen to say so. The owner
-    /// had paid for features that simply did not run that night.
-    func testArmingWaitsForTheEntitlementCheck() {
-        XCTAssertTrue(MonitoringEngine.armingBlockedByEntitlementCheck(entitlementResolved: false),
-                      "a session must never be snapshotted from a half-known entitlement")
-        XCTAssertFalse(MonitoringEngine.armingBlockedByEntitlementCheck(entitlementResolved: true))
-    }
-
-    /// The same rule on the real path: a tap on ARM before the Pro check answers is refused, and
-    /// once it answers the same tap arms. The rule was tested; no test tapped ARM with the check
-    /// unanswered (test-suite audit, ME61).
-    func testATapOnArmBeforeTheProCheckAnswersIsRefused() {
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(),
-                                                          cloud: CloudExfiltrator(), camera: CameraController(),
-                                                          entitlements: entitlements))
-        engine.beginArming()
-        XCTAssertEqual(engine.state, .disarmed, "refused while the check is unanswered")
-        entitlements.resolveForTesting(as: .free)
-        engine.beginArming()
-        XCTAssertEqual(engine.state, .guidedAccessCheck, "the same tap arms once it answers")
-        engine.disarm()
-    }
-
     // MARK: - Background push reports what actually happened (review finding 6)
 
     /// The AppDelegate used to post a notification and call the completion handler with
@@ -1075,18 +1025,11 @@ final class MonitoringEngineTests: XCTestCase {
     /// it was still running — leaving the system free to suspend the app mid-copy, which is the
     /// one thing this push exists to prevent.
     func testPushReportsFailureOnlyForAQueryThatActuallyFailed() {
-        XCTAssertEqual(MonitoringEngine.pushResult(pro: true, fetchFailed: true, added: 0), .failed,
+        XCTAssertEqual(MonitoringEngine.pushResult(fetchFailed: true, added: 0), .failed,
                        "a query that could not run is not 'no data'")
-        XCTAssertEqual(MonitoringEngine.pushResult(pro: true, fetchFailed: false, added: 2), .newData)
-        XCTAssertEqual(MonitoringEngine.pushResult(pro: true, fetchFailed: false, added: 0), .noData,
+        XCTAssertEqual(MonitoringEngine.pushResult(fetchFailed: false, added: 2), .newData)
+        XCTAssertEqual(MonitoringEngine.pushResult(fetchFailed: false, added: 0), .noData,
                        "a successful pull that found nothing new is not a failure")
-    }
-
-    /// A free-tier device never pulls, so there is nothing to report as failed — reporting
-    /// `.failed` there would train iOS to back off a push that is working exactly as intended.
-    func testFreeTierPushIsNoDataRatherThanAFailure() {
-        XCTAssertEqual(MonitoringEngine.pushResult(pro: false, fetchFailed: true, added: 0), .noData)
-        XCTAssertEqual(MonitoringEngine.pushResult(pro: false, fetchFailed: false, added: 0), .noData)
     }
 
     // MARK: - Notification-tap routing (owner ask, 2026-08-30)
@@ -1316,15 +1259,14 @@ final class MonitoringEngineTests: XCTestCase {
     /// while iOS has never been asked.
     func testTheNotificationsPromptIsOfferedOnlyToAReceivingDeviceNeverAsked() {
         typealias Engine = MonitoringEngine
-        func due(auth: Bool = true, alerts: Bool = true, pro: Bool = true, cloud: Bool = true,
+        func due(auth: Bool = true, alerts: Bool = true, cloud: Bool = true,
                  other: Bool = true, hidden: Bool = false) -> Bool {
-            Engine.notificationAskIsDue(authUndetermined: auth, notifyOtherDevices: alerts, pro: pro,
+            Engine.notificationAskIsDue(authUndetermined: auth, notifyOtherDevices: alerts,
                                         cloudReady: cloud, otherDeviceSeen: other, hidden: hidden)
         }
         XCTAssertTrue(due())
         XCTAssertFalse(due(auth: false), "already answered")
         XCTAssertFalse(due(alerts: false), "alerts off")
-        XCTAssertFalse(due(pro: false), "no Pro, no alerts")
         XCTAssertFalse(due(cloud: false), "no iCloud, nothing to receive")
         XCTAssertFalse(due(other: false), "no other device's evidence has arrived — the single-device majority never sees the ask")
         XCTAssertFalse(due(hidden: true), "the owner tapped Hide; Settings → iCloud keeps the ask")
@@ -1332,20 +1274,17 @@ final class MonitoringEngineTests: XCTestCase {
 
     func testNotificationNoticeFiresOnlyWhenAlertsAreInPlayAndBroken() {
         XCTAssertNotNil(MonitoringEngine.notificationNotice(
-            authDenied: true, registrationFailed: false, notifyOtherDevices: true, pro: true))
+            authDenied: true, registrationFailed: false, notifyOtherDevices: true))
         XCTAssertNotNil(MonitoringEngine.notificationNotice(
-            authDenied: false, registrationFailed: true, notifyOtherDevices: true, pro: true))
+            authDenied: false, registrationFailed: true, notifyOtherDevices: true))
         XCTAssertNil(MonitoringEngine.notificationNotice(
-            authDenied: false, registrationFailed: false, notifyOtherDevices: true, pro: true),
+            authDenied: false, registrationFailed: false, notifyOtherDevices: true),
             "healthy is silent")
         XCTAssertNil(MonitoringEngine.notificationNotice(
-            authDenied: true, registrationFailed: true, notifyOtherDevices: false, pro: true),
+            authDenied: true, registrationFailed: true, notifyOtherDevices: false),
             "feature off — there is no alert to miss")
-        XCTAssertNil(MonitoringEngine.notificationNotice(
-            authDenied: true, registrationFailed: true, notifyOtherDevices: true, pro: false),
-            "free tier has no cross-device push")
         XCTAssertTrue(MonitoringEngine.notificationNotice(
-            authDenied: true, registrationFailed: true, notifyOtherDevices: true, pro: true)!
+            authDenied: true, registrationFailed: true, notifyOtherDevices: true)!
             .contains("Notifications are off"),
             "denied permission outranks a registration failure — it is the one the owner can fix")
     }
@@ -1375,23 +1314,6 @@ final class MonitoringEngineTests: XCTestCase {
         XCTAssertFalse(MonitoringEngine.autoPurgeDue(lastSuccess: nil,
                                                      lastAttempt: now.addingTimeInterval(-300), now: now),
                        "even with no success ever, a fresh attempt backs off")
-    }
-
-    // MARK: - Dry-run entitlement snapshot (32.R3)
-
-    /// `startDryRun` snapshots Pro (so an in-trial user's Pro rows work in Test Sensors), but
-    /// nothing cleared it — and a dry run requires being disarmed, so no `disarm()` follows to
-    /// clear it either. The stale snapshot kept `cloudAllowed` true after a trial lapsed,
-    /// letting a connectivity flap re-establish the push subscription for a now-free user —
-    /// the same class of leak the disarm path already closed (P-01). Since BACKLOG 290 the answer
-    /// is the visit's own, and not even lent while it is open (`Item290ArmedMovesTests`).
-    func testTestSensorsReleasesItsProSnapshotWhenItEnds() {
-        let engine = makeEngine()
-        engine.startDryRun()
-        XCTAssertEqual(engine.testSensorsVisit?.pro, true, "the dry run runs with the owner's real entitlement")
-        engine.stopDryRun()
-        XCTAssertNil(engine.testSensorsVisit, "the Pro snapshot must not outlive the dry run")
-        XCTAssertFalse(engine.armedPro)
     }
 
     // MARK: - Interruption cause (BACKLOG 53)
@@ -1427,9 +1349,9 @@ final class MonitoringEngineTests: XCTestCase {
             clearRecoveryDefaults()
         }
         let store = EventStore()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements.unresolvedForTesting()))
-        XCTAssertEqual(engine.state, .disarmed, "the owed re-arm defers behind the entitlement gate")
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
+                                                              camera: FakeCamera()))
+        XCTAssertEqual(engine.state, .disarmed, "the owed re-arm waits for the start's own step")
         XCTAssertNil(defaults.object(forKey: Self.armedBootTimeKey), "the stamp is consumed with the marker")
         XCTAssertNil(defaults.object(forKey: Self.armedBootStampAtKey))
         return store.events.first { $0.interrupted == true }
@@ -1491,7 +1413,7 @@ final class MonitoringEngineTests: XCTestCase {
         XCTAssertNil(record.interruptionCause)
     }
 
-    // MARK: - The entitlement-resolution hook (fifth review, round 3)
+    // MARK: - The start's own step and the owed re-arm
 
     // The persisted recovery contract, spelled out deliberately: renaming a key on disk would
     // strand real users' owed re-arms, so a test that breaks on a rename is a feature.
@@ -1505,35 +1427,29 @@ final class MonitoringEngineTests: XCTestCase {
         }
     }
 
-    /// Round 3 of the fifth review: the engine is built inside the app's synchronous
-    /// construction chain, so the entitlement check has NEVER resolved when the crash-recovery
-    /// re-arm first runs — the 31.F2 gate defers it, and nothing deterministic re-ran it (the
-    /// scene-activation pass merely races StoreKit; the sure path was an app switch). The hook
-    /// releases the owed re-arm the moment the check resolves, so SECURITY.md's promise —
-    /// "re-protects itself with a visible, cancellable grace countdown" — holds on the launch
-    /// that matters, with the app simply left foregrounded.
+    /// The engine is built inside the app's synchronous construction chain, where no re-arm begins. The start's own
+    /// step releases the owed one a moment later, so SECURITY.md's promise, "re-protects itself with a visible,
+    /// cancellable grace countdown", holds on the launch that matters, with the app simply left foregrounded.
     func testAnOwedReArmFiresOnceTheEntitlementCheckResolves() {
         clearRecoveryDefaults()
         defer { clearRecoveryDefaults() }
         UserDefaults.standard.set(true, forKey: Self.pendingReArmKey)
 
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(),
-                                                          cloud: CloudExfiltrator(), camera: CameraController(),
-                                                          entitlements: entitlements))
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(),
+                                                              cloud: CloudExfiltrator(), camera: CameraController()))
         XCTAssertEqual(engine.state, .disarmed,
-                       "unresolved check — the launch-time attempt defers behind the 31.F2 gate")
+                       "the attempt made while it is built waits for the start's own step")
         XCTAssertTrue(UserDefaults.standard.bool(forKey: Self.pendingReArmKey),
                       "a deferred attempt must not consume the owed flag")
 
-        entitlements.resolveForTesting(as: .free)   // recovery is not Pro-gated
+        engine.letTheStartsStepGoForTesting()
 
         let deadline = Date().addingTimeInterval(2)
         while engine.state == .disarmed && Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
         }
         XCTAssertEqual(engine.state, .arming,
-                       "the countdown starts the moment the gate opens — no app switch needed")
+                       "the countdown starts with the start's own step, with no app switch needed")
         XCTAssertTrue(engine.armWasAutoRecovered,
                       "it is the crash-recovery arm, so cancelling it requires the PIN (R-04)")
         XCTAssertFalse(UserDefaults.standard.bool(forKey: Self.pendingReArmKey),
@@ -1541,19 +1457,17 @@ final class MonitoringEngineTests: XCTestCase {
         engine.disarm()   // cancelArming() correctly refuses an auto-recovered arm (R-04)
     }
 
-    /// The hook's guard, pinned: resolution with nothing owed must change nothing — it can
+    /// The step's guard, pinned: with nothing owed it must change nothing — it can
     /// never become "arm on every launch". (Its other job, the pending-evidence retry, is
-    /// deliberately kicked either way and no-ops off Pro.)
+    /// deliberately kicked either way.)
     func testResolutionWithNoReArmOwedDoesNotArm() {
         clearRecoveryDefaults()
         defer { clearRecoveryDefaults() }
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(),
-                                                          cloud: CloudExfiltrator(), camera: CameraController(),
-                                                          entitlements: entitlements))
-        entitlements.resolveForTesting(as: .free)
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(),
+                                                              cloud: CloudExfiltrator(), camera: CameraController()))
+        engine.letTheStartsStepGoForTesting()
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        XCTAssertEqual(engine.state, .disarmed, "no owed re-arm — resolution alone must not arm")
+        XCTAssertEqual(engine.state, .disarmed, "no owed re-arm: the step alone must not arm")
         // Every attempt stamps its time before the crash-loop guard reads the last one, so the
         // stamp also shows an attempt the guard held back, which leaves the state alone. (With the
         // owed check removed, an engine an earlier test left behind once re-armed first, and its
@@ -1562,17 +1476,15 @@ final class MonitoringEngineTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.double(forKey: Self.recoveryTimeKey), 0, "no re-arm was even attempted")
     }
 
-    /// An engine whose Pro check resolves at once, with a re-arm owed.
+    /// An engine whose start's own step goes at once, with a re-arm owed.
     private func engineWithOwedReArm(lastAttemptSecondsAgo: TimeInterval? = nil) -> MonitoringEngine {
         UserDefaults.standard.set(true, forKey: Self.pendingReArmKey)
         if let ago = lastAttemptSecondsAgo {
             UserDefaults.standard.set(Date().timeIntervalSince1970 - ago, forKey: Self.recoveryTimeKey)
         }
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(),
-                                                          cloud: CloudExfiltrator(), camera: CameraController(),
-                                                          entitlements: entitlements))
-        entitlements.resolveForTesting(as: .free)
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(),
+                                                              cloud: CloudExfiltrator(), camera: CameraController()))
+        engine.letTheStartsStepGoForTesting()
         let deadline = Date().addingTimeInterval(1)
         while engine.state == .disarmed && Date() < deadline {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))

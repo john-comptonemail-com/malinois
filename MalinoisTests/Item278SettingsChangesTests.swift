@@ -64,7 +64,7 @@ final class SettingsVisits {
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 12_000)
         let host = UIHostingController(rootView: Screen(visit: visit)
             .environmentObject(phone.settings).environmentObject(phone.cloud)
-            .environmentObject(phone.entitlements).environmentObject(phone.engine)
+            .environmentObject(phone.engine)
             .environmentObject(phone.store).environmentObject(CameraController())
             .environment(\.evidenceExporter, exporter))
         host.safeAreaRegions = []
@@ -115,6 +115,22 @@ final class SettingsVisits {
         views(window).lazy.compactMap { $0 as? UIButton }.first { $0.menu != nil || $0.showsMenuAsPrimaryAction }
     }
 
+    /// iOS's own question over the open screen, once it stands.
+    var question: UIAlertController? {
+        var over = window.rootViewController?.presentedViewController
+        while let next = over?.presentedViewController { over = next }
+        return (over as? UIAlertController).flatMap { $0.isBeingDismissed || $0.isBeingPresented ? nil : $0 }
+    }
+
+    /// Answers the question with its button `title`, as a finger does: the question goes, and then what the button does.
+    func choose(_ title: String, file: StaticString = #filePath, line: UInt = #line) throws {
+        let question = try XCTUnwrap(question, "no question", file: file, line: line)
+        let button = try XCTUnwrap(question.actions.first { $0.title == title }, "no \(title)", file: file, line: line)
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        let does = try XCTUnwrap(button.value(forKey: "handler"), "it does nothing", file: file, line: line)
+        question.dismiss(animated: false) { unsafeBitCast(does as AnyObject, to: Handler.self)(button) }
+    }
+
     /// Every text that UIKit draws in this app now, an open menu's included.
     var labels: [UILabel] {
         (window.windowScene?.windows ?? []).flatMap(views).compactMap { $0 as? UILabel }.filter { $0.text?.isEmpty == false }
@@ -133,7 +149,7 @@ final class SettingsVisits {
 /// screen. What Home does when it closes, Home does here, and no test in its place (mythos-117-15 and -16).
 @MainActor
 final class SettingsFromHome {
-    private final class Phase: ObservableObject { @Published var value = ScenePhase.active }
+    private final class Phase: ObservableObject { @Published var value = ScenePhase.active { didSet { IOSNotices.send(value, after: oldValue) } } }
 
     private struct Screen<Content: View>: View {
         @ObservedObject var phase: Phase
@@ -154,7 +170,7 @@ final class SettingsFromHome {
     /// Home on `phone`, in a window tall enough for a page of Settings. It skips where the test's app has no Keychain, since
     /// Settings asks for a PIN.
     init(_ phone: Item265Phone) throws {
-        try XCTSkipUnless(KeychainService.setPIN(Self.pin), "Keychain unavailable in this build")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN(Self.pin))
         phone.engine.cloudFetchForTesting = { _ in ([], true) }   // Home's pulls read nothing
         engine = phone.engine
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
@@ -163,7 +179,7 @@ final class SettingsFromHome {
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 2_000)
         host = UIHostingController(rootView: Screen(phase: current, content: HomeView()
             .environmentObject(phone.engine).environmentObject(phone.settings).environmentObject(phone.cloud)
-            .environmentObject(phone.store).environmentObject(phone.entitlements).environmentObject(CameraController())
+            .environmentObject(phone.store).environmentObject(CameraController())
             .environment(\.onScreenRecorder, recorder)))
         window.rootViewController = host
         window.isHidden = false
@@ -303,6 +319,47 @@ final class Item278SettingsChangesTests: XCTestCase {
                 && second.shown.contains(SettingsView.freeUpReport(available: true))
         }
         XCTAssertTrue(ended, "its result in place of \"Deleting…\", and the button ready again: \(second.shown)")
+    }
+
+    /// iOS's own question has four choices, and each deletes from the age that it names. What is deleted there is gone for good. The other tests choose through what the
+    /// screen tells them, which knows two of the four and is no button. A guard (BACKLOG 289, what no test held).
+    func testEachChoiceInTheQuestionItselfDeletesFromTheAgeItNames() async throws {
+        let phone = try await Item265Rig.phone { $0.cloudRetention = .manual }
+        CloudEnrollment.sharedForTesting = phone.enrollment
+        let today = Date(), id = UUID()
+        var from: [Date] = [], deletions = 0
+        phone.cloud.retentionAccessForTesting = CloudExfiltrator.RetentionAccess(
+            serverDate: { type in type == CloudExfiltrator.stateRecordTypeV2 ? today : nil },
+            mediaEvents: { date, type in
+                guard type == CloudExfiltrator.metaRecordTypeV2 else { return ([], true) }
+                from.append(date)
+                return ([id], true)
+            },
+            beatRecords: { _, _ in [:] },
+            delete: { records in
+                deletions += 1
+                return .deletedAll(records)
+            })
+        let settings = try SettingsVisits(phone)
+        defer { settings.end() }
+        let open = try await settings.open()
+        for (number, months) in [1, 3, 6, 12].enumerated() {
+            await press(Self.freeUp, in: open)
+            let asked = await Item265Rig.waitUntil(timeout: 5) { settings.question?.actions.count == 5 }
+            XCTAssertTrue(asked, "the question: \(settings.question?.actions.compactMap(\.title) ?? [])")
+            XCTAssertEqual(settings.question?.actions.compactMap(\.title).filter { $0 != "Cancel" },
+                           ["Older than 1 month", "Older than 3 months", "Older than 6 months", "Older than 12 months"])
+            XCTAssertEqual(deletions, number, "nothing is deleted before a choice")
+            try settings.choose("Older than \(months) month\(months == 1 ? "" : "s")")
+            func entries() -> [Int] { phone.store.events.reversed().compactMap { $0.stateChange.flatMap(Event.iCloudMediaPurged(kind:))?.months } }
+            let written = await Item265Rig.waitUntil(timeout: 5) { entries().count == number + 1 && !phone.engine.settingsChanges.isRunning(.cleanUp) }
+            XCTAssertTrue(written, "its entry: \(entries())")
+            XCTAssertEqual(entries().last, months, "the entry names the age chosen")
+            let days = try XCTUnwrap(from.last, "iCloud was asked").distance(to: today) / 86_400
+            XCTAssertEqual(days / 30.44, Double(months), accuracy: 0.15, "and so old is what goes")
+            let gone = await Item265Rig.waitUntil(timeout: 5) { settings.question == nil }
+            XCTAssertTrue(gone, "the question is answered")
+        }
     }
 
     /// A clean-up that ends after Settings has closed has its result in the next Settings, once: the one after has none.
@@ -692,6 +749,7 @@ final class Item278SettingsChangesTests: XCTestCase {
     /// and how often iCloud was asked to delete.
     private func cleanUpPhone(_ answer: Item265Gate) async throws -> (Item265Phone, Count) {
         let phone = try await Item265Rig.phone { $0.cloudRetention = .manual }
+        CloudEnrollment.sharedForTesting = phone.enrollment   // Settings reads the shared one: its button is greyed without verified access
         let ids = (0..<3).map { _ in UUID() }
         let asked = Count()
         phone.cloud.retentionAccessForTesting = CloudExfiltrator.RetentionAccess(

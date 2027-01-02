@@ -65,7 +65,7 @@ final class Item169ReviewTests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         engine.simulateGuidedAccessForTesting(on: true)
@@ -212,7 +212,7 @@ final class Item169ReviewTests: XCTestCase {
                 return .deletedAll(ids)
             })
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return (engine, settings, stand)
     }

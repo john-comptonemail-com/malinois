@@ -510,7 +510,7 @@ final class Item252RoundFTests: XCTestCase {
         return ((try? files.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? -1
     }
 
-    /// An engine of its own on the free tier, its settings read, the phone unlocked: for the session's tests. `flood`:
+    /// An engine of its own, its settings read, the phone unlocked: for the session's tests. `flood`:
     /// for a flood's tests, as item 153's rig has it: no alarm on a suspected attack, and a flood that outlasts the
     /// test.
     private func plainRig(requireGuidedAccess: Bool = false, grace: Int = 0, flood: Bool = false)
@@ -529,7 +529,6 @@ final class Item252RoundFTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .free),
                                                           timing: timing,
                                                           protectedDataAvailable: { true }))
         engine.simulateGuidedAccessForTesting(on: false)

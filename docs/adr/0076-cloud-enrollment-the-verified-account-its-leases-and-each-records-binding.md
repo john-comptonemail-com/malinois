@@ -26,6 +26,8 @@
   pruning below).
 - **Corrected** (round j2, 2026-11-19; BACKLOG item 252, round j's documents sweep): section 4's sentence on a record
   written again names ADR 0098, which superseded ADR 0097's decision 7.
+- **Amended 2026-12-27** (1.18, BACKLOG 290; the design is `docs/design/1.18/full-iphone.md`, ruled 2026-12-26): a record's binding that can't be written is
+  used from memory, and stops nothing (sections 1 and 4).
 - **Date:** 2026-11-04
 - **Summary:** An installation uses iCloud only after the owner verifies it with Face ID, Touch ID or the passcode; each
   record uploads only to the account it was bound to when it was made, and a restored record is held.
@@ -61,7 +63,9 @@ ADR 0075 states.
   kill, not a power cut. It goes with the app when the app is deleted, and nothing in the Keychain recreates it.
 - A file that cannot be read (before the first unlock after a restart, corrupt, or of a later version) grants nothing
   and is never overwritten: it is read again at its next use. A write that fails grants nothing and invalidates the
-  account in use.
+  account in use. **Since 1.18** that holds for the writes that decide whose iCloud is used: a verification, another account seen, and its lifting.
+  A write that only notes something of records, or that the alerts were set up (ADR 0100), ends no upload when it fails,
+  and Settings says nothing of it on an installation that was verified: its verification was saved, whether or not iCloud has named the account again since the start.
 - The owner verifies with Settings' Verify iCloud access, while disarmed and with the app active: Face ID, Touch ID or
   the passcode (`deviceOwnerAuthentication`), then a second lookup that must name the same account under the same
   generation (`CloudEnrollment.enroll`). A device without a passcode cannot verify, and cancelling or failing changes
@@ -129,6 +133,11 @@ ADR 0075 states.
   the unlock, or for the app to become active: `recoverInterruptedSessionIfNeeded`), so that part stands as a
   safeguard; a damaged file stays unread and is never written over, and the records made meanwhile stay held. The
   owed bindings are in memory: a process that ends before the write leaves the record held, as before.
+
+  **Amended 2026-12-27 (1.18):** until it is written, an owed binding answers every question that a written one does. So an event made on a full iPhone uploads, with
+  its alert, to the account it was made under, while Malinois runs; before, it waited for a write that worked. At each sending that account still has to be the one that
+  iCloud names, so no event goes to an account verified later. The write is tried again every five minutes while armed and at each return to the screen. Copies from
+  another device are shown although their supplier can't be written. Tests: `Item290FullPhoneUploadsTests`.
 
   **Amended (round h, ADR 0097):** for a binding that could not be read when its record was made, whether the record
   is held by the backup rule is fixed at that moment (backup off, or not known: to no account), and what the file says
@@ -282,3 +291,4 @@ backup leaves this file out, and said nothing. Now, where Malinois can tell that
 be missing", with the time of the newest record it held. Home counts it as new (ADR 0018). "May", for iCloud can bring the later records back,
 and a move to a new iPhone looks the same. It is written only once the rebuild is saved. **Limit:** Malinois can't tell every restore, so a
 log without this entry can still be an older one. Test: `Item290AfterSettingsTests`.
+Since 1.18 the entry is also written where the restored log holds only other devices' copies, with the time of the newest of them (`Item290SmallICloudTests`).

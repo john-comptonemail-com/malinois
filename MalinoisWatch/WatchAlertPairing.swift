@@ -2,7 +2,7 @@
 //  WatchAlertPairing.swift
 //  MalinoisWatch
 //
-//  The two copies of one alert from the watch's own iPhone (BACKLOG 140, TestFlight 1.8 (74); ADR 0052): iCloud's,
+//  The two copies of one alert from the watch's own iPhone (ADR 0052): iCloud's,
 //  which reaches the paired watch first, and the relay's, which names the event's time (ADR 0051). Both carry the
 //  event's ID: iCloud's in the name of the record that fired it, the relay's in its notification identifier. Compiled
 //  into the watch app, its alert extension and the iPhone app's tests. Pure: it decides from what it is given.
@@ -46,7 +46,7 @@ enum WatchAlertPairing {
     }
 
     /// What the watch does with a relayed alert, given its list. The relayed copy itself always alerts as in 74
-    /// (TestFlight 76: quieted after iCloud's copy, which had not tapped, tamper alerts came silently; the owner's "A").
+    /// (quieted after iCloud's copy, which had not tapped, tamper alerts came silently).
     struct Plan: Equatable, Sendable {
         /// iCloud's copies of the event, removed once the relayed copy is posted: one entry, with the time.
         let replacing: [String]
@@ -90,7 +90,7 @@ enum WatchAlertPairing {
     /// copy tapped; otherwise a tamper alert, by its subscription, Time Sensitive, as on the iPhone (ADR 0045), or quietly,
     /// in words that say so, when it is one of many arriving at once (`AlertBurst`, ADR 0061); anything else as sent.
     /// The words change only for that. `earlierTamperArrivals`: when the extension's earlier iCloud tamper alerts
-    /// arrived, from its own record (item 169's codex-3).
+    /// arrived, from its own record.
     static func iCloudContent(_ content: UNNotificationContent, deliveredIdentifiers: Set<String>,
                               earlierTamperArrivals: [Date] = [], burstLast: Date? = nil,
                               now: Date = Date()) -> UNNotificationContent {
@@ -139,8 +139,8 @@ enum WatchAlertPairing {
     }
 
     /// Pure (unit-tested). What posting a relayed alert does to the list (ADR 0052): iCloud's copies of its event go once
-    /// it is posted. It alerts whatever the list holds: the list says iCloud's copy arrived, not that it tapped (TestFlight
-    /// 76), so with iCloud's copy first both tap.
+    /// it is posted. It alerts whatever the list holds: the list says iCloud's copy arrived, not that it tapped,
+    /// so with iCloud's copy first both tap.
     static func relayed(_ message: WatchAlertMessage, delivered: [Delivered]) -> Plan {
         let pair = Pair(kind: message.kind, eventID: message.eventID)
         return Plan(replacing: delivered.filter { $0.iCloud == pair }.map(\.identifier))

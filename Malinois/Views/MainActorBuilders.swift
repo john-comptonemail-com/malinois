@@ -3,7 +3,7 @@
 //  Malinois
 //
 //  Loops, geometry readers and timelines whose content is built on the main thread, though SwiftUI may ask for it on
-//  its background render thread (item 246).
+//  its background render thread.
 //
 //  While an animation runs, SwiftUI may build a loop's rows, a geometry reader's content or a timeline's next page on
 //  its background render thread (Apple's FB20692404). A closure written in a view is main-actor code, and Swift 6
@@ -19,7 +19,7 @@
 
 import SwiftUI
 
-/// The content of one item of a loop, a geometry reader or a timeline, built on the main thread (item 246).
+/// The content of one item of a loop, a geometry reader or a timeline, built on the main thread.
 ///
 /// It may be made on any thread, so it carries only the item, which is `Sendable`, and the main-actor closure that
 /// builds the item's content; `body`, which SwiftUI evaluates on the main thread, calls that closure. The content is
@@ -31,7 +31,7 @@ nonisolated struct BuiltOnMain<Input: Sendable>: View {
     @MainActor var body: some View { content(input) }
 }
 
-/// A `ForEach` whose rows are built on the main thread (item 246): the same data, identity and rows, for rows that read
+/// A `ForEach` whose rows are built on the main thread: the same data, identity and rows, for rows that read
 /// the screen's state or call its methods. `ForEach` itself stays for rows built from their item through SwiftUI's own
 /// views alone, with a `@Sendable` builder.
 struct MainActorForEach<Data: RandomAccessCollection, ID: Hashable, Content: View>: View where Data.Element: Sendable {
@@ -61,7 +61,7 @@ extension MainActorForEach where Data.Element: Identifiable, ID == Data.Element.
     }
 }
 
-/// A `GeometryReader` whose content is built on the main thread (item 246), from the size the reader is given.
+/// A `GeometryReader` whose content is built on the main thread, from the size the reader is given.
 struct MainActorGeometryReader<Content: View>: View {
     let content: @MainActor (CGSize) -> Content
 
@@ -77,7 +77,7 @@ struct MainActorGeometryReader<Content: View>: View {
     }
 }
 
-/// A `TimelineView` whose pages are built on the main thread (item 246), from the date of each.
+/// A `TimelineView` whose pages are built on the main thread, from the date of each.
 struct MainActorTimelineView<Schedule: TimelineSchedule, Content: View>: View {
     let schedule: Schedule
     let content: @MainActor (Date) -> Content

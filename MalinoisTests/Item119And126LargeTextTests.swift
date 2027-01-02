@@ -310,7 +310,6 @@ final class Item119And126LargeTextTests: XCTestCase {
         let store: EventStore
         let settings: AppSettings
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
     }
 
     /// The test engine's timings, but the disarm pad stays up until a test closes it: the shortened
@@ -329,17 +328,15 @@ final class Item119And126LargeTextTests: XCTestCase {
         let camera = FakeCamera()
         let store = EventStore()
         let cloud = CloudExfiltrator()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: entitlements,
+                                                          camera: camera,
                                                           timing: Self.timing))
-        return Rig(engine: engine, camera: camera, store: store, settings: settings, cloud: cloud,
-                   entitlements: entitlements)
+        return Rig(engine: engine, camera: camera, store: store, settings: settings, cloud: cloud)
     }
 
     /// Five wrong PINs after a real one: the pad then shows the lockout message, at its tallest.
     private func lockOut() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable in this build — skipped")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         for _ in 0..<5 { XCTAssertFalse(KeychainService.verify("0000")) }
         XCTAssertGreaterThan(KeychainService.lockoutRemaining(), 0, "locked out")
     }
@@ -358,7 +355,6 @@ final class Item119And126LargeTextTests: XCTestCase {
             .environmentObject(rig.settings)
             .environmentObject(rig.cloud)
             .environmentObject(rig.store)
-            .environmentObject(rig.entitlements)
     }
 
     private func armed(_ rig: Rig) -> some View {

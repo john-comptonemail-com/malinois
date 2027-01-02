@@ -202,6 +202,39 @@ final class Item140CleanupRaceTests: XCTestCase {
         XCTAssertTrue(gone, "with no upload the limit takes it - a control")
     }
 
+    /// Two photos that are nowhere else, room for one, and the newer one's upload begins while the limit measures the files, as it does after each photo: nothing goes until
+    /// that upload ends, and then the photo that iCloud has by now. The same where it began and ended meanwhile. Red: the older one went at once, the only copy of it.
+    func testAnUploadThatBeginsWhileTheFilesAreMeasuredCostsNoOtherPhoto() async throws {
+        for endsMeanwhile in [false, true] {
+            let store = EventStore(switchesForTesting: switches), measured = TestFlag(), hold = TestFlag(true)
+            store.mediaBudgetForTesting = 150
+            let older = try pendingEvent(in: store, secondsAgo: 20), newer = try pendingEvent(in: store, secondsAgo: 10)
+            holdAfterMeasuring(store, measured: measured, hold: hold)
+            defer { hold.value = false; store.mediaMeasuredForTesting = nil; store.drainIOForTesting() }
+            store.add(older)
+            store.add(newer)
+            let entered = await waitUntil(timeout: 3) { measured.value }
+            XCTAssertTrue(entered, "the files are measured - a control")
+            store.beginUpload(newer.id)
+            func itEnds() {
+                store.setSyncState(.synced, for: newer.id)
+                store.endUpload(newer.id)
+            }
+            if endsMeanwhile { itEnds() }
+            hold.value = false
+            let decided = await waitUntil(timeout: 3) { store.byteCapPruneIdleForTesting }
+            XCTAssertTrue(decided, "the limit has decided - a control")
+            XCTAssertTrue(hasItsPhoto(older, in: store), "it exists nowhere else, ended meanwhile: \(endsMeanwhile)")
+            if !endsMeanwhile {
+                XCTAssertTrue(hasItsPhoto(newer, in: store), "its upload runs")
+                itEnds()
+            }
+            let freed = await waitUntil(timeout: 3) { media(of: newer.id, in: store).isEmpty }
+            XCTAssertTrue(freed, "the one that iCloud has goes")
+            XCTAssertTrue(hasItsPhoto(older, in: store))
+        }
+    }
+
     /// iCloud's copies are found gone (its encrypted data was reset) while the limit measures the files: the photo on the iPhone
     /// is the only one left, so if the limit still takes it, the record says that its loss is to be checked (BACKLOG 290, the
     /// audit's 209). And the photo goes only once a saved log no longer names it: the save fails here, as on a full iPhone, and a
@@ -213,16 +246,11 @@ final class Item140CleanupRaceTests: XCTestCase {
         let name = try XCTUnwrap(event.mediaFilename)
         let measured = TestFlag()
         let hold = TestFlag(true)
-        var passes = 0
         store.mediaMeasuredForTesting = { [switches] in
-            passes += 1
-            if passes == 1 {
-                measured.value = true
-                while hold.value { try? await Task.sleep(nanoseconds: 10_000_000) }
-            } else {   // the first look left the photo for this one, and saved the log: only this one's own save fails
-                store.drainIOForTesting()
-                switches.logSaveFails = true
-            }
+            measured.value = true
+            while hold.value { try? await Task.sleep(nanoseconds: 10_000_000) }
+            store.drainIOForTesting()   // what was saved until now is: only the limit's own save fails
+            switches.logSaveFails = true
         }
         defer {
             hold.value = false

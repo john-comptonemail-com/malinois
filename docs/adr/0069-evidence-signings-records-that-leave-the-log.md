@@ -81,7 +81,8 @@ its ID comes back as another record.
 - What a comparison finds gone and cannot name at once (no key current, or the signing failed) stays owed
   (`EvidenceSigner`'s `unnamedGone`): a pass that certifies a new key names it at once; otherwise a certification that
   succeeds, or the app coming forward with a key (`certifyIfNeeded`, at launch and at each return to the foreground),
-  names it; and an export names it first, in its own signing turn, or is refused.
+  names it; and an export names it first, in its own signing turn, or is refused. **Since 1.18** (2026-12-27) a naming that
+  finds the key gone asks for a new one in the same turn and is signed with it (ADR 0066, "The key").
 
 ### 5. The line in the event log
 
@@ -109,7 +110,8 @@ never by their times, so the phone's clock chooses nothing the limit takes:
 
 - Every new row goes first, whatever its time, and the row an add puts in is never the one its own limit takes.
 - The signer's line goes below every row newer than its statement (`EventStore.add`'s `placedByItsTime`), so it takes
-  no newer row's place.
+  no newer row's place. Since 1.18 the first ten that nobody has read have places of their own, and the oldest other
+  entry goes instead (ADR 0132, decision 6).
 - `EventStore.merged`, which the merge with iCloud, the journal's recovery and the unlock use, keeps the rows it holds
   in place, puts this phone's rows it did not hold first, as given, the newest first, and places another device's
   copies and this phone's signer lines by their time, below every row newer than them. A merge that changes nothing

@@ -4,8 +4,8 @@
 //
 //  BACKLOG 265's group 5, parts 2 and 3 (docs/design/event-log-retention.md; ADR 0114): a full log while an armed
 //  session is live. The live session's first 50 incidents and first 10 status entries, and its newest row, are passed
-//  over while it is live, and not counted as going; the owner's own disarm records ("You (disarm)") go first, before
-//  other devices' copies; and when the limit takes any other record of the live session, the log says so once, on every
+//  over while it is live, and not counted as going; the records that the right PIN marked go no sooner than others (since 1.18,
+//  ADR 0133; until then they went first); and when the limit takes any other record of the live session, the log says so once, on every
 //  tier, and that entry stays while the session is live. Through a real store at the real budgets, with the exact
 //  survivors and the exact total after each add, merge, unlock load and upload's end, and through the engine for its
 //  entry. Written before the change, red at that commit (against compile-only stubs); the tests named as controls pass
@@ -59,80 +59,66 @@ final class Item265FullLogTests: XCTestCase {
         XCTAssertEqual(ids(store, of: older), Set(older.dropFirst(51).map(\.id)), "at most 51 older rows")
     }
 
-    /// -2 and question 4: a long flood on a full log takes the owner's disarm records first, then other devices' copies,
-    /// then flood rows, older ones and its own later photos; no other older row goes. Red: copies, then flood rows, then its
-    /// own photos, the owner's records never. Since 1.17 the flood rows are thinned out together over their time, where the oldest went first
-    /// (BACKLOG 290): each flood's first and last stay longest.
-    func testALongFloodTakesTheOwnersRecordsThenCopiesThenFloodRows() throws {
-        let owners = (0..<30).map { row($0, owner: true) }
-        let copies = (30..<60).map { row($0, copyFrom: "iPad") }
-        let floods = (60..<90).map { row($0, flood: true) }
-        let others = (90..<500).map { row($0) }
-        let store = try makeStore(oldestFirst: owners + copies + floods + others, live: session)
+    /// -2: a long flood on a full log takes the copies beyond the 100 that have places, then flood rows, older ones and its own later photos; no other older
+    /// row goes, those with the right PIN's mark among them. Red: those with the mark went first, though they had been read. Since 1.17 the flood rows are
+    /// thinned out together over their time, where the oldest went first (BACKLOG 290): each flood's first and last stay longest.
+    func testALongFloodTakesTheCopiesBeyondTheirPlacesThenFloodRows() throws {
+        let marked = (0..<30).map { row($0, owner: true) }
+        let copies = (30..<160).map { row($0, copyFrom: "iPad") }
+        let floods = (160..<190).map { row($0, flood: true) }
+        let others = (190..<600).map { row($0) }
+        let store = try makeStore(oldestFirst: marked + copies + floods + others, live: session)
+        XCTAssertEqual(incidents(store).count, 600, "a full log, and nothing over - a control")
         var flood: [Event] = []
         for n in 0..<30 { flood.append(store.add(row(1_000 + n, session: session, flood: true))) }
-        XCTAssertEqual(ids(store, of: owners), [], "the owner's disarm records went first")
-        XCTAssertEqual(ids(store, of: copies), Set(copies.map(\.id)), "the copies still there")
+        XCTAssertEqual(ids(store, of: copies), Set(copies.dropFirst(30).map(\.id)), "the 30 oldest copies went first")
+        XCTAssertEqual(ids(store, of: floods), Set(floods.map(\.id)), "and no flood row")
         for n in 30..<120 { flood.append(store.add(row(1_000 + n, session: session, flood: true))) }
-        XCTAssertEqual(ids(store, of: copies), [], "then the copies")
+        XCTAssertEqual(ids(store, of: copies).count, 100, "the others have their places")
+        XCTAssertEqual(ids(store, of: marked), Set(marked.map(\.id)), "none with the mark went")
         XCTAssertEqual(ids(store, of: others), Set(others.map(\.id)), "no other older row")
-        XCTAssertEqual(ids(store, of: floods).count + ids(store, of: flood).count, 90, "then flood rows alone, sixty of them")
+        XCTAssertEqual(ids(store, of: floods).count + ids(store, of: flood).count, 60, "then flood rows alone")
         XCTAssertTrue(ids(store, of: flood).isSuperset(of: (flood.prefix(50) + flood.suffix(1)).map(\.id)), "its first 50 stay, and its newest")
         XCTAssertTrue(ids(store, of: floods).isSuperset(of: [floods[0].id, floods[29].id]), "and the older flood's ends")
-        XCTAssertLessThan(ids(store, of: floods).count, 20, "thinned out")
-        XCTAssertLessThan(ids(store, of: Array(flood.dropFirst(50))).count, 60, "and so are its own later photos")
-        XCTAssertEqual(incidents(store).count, 500)
+        XCTAssertEqual(incidents(store).count, 600)
     }
 
     // MARK: - Part 2: other devices' copies (question 4)
 
-    /// A control: a copy arriving at a full log whose only owner row is the newest, which the limit never takes: an older
-    /// copy goes in its place.
-    func testAnArrivingCopyTakesAnOlderCopyWhenTheOnlyOwnerRowIsTheNewest() throws {
-        let olderCopies = (0..<10).map { row($0, copyFrom: "iPad") }
-        let own = (10..<499).map { row($0) }
-        let newestOwner = row(499, owner: true)
-        let store = try makeStore(oldestFirst: olderCopies + own + [newestOwner])
+    /// A copy arriving at a full log whose 100 places are taken: an older copy goes in its place, and nothing of this phone's.
+    func testAnArrivingCopyTakesAnOlderCopysPlace() throws {
+        let copies = (0..<100).map { row($0, copyFrom: "iPad") }
+        let own = (100..<600).map { row($0, owner: $0 == 599) }
+        let store = try makeStore(oldestFirst: copies + own)
         let arriving = row(2_000, copyFrom: "iPad")
         store.merge([arriving])
-        XCTAssertEqual(incidents(store).count, 500)
+        XCTAssertEqual(incidents(store).count, 600)
         XCTAssertNotNil(store.events.first { $0.id == arriving.id }, "the arriving copy stays")
-        XCTAssertNil(store.events.first { $0.id == olderCopies[0].id }, "the oldest copy went")
-        XCTAssertNotNil(store.events.first { $0.id == newestOwner.id })
+        XCTAssertEqual(ids(store, of: copies), Set(copies.dropFirst().map(\.id)), "the oldest copy went")
+        XCTAssertEqual(ids(store, of: own).count, 500)
     }
 
-    /// Question 4: 500 incidents of this phone's, 200 of them the owner's: an arriving copy stays and the oldest owner
-    /// record goes. Red: the copy was taken as it arrived.
-    func testAnArrivingCopyStaysWhileTheLogHasOwnerRecordsToGive() throws {
-        let rows = (0..<500).map { row($0, owner: $0 % 5 < 2) }   // 200 owner rows among them
+    /// Question 4, as it is since 1.18 (ADR 0133): 500 incidents of this phone's, 200 of them with the right PIN's mark, and read: an arriving copy has a
+    /// place of its own and takes none of them. Red: the oldest with the mark went.
+    func testAnArrivingCopyTakesNoneOfThoseWithTheMark() throws {
+        let rows = (0..<500).map { row($0, owner: $0 % 5 < 2) }   // 200 of them with the mark
         let store = try makeStore(oldestFirst: rows)
         let arriving = row(2_000, copyFrom: "iPad")
         store.merge([arriving])
-        XCTAssertEqual(incidents(store).count, 500)
         XCTAssertNotNil(store.events.first { $0.id == arriving.id }, "the copy stays")
-        XCTAssertNil(store.events.first { $0.id == rows[0].id }, "the oldest owner record went")
+        XCTAssertEqual(ids(store, of: rows), Set(rows.map(\.id)), "and so does every row")
     }
 
-    /// A control: with no owner records, the arriving copy goes first, as before.
-    func testWithNoOwnerRecordsTheArrivingCopyGoesFirst() throws {
-        let rows = (0..<500).map { row($0) }
-        let store = try makeStore(oldestFirst: rows)
-        let arriving = row(2_000, copyFrom: "iPad")
-        store.merge([arriving])
-        XCTAssertNil(store.events.first { $0.id == arriving.id })
-        XCTAssertEqual(ids(store, of: rows), Set(rows.map(\.id)))
-    }
-
-    /// "You (disarm)" records go before any other incident of this phone's, oldest first, whatever their upload state.
-    /// Red: by their class, the synced rows first.
-    func testTheOwnersDisarmRecordsGoFirst() throws {
-        let synced = (0..<300).map { row($0) }
-        let owners = (300..<500).map { row($0, owner: true, synced: false) }
-        let store = try makeStore(oldestFirst: synced + owners)
+    /// Records with the right PIN's mark go as any other of this phone's do: here the two oldest of those that iCloud has or that were read, which have none.
+    /// Red: the two oldest with the mark.
+    func testRecordsWithTheMarkCountLikeAnyOther() throws {
+        let older = (0..<300).map { row($0) }
+        let marked = (300..<500).map { row($0, owner: true, synced: false) }
+        let store = try makeStore(oldestFirst: older + marked)
         store.add(row(2_000))
         store.add(row(2_001))
-        XCTAssertEqual(ids(store, of: synced), Set(synced.map(\.id)), "no synced row went")
-        XCTAssertEqual(ids(store, of: owners), Set(owners.dropFirst(2).map(\.id)), "the two oldest owner records went")
+        XCTAssertEqual(ids(store, of: older), Set(older.dropFirst(2).map(\.id)), "the two oldest")
+        XCTAssertEqual(ids(store, of: marked), Set(marked.map(\.id)), "none with the mark")
     }
 
     // MARK: - Part 2: the rule at each path, and its controls
@@ -194,6 +180,44 @@ final class Item265FullLogTests: XCTestCase {
         store.endUpload(first[10].id)
     }
 
+    /// A full log that somebody has read. What is in iCloud too goes first, the oldest of it, before an older event that is on this iPhone alone. Once nothing else
+    /// is left that goes too. Red: the oldest went, wherever it was.
+    func testWhatWasReadAndIsInICloudGoesBeforeWhatIsOnlyHere() throws {
+        let only = (0..<10).map { row($0, synced: false) }, both = (10..<500).map { row($0) }
+        let store = try makeStore(oldestFirst: only + both)
+        for n in 0..<3 { store.add(row(1_000 + n)) }
+        XCTAssertEqual(ids(store, of: only), Set(only.map(\.id)), "only here")
+        XCTAssertEqual(ids(store, of: both), Set(both.dropFirst(3).map(\.id)), "the three oldest that iCloud has")
+        let unread = EventStore.EvictionRow(id: UUID(), isSynced: true), read = EventStore.EvictionRow(id: UUID(), isRead: true)
+        let newest = EventStore.EvictionRow(id: UUID())
+        XCTAssertEqual(EventStore.countEvictionOrder(events: [newest, unread, read], incidentCap: 1, auditCap: 0), [read.id, unread.id], "of the others the oldest, as before")
+    }
+
+    /// The night filled the log by itself, and its owner lifts the phone while a photo is still being sent: the limit waits for that upload. The right PIN ends the
+    /// armed session, and then the upload ends. The night's first events are there all the same as the log is opened, and stay until the next arming.
+    /// Red: the first one went in that moment.
+    func testTheNightsFirstEventsStayWhereTheLimitWaitedPastTheDisarm() throws {
+        let store = try makeStore(oldestFirst: []), armed = row(0, kind: "armed")
+        store.armedSessionForNewEvents = { armed.id.uuidString }
+        store.add(armed)
+        let night = (1...500).map { row($0, session: armed.id.uuidString) }
+        night.forEach { store.add($0) }
+        store.beginUpload(night[499].id)
+        store.add(row(501, session: armed.id.uuidString))
+        XCTAssertEqual(incidents(store).count, 501, "the limit waits for the upload - a control")
+        store.add(row(502, session: armed.id.uuidString, kind: "disarmed"))
+        store.armedSessionForNewEvents = { Event.noArmedSession }
+        store.endUpload(night[499].id)
+        XCTAssertEqual(incidents(store).count, 500, "it looks again - a control")
+        XCTAssertEqual(ids(store, of: Array(night.prefix(50))), Set(night.prefix(50).map(\.id)), "the first fifty")
+        XCTAssertFalse(store.events.contains { $0.id == night[50].id }, "the next went")
+        let next = row(600, kind: "armed")
+        store.add(next)
+        store.armedSessionForNewEvents = { next.id.uuidString }
+        store.add(row(601, session: next.id.uuidString))
+        XCTAssertFalse(store.events.contains { $0.id == night[0].id }, "armed again, they go in their turn")
+    }
+
     /// One of the session's first status entries whose upload runs is passed over as an incident is: the status budget is
     /// met by another entry while that upload runs. A guard (the follow-up look's gpt6.2-astra-7).
     func testAFirstStatusEntryWhoseUploadRunsDoesNotHoldItsBudgetOver() throws {
@@ -239,7 +263,7 @@ final class Item265FullLogTests: XCTestCase {
         XCTAssertNil(store.events.first { $0.id == ended[0].id })
     }
 
-    /// A control: disarmed, the order is today's but for owner records: flood rows first, since 1.17 one with the closest neighbours, and neither end.
+    /// A control: disarmed, the order is the same: flood rows first, since 1.17 one with the closest neighbours, and neither end.
     func testDisarmedTheOrderIsTodays() throws {
         let synced = (0..<400).map { row($0) }
         let floods = (400..<500).map { row($0, flood: true) }
@@ -252,10 +276,10 @@ final class Item265FullLogTests: XCTestCase {
 
     // MARK: - Part 2 (c): the entry (mythos-2, -8)
 
-    /// Steady taps, under the flood bar, on the free tier: the visit's first 50 records remain to the end, and once its
+    /// Steady taps, under the flood bar: the visit's first 50 records remain to the end, and once its
     /// own later records go the log says so once, naming the session. Red: its first records went, and nothing was said.
-    func testAVisitsFirstFiftyRemainAndTheLogSaysSoOnTheFreeTier() async throws {
-        let rig = try await armedRig(pro: false)
+    func testAVisitsFirstFiftyRemainAndTheLogSaysSo() async throws {
+        let rig = try await armedRig()
         let visit = (0..<500).map { row($0, session: rig.session) }
         rig.store.merge(Array(visit.reversed()))   // the visit so far: its records, the newest first
         for n in 0..<10 { rig.store.add(row(2_000 + n, session: rig.session)) }
@@ -273,10 +297,10 @@ final class Item265FullLogTests: XCTestCase {
         XCTAssertEqual(entriesNow5.count, 1, "once a session")
     }
 
-    /// The same on Pro, with records iCloud has: the entry, which Pro's own entry for records not uploaded is not. Red:
+    /// The same with records iCloud has: this entry, and not the one for records that were not uploaded. Red:
     /// none.
     func testTheEntryOnPro() async throws {
-        let rig = try await armedRig(pro: true)
+        let rig = try await armedRig()
         let visit = (0..<500).map { row($0, session: rig.session) }
         rig.store.merge(Array(visit.reversed()))
         rig.store.add(row(2_000, session: rig.session))
@@ -287,7 +311,7 @@ final class Item265FullLogTests: XCTestCase {
     /// The entry is left out of the restart's estimate of when monitoring last ran: a report replayed later says nothing
     /// of that. Red: counted.
     func testTheEntryIsLeftOutOfTheRestartsEstimate() async throws {
-        let rig = try await armedRig(pro: false)
+        let rig = try await armedRig()
         let later = Date().addingTimeInterval(600)   // a report replayed at a later launch
         var entry = Event(startDate: later, endDate: later, triggeredSensors: [], cloudSyncState: .pending,
                           stateChange: Event.sessionRecordsRemovedKind)
@@ -297,14 +321,31 @@ final class Item265FullLogTests: XCTestCase {
         XCTAssertLessThan(newest, later, "not the entry's time")
     }
 
+    /// So is the summary of the times off the screen that a later start writes for an armed session that was cut off: it is written long after
+    /// monitoring ended. The one that a disarm writes counts, since monitoring ran until then. A guard.
+    func testTheSummaryThatALaterStartWritesIsLeftOutOfTheRestartsEstimate() async throws {
+        let rig = try await armedRig()
+        let later = Date().addingTimeInterval(600)
+        func summary(_ kind: String) -> Event {
+            var entry = Event(startDate: later, endDate: later, triggeredSensors: [], cloudSyncState: .pending, stateChange: kind)
+            entry.armedSession = rig.session
+            return entry
+        }
+        rig.store.add(summary("timeAwayBeforeStop.9.3840"))
+        let newest = try XCTUnwrap(rig.engine.armedSessionsNewestRecord(rig.session), "the armed entry's time")
+        XCTAssertLessThan(newest, later, "a later start's: not its time")
+        rig.store.add(summary("timeAway.9.3840"))
+        XCTAssertEqual(rig.engine.armedSessionsNewestRecord(rig.session), later, "a disarm's: its time")
+    }
+
     // MARK: - Part 3: this phone's status entries (M13 with S1, ruling (4))
 
     /// Armed with Guided Access off, 60 trips to the background and back on a full status budget: the "armed" entry and
     /// the session's first lapses remain, older entries going first; the entry once its own later entries went, still
-    /// there after 40 more trips. Red: "armed" gone, and no entry on the free tier.
+    /// there after 40 more trips. Red: "armed" gone, and no entry.
     func testTripsToTheBackgroundKeepTheArmedEntryAndTheFirstLapses() async throws {
         let older = (0..<100).map { row($0, kind: "motionStalled") }
-        let rig = try await armedRig(pro: false, oldestFirst: older)
+        let rig = try await armedRig(oldestFirst: older)
         // The five lapses an armed session records (BACKLOG 265's group 6, part 7), then other status entries of the
         // session in place of later lapses, which write nothing past the fifth.
         for _ in 0..<5 { await tripToTheBackground(rig) }
@@ -333,7 +374,7 @@ final class Item265FullLogTests: XCTestCase {
     func testDisarmedSettingsChangesGoOldestFirst() async throws {
         let older = (0..<100).map { row($0, kind: "motionStalled") }
         let store = try makeStore(oldestFirst: older)
-        let engine = makeEngine(store: store, pro: false)
+        let engine = makeEngine(store: store)
         for n in 0..<100 {
             engine.settings.jammingResponse = n % 2 == 1
             engine.recordProtectionChanges()
@@ -349,20 +390,18 @@ final class Item265FullLogTests: XCTestCase {
     // MARK: - The pure rule
 
     /// The order, one fixture a pass: the live session's pinned rows and the newest are passed over and not counted as
-    /// going; the owner's disarm records go first, then copies, flood rows, synced rows and the rest. Red: pinned rows
-    /// taken as any other, the owner's records by their class.
+    /// going; copies beyond their places go first, then flood rows, synced rows and the rest. Red: pinned rows
+    /// taken as any other.
     func testThePureOrder() {
         typealias Row = EventStore.EvictionRow
         let newest = Row(id: UUID()), a = Row(id: UUID(), isSynced: true), b = Row(id: UUID(), isSynced: true)
         let pinned1 = Row(id: UUID(), isSynced: true, pinned: true), pinned2 = Row(id: UUID(), isSynced: true, pinned: true)
         XCTAssertEqual(EventStore.countEvictionOrder(events: [newest, a, b, pinned1, pinned2], incidentCap: 3, auditCap: 100),
                        [b.id, a.id], "the oldest unpinned rows, the pinned ones not counted as going")
-        let copy = Row(id: UUID(), isSynced: true, isMirrored: true), owner = Row(id: UUID(), isOwnerDisarm: true)
-        let floodRow = Row(id: UUID(), isFlood: true)
-        XCTAssertEqual(EventStore.countEvictionOrder(events: [newest, owner, floodRow, copy, a], incidentCap: 4, auditCap: 100),
-                       [owner.id], "the owner's record before an older copy")
-        XCTAssertEqual(EventStore.countEvictionOrder(events: [newest, owner, floodRow, copy, a], incidentCap: 2, auditCap: 100),
-                       [owner.id, copy.id, floodRow.id])
+        let copy = Row(id: UUID(), isSynced: true, isMirrored: true), floodRow = Row(id: UUID(), isFlood: true)
+        for (cap, gone) in [(3, [copy.id]), (2, [copy.id, floodRow.id]), (1, [copy.id, floodRow.id, a.id])] {
+            XCTAssertEqual(EventStore.countEvictionOrder(events: [newest, floodRow, copy, a], incidentCap: cap, auditCap: 100, mirroredIncidentCap: 0), gone, "\(cap)")
+        }
         let status = Row(id: UUID(), isAudit: true), pinnedStatus = Row(id: UUID(), isAudit: true, pinned: true)
         XCTAssertEqual(EventStore.countEvictionOrder(events: [Row(id: UUID(), isAudit: true), status, pinnedStatus],
                                                      incidentCap: 500, auditCap: 1), [status.id], "status entries too")
@@ -391,7 +430,7 @@ final class Item265FullLogTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// A row of this phone's, the `n`th oldest: an incident (a flood's when `flood`, the owner's when `owner`), or a status
+    /// A row of this phone's, the `n`th oldest: an incident (a flood's when `flood`, with the right PIN's mark when `owner`), or a status
     /// entry of `kind`, naming `session`; another device's copy when `copyFrom` names one.
     private func row(_ n: Int, session: String = Event.noArmedSession, kind: String? = nil, flood: Bool = false,
                      owner: Bool = false, synced: Bool = true, copyFrom device: String? = nil) -> Event {
@@ -409,6 +448,8 @@ final class Item265FullLogTests: XCTestCase {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let log = root.appendingPathComponent("events.json")
         try JSONEncoder().encode(Array(rows.reversed())).write(to: log)
+        // Somebody has read them all; without this note nothing counts as read (ADR 0140).
+        try JSONEncoder().encode(rows.reversed().map(\.id)).write(to: root.appendingPathComponent(EventStore.seenFileName))
         return log
     }
 
@@ -432,7 +473,7 @@ final class Item265FullLogTests: XCTestCase {
         Set(rows.map(\.id)).intersection(store.events.map(\.id))
     }
 
-    private func makeEngine(store: EventStore, pro: Bool) -> MonitoringEngine {
+    private func makeEngine(store: EventStore) -> MonitoringEngine {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
@@ -441,7 +482,6 @@ final class Item265FullLogTests: XCTestCase {
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }
         return TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud, camera: FakeCamera(),
-                                                    entitlements: ProEntitlements(resolvedAs: pro ? .trial : .free),
                                                     timing: EngineCharacterizationTests.fastTiming))
     }
 
@@ -452,13 +492,13 @@ final class Item265FullLogTests: XCTestCase {
     }
 
     /// An engine armed as the owner arms it, Guided Access off, on a log of `oldestFirst`.
-    private func armedRig(pro: Bool, oldestFirst rows: [Event] = []) async throws -> ArmedRig {
+    private func armedRig(oldestFirst rows: [Event] = []) async throws -> ArmedRig {
         let store = try makeStore(oldestFirst: rows)
-        let engine = makeEngine(store: store, pro: pro)
+        let engine = makeEngine(store: store)
         engine.simulateGuidedAccessForTesting(on: false)
         engine.outputVolumeForTesting = { 1.0 }
         engine.devicePasscodeMissingForTesting = false
-        try await Task.sleep(nanoseconds: 100_000_000)   // the Pro check's answer: the engine hears the limit's removals
+        try await Task.sleep(nanoseconds: 100_000_000)   // the start's own step: the engine hears the limit's removals
         engine.beginArming()
         engine.confirmGuidedAccessAndStartGrace()
         let reached7 = await Item265Rig.waitUntil(timeout: 5) { engine.state == .armed }

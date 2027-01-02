@@ -112,7 +112,7 @@ final class Item290MotionReadingsTests: XCTestCase {
     /// The countdown, as laid out, shows the line. A guard: `testTheLineStopsNoArm` reads the list, not the screen.
     func testTheCountdownShowsTheLine() async throws {
         let phone = phone(countdown: 60)
-        let screen = try layOut(ArmingView().environmentObject(phone.engine).environmentObject(phone.entitlements)
+        let screen = try layOut(ArmingView().environmentObject(phone.engine)
             .environmentObject(phone.settings))
         defer { screen.close() }
         phone.engine.beginArming()
@@ -136,7 +136,7 @@ final class Item290MotionReadingsTests: XCTestCase {
         let motion = try XCTUnwrap(phone.engine.motionMonitorForTesting, "the Motion tripwire - a control")
         var uptime: TimeInterval = 1_000
         motion.uptimeForTesting = { uptime }
-        let screen = try layOut(ArmingView().environmentObject(phone.engine).environmentObject(phone.entitlements)
+        let screen = try layOut(ArmingView().environmentObject(phone.engine)
             .environmentObject(phone.settings))
         defer { screen.close() }
         phone.engine.beginArming()

@@ -240,7 +240,6 @@ final class Item250RoundD3Tests: XCTestCase {
             ?? CloudEnrollment(file: Self.rigEnrollmentFile(), authenticate: { _ in true }))
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming, thermalState: { .nominal }))
         engine.simulateConnectivityForTesting(online: true)
         return Rig(engine: engine, store: store, cloud: cloud)
@@ -255,7 +254,7 @@ final class Item250RoundD3Tests: XCTestCase {
     private func verifiedEnrollment(_ account: String) async throws -> CloudEnrollment {
         let enrollment = CloudEnrollment(file: Self.rigEnrollmentFile(), authenticate: { _ in true })
         let verified = await enrollment.enroll(account: account, resolve: { account })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return enrollment
     }
 

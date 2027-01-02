@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Independent Review of Malinois 1.14 (92) — Gemini 4 Neon
 
 - **Reviewer / model:** Gemini 4 Neon (`gemini-4-neon`)

@@ -112,10 +112,10 @@ final class Item265DamagedEnrollmentTests: XCTestCase {
 
     /// Home's paused line points to the notice while the file is damaged. Red: "iCloud is paused. Verify iCloud access…".
     func testHomesPausedLinePointsToTheNotice() {
-        XCTAssertEqual(HomeView.iCloudPauseLine(proActive: true, backupOn: true, verified: false, newEventsBound: false,
+        XCTAssertEqual(HomeView.iCloudPauseLine(backupOn: true, verified: false, newEventsBound: false,
                                                 cloudUnavailable: false, enrollmentDamaged: true),
                        CloudEnrollment.damagedRecordLine)
-        XCTAssertEqual(HomeView.iCloudPauseLine(proActive: true, backupOn: true, verified: false, newEventsBound: false,
+        XCTAssertEqual(HomeView.iCloudPauseLine(backupOn: true, verified: false, newEventsBound: false,
                                                 cloudUnavailable: false), HomeView.iCloudPausedNotice, "control")
     }
 

@@ -42,7 +42,7 @@ final class Item52HeartbeatTests: XCTestCase {
     }
 
     /// `thermal`: iOS's answer, injected so a hot Mac cannot flake the beat's temperature (item 38's rig).
-    private func makeRig(pro: Bool = true, timing: EngineTiming = Item52HeartbeatTests.beatTiming,
+    private func makeRig(timing: EngineTiming = Item52HeartbeatTests.beatTiming,
                          thermal: @escaping @MainActor () -> ProcessInfo.ThermalState = { .nominal }) -> Rig {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
@@ -51,7 +51,6 @@ final class Item52HeartbeatTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: pro ? .trial : .free),
                                                           timing: timing, thermalState: thermal))
         engine.simulateConnectivityForTesting(online: true)
         return Rig(engine: engine, store: store)
@@ -131,13 +130,6 @@ final class Item52HeartbeatTests: XCTestCase {
         XCTAssertNil(CloudExfiltrator.makeBeatRecords(beat).first?.encryptedValues["thermalState"])
     }
 
-    /// A beat goes out only on a Pro session, and only online.
-    func testABeatGoesOutOnlyOnProAndOnline() {
-        XCTAssertTrue(Heartbeat.beatAllowed(sessionPro: true, online: true))
-        XCTAssertFalse(Heartbeat.beatAllowed(sessionPro: false, online: true), "the free tier has no heartbeat")
-        XCTAssertFalse(Heartbeat.beatAllowed(sessionPro: true, online: false), "offline: dropped, never sent late")
-    }
-
     // MARK: - The engine
 
     /// Going live sends the first beat at once, for the session of the watch's "armed" record;
@@ -208,29 +200,17 @@ final class Item52HeartbeatTests: XCTestCase {
         rig.engine.disarm()
     }
 
-    /// The free tier sends no beats.
-    func testTheFreeTierSendsNoBeats() {
-        let rig = makeRig(pro: false)
-        var beats: [HeartbeatBeat] = []
-        rig.engine.beatSendForTesting = { beat in beats.append(beat); return true }
-        arm(rig)
-        pump(until: { false }, timeout: 0.5)
-        XCTAssertTrue(beats.isEmpty)
-        rig.engine.disarm()
-    }
-
     // MARK: - The reader
 
-    /// "Last heard from" shows on an arm record from another phone, on Pro, and nowhere else.
-    func testTheRowShowsOnlyOnAnotherPhonesArmRecordOnPro() {
+    /// "Last heard from" shows on an arm record from another phone, and nowhere else.
+    func testTheRowShowsOnlyOnAnotherPhonesArmRecord() {
         func record(_ kind: String, from device: String?) -> Event {
             Event(startDate: Date(), endDate: Date(), triggeredSensors: [], cloudSyncState: .synced,
                   stateChange: kind, sourceDevice: device)
         }
-        XCTAssertTrue(Heartbeat.showsLastHeard(for: record("armed", from: "iPhone Air"), pro: true, setAside: false))
-        XCTAssertFalse(Heartbeat.showsLastHeard(for: record("armed", from: nil), pro: true, setAside: false), "this phone's own watch")
-        XCTAssertFalse(Heartbeat.showsLastHeard(for: record("disarmed", from: "iPhone Air"), pro: true, setAside: false))
-        XCTAssertFalse(Heartbeat.showsLastHeard(for: record("armed", from: "iPhone Air"), pro: false, setAside: false))
+        XCTAssertTrue(Heartbeat.showsLastHeard(for: record("armed", from: "iPhone Air"), setAside: false))
+        XCTAssertFalse(Heartbeat.showsLastHeard(for: record("armed", from: nil), setAside: false), "this phone's own watch")
+        XCTAssertFalse(Heartbeat.showsLastHeard(for: record("disarmed", from: "iPhone Air"), setAside: false))
     }
 
     /// The row says when, in the Event Log's own date words, or plainly why it cannot.

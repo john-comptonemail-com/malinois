@@ -28,6 +28,8 @@ import XCTest
 
 @MainActor
 final class Item276FileCopiesTests: XCTestCase {
+    private static let nothingDeleted =
+        "Nothing was deleted. The last 30 days always stay. If iCloud is full, make room in iOS Settings → your name → iCloud."
     private static let recordSynced = "Record synced"
     private static let copyNotKnown = "The storage cap removed the local full capture. It isn't known whether iCloud has a copy."
     private static let lossLine = "The storage cap removed the local full capture. No copy is available in iCloud."
@@ -50,7 +52,8 @@ final class Item276FileCopiesTests: XCTestCase {
 
     /// Mythos's case: a receiving phone with 100 records of its own, the first 15 copies of another phone's handling and
     /// then 400 sustained-activity copies of it, a 500-incident budget: 15 must go. The 15 oldest sustained-activity
-    /// copies go, and the handling's first copies stay. Red: the first copies, the oldest, went.
+    /// copies go, and the handling's first copies stay. Red: the first copies, the oldest, went. Asked with none of the places that copies have since
+    /// 1.18 (ADR 0133), as the next one: what is beyond them.
     func testAnotherDevicesSustainedActivityCopiesGoBeforeItsOtherCopies() {
         let first = (0..<15).map { _ in UUID() }      // oldest
         let floods = (0..<400).map { _ in UUID() }    // in time order
@@ -58,29 +61,29 @@ final class Item276FileCopiesTests: XCTestCase {
         let rows: [EventStore.EvictionRow] = own.reversed().map { .init(id: $0, isSynced: true) }
             + floods.reversed().map { .init(id: $0, isFlood: true, isSynced: true, isMirrored: true) }
             + first.reversed().map { .init(id: $0, isSynced: true, isMirrored: true) }
-        let taken = EventStore.countEvictionOrder(events: rows, incidentCap: 500, auditCap: 100)
+        let taken = EventStore.countEvictionOrder(events: rows, incidentCap: 500, auditCap: 100, mirroredIncidentCap: 0)
         XCTAssertEqual(Set(taken), Set(floods.prefix(15)), "the 15 oldest sustained-activity copies")
         XCTAssertTrue(Set(taken).isDisjoint(with: first), "the handling's first copies stay")
     }
 
-    /// The owner's own disarm records still go first, then another device's sustained-activity copy, before its older
-    /// ordinary copy; another device's status entry keeps to its own budget. Red: the older ordinary copy went second.
-    func testTheOwnersDisarmRecordsGoFirstThenTheSustainedActivityCopies() {
-        let disarm = UUID(), floodCopy = UUID(), copy = UUID(), mine = UUID(), status = UUID()
+    /// Another device's sustained-activity copy goes first, then its older ordinary copy, and this phone's own, older still, stays; another device's status
+    /// entry keeps to its own budget. Red: the older ordinary copy went first.
+    func testTheSustainedActivityCopiesGoBeforeTheOthersAndBothBeforeItsOwn() {
+        let older = UUID(), floodCopy = UUID(), copy = UUID(), mine = UUID(), status = UUID()
         let rows: [EventStore.EvictionRow] = [   // newest first
             .init(id: mine),
             .init(id: status, isAudit: true, isMirrored: true),
             .init(id: floodCopy, isFlood: true, isSynced: true, isMirrored: true),
             .init(id: copy, isSynced: true, isMirrored: true),
-            .init(id: disarm, isOwnerDisarm: true),
+            .init(id: older, isSynced: true),
         ]
-        XCTAssertEqual(EventStore.countEvictionOrder(events: rows, incidentCap: 2, auditCap: 100, mirroredAuditCap: 100),
-                       [disarm, floodCopy])
+        XCTAssertEqual(EventStore.countEvictionOrder(events: rows, incidentCap: 2, auditCap: 100, mirroredIncidentCap: 0, mirroredAuditCap: 100),
+                       [floodCopy, copy])
     }
 
     /// Through the store, as another device's copies arrive from iCloud: that phone's sustained-activity capture, which
     /// its engine marks with a count of one, goes before its older ordinary copy on a full log (gpt6.3-astra's mutation 1
-    /// on d380c16: the two tests above give the rule rows already sorted into kinds).
+    /// on d380c16: the two tests above give the rule rows already sorted into kinds). Its 100 newer copies have the places for copies.
     func testAnotherDevicesSustainedActivityCopyWithACountOfOneGoesFirstInTheStore() throws {
         let store = EventStore()
         addTeardownBlock { @MainActor in store.drainIOForTesting() }
@@ -90,6 +93,10 @@ final class Item276FileCopiesTests: XCTestCase {
         let sustained = try mirrored(Event(startDate: base.addingTimeInterval(60), endDate: base.addingTimeInterval(60),
                                            triggeredSensors: [.motion], sustainedCount: 1))
         XCTAssertEqual(sustained.sustainedCount, 1, "the count as the record carries it")
+        store.merge(try (0..<EventStore.maxMirroredIncidentEvents).map { n in
+            let at = base.addingTimeInterval(80_000 + TimeInterval(n))
+            return try mirrored(Event(startDate: at, endDate: at, triggeredSensors: [.motion]))
+        })
         store.merge([copy, sustained])
         XCTAssertTrue(store.events.contains { $0.id == copy.id }, "the older ordinary copy stayed")
         XCTAssertFalse(store.events.contains { $0.id == sustained.id }, "the sustained-activity copy went")
@@ -237,7 +244,7 @@ final class Item276FileCopiesTests: XCTestCase {
         copy.filesStayOnThisPhone = true
         rig.store.merge([copy])
         for event in [own, copy] {
-            let row = try shownOnScreen(EventRow(event: event).environmentObject(rig.entitlements)).shown
+            let row = try shownOnScreen(EventRow(event: event)).shown
             XCTAssertTrue(row.contains(Self.recordSynced), "the row: \(row)")
             XCTAssertFalse(row.contains("iCloud synced"), "the row: \(row)")
             let screen = try shownOnScreen(detail(event, rig)).shown
@@ -262,7 +269,7 @@ final class Item276FileCopiesTests: XCTestCase {
         rig.store.add(ordinary)
         for (event, aside, tint) in [(marked, false, "Badge tint: grey"), (ordinary, false, "Badge tint: green"),
                                      (setAside, true, "Badge tint: grey")] {
-            let row = try shownOnScreen(EventRow(event: event, setAside: aside).environmentObject(rig.entitlements)).shown
+            let row = try shownOnScreen(EventRow(event: event, setAside: aside)).shown
             XCTAssertTrue(row.contains(tint), "the row: \(row)")
             let screen = try shownOnScreen(detail(event, rig, setAside: aside)).shown
             XCTAssertTrue(screen.contains(tint), "the screen: \(screen)")
@@ -341,7 +348,7 @@ final class Item276FileCopiesTests: XCTestCase {
         let result = await rig.engine.freeUpICloudSpace(monthsOld: 6)
         XCTAssertEqual(result.eventsDeleted, 0, "nothing deleted now")
         XCTAssertEqual(purgeEntries(rig.store), [], "no entry")
-        XCTAssertEqual(SettingsChanges.purgeNote(result), "Deleted full media from 0 event(s).")
+        XCTAssertEqual(SettingsChanges.purgeNote(result), Self.nothingDeleted)
     }
 
     /// Two events looked at, two files of one deleted and the other's already gone: the entry and Settings count 1.
@@ -573,22 +580,18 @@ final class Item276FileCopiesTests: XCTestCase {
     // MARK: - Q4 (b): a removal whose iCloud check is owed
 
     /// The approved line: a removal whose iCloud check is owed says that iCloud's copy is not known, with a thumbnail
-    /// whose picture shows and without one, on Pro and off it; on Pro the download stays offered. Red: nothing said.
-    /// (gpt6.3-astra's mutation 4 on d380c16: the line was checked with a thumbnail that drew nothing, on Pro alone.)
+    /// whose picture shows and without one; the download stays offered. Red: nothing said.
     func testARemovalWhoseCheckIsOwedSaysICloudsCopyIsNotKnown() throws {
-        for status in [ProEntitlements.Status.trial, .free] {
-            let rig = screenRig(status: status)
-            for thumbnail in [try Self.picture(), nil] {
-                var event = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch], thumbnailData: thumbnail,
-                                  primaryCamera: "front", cloudSyncState: .synced)
-                event.mediaDiscardUnchecked = true
-                rig.store.add(event)
-                let shown = try shownOnScreen(detail(event, rig)).shown
-                let pro = status == .trial
-                XCTAssertTrue(shown.contains(Self.copyNotKnown), "Pro \(pro), thumbnail \(thumbnail != nil): \(shown)")
-                XCTAssertEqual(shown.contains(Self.download), pro, "the download offered on Pro only: \(shown)")
-                XCTAssertFalse(shown.contains(Self.lossLine), "no loss is claimed: \(shown)")
-            }
+        let rig = screenRig()
+        for thumbnail in [try Self.picture(), nil] {
+            var event = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch], thumbnailData: thumbnail,
+                              primaryCamera: "front", cloudSyncState: .synced)
+            event.mediaDiscardUnchecked = true
+            rig.store.add(event)
+            let shown = try shownOnScreen(detail(event, rig)).shown
+            XCTAssertTrue(shown.contains(Self.copyNotKnown), "thumbnail \(thumbnail != nil): \(shown)")
+            XCTAssertTrue(shown.contains(Self.download), "the download offered: \(shown)")
+            XCTAssertFalse(shown.contains(Self.lossLine), "no loss is claimed: \(shown)")
         }
     }
 
@@ -792,24 +795,21 @@ final class Item276FileCopiesTests: XCTestCase {
     private struct Rig {
         let store: EventStore
         let engine: MonitoringEngine
-        let entitlements: ProEntitlements
     }
 
-    /// A store and an engine for the screens and the download, on Pro unless given another status.
-    private func screenRig(status: ProEntitlements.Status = .trial) -> Rig {
+    /// A store and an engine for the screens and the download.
+    private func screenRig() -> Rig {
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: status)
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
         addTeardownBlock { @MainActor in store.drainIOForTesting() }
-        return Rig(store: store, engine: engine, entitlements: entitlements)
+        return Rig(store: store, engine: engine)
     }
 
     private func detail(_ event: Event, _ rig: Rig, setAside: Bool = false) -> some View {
         NavigationStack { EventDetailView(event: event, setAside: setAside) }
-            .environmentObject(rig.store).environmentObject(rig.engine).environmentObject(rig.entitlements)
+            .environmentObject(rig.store).environmentObject(rig.engine)
     }
 
     /// The engine on Pro with Manual retention, iCloud's side stood in for: `ids` events older than any period, each
@@ -825,12 +825,11 @@ final class Item276FileCopiesTests: XCTestCase {
             mediaEvents: { _, type in (type == CloudExfiltrator.metaRecordTypeV2 ? ids : [], true) },
             beatRecords: { _, _ in [:] },
             delete: { records in await answer(records) })
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         addTeardownBlock { @MainActor in store.drainIOForTesting() }
-        return Rig(store: store, engine: engine, entitlements: entitlements)
+        return Rig(store: store, engine: engine)
     }
 
     /// The log's "Free up iCloud space" entries: every status entry whose kind begins as that entry's kind does, whatever

@@ -22,17 +22,20 @@ final class Item290AppOnScreen {
     private let window: UIWindow
     private let screen: UIView
 
-    init(_ phone: Item265Phone) throws {
+    convenience init(_ phone: Item265Phone) throws {
+        try self.init(phone.engine, phone.store)
+    }
+
+    init(_ engine: MonitoringEngine, _ store: EventStore) throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
                                   "the test host has no window scene")
         window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: CGSize(width: 402, height: 874))
         let root = RootView()
-            .environmentObject(phone.engine)
-            .environmentObject(phone.settings)
-            .environmentObject(phone.cloud)
-            .environmentObject(phone.store)
-            .environmentObject(phone.entitlements)
+            .environmentObject(engine)
+            .environmentObject(engine.settings)
+            .environmentObject(engine.cloud)
+            .environmentObject(store)
             .environmentObject(CameraController())   // as the app hands its screens one (the armed screen's REC badge reads it)
         let host = UIHostingController(rootView: SteppedScene(steps: steps, content: root)
             .environment(\.onScreenRecorder, recorder))
@@ -68,7 +71,20 @@ final class Item290AppOnScreen {
         await step(through: [.active], file: file, line: line)
     }
 
+    /// Away and back with nothing drawn between: as when the main thread is busy meanwhile.
+    func awayAndBackUndrawn(only phases: [ScenePhase] = [.inactive, .background, .inactive, .active]) {
+        for phase in phases {
+            let old = steps.phase
+            steps.phase = phase
+            IOSNotices.send(phase, after: old)
+        }
+    }
+
+    /// Its contents go first: iOS 18 can keep a closed window's screen for a while, and `RootView` in it would still hear iOS's notices. With its own engine it then took the
+    /// re-arm that a later test's mark says is owed, since all engines of a run share the settings (iOS 18.0, 11 of 20 rounds, 2026-12-29).
     func close() {
+        steps.isClosed = true
+        draw()
         window.isHidden = true
         window.rootViewController = nil
     }
@@ -85,7 +101,9 @@ final class Item290AppOnScreen {
         for phase in phases {
             draw()
             let before = steps.heard
+            let old = steps.phase
             steps.phase = phase
+            IOSNotices.send(phase, after: old)
             let heard = await Item265Rig.waitUntil(timeout: 5) {
                 self.draw()
                 return self.steps.heard > before
@@ -95,10 +113,23 @@ final class Item290AppOnScreen {
     }
 }
 
+/// iOS's own notices to the app, as it sends them beside each change of the scene's phase.
+enum IOSNotices {
+    static func send(_ phase: ScenePhase, after old: ScenePhase) {
+        switch phase {
+        case .active: NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
+        case .background: NotificationCenter.default.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        case .inactive where old == .active: NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
+        default: break   // on the way back from the background iOS sends none of the three
+        }
+    }
+}
+
 /// The scene's phase as a test sets it, and how many changes of it the screen has heard.
 @MainActor
 private final class SceneSteps: ObservableObject {
     @Published var phase: ScenePhase = .active
+    @Published var isClosed = false
     private(set) var heard = 0
     func hear() { heard += 1 }
 }
@@ -108,9 +139,11 @@ private struct SteppedScene<Content: View>: View {
     let content: Content
 
     var body: some View {
-        content
-            .background { SceneListener(steps: steps) }
-            .environment(\.scenePhase, steps.phase)
+        if !steps.isClosed {
+            content
+                .background { SceneListener(steps: steps) }
+                .environment(\.scenePhase, steps.phase)
+        }
     }
 }
 

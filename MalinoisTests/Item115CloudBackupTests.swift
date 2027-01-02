@@ -196,7 +196,6 @@ final class Item115CloudBackupTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: timing, thermalState: { .nominal }))
         engine.simulateConnectivityForTesting(online: true)
         return Rig(engine: engine, store: store)

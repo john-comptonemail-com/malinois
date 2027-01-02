@@ -35,9 +35,8 @@ extension MonitoringCloudCoordinator {
             UserDefaults.standard.set(["id": id.uuidString, "months": months, "device": device.uuidString] as [String: Any],
                                       forKey: Self.autoPurgeEntryKey)
         }
-        let kind = Event.iCloudMediaAutoPurgedKind(Event.ICloudMediaPurged(months: months, events: result.eventsDeleted,
-                                                                           failed: result.failed))
-        host?.cloudLogStatusEntry(kind, id: id, armedSession: Event.noArmedSession)
+        let purged = Event.ICloudMediaPurged(months: months, events: result.eventsDeleted, failed: result.failed)
+        host?.cloudLogStatusEntry(.iCloudMediaAutoPurged(purged), id: id, armedSession: Event.noArmedSession)
         eventStore.whenOnDisk(id) { Self.markReported(months, for: device) }
     }
 

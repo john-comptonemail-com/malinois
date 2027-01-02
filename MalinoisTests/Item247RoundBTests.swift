@@ -30,14 +30,8 @@ final class Item247RoundBTests: XCTestCase {
     }
 
     override func tearDown() {
-        let stores = storesForTeardown
-        MainActor.assumeIsolated {
-            TestIsolation.letQueuedWorkLand()
-            TestIsolation.disarmTrackedEngines()
-            stores.forEach { $0.drainIOForTesting() }
-        }
+        TestIsolation.tearDown(draining: storesForTeardown)
         storesForTeardown.removeAll()
-        TestIsolation.tearDown()
         super.tearDown()
     }
 
@@ -167,7 +161,7 @@ final class Item247RoundBTests: XCTestCase {
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: camera,
                                                           timing: timing))
         engine.chargingForTesting = charging
         return Rig(engine: engine, camera: camera, store: store)

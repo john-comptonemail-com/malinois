@@ -2,20 +2,21 @@
 //  MonitoringEngine+TripwireOutages.swift
 //  Malinois
 //
-//  BACKLOG 265's group 3, part 4 (docs/design/owner-told.md, section 4): when a tripwire stops and starts again. Sound's
+//  When a tripwire stops and starts again. Sound's
 //  outage rule for Motion and Vision: an entry when an outage opens and one when it ends, with its length; at most three
 //  of each per armed session, the third's end not written; the disarm ends nothing; the app's time away is left out of a
-//  length, from the time the outage is dated back to (the end look's -4), and a threshold not yet run starts again on the
-//  return. Since 1.17 a camera that was asked for and did not start is Vision's outage too (BACKLOG 290).
+//  length, from the time the outage is dated back to. Since 1.17 a camera that was asked for and did not start is Vision's
+//  outage too, and since 1.18 one that runs and gives Vision no picture. What Vision's state is, and what follows what,
+//  is in `VisionWatch`; here is what the engine tells it, and what it writes of its answers.
 //
 
 import Foundation
 
-/// Pure (unit-tested; BACKLOG 265's group 3, part 4): one tripwire's outages in an armed session, by Sound's rule. Times
+/// Pure (unit-tested): one tripwire's outages in an armed session, by Sound's rule. Times
 /// are readings of one uptime clock, in seconds. The app's time away runs on an away clock, the total of its spells away
 /// in the armed session: an outage takes the clock's reading at the time it is dated back to (Vision's stop, the first
 /// counted missed beat, a stall's last real reading) and leaves out all the clock ran from then to its end, the time
-/// before its opening included (the end look's -4).
+/// before its opening included.
 struct OutageTracker: Equatable, Sendable {
     /// At most this many outages of a tripwire are written per armed session, counted by openings.
     static let maxOutages = 3
@@ -76,65 +77,66 @@ struct OutageTracker: Equatable, Sendable {
     }
 }
 
-/// Motion's and Vision's outages in the live armed session (BACKLOG 265's group 3, part 4), bundled in one stored
+/// Pure (unit-tested): how often in an armed session a tripwire was out for less time than an outage takes to be told, and for how long in all.
+struct ShortGaps: Equatable, Sendable {
+    private(set) var number = 0
+    private var seconds: TimeInterval = 0
+    private var isTold = false
+
+    /// One more ends, after so many seconds: true when an entry is to say it, once in the armed session, from the second gap on, with as much in all as one outage.
+    mutating func end(after length: TimeInterval) -> Bool {
+        number += 1
+        seconds += max(0, length)
+        guard !isTold, number > 1, seconds >= SoundHealthTracker.threshold else { return false }
+        isTold = true
+        return true
+    }
+}
+
+/// Motion's and Vision's outages in the live armed session, bundled in one stored
 /// property of the engine.
 struct TripwireOutages {
-    /// What stopped Vision, as its entry names it.
-    enum VisionStop: String {
-        case stoodDown = "visionStoodDown", interrupted = "visionInterrupted", notStarted = "visionNotStarted"
-        case captureStuck = "visionCaptureStuck"
-    }
-
     /// The live armed session these belong to: another, or none, starts them afresh.
     var session: UUID?
     var motion = OutageTracker()
     /// Motion's stall since its last reading, an outage or past the cap: its start, the away clock then, and whether the log says that
-    /// the restarts did not bring the readings back (full-181).
+    /// the restarts did not bring the readings back.
     var motionStall: (since: TimeInterval, awayAtStart: TimeInterval, notBackSaid: Bool)?
     /// Whether it said so of a stall past the cap: once in the armed session.
     var motionNotBackSaidPastTheCap = false
-    var vision = OutageTracker()
-    /// Whether Vision has evaluated a frame in this armed session, with the camera warm under the engine's policy.
-    var visionRan = false
-    /// Vision's stop, from the stand-down, iOS's interruption or the request for a camera that has not run yet, until a
-    /// frame is evaluated again: what stopped it, when, the away clock then (the end look's -4), and whether its threshold
-    /// has passed (an outage, written or past the cap).
-    var visionStop: (kind: VisionStop, since: TimeInterval, awayAtStop: TimeInterval, opened: Bool)?
-    /// Whether the camera has been asked for and has not run yet, or a photo or clip whose time ran out still has it, the
-    /// threshold still to pass (BACKLOG 290).
-    var awaitsTheCamera: Bool { visionStop.map { [.notStarted, .captureStuck].contains($0.kind) && !$0.opened } ?? false }
-    /// The threshold's timer, for a stop not yet an outage.
-    var visionThreshold: Timer?
+    /// Since when Vision's next picture is expected, and its outages.
+    var vision = VisionWatch()
+    /// The timer for that wait.
+    var visionTimer: Timer?
     /// Whether the app is away from the screen.
     var appAway = false
 }
 
 extension MonitoringEngine {
     /// The uptime clock outages are timed on, which no setting moves and which stops while the phone sleeps: the cloud
-    /// coordinator's, which times iCloud's outage on it too (part 5(b)).
+    /// coordinator's, which times iCloud's outage on it too.
     func outageNow() -> TimeInterval { cloudCoordinator.outageNow() }
 
     /// Whether an outage may open or end now: a live armed session with its sensors running, the "Calibrated" card
     /// included. The outages start afresh in each armed session, so a timer or callback from an earlier one changes
-    /// nothing (-15).
+    /// nothing.
     private func outagesCount() -> Bool {
         guard let session = liveArmedSession, isLive else { return false }
         if outages.session != session {
-            outages.visionThreshold?.invalidate()
+            outages.visionTimer?.invalidate()
             let away = outages.appAway
-            outages = TripwireOutages(session: session)
-            outages.appAway = away
+            outages = TripwireOutages(session: session, vision: VisionWatch(isAway: away), appAway: away)
         }
         return true
     }
 
     // MARK: Motion
 
-    /// A stall the monitor has answered by restarting its stream (BACKLOG 5), the stream quiet for `quietFor`: since its
+    /// A stall the monitor has answered by restarting its stream, the stream quiet for `quietFor`: since its
     /// last real reading, or the start of monitoring or of the resume. Every stall goes to the system log; the first of an
     /// outage opens it, with an entry in the owner's log while fewer than three have opened. A later one, once the stall is
     /// as old as Sound's outage before it is told, says that the restarts did not bring the readings back, once an outage, and once more
-    /// in the armed session past the three: the first entry's last word is "restarted" (full-181; BACKLOG 290). Like the Sound and heat
+    /// in the armed session past the three: the first entry's last word is "restarted". Like the Sound and heat
     /// records, it rides the silent audit type: never a siren or a cross-device alert, since a stall comes from iOS.
     func handleMotionStall(count: Int, quietFor: TimeInterval = 0) {
         Log.engine.warning("Motion stream stalled while watching (#\(count)); restarted")
@@ -144,7 +146,7 @@ extension MonitoringEngine {
         guard let stall = outages.motionStall else {
             let away = outages.motion.awayClock(at: since)
             outages.motionStall = (since, away, false)
-            if outages.motion.open(since: since, awayAtSince: away) { logStateChange("motionStalled") }
+            if outages.motion.open(since: since, awayAtSince: away) { logStateChange(.fixed(.motionStalled)) }
             return
         }
         let away = outages.motion.awayClock(at: now) - stall.awayAtStart
@@ -154,7 +156,7 @@ extension MonitoringEngine {
             guard !outages.motionNotBackSaidPastTheCap else { return }
             outages.motionNotBackSaidPastTheCap = true
         }
-        logStateChange(Event.motionNotBackKind)
+        logStateChange(.fixed(.motionNotBack))
     }
 
     /// The first real reading after a stall: the outage ends, with the gap from the last real reading before it.
@@ -162,118 +164,112 @@ extension MonitoringEngine {
         guard outagesCount() else { return }
         outages.motionStall = nil
         guard let length = outages.motion.end(at: outageNow()) else { return }
-        logStateChange(Event.outageEndKind(.motion, seconds: Int(length.rounded())))
+        logStateChange(.outageEnded(.motion, seconds: Int(length.rounded())))
     }
 
     // MARK: Vision
 
-    /// A frame Vision evaluated. It counts with the camera warm under the engine's own policy and its frame tap up, in the
-    /// live armed session, not Test Sensors: Vision runs, and a stop ends. A stop shorter than the threshold writes
-    /// nothing; an outage's end is written with its length from the stop. A frame the camera handed over before the stop, evaluated
-    /// after it, ends nothing (full-191; BACKLOG 290).
-    func handleVisionFrameEvaluated(takenAt: TimeInterval? = nil) {
-        guard outagesCount(), !dryRunActive, cameraShouldBeWarm, camera.visionTapActive == true else { return }
-        outages.visionRan = true
-        guard let stop = outages.visionStop, (takenAt ?? outageNow()) >= stop.since else { return }
-        outages.visionStop = nil
-        outages.visionThreshold?.invalidate()
-        outages.visionThreshold = nil
-        guard stop.opened, let length = outages.vision.end(at: outageNow()) else { return }
-        logStateChange(Event.outageEndKind(.vision, seconds: Int(length.rounded())))
-    }
-
-    /// Vision stopped: the engine stood the camera down on battery under Auto, or iOS interrupted it with Malinois in
-    /// front. Only once Vision has run in this armed session, or where it was to watch as the countdown began (full-9 for a
-    /// stand-down; 1.17's review by Mythos, finding 5, for an interruption); a stop while one is pending or open is the same outage. A
-    /// camera asked for and not up yet gives way: iOS's interruption says why, and a stand-down ends the request.
-    func noteVisionStopped(_ kind: TripwireOutages.VisionStop) {
+    /// Tells Vision's watch what happened, writes what it answers, and sees that a timer runs while a picture is expected. It is set anew for whatever can begin a wait,
+    /// and not for each picture.
+    private func visionHas(_ what: VisionWatch.Happening, at time: TimeInterval? = nil) {
         guard outagesCount(), !dryRunActive else { return }
-        if outages.awaitsTheCamera {
-            if kind == .interrupted {
-                if !outages.appAway { outages.visionStop?.kind = .interrupted }   // away: the suspension's own
-                return
+        write(outages.vision.happens(what, at: time ?? outageNow()))
+        if ![.look, .picture, .comparison].contains(what) {
+            setVisionsTimer(within: timing.tripwireOutageThreshold)   // the same 30 seconds, and shorter in a test
+        } else if outages.visionTimer == nil {
+            setVisionsTimer()
+        }
+    }
+
+    /// The timer for the wait under way. As it fires, that wait's time is over; where a picture has begun another since, it is set again for what is left of that one.
+    private func setVisionsTimer(within longest: TimeInterval = .infinity) {
+        outages.visionTimer?.invalidate()
+        outages.visionTimer = nil
+        guard let wait = outages.vision.wait, let left = outages.vision.timeLeft(at: outageNow()) else { return }
+        outages.visionTimer = Timer.commonMode(interval: min(left, longest), repeats: false) { [weak self] in
+            guard let self, outagesCount() else { return }
+            write(outages.vision.timeIsUp(of: wait))
+            setVisionsTimer()
+        }
+    }
+
+    private func write(_ said: [VisionWatch.Said]) {
+        for one in said {
+            switch one {
+            case .unavailable(let cause): logStateChange(.fixed(cause.entry))
+            case .watchesAgain(let length): logStateChange(.outageEnded(.vision, seconds: Int(length.rounded())))
+            case .unavailableMoreThanOnce: logStateChange(.fixed(.visionUnavailableRepeatedly))
+            case .shortStop(let cause, let length, let isAddedUp):
+                Log.engine.notice("Vision saw nothing for \(length, format: .fixed(precision: 1)) s (\(cause.entry.rawValue, privacy: .public)); added up: \(isAddedUp)")
             }
-            endTheWaitForTheCamera()
-        }
-        guard outages.visionRan || visionToWatchAtTheCountdown, outages.visionStop == nil else { return }
-        if kind == .stoodDown {
-            guard settings.cameraReadiness == .auto, !cameraShouldBeWarm else { return }   // on battery under Auto
-        } else if outages.appAway {
-            return
-        }
-        let now = outageNow()
-        outages.visionStop = (kind, now, outages.vision.awayClock(at: now), false)
-        startVisionThreshold()
-    }
-
-    /// The engine asks for the camera (BACKLOG 290): where Vision should be watching, a stop begins, whether Vision has run
-    /// in this armed session or not, and ends when the camera runs. So a start that fails in any way, or never answers, is
-    /// Vision's outage once the threshold passes. Not for a refused camera, which the arming screen has said.
-    /// `.captureStuck`: a photo or clip whose time ran out still has the camera, as its time runs out or as the camera is next asked for;
-    /// it gives its cause to an earlier request, which cannot be answered before the camera is free, and whose threshold runs on.
-    func noteVisionAwaitsTheCamera(_ kind: TripwireOutages.VisionStop = .notStarted) {
-        guard outagesCount(), !dryRunActive, visionTapWanted, cameraShouldBeWarm,
-              camera.videoPermission == .authorized else { return }
-        if kind == .captureStuck, outages.awaitsTheCamera { outages.visionStop?.kind = .captureStuck }
-        guard outages.visionStop == nil else { return }
-        let now = outageNow()
-        outages.visionStop = (kind, now, outages.vision.awayClock(at: now), false)
-        if !outages.appAway { startVisionThreshold() }   // away: it starts on the return
-    }
-
-    /// The camera asked for runs, or is asked for no more, or the capture that kept it let it go: with its threshold still to pass,
-    /// nothing is written.
-    func endTheWaitForTheCamera() {
-        guard outages.awaitsTheCamera else { return }
-        outages.visionStop = nil
-        outages.visionThreshold?.invalidate()
-        outages.visionThreshold = nil
-    }
-
-    /// The threshold's timer, carrying the armed session it began in.
-    private func startVisionThreshold() {
-        outages.visionThreshold?.invalidate()
-        let session = outages.session
-        outages.visionThreshold = Timer.commonMode(interval: timing.tripwireOutageThreshold, repeats: false) { [weak self] in
-            self?.visionThresholdPassed(session: session)
         }
     }
 
-    /// No frame evaluated for the threshold from the stop: the outage opens, with its entry while fewer than three have.
-    private func visionThresholdPassed(session: UUID?) {
-        guard outagesCount(), outages.session == session, let stop = outages.visionStop, !stop.opened else { return }
-        outages.visionThreshold = nil
-        // A photo or clip has the camera: its release decides, and asks for it again.
-        if stop.kind == .notStarted, capturePipeline.isBusy { return endTheWaitForTheCamera() }
-        outages.visionStop?.opened = true
-        guard outages.vision.open(since: stop.since, awayAtSince: stop.awayAtStop) else { return }
-        logStateChange(stop.kind.rawValue)
+    private var visionNeedsTheCamera: Bool { visionTapWanted && cameraShouldBeWarm && camera.videoPermission == .authorized }
+
+    /// The camera handed Vision a picture, whatever Vision makes of it: it leaves pictures out on purpose, around a photo's light and while the lens changes, and a
+    /// camera that gives those is not one without pictures. One that still comes after the change to battery is none.
+    func handleVisionPicture(takenAt: TimeInterval? = nil) {
+        if cameraShouldBeWarm { visionHas(.picture, at: takenAt) }
+    }
+
+    /// Vision compared a picture. It counts with the camera warm under the engine's own policy and its frame tap up.
+    func handleVisionFrameEvaluated(takenAt: TimeInterval? = nil) {
+        guard cameraShouldBeWarm, camera.visionTapActive == true else { return }
+        visionHas(.comparison, at: takenAt)
+    }
+
+    /// The check every five minutes, and the disarm: a camera that gives no pictures any more.
+    func lookAtVisionsPictures() { visionHas(.look) }
+
+    /// The engine asks for the camera, or a photo or clip whose time ran out still has it (`.captureKeepsTheCamera`). A start that fails in any way, or never answers, is
+    /// Vision's outage. Not for a refused camera, which the arming screen has said, nor while a capture has it, whose release decides.
+    func noteVisionAwaitsTheCamera(_ what: VisionWatch.Happening = .cameraIsAskedFor) {
+        guard visionNeedsTheCamera, what == .captureKeepsTheCamera || !capturePipeline.isBusy else { return }
+        visionHas(what)
+    }
+
+    /// The camera asked for runs.
+    func noteVisionsCameraRuns() {
+        if visionNeedsTheCamera { visionHas(.cameraRuns) }
+    }
+
+    /// A photo or clip takes the camera, and lets it go: from there on the next picture is expected, whether or not the camera is asked for again.
+    func captureTakesTheCamera() { visionHas(.captureTakesTheCamera) }
+    /// Where Vision doesn't need the camera, the decision about it that follows says what that means (`noteVisionStopped`).
+    func noteThatACaptureLetTheCameraGo() { visionHas(.captureLetsTheCameraGo(isNeeded: visionNeedsTheCamera)) }
+
+    /// The engine stood the camera down on battery under Auto, or iOS took it with Malinois in front. Only once Vision has compared a picture in this armed session,
+    /// where it was to watch as the countdown began, or, for iOS, where a picture is expected.
+    func noteVisionStopped(_ cause: VisionWatch.Cause) {
+        guard outagesCount() else { return }
+        let wasToWatch = outages.vision.hasCompared || visionToWatchAtTheCountdown
+        if cause == .interrupted {
+            if wasToWatch || outages.vision.wait != nil { visionHas(.iOSTakesTheCamera) }
+        } else {
+            visionHas(wasToWatch && settings.cameraReadiness == .auto && !cameraShouldBeWarm ? .changeToBattery : .needsNoCamera)
+        }
     }
 
     // MARK: The app away
 
-    /// The app left the screen with an armed session: the outages' away clocks run, and Vision's threshold not yet run
-    /// starts again on the return (-37).
+    /// The app left the screen with an armed session: the outages' away clocks run, and Vision's timer waits for the return.
     func noteOutagesAppLeft() {
         _ = outagesCount()
         outages.appAway = true
         let now = outageNow()
         outages.motion.appLeft(at: now)
-        outages.vision.appLeft(at: now)
-        outages.visionThreshold?.invalidate()
-        outages.visionThreshold = nil
+        visionHas(.malinoisLeaves)
         cloudCoordinator.noteAppLeft(at: now)
     }
 
-    /// The app is back on screen: the away clocks stop, and Vision's threshold not yet run starts again from now.
+    /// The app is back on screen: the away clocks stop, and Vision's wait goes on with what is left of it.
     func noteOutagesAppReturned() {
         guard outages.appAway else { return }
         outages.appAway = false
         let now = outageNow()
         outages.motion.appReturned(at: now)
-        outages.vision.appReturned(at: now)
         cloudCoordinator.noteAppReturned(at: now)
-        guard outagesCount(), let stop = outages.visionStop, !stop.opened else { return }
-        startVisionThreshold()
+        visionHas(.malinoisIsBack)
     }
 }

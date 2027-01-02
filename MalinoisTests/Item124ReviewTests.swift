@@ -28,9 +28,6 @@
 //  alerts back on, even after the owner had turned backup off. The owner's ruling (2026-10-17, option
 //  B): keep the owner's choices where the damaged settings still show them, otherwise backup off.
 //
-//  F14: arming waited for StoreKit's walk of the purchases, with no time limit, before Early-Access
-//  settled, though Early-Access needs no StoreKit. It now settles first.
-//
 
 import SwiftUI
 import UIKit
@@ -97,7 +94,7 @@ final class Item124ReviewTests: XCTestCase {
         let armed = Event(startDate: Date(), endDate: Date(), triggeredSensors: [], stateChange: "armed")
         let mirrored = Event(startDate: Date(), endDate: Date(), triggeredSensors: [], stateChange: "armingCancelled",
                              sourceDevice: "iPad mini")
-        let alerts = WatchAlertRelay.alerts(for: [cancelled, armed, mirrored], alertsOn: true, proActive: true)
+        let alerts = WatchAlertRelay.alerts(for: [cancelled, armed, mirrored], alertsOn: true)
         XCTAssertEqual(alerts.map(\.kind), [.disarm])
         XCTAssertEqual(alerts.map(\.eventID), [cancelled.id])
     }
@@ -111,12 +108,11 @@ final class Item124ReviewTests: XCTestCase {
         settings.requireGuidedAccess = false
         settings.notifyOtherDevices = true
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         var sent: [WatchAlertMessage] = []
-        let relay = WatchAlertRelay(store: store, settings: settings, entitlements: entitlements, send: { sent.append($0) })
+        let relay = WatchAlertRelay(store: store, settings: settings, send: { sent.append($0) })
         relay.start()
         engine.beginArming()
         engine.confirmGuidedAccessAndStartGrace()
@@ -133,6 +129,7 @@ final class Item124ReviewTests: XCTestCase {
     /// touches or hit-testing, so this reads the badge's overlay in the source; the build's device check
     /// taps the badge's corner.
     func testTheArmedScreensRECBadgeLetsTouchesThroughToTheTouchLayer() throws {
+        try skipWithoutTheRepository()
         let armed = try text("Malinois/Views/ArmedView.swift")
         let badge = try XCTUnwrap(armed.range(of: "if camera.isRecordingActive && !engine.disarmEntryActive {"),
                                   "the armed screen's REC badge")
@@ -146,6 +143,7 @@ final class Item124ReviewTests: XCTestCase {
     /// view answers iOS for the warning and for the layer under it alike. Each part up to its own end, so that none answers for
     /// the next.
     func testEverythingOverTheArmedScreensTouchLayerLetsTouchesThrough() throws {
+        try skipWithoutTheRepository()
         let armed = try text("Malinois/Views/ArmedView.swift")
         for (what, condition) in [("the warning", "if engine.alertActive && !engine.disarmEntryActive {"),
                                   ("the white light", "if engine.captureFlash && !engine.disarmEntryActive {"),
@@ -168,14 +166,13 @@ final class Item124ReviewTests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: entitlements, timing: timing))
+                                                          camera: FakeCamera(), timing: timing))
         engine.beginArming()
         engine.confirmGuidedAccessAndStartGrace()
         XCTAssertTrue(pump(until: { engine.showingCalibrationReview }, timeout: 5), "the Calibrated card")
-        let card = ArmingView().environmentObject(engine).environmentObject(entitlements).environmentObject(settings)
+        let card = ArmingView().environmentObject(engine).environmentObject(settings)
         XCTAssertTrue(try shownTexts(on: card).contains(Self.touchLayer), "the Calibrated card has no Touch layer")
         func touched() -> Bool { store.events.contains { $0.triggeredSensors == [.touch] } }
         XCTAssertFalse(touched(), "nothing has touched it yet - a control")
@@ -195,13 +192,12 @@ final class Item124ReviewTests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.beginArming()
         engine.confirmGuidedAccessAndStartGrace()
-        let countdown = ArmingView().environmentObject(engine).environmentObject(entitlements).environmentObject(settings)
+        let countdown = ArmingView().environmentObject(engine).environmentObject(settings)
         XCTAssertFalse(try shownTexts(on: countdown).contains(Self.touchLayer), "the countdown records touches")
         engine.cancelArming()
         settings.gracePeriodSeconds = 0
@@ -321,7 +317,7 @@ final class Item124ReviewTests: XCTestCase {
             let settings = AppSettings.load()
             let store = EventStore()
             let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                              camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                              camera: FakeCamera(),
                                                               timing: EngineCharacterizationTests.fastTiming))
             let trip = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion])
             store.add(trip)
@@ -329,65 +325,5 @@ final class Item124ReviewTests: XCTestCase {
             XCTAssertEqual(kept?.keptLocal, true, "the event would upload")
             XCTAssertFalse(engine.backupAllows(trip))
         }
-    }
-
-    // MARK: - F14: Early-Access before StoreKit
-
-    /// While the program is open, Pro settles from Early-Access alone, before StoreKit answers, so arming
-    /// is not held behind StoreKit's walk; a purchase it finds afterwards still counts, and is Pro for everything that asks:
-    /// otherwise an owner who paid gets no iCloud backup, no alerts and no Sound or Vision tripwire, while Settings says that Pro is
-    /// active (BACKLOG 290, the audit's 106).
-    @MainActor
-    func testEarlyAccessSettlesBeforeStoreKitAnswers() async {
-        XCTAssertTrue(ProEntitlements.earlyAccessProgramOpen, "this build's program is open")
-        for purchase in [false, true] {
-            let entitlements = ProEntitlements.unresolvedForTesting()
-            let gate = TestFlag()   // opened when StoreKit's stand-in may answer
-            entitlements.purchaseCheckForTesting = {
-                while !gate.value { try? await Task.sleep(for: .milliseconds(5)) }
-                return purchase
-            }
-            let refresh = Task { await entitlements.refresh() }
-            let deadline = Date().addingTimeInterval(3)
-            while !entitlements.hasResolved && Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
-            XCTAssertTrue(entitlements.hasResolved, "Pro waits for StoreKit's walk (purchase \(purchase))")
-            XCTAssertEqual(entitlements.status, .earlyAccess, "purchase \(purchase)")
-            gate.value = true
-            await refresh.value
-            XCTAssertEqual(entitlements.status, purchase ? .pro : .earlyAccess, "after StoreKit answered")
-            XCTAssertTrue(entitlements.proActive, "Pro is on, purchase \(purchase)")
-        }
-    }
-
-    /// The launch asks about Pro by itself: the Pro check it makes runs with nobody calling it. Otherwise Malinois waits for its answer
-    /// for good: ARM stays grey, and an armed session that was cut off is not armed again (BACKLOG 290, the audit's 107).
-    @MainActor
-    func testTheLaunchAsksAboutProByItself() async {
-        KeychainService.clearEarlyAccessMemberForTesting()   // the check marks a member of the program
-        defer { KeychainService.clearEarlyAccessMemberForTesting() }
-        let launch = ProEntitlements()   // as the launch makes it
-        launch.purchaseCheckForTesting = { false }   // before the check begins, at the first wait below: StoreKit is not asked
-        XCTAssertFalse(launch.hasResolved, "no answer yet - a control")
-        let deadline = Date().addingTimeInterval(3)
-        while !launch.hasResolved && Date() < deadline { try? await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertTrue(launch.hasResolved, "the check has run by itself")
-        XCTAssertTrue(launch.proActive, "and Early-Access is Pro")
-    }
-
-    // MARK: - Item 155's A8 (step 23): the Early-Access marker precedes the purchase return
-
-    /// Codex's P8. An install with a verified purchase and no Early-Access marker, while the program is open, becomes a
-    /// member too: the marker is written before the purchase makes the status Pro. Red at the step's red commit: the
-    /// refresh returned on the purchase first, and the marker was never written.
-    @MainActor func testAPurchasedInstallBecomesAnEarlyAccessMember() async throws {
-        KeychainService.clearEarlyAccessMemberForTesting()
-        try XCTSkipUnless(KeychainService.markEarlyAccessMember(), "the Keychain is unavailable on this build")
-        KeychainService.clearEarlyAccessMemberForTesting()
-        defer { KeychainService.clearEarlyAccessMemberForTesting() }
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        entitlements.purchaseCheckForTesting = { true }
-        await entitlements.refresh()
-        XCTAssertEqual(entitlements.status, .pro)
-        XCTAssertTrue(KeychainService.earlyAccessMember, "a purchaser is a member too")
     }
 }

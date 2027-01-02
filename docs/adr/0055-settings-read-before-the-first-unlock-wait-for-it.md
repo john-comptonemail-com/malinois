@@ -30,6 +30,8 @@
   and the owner's settings were taken for a new install's, which could then be saved over them. The canary is now read first,
   as decision 3's reading at the unlock always did: an unlock after it leaves the settings waiting for the next signal.
   This does not cover every such launch.
+- **Decision 1 extended by ADR 0141** (1.18, BACKLOG 290): the canary says also whether settings were stored here. Where it does and the store is empty, that is
+  no fresh install: Malinois waits as before the unlock, and asks again on the screen.
 - **Date:** 2026-10-22
 
 ## Context

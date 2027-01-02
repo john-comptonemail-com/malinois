@@ -12,13 +12,14 @@ import Foundation
 import Security
 import CryptoKit
 import CommonCrypto
+import Synchronization
 
 enum KeychainService {
 
     private static let service = serviceName(testRunner: isTestRunner)
 
-    /// The Keychain service the PIN items live under: the app's, or under the test runner the suite's own (item 152's
-    /// hardening (f)). The suite sets and clears PINs, lockouts and the Early-Access membership, and on a developer's
+    /// The Keychain service the PIN items live under: the app's, or under the test runner the suite's own.
+    /// The suite sets and clears PINs and lockouts, and on a developer's
     /// own iPhone the test host shares the installed app's items, so a run used to replace that phone's PIN. A Release
     /// build has only the app's. Pure (unit-tested).
     static func serviceName(testRunner: Bool) -> String {
@@ -36,11 +37,11 @@ enum KeychainService {
     #endif
     private static let account = "com.malinois.pin"
     private static let lengthAccount = "com.malinois.pin.length"
-    /// The length the pad auto-submits at, confirmed by a successful PIN change or entry (item 106).
+    /// The length the pad auto-submits at, confirmed by a successful PIN change or entry.
     private static let confirmedLengthAccount = "com.malinois.pin.confirmedLength"
     private static let attemptsAccount = "com.malinois.pin.attempts"
     private static let lockoutAccount = "com.malinois.pin.lockout"
-    /// The stored wait again, and how long the iPhone had slept since its start when that wait was set (full-200). An item of its
+    /// The stored wait again, and how long the iPhone had slept since its start when that wait was set. An item of its
     /// own, so that 1.16, should it come back through TestFlight, finds the wait in the form it reads.
     private static let lockoutSleepAccount = "com.malinois.pin.lockout.asleep"
     /// When the PIN was last entered correctly or set (ADR 0054): seconds since 1970, as text.
@@ -70,7 +71,7 @@ enum KeychainService {
     }
 
     /// One Keychain item's read outcome, with the locked-device seal kept distinct from
-    /// genuine absence (V-01's discipline, now applied to every item presence consults).
+    /// genuine absence, for every item presence consults.
     enum ItemRead: Equatable {
         case found(Data)
         case sealed
@@ -78,22 +79,22 @@ enum KeychainService {
     }
 
     /// Maps only an explicit item-not-found result to absence. Other unreadable results
-    /// defer judgment; callers of the shared ItemRead type must never mint over a seal.
+    /// defer judgment; callers of the shared ItemRead type must never write over a seal.
     nonisolated static func itemRead(status: OSStatus, data: Data?) -> ItemRead {
         if status == errSecItemNotFound { return .missing }
         guard status == errSecSuccess, let data else { return .sealed }
         return .found(data)
     }
 
-    /// Pure (unit-tested): the presence rule, now judging STRUCTURE, not just length
-    /// (seventh review, #2 + #3; legacy corrected by fourth-pass R1-M1). "Present" must
+    /// Pure (unit-tested): the presence rule, now judging STRUCTURE, not just length.
+    /// "Present" must
     /// mean "this PIN can actually verify":
     /// - the hash must be one of the two real shapes — a 32-byte legacy SHA-256 or a
     ///   33-byte blob carrying the current version byte. Any other shape can never verify,
     ///   and calling it present routed the owner to Home with an unwinnable pad;
     /// - BOTH generations additionally need the 16-byte salt. The legacy scheme is
     ///   SHA256(salt‖PIN) — this rule first shipped claiming legacy was salt-free, which
-    ///   was false (R1-M1) and made a legacy-hash-with-lost-salt read as present. A
+    ///   was false and made a legacy-hash-with-lost-salt read as present. A
     ///   readable-ABSENT or malformed salt means an unwinnable pad (and the old verify
     ///   paths minted a fresh salt over the gap), so it classifies absent and routes to
     ///   the device-authenticated `.lostHash` re-setup;
@@ -117,7 +118,7 @@ enum KeychainService {
 
     /// A PIN is only "set" if the stored hash is well-formed — a 33-byte versioned PBKDF2
     /// hash or a 32-byte legacy SHA-256. A malformed/empty value (which is still non-nil)
-    /// must route to recovery, not Home (N-02). A sealed hash reads false here; every caller
+    /// must route to recovery, not Home. A sealed hash reads false here; every caller
     /// that could ACT on absence goes through the sealed-aware classification instead.
     static var hasPIN: Bool { pinPresence == .present }
 
@@ -129,52 +130,10 @@ enum KeychainService {
     private static let setupCompletedKey = "com.malinois.setupCompleted"
     static var hasCompletedSetup: Bool { UserDefaults.standard.bool(forKey: setupCompletedKey) }
 
-    /// Pro trial start, kept in the Keychain so it survives app deletion — a reinstall can't
-    /// farm a fresh trial — without needing the iCloud KVS entitlement. Deliberately NOT
-    /// cleared by `wipeStalePINData` (the trial persists across a reinstall by design).
-    private static let trialStartAccount = "com.malinois.trial.start"
-    static var trialStart: Date? {
-        guard let data = read(account: trialStartAccount),
-              let text = String(data: data, encoding: .utf8),
-              let ts = Double(text) else { return nil }
-        return Date(timeIntervalSince1970: ts)
-    }
-    /// The trial start as a three-way read (item 65, finding 13): found, SEALED by the lock,
-    /// or missing. `trialStart` above collapses the seal to nil — right for a display, wrong
-    /// for a decision that mints a start from "nothing there".
-    static var trialStartRead: ItemRead {
-        let r = readWithStatus(account: trialStartAccount)
-        return itemRead(status: r.status, data: r.data)
-    }
-    @discardableResult
-    static func setTrialStart(_ date: Date) -> Bool {
-        write(Data("\(date.timeIntervalSince1970)".utf8), account: trialStartAccount)
-    }
-
-    /// Early-Access membership (BACKLOG 66, owner ruling 2026-09-04): an install that first ran
-    /// while the program was open has Pro permanently. Kept in the Keychain so it survives
-    /// deletion, and — unlike the trial start — as a **synchronizable** item, so iCloud Keychain
-    /// carries it to the owner's next phone: the promise is to the person, not the device. If the
-    /// synchronizable write is refused (no iCloud Keychain, a managed profile), it falls back to
-    /// a device-only item so the promise at least holds here. Never cleared by
-    /// `wipeStalePINData`; never cleared at all outside tests — a promise, once made, is kept.
-    private static let earlyAccessAccount = "com.malinois.earlyAccess"
-    static var earlyAccessMember: Bool {
-        guard let data = readAny(account: earlyAccessAccount) else { return false }
-        return String(data: data, encoding: .utf8) == "1"
-    }
-    @discardableResult
-    static func markEarlyAccessMember() -> Bool {
-        let value = Data("1".utf8)
-        return writeSynchronizable(value, account: earlyAccessAccount) || write(value, account: earlyAccessAccount)
-    }
-    #if DEBUG
-    /// Test-only: the marker is never cleared by the app.
-    static func clearEarlyAccessMemberForTesting() {
-        delete(account: earlyAccessAccount, synchronizable: true)
-        delete(account: earlyAccessAccount)
-    }
-    #endif
+    // Two names that are taken, though nothing here reads or writes them any more: `com.malinois.trial.start` and
+    // `com.malinois.earlyAccess`. Versions before 1.18 wrote an item under each, from when Malinois had a paid part: the date of its first
+    // start on this iPhone, and a mark that iCloud Keychain also carries to its owner's other devices. The items stay where they are
+    // (ADR 0129), so a new item never takes either name: it would find an old one's value there, another device's included.
 
     /// A launch state where the Keychain and the local setup flag disagree, and presenting an
     /// *unauthenticated* PIN setup would be wrong.
@@ -200,7 +159,7 @@ enum KeychainService {
     /// Observes all local evidence, including journals, quarantined logs and media attachment
     /// intents, without creating files. Empty folders do not count, nor does what a new install
     /// writes before any PIN exists: the seen and restore markers, and the evidence signer's file
-    /// while it shows no records (`EvidenceSignatureFile.showsRecords(at:)`, item 242). Inspection
+    /// while it shows no records (`EvidenceSignatureFile.showsRecords(at:)`). Inspection
     /// errors or symbolic links conservatively require recovery, rather than authorize fresh setup.
     static func hasPriorLocalEvidence(in root: URL) -> Bool {
         do {
@@ -210,11 +169,11 @@ enum KeychainService {
                     includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]) {
                 // EventStore creates these bookkeeping markers even on a genuinely new
                 // install, before RootView appears. They are not recorded evidence.
-                // Nor are the two files of the Event Log's header, whose opening or full log the records themselves show.
-                if ["seen.json", "restore-owed.json", LogOpenings.fileName, LogOpenings.droppedFileName]
+                // Nor are the three files of the Event Log's header, whose opening or full log the records themselves show.
+                if ["seen.json", "restore-owed.json", LogOpenings.fileName, LogOpenings.droppedFileName, LogOpenings.droppedCopiesFileName]
                     .contains(child.lastPathComponent) { continue }
-                // The signer writes its file at launch too, before any PIN: its key lines are not records
-                // (item 242's A1 and A2); a line it cannot rule out still counts.
+                // The signer writes its file at launch too, before any PIN: its key lines are not
+                // records; a line it cannot rule out still counts.
                 if child.lastPathComponent == EvidenceSignatureFile.name,
                    !EvidenceSignatureFile.showsRecords(at: child) { continue }
                 let kind = try child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
@@ -256,7 +215,7 @@ enum KeychainService {
 
     #if DEBUG
     /// Test-fixture cleanup only. Production has no automatic credential-wipe path.
-    /// Does not remove trial or Early-Access membership.
+    /// Leaves the two items of earlier versions alone.
     @MainActor
     static func wipeStalePINData() {
         mirroredFailures = 0
@@ -297,7 +256,7 @@ enum KeychainService {
     /// readable while the phone is unlocked, like the lockout's deadline.
     static var enrolledBiometricState: Data? { read(account: biometricStateAccount) }
 
-    /// The binding's raw read, status preserved (BACKLOG 265's group 6, part 4): sealed, not found and a failure apart.
+    /// The binding's raw read, status preserved: sealed, not found and a failure apart.
     static func enrolledBiometricStateRead() -> (status: OSStatus, data: Data?) {
         readWithStatus(account: biometricStateAccount)
     }
@@ -310,7 +269,7 @@ enum KeychainService {
     /// Clears the binding (ADR 0056): the unlock turned off, by Settings or by the pad.
     static func clearEnrolledBiometricState() { delete(account: biometricStateAccount) }
 
-    /// The PIN's length as confirmed by a successful PIN change or entry (item 106): the pad
+    /// The PIN's length as confirmed by a successful PIN change or entry: the pad
     /// auto-submits at it. Nil when unconfirmed, unreadable or out of range, and the pad then
     /// waits for the explicit submit. Never taken from `pinLength`, which builds before 1.6
     /// wrote without checking the write: a stale length would submit early and lock the owner out.
@@ -334,7 +293,7 @@ enum KeychainService {
     #endif
 
     /// The digit-length of the stored PIN (4–6). Defaults to 4 if unset. Not used to
-    /// auto-submit: see `confirmedPINLength` (item 106).
+    /// auto-submit: see `confirmedPINLength`.
     static var pinLength: Int {
         guard let data = read(account: lengthAccount),
               let text = String(data: data, encoding: .utf8),
@@ -342,7 +301,7 @@ enum KeychainService {
         return n
     }
 
-    /// Sets (or replaces) the PIN. Accepts 4–6 digits. Main-actor isolated: it clears the lockout (item 144's point 5).
+    /// Sets (or replaces) the PIN. Accepts 4–6 digits. Main-actor isolated: it clears the lockout.
     @discardableResult
     @MainActor
     static func setPIN(_ pin: String) -> Bool {
@@ -350,9 +309,9 @@ enum KeychainService {
         let hash = versionedHash(pin)
         // Refuse to store a broken hash: a PBKDF2 failure yields an empty derive, and a
         // 1-byte "[version]" hash would be unverifiable — locking the owner out forever
-        // rather than failing the setup cleanly (F-21).
+        // rather than failing the setup cleanly.
         guard hash.count == 33 else { return false }
-        // Unconfirm the length before the PIN changes (item 106): if anything below fails, the
+        // Unconfirm the length before the PIN changes: if anything below fails, the
         // pad waits for the explicit submit instead of submitting at the old PIN's length.
         delete(account: confirmedLengthAccount)
         guard read(account: confirmedLengthAccount) == nil else { return false }
@@ -369,7 +328,7 @@ enum KeychainService {
     /// verifies, and a WRONG guess is counted here — not by the caller. Counting used to
     /// live only in `PINEntryView`, which meant any future non-UI caller got unlimited
     /// guesses: the lockout check below could never fire because nothing incremented the
-    /// counter (F2). The service decides; the UI only renders.
+    /// counter. The service decides; the UI only renders.
     ///
     /// Callers must NOT also call `recordFailure()` — that would double-count and escalate
     /// the lockout at twice the intended rate.
@@ -378,7 +337,7 @@ enum KeychainService {
         verifyEntry(pin) == .correct
     }
 
-    /// What one PIN entry came to (item 153's MAL-14 (a)): right; wrong, a real guess that failed and was counted; or
+    /// What one PIN entry came to: right; wrong, a real guess that failed and was counted; or
     /// not checked, when no PIN could be compared (none usable, the Keychain sealed, or a lockout in force), which is no
     /// guess, so the armed pad records nothing for it.
     enum PINEntryResult: Equatable { case correct, wrong, notChecked }
@@ -393,13 +352,13 @@ enum KeychainService {
             recordFailure()          // wrong guess → cost it, whoever asked
             return .wrong
         }
-        // Success clears the counter HERE, not in the caller (seventh review, #1): the
+        // Success clears the counter HERE, not in the caller: the
         // failure half of the contract already lived in the service, but the success half
         // sat in PINEntryView — so any future non-UI caller that verified successfully
         // would leave stale failures standing, and SECURITY.md's "a correct PIN clears
         // everything" was a property of one screen, not of the service it names.
         resetAttempts()
-        confirmLength(pin.count)   // the pad may now auto-submit at it (item 106)
+        confirmLength(pin.count)   // the pad may now auto-submit at it
         noteCorrectEntry()   // the ARM tap's check counts from here (ADR 0054)
         return .correct
     }
@@ -414,7 +373,7 @@ enum KeychainService {
         guard hashRead != .sealed, saltRead != .sealed else { return nil }
         guard case .found(let stored) = hashRead, case .found(let s) = saltRead else { return false }
         if stored.count == 33, stored.first == hashVersion {
-            // READ-ONLY: verification must never mint a salt (seventh review, #2). The
+            // READ-ONLY: verification must never mint a salt. The
             // get-or-create `salt()` belongs to SETTING a PIN; here, a missing salt means
             // this hash can never verify — fail closed and leave the gap standing, so
             // `pinPresence` classifies it and routes to `.lostHash` recovery. The old path
@@ -424,7 +383,7 @@ enum KeychainService {
         }
         // Legacy single-SHA hash → verify, then upgrade in place to PBKDF2. Only store
         // the upgrade if it's well-formed: a nil salt would make versionedHash empty, and
-        // overwriting a valid legacy hash with that would brick the PIN (N-02). The legacy
+        // overwriting a valid legacy hash with that would brick the PIN. The legacy
         // hash still verifies regardless, so a failed upgrade just retries next time.
         var legacy = SHA256()
         legacy.update(data: s)
@@ -449,15 +408,13 @@ enum KeychainService {
     /// locked). Persists across app restarts (stored in the Keychain) so killing the app
     /// can't reset it. The deadline is stored against the monotonic **uptime** clock, not
     /// the wall clock, so an attacker can't skip the wait by moving the device's date
-    /// forward (F-09). A reboot resets uptime and thus clears the current wait (`lockoutIsOver`) — but that
+    /// forward. A reboot resets uptime and thus clears the current wait (`lockoutIsOver`) — but that
     /// buys an attacker no guesses: after a restart iOS requires the *device passcode* before
     /// first unlock (biometrics don't apply, and `WhenUnlockedThisDeviceOnly` keeps this
     /// item unreadable until then), so someone without that passcode never reaches the pad,
     /// and someone with it needs no guesses, since after a reinstall the passcode alone sets
-    /// a new PIN. Only on an iPhone with no passcode does a restart allow one more guess
-    /// (SECURITY.md; item 242's F3: this said the threat model excludes the person with the
-    /// passcode, whom SECURITY.md names first). So a reboot is a dead end, not a rate-limit
-    /// — and the count survives too.
+    /// a new PIN. This rests on the iPhone having a passcode. So a reboot is a dead end, not
+    /// a rate-limit — and the count survives too.
     @discardableResult
     @MainActor
     static func recordFailure() -> TimeInterval {
@@ -465,7 +422,7 @@ enum KeychainService {
         setFailedAttempts(failures)
         let delay = lockoutDelay(forFailures: failures)
         guard delay > 0 else { return 0 }
-        mirroredLockout = storeLockout(of: delay)   // held in-process whatever the Keychain accepts (item 73, R10)
+        mirroredLockout = storeLockout(of: delay)   // held in-process whatever the Keychain accepts
         return delay
     }
 
@@ -503,13 +460,13 @@ enum KeychainService {
         delete(account: lockoutSleepAccount)
     }
 
-    /// Pure (unit-tested through the live path; full-200). Whether a stored wait can never apply again: it ran out, or it is of an
+    /// Pure (unit-tested through the live path). Whether a stored wait can never apply again: it ran out, or it is of an
     /// earlier start of the iPhone. It is then deleted, since after a restart the time awake climbs past the wait's own time once
     /// more. Two things prove a restart, and both are clocks that only a restart takes back: less time awake than when the wait
     /// was set, or less time asleep (`sleepRecord`, which counts only for the wait it names).
     ///
     /// The iPhone's boot time, by which an interruption's record tells a restart (`BootStamp`), proves nothing here: it moves with
-    /// the iPhone's clock, which anybody can set forward in iOS Settings, and the wait would then be skipped (F-09). So where
+    /// the iPhone's clock, which anybody can set forward in iOS Settings, and the wait would then be skipped. So where
     /// neither clock proves it, the wait goes on as before: nobody opened Malinois between the restart and the wait's own time,
     /// and the iPhone has slept longer than it had then. A second is allowed for on each clock.
     private static func lockoutIsOver(_ stored: String, sleepRecord: String?,
@@ -523,16 +480,16 @@ enum KeychainService {
     }
 
     /// A start or a return of Malinois that shows no PIN pad looks at the stored wait too, so that one that is over goes while
-    /// that can be told (full-200).
+    /// that can be told.
     @MainActor static func deleteAFinishedLockout() { _ = lockoutRemaining() }
 
-    /// In-process mirror of the brute-force state (item 73, review 1 R10). A Keychain write
+    /// In-process mirror of the brute-force state. A Keychain write
     /// that fails leaves the stored count and deadline where they were, so a run of failed
     /// guesses against a Keychain refusing writes never engaged the lockout — rate limiting
     /// failed open on a storage fault. The mirror keeps the count and the deadline for the
     /// life of the process; each read takes the stricter of the two, the Keychain stays the
     /// durable copy, and a correct PIN clears both. Main-actor isolated, with every function that
-    /// reads or writes them (item 144's point 5): every caller is a PIN pad or the engine, and the
+    /// reads or writes them: every caller is a PIN pad or the engine, and the
     /// compiler now holds what used to be a promise in this comment.
     @MainActor private static var mirroredFailures = 0
     @MainActor private static var mirroredLockout: String?
@@ -540,7 +497,7 @@ enum KeychainService {
     /// Lockout backoff for a given cumulative failure count (pure; unit-tested).
     /// Zero below the threshold, then 30s doubling each further failure, capped at
     /// `maxLockoutDelay` (1 hour). The cap keeps escalating rather than plateauing at 5 min, so
-    /// guessing on the phone itself stays impractical (F-09; item 144's point 8: no key derivation
+    /// guessing on the phone itself stays impractical (no key derivation
     /// protects a 4-digit PIN offline, and this wait makes no such claim): the failure count is
     /// monotonic — it can't be un-done by resetting the clock — so each further guess
     /// costs more even if an attacker skips the current wait. (Guided Access, the
@@ -551,10 +508,10 @@ enum KeychainService {
         return min(30.0 * pow(2.0, extra), maxLockoutDelay)
     }
 
-    /// The longest wait a lockout can impose; a stored deadline further ahead than this is damage (item 144's F3).
+    /// The longest wait a lockout can impose; a stored deadline further ahead than this is damage.
     static let maxLockoutDelay: TimeInterval = 3600
 
-    /// The failure count after one more failure: one more, stopping at `Int.max` (item 162's A12, Codex's codex-6).
+    /// The failure count after one more failure: one more, stopping at `Int.max`.
     /// Only damage could leave a stored count there, since Malinois counts up from 0, and `+ 1` on it trapped: a crash
     /// at the next wrong PIN instead of a refusal. The wait at that count is already the longest. Pure (unit-tested).
     static func nextFailureCount(after count: Int) -> Int {
@@ -570,13 +527,13 @@ enum KeychainService {
     }
 
     /// Seconds until PIN entry is allowed again (0 if not locked out). Pure decision
-    /// extracted for testing; measured against the monotonic uptime clock (F-09). A stored wait that is over is deleted here.
+    /// extracted for testing; measured against the monotonic uptime clock. A stored wait that is over is deleted here.
     @MainActor
     static func lockoutRemaining() -> TimeInterval {
         var stored = read(account: lockoutAccount).flatMap { String(data: $0, encoding: .utf8) }
         let wallNow = Date().timeIntervalSince1970
         if let value = stored, !lockoutValueIsWellFormed(value, wallNow: wallNow) {
-            // Damage (item 144's F3): a fresh deadline from the failure count, so the pad is locked for
+            // Damage: a fresh deadline from the failure count, so the pad is locked for
             // the right time, neither not at all (garbage read as 0) nor for good (an absurd deadline).
             stored = repairLockout()
         }
@@ -586,7 +543,7 @@ enum KeychainService {
             forgetStoredLockout()
             stored = nil
         }
-        // The stricter of the durable copy and the in-process mirror (item 73, R10).
+        // The stricter of the durable copy and the in-process mirror.
         return [stored, mirroredLockout].compactMap { $0 }
             .map { lockoutRemaining(stored: $0, uptime: now.awake, wallNow: wallNow) }
             .max() ?? 0
@@ -607,11 +564,11 @@ enum KeychainService {
         return deadline
     }
 
-    /// Pure (unit-tested; item 144's F3). Whether a stored lockout value is one this app could have written: two
+    /// Pure (unit-tested). Whether a stored lockout value is one this app could have written: two
     /// finite numbers `deadline|setAt` with the deadline at or after its set time and less than `maxLockoutDelay` and a second
-    /// ahead (the end of an hour is rounded up by a hair at some set times: BACKLOG 290),
+    /// ahead (the end of an hour is rounded up by a hair at some set times),
     /// or one finite legacy wall-clock epoch, zero or more and at most `maxLockoutDelay` past `wallNow` (a legacy
-    /// deadline far ahead read as the longest wait on every read, for good: item 155's A4). Anything else is damage, and `lockoutRemaining()`
+    /// deadline far ahead read as the longest wait on every read, for good). Anything else is damage, and `lockoutRemaining()`
     /// replaces it with a fresh deadline from the failure count rather than reading it as "not locked" (garbage
     /// fell through to the legacy branch and gave 0) or as locked for good (an absurd deadline).
     nonisolated static func lockoutValueIsWellFormed(_ stored: String, wallNow: Double) -> Bool {
@@ -622,7 +579,7 @@ enum KeychainService {
             return deadline >= setAt && deadline - setAt < maxLockoutDelay + 1
         case 1:
             guard let epoch = parts[0], epoch.isFinite else { return false }
-            return epoch >= 0 && epoch - wallNow <= maxLockoutDelay   // a deadline past the longest wait is damage (item 155's A4)
+            return epoch >= 0 && epoch - wallNow <= maxLockoutDelay   // a deadline past the longest wait is damage
         default:
             return false
         }
@@ -632,7 +589,7 @@ enum KeychainService {
     /// is below the set-uptime the device rebooted (uptime is monotonic and only resets on
     /// boot), so the stored deadline is stale → not locked, and the live read deletes it (`lockoutIsOver`).
     /// Falls back to the legacy single wall-clock epoch for a value written by an older build. Bounded by
-    /// `maxLockoutDelay` (item 144's F3): the live read repairs a damaged value first, and
+    /// `maxLockoutDelay`: the live read repairs a damaged value first, and
     /// this bound holds for whatever reaches it, the in-process mirror included.
     static func lockoutRemaining(stored: String, uptime: Double, wallNow: Double) -> TimeInterval {
         let parts = stored.split(separator: "|").compactMap { Double($0) }
@@ -657,7 +614,7 @@ enum KeychainService {
         if let data = read(account: attemptsAccount),
            let text = String(data: data, encoding: .utf8),
            let n = Int(text) { stored = n } else { stored = 0 }
-        return max(stored, mirroredFailures)   // a refused write cannot lower the count (item 73, R10)
+        return max(stored, mirroredFailures)   // a refused write cannot lower the count
     }
 
     @MainActor
@@ -671,7 +628,7 @@ enum KeychainService {
     /// A device-stable random salt kept in the Keychain, generated once. Returns nil —
     /// rather than an all-zero or un-persisted salt — if the CSPRNG fails OR the salt
     /// can't be stored, so callers fail the operation cleanly instead of baking in a weak
-    /// salt or one that the next call would silently regenerate differently (F-21).
+    /// salt or one that the next call would silently regenerate differently.
     private static func salt() -> Data? {
         let result = readWithStatus(account: account + ".salt")
         switch itemRead(status: result.status, data: result.data) {
@@ -727,20 +684,20 @@ enum KeychainService {
     private static func readSalt() -> Data? { read(account: account + ".salt") }
 
     #if DEBUG
-    // Test seams: Debug-only so they don't ship in the Release binary (ninth review,
-    // R2-F2). XCTest builds the Debug configuration, so the live-Keychain regression
+    // Test seams: Debug-only so they don't ship in the Release binary.
+    // XCTest builds the Debug configuration, so the live-Keychain regression
     // tests keep compiling.
 
-    /// Test-only: removes the salt item alone, constructing the partial-corruption state of
-    /// seventh-review #2 (hash intact, salt gone) so the no-mint and recovery-routing rules
+    /// Test-only: removes the salt item alone, constructing the partial-corruption state
+    /// (hash intact, salt gone) so the no-mint and recovery-routing rules
     /// can be regression-tested against a live Keychain.
     static func removeSaltForTesting() { delete(account: account + ".salt") }
     /// Test-only companion: whether a salt item currently exists.
     static var saltExistsForTesting: Bool { readSalt() != nil }
     /// Test-only: installs a LEGACY 32-byte SHA256(salt‖PIN) hash — the 1.0-era format —
-    /// re-creating the pre-upgrade state so R1-M1's no-mint and recovery-routing rules can
+    /// re-creating the pre-upgrade state so the no-mint and recovery-routing rules can
     /// be regression-tested against a live Keychain. Ensures a salt exists first, because
-    /// the legacy scheme was ALWAYS salted (R1-M1's core fact); minting here is legitimate
+    /// the legacy scheme was ALWAYS salted; minting here is legitimate
     /// — this is a set operation, not verification.
     static func setLegacyPINForTesting(_ pin: String) -> Bool {
         guard let s = salt() else { return false }
@@ -755,11 +712,11 @@ enum KeychainService {
     #endif
 
     #if DEBUG
-    /// Test-only (item 144's F3): plants a lockout value as damage would leave it.
+    /// Test-only: plants a lockout value as damage would leave it.
     static func writeLockoutValueForTesting(_ value: String) { _ = write(Data(value.utf8), account: lockoutAccount) }
     /// Test-only companion: the stored lockout value, nil when absent.
     static var lockoutValueForTesting: String? { read(account: lockoutAccount).flatMap { String(data: $0, encoding: .utf8) } }
-    /// Test-only (item 162's A12): plants a failure count as damage would leave it.
+    /// Test-only: plants a failure count as damage would leave it.
     static func writeFailedAttemptsValueForTesting(_ value: String) { _ = write(Data(value.utf8), account: attemptsAccount) }
     /// Test-only companion: the stored failure count, nil when absent.
     static var failedAttemptsValueForTesting: String? {
@@ -767,13 +724,16 @@ enum KeychainService {
     }
     /// Test-only: forgets the in-process copy of the deadline, so a test sees what the stored value alone says.
     @MainActor static func clearMirroredLockoutForTesting() { mirroredLockout = nil }
-    /// Test-only (full-200): the iPhone's clocks since its start, in place of its own.
+    /// Test-only: the iPhone's clocks since its start, in place of its own.
     @MainActor static var clocksForTesting: (awake: TimeInterval, asleep: TimeInterval)?
     /// Test-only: every Keychain write reports failure, constructing the partial-failure state
-    /// of item 73's R10 (reads fine, writes refused) against a live Keychain.
+    /// (reads fine, writes refused) against a live Keychain.
     nonisolated(unsafe) static var failWritesForTesting = false
     /// Test-only read failure injection; production always consults the Keychain.
     nonisolated(unsafe) static var readStatusForTesting: OSStatus?
+    /// Test-only: so many reads from here on answer as behind the lock, and the ones after them for real, as where the phone is unlocked between
+    /// two questions.
+    static let sealedReadsForTesting = Mutex(0)
     #endif
 
     @discardableResult
@@ -800,53 +760,22 @@ enum KeychainService {
         return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
     }
 
-    /// A synchronizable item: iCloud Keychain carries it to the owner's other devices. Such an
-    /// item cannot be "this device only", so its accessibility is after-first-unlock — fine for
-    /// a one-bit membership flag, which is not a secret. Update in place, add only when absent:
-    /// the same discipline as `write`.
-    private static func writeSynchronizable(_ data: Data, account: String) -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecAttrSynchronizable as String: true
-        ]
-        let update = [kSecValueData as String: data]
-        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-        if status == errSecSuccess { return true }
-        guard status == errSecItemNotFound else { return false }
-        var attrs = query
-        attrs[kSecValueData as String] = data
-        attrs[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        return SecItemAdd(attrs as CFDictionary, nil) == errSecSuccess
-    }
-
-    /// Reads an item whether or not it is synchronizable (the marker may be either, see
-    /// `markEarlyAccessMember`).
-    private static func readAny(account: String) -> Data? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecAttrSynchronizable as String: kSecAttrSynchronizableAny,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var result: CFTypeRef?
-        return SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess ? result as? Data : nil
-    }
-
     private static func read(account: String) -> Data? {
         let r = readWithStatus(account: account)
         return r.status == errSecSuccess ? r.data : nil
     }
 
     /// The raw read, status preserved — so presence classification can tell a SEALED item
-    /// (locked device) from a missing one instead of collapsing both to nil (seventh
-    /// review #2: that collapse is why a sealed salt read exactly like a lost one).
+    /// (locked device) from a missing one instead of collapsing both to nil
+    /// (that collapse is why a sealed salt read exactly like a lost one).
     private static func readWithStatus(account: String) -> (status: OSStatus, data: Data?) {
         #if DEBUG
         if let status = readStatusForTesting { return (status, nil) }
+        let sealed = sealedReadsForTesting.withLock { left in
+            defer { left = max(0, left - 1) }
+            return left > 0
+        }
+        if sealed { return (errSecInteractionNotAllowed, nil) }
         #endif
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -860,7 +789,7 @@ enum KeychainService {
         return (status, result as? Data)
     }
 
-    // MARK: - The event limit's removals (item 182; codex-1 on 73441cbe, the owner's "1 - a")
+    // MARK: - The event limit's removals
 
     private static let limitRemovalsKeyAccount = "com.malinois.limitRemovals.key"
 
@@ -963,7 +892,7 @@ enum KeychainService {
     static func deleteDeviceIdentifierForTesting() { delete(account: deviceIdentifierAccount) }
     #endif
 
-    // MARK: - The evidence signer's list of certified keys (item 190's A3, the owner's "a")
+    // MARK: - The evidence signer's list of certified keys
 
     private static let evidenceKeyListAccount = "com.malinois.evidence.keys"
 

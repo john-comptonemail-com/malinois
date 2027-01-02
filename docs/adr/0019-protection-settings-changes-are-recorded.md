@@ -19,6 +19,11 @@ same gap through the Camera tripwire, and the developer ruled it built (2026-09-
    switched off, ADR 0015), Require Guided Access, alerts to the owner's other devices, and the
    jamming response. Everything else in Settings (sensitivities, the capture mode, the siren's
    ramp, the alert's words) changes how evidence looks, not whether it is taken or sent.
+   **Amended 2026-12-27** (1.18; the developer, 2026-12-24 and 2026-12-28): since 1.8.2 seven more settings leave a record (below), and since 1.18 which
+   camera, the capture mode and whether clips have sound: a camera that points at the table sees nothing. An update
+   takes them over without a record. Where Vision is switched off, and the camera goes from Rear or Auto back to Front by itself with it, Vision's
+   record stands alone. Once Vision is on again and the camera is still at Front, that has its record, in a later visit too.
+   A camera that somebody chose before that, in the same visit, has its record as Settings closes, like every other change.
 2. **One audit record per change,** weakening or restoring, in the words of the log ("Camera
    switched off in Settings"), carried as a state kind (`settingOff.<name>` / `settingOn.<name>`)
    in the existing audit record: no new CloudKit field, no schema deploy. A build that predates

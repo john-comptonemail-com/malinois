@@ -6,6 +6,10 @@
   decision 6's light amended 2026-12-14 (1.16), and decision 7's countdown lapses 2026-12-15 (1.16; the amendments
   below)
 - **Corrected 2026-12-24** (1.17, BACKLOG 290): what our privacy file says of free storage (the amendment of 2026-12-22).
+- **Amended 2026-12-27 by ADR 0129** (1.18): decision 1's needs come from the settings alone, and the consequence on a change of Pro
+  between the tap and the arm falls away.
+- **Amended 2026-12-27 by ADR 0134** (1.18): the departures past the fifth, which decision 7 leaves without an entry, are counted, and one entry gives the
+  number and the length of all of an armed session's.
 - **Date:** 2026-12-05
 - **Summary:** the ARM tap asks for the microphone when the armed session needs it, as for the camera, never under
   Guided Access, and the screens say when either is unanswered; Motion's noise starts from the default at each
@@ -42,7 +46,7 @@ battery low while armed. A screen shared with other apps on an iPad read as "ano
    gets a line with the step the screen it is on allows (W5, W6), on Home, the arming list and the calibration screens.
    Settings says so too (W1, W2, W25, W30), and its Both caption follows the camera the armed session would use (W29).
    Whether a clip has sound stays the grant's alone. The engine reads the microphone's answer through the camera's
-   protocol.
+   protocol. **Amended 2026-12-28** (the developer, 2026-12-28): Sound asks iOS for the iPhone's own microphone, whatever is connected (1.18).
 2. **Motion's bar** (part 2). The estimate is today's calculation, moved into one pure function; the noise goes back
    to the default (0.02 g) at each calibration's start, and with 0 or 1 reading there is no estimate: the default's bar
    is used, nothing is recorded and the Calibrated card says so (W27). With an estimate and Motion on, the "armed"
@@ -77,6 +81,13 @@ battery low while armed. A screen shared with other apps on an iPad read as "ano
 8. **The armed entries** (part 8), best effort, each once per armed session while its sensors run: the media volume iOS
    reports below half where a siren can sound (W19), the first new audio output iOS reports, by its identifier (W20),
    and the battery at or below 20% and 10% while unplugged (W21, W22). Other devices read the new kinds.
+   **Amended 2026-12-27** (1.18; the developer, 2026-12-24 and 2026-12-28): the volume's entry says whether it was at half or more as monitoring began, "Media volume
+   went below half while armed: …", and Home then asks for the log to be read. One that was low from the start, as the arming list had said, keeps its words and stays quiet.
+   With headphones or a speaker connected at the arm the list asks to disconnect them and says nothing of the volume, so Home asks for the log (2026-12-29).
+   Where it was low only as monitoring began, or Malinois armed the phone again by itself, no list had said it: the entry keeps its plain words, and Home asks.
+   One that was at half or more is compared only where the iPhone's own speaker is the output both times, since iOS keeps a volume for each output: otherwise the entry keeps
+   its plain words and Home asks for the log. The first low reading of an armed session has the entry, and a later one has none. The volume is also read as an alert ends by
+   itself, not at the disarm: an owner who comes back to a siren may turn it down first.
 9. **A shared iPad screen** (part 9) is an interruption of its own (`interruptedBySharedScreen`, W23), and the camera
    notice it raises names it too (shown on Home and the arming screens while it lasts, as ADR 0008's decision 4 has it)
    (W34, after the end look). **The watch** (part 10) names its two routes (W24, W31);
@@ -156,3 +167,6 @@ do and with the same rules: the first five each have an entry, and a later one c
 until that entry has been read or the run is over: when an armed session goes live, ten minutes after its last, or at one dated before it. No other
 device is alerted of any, so none has an entry of its own again after a minute. The run is saved, so that it goes on across the starts it counts. Tests:
 `Item290StagesCuresTests`.
+
+**Amended 2026-12-28** (1.18; the developer): a close on "Before you arm", the one-time screen before the countdown, leaves the same entry (ADR 0072), and it
+reads "Arming did not complete: Malinois ended before the phone was armed" for both. Tests: `Item290ArmLeftAloneTests`.

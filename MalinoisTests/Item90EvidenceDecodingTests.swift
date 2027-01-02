@@ -2,11 +2,10 @@
 //  Item90EvidenceDecodingTests.swift
 //  MalinoisTests
 //
-//  BACKLOG item 90, phase 1: the readers under the verifier's rules. CBOR as App Attest writes it, read strictly; the
-//  parts of a certificate the verifier reads itself (validity, key, Apple's nonce extension); and App Attest's
-//  authenticator data, where a key's attestation carries the credential and a signature never does, even with iOS 27's
-//  "credential follows" flag set (Phase 0 on the iPhone Air), and where iOS 27's two fields are read. Written before the
-//  code, red at that commit (against compile-only stubs).
+//  The readers under the verifier's rules. CBOR as App Attest writes it, read strictly; the parts of a certificate the
+//  verifier reads itself (validity, key, Apple's nonce extension); and App Attest's authenticator data, where a key's
+//  attestation carries the credential and a signature never does, even with iOS 27's "credential follows" flag set
+//  (seen on an iPhone Air), and where iOS 27's two fields are read.
 //
 
 import CryptoKit
@@ -348,6 +347,30 @@ final class Item90EvidenceDecodingTests: XCTestCase {
         XCTAssertNil(try read([("apple_validation_category_01", .text("4"))]).category, "text")
         XCTAssertNil(try read([("apple_validation_category_01", .unsigned(1 << 32))]).category, "beyond 32 bits")
         XCTAssertNil(try read([("apple_bundle_version_01", .bytes(Data("81".utf8)))]).bundleVersion, "bytes, not text")
+    }
+
+    /// A map is read once through, however many entries it has: a certification or a signature made to hold very many would
+    /// otherwise keep the check busy. A repeated key is still refused, wherever it stands.
+    func testAMapOfManyEntriesIsReadOnceThrough() throws {
+        func map(_ count: Int) -> [EvidenceCBOR.Pair] {
+            (0..<count).map { EvidenceCBOR.Pair(key: .unsigned(UInt64($0)), value: .unsigned(0)) }
+        }
+        let growth = try TestGrowth.ofTime(from: 1_000) { count in
+            let data = TestCBOR.encode(.map(map(count)))
+            return { _ = try EvidenceCBOR.decode(data) }
+        }
+        XCTAssertLessThan(growth, 40, "ten times the entries, ten times the time")
+        // Repeated wherever it stands and whatever its value: a number, a list, and a text spelled two ways that read the same.
+        let nested = EvidenceCBOR.array([.unsigned(1), .bytes(Data([2]))])
+        let repeats = [0, 500, 999].map { map(1_000) + [EvidenceCBOR.Pair(key: .unsigned($0), value: .unsigned(1))] } + [
+            [EvidenceCBOR.Pair(key: nested, value: .unsigned(0)), EvidenceCBOR.Pair(key: nested, value: .unsigned(1))],
+            [EvidenceCBOR.Pair(key: .text("\u{E9}"), value: .unsigned(0)), EvidenceCBOR.Pair(key: .text("e\u{301}"), value: .unsigned(1))],
+        ]
+        for pairs in repeats {
+            XCTAssertThrowsError(try EvidenceCBOR.decode(TestCBOR.encode(.map(pairs)))) {
+                XCTAssertEqual($0 as? EvidenceProblem, .unreadable("a repeated CBOR map key"))
+            }
+        }
     }
 
     // MARK: - Helpers

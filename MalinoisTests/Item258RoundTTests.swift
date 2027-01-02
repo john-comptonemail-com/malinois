@@ -37,7 +37,8 @@ final class Item258RoundTTests: XCTestCase {
     private let visionCaption = "Movement seen by the camera - with Camera on, and only while the camera is warm "
         + "(Battery mode on Instant, or on Auto while plugged in)."
     private let motionStallEntry = "Motion tripwire stalled and was restarted"
-    private let sensitivityCaption = "Power and Touch have no sensitivity: a cable change or any touch trips them."
+    private let sensitivityCaption = "Power and Touch have no sensitivity: any change of power and any touch trips them. "
+        + "A loud noise that goes on can be recorded at any Sound sensitivity."
     private let deviceLabelCaption = "Names this device in evidence and on your other devices' Home. Leave blank to use "
         + "the model name shown; give two devices of the same model different labels."
     private var visionLines: [String] { [cameraOffLine, onBatteryLine, batterySaverLine, framesUnavailableLine] }
@@ -82,7 +83,6 @@ final class Item258RoundTTests: XCTestCase {
         let engine: MonitoringEngine
         let store: EventStore
         let settings: AppSettings
-        let entitlements: ProEntitlements
         let camera: FakeCamera
         let cloud: CloudExfiltrator
     }
@@ -90,8 +90,7 @@ final class Item258RoundTTests: XCTestCase {
     /// Round s's rig, with its camera kept: an engine whose volume, passcode and free storage are stood in so the
     /// Simulator's own leave no line, on a charger, online, a minute's countdown, Require Guided Access on and Guided
     /// Access on, the Touch and Motion tripwires unless the test says otherwise.
-    private func makeRig(cloud: CloudExfiltrator = CloudExfiltrator(), status: ProEntitlements.Status = .trial,
-                         configure: (AppSettings) -> Void = { _ in }) -> Rig {
+    private func makeRig(cloud: CloudExfiltrator = CloudExfiltrator(), configure: (AppSettings) -> Void = { _ in }) -> Rig {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = true
@@ -100,10 +99,9 @@ final class Item258RoundTTests: XCTestCase {
         settings.enabledSensors = [.touch, .motion]
         configure(settings)
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: status)
         let camera = FakeCamera()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: entitlements,
+                                                          camera: camera,
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         engine.simulateConnectivityForTesting(online: true)
@@ -113,7 +111,7 @@ final class Item258RoundTTests: XCTestCase {
         engine.settingsWereResetForTesting = false
         engine.freeStorageForTesting = { 50_000_000_000 }
         engine.chargingForTesting = true
-        return Rig(engine: engine, store: store, settings: settings, entitlements: entitlements, camera: camera,
+        return Rig(engine: engine, store: store, settings: settings, camera: camera,
                    cloud: cloud)
     }
 
@@ -176,14 +174,13 @@ final class Item258RoundTTests: XCTestCase {
     private func arming(_ rig: Rig) -> some View {
         ArmingView()
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
             .environmentObject(rig.settings)
     }
 
     private func settingsScreen(_ rig: Rig) -> some View {
         SettingsView()
             .environmentObject(rig.settings).environmentObject(rig.cloud)
-            .environmentObject(rig.entitlements).environmentObject(rig.engine)
+            .environmentObject(rig.engine)
             .environmentObject(rig.store).environmentObject(CameraController())
     }
 
@@ -216,7 +213,7 @@ final class Item258RoundTTests: XCTestCase {
 
     // MARK: - Codex-1 and mythos-5 (b): the arm check says when Vision will not monitor
 
-    /// Vision on with Pro, Camera off: the engine never starts Vision (`MonitoringEngine.swift:1707`), and the list says
+    /// Vision on, Camera off: the engine never starts Vision (`MonitoringEngine.swift:1707`), and the list says
     /// so. Red: no line.
     func testVisionWithCameraOffSaysItWontMonitor() {
         let rig = makeRig { $0.enabledSensors = [.touch, .motion, .vision]; $0.cameraReadiness = .instant }
@@ -224,9 +221,8 @@ final class Item258RoundTTests: XCTestCase {
         // Beside it, the alarm's whole line, last (BACKLOG 276's mythos-8; gpt6.3-astra-f4x6): Siren mode's own words, and
         // the failed send's sentence when this phone's list names an upload.
         let input = rig.engine.armCheckInput
-        let upload = input.pro && input.backupOn && !input.cloudUnavailable
-        let row = upload ? Item276AlarmWordsTests.sirenModeLine + " " + Item276AlarmWordsTests.failedSendSentence
-                         : Item276AlarmWordsTests.sirenModeLine
+        let upload = input.backupOn && !input.cloudUnavailable
+        let row = upload ? Item276AlarmWordsTests.sirenModeLineWithUploads : Item276AlarmWordsTests.sirenModeLine
         XCTAssertEqual(ArmCheck.lines(input).last, ArmCheck.Line(.grey, row, systemImage: "speaker.wave.2"), "\(texts(rig))")
     }
 
@@ -282,12 +278,6 @@ final class Item258RoundTTests: XCTestCase {
         XCTAssertEqual(visionLinesShown(instant), [], "Instant monitors on battery too")
         let charging = makeRig { $0.enabledSensors = [.touch, .motion, .vision, .camera]; $0.cameraReadiness = .auto }
         XCTAssertEqual(visionLinesShown(charging), [], "Auto on a charger monitors")
-    }
-
-    /// Guard: on the free tier Vision is Pro's and does not run, which the free tier's own line covers: no Vision line.
-    func testTheFreeTierHasNoVisionLine() {
-        let rig = makeRig(status: .free) { $0.enabledSensors = [.touch, .motion, .vision]; $0.cameraReadiness = .instant }
-        XCTAssertEqual(visionLinesShown(rig), [], "\(texts(rig))")
     }
 
     /// Vision's caption in Settings names the Camera switch it needs. Red: the caption named only a warm camera.
@@ -360,7 +350,7 @@ final class Item258RoundTTests: XCTestCase {
         settings.gracePeriodSeconds = 60
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         engine.simulateGuidedAccessForTesting(on: true)
@@ -422,13 +412,12 @@ final class Item258RoundTTests: XCTestCase {
         settings.jammingResponse = true
         settings.enabledSensors.remove(.camera)
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let camera = FakeCamera()
         let cloud = CloudExfiltrator()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: entitlements,
+                                                          camera: camera,
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return Rig(engine: engine, store: store, settings: settings, entitlements: entitlements, camera: camera,
+        return Rig(engine: engine, store: store, settings: settings, camera: camera,
                    cloud: cloud)
     }
 

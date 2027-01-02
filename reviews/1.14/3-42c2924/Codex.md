@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # OpenAI Codex (GPT-6) · November 23, 2026
 
 **Independent review of Malinois 1.14 (92), snapshot 42c2924.** I built a scratch copy with Xcode 27.2 and ran five new XCTest probes on a dedicated iPhone 17 Pro simulator running iOS 27.0. A pass means the probe reproduced the behavior described below. I granted no simulator permissions and deleted the simulator afterward.

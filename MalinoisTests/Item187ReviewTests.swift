@@ -71,7 +71,7 @@ final class Item187ReviewTests: XCTestCase {
         cloud.saveAttemptForTesting = { _ in throw CKError(.networkUnavailable) }
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         return Phone(engine: engine, store: store, enrollment: gate)

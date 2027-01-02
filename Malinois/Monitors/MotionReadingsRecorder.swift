@@ -2,7 +2,7 @@
 //  MotionReadingsRecorder.swift
 //  Malinois
 //
-//  BACKLOG 265's group 6, part 2 (e) (docs/design/arming-share-settings.md; ADR 0115): in a development build only, the
+//  ADR 0115: in a development build only, the
 //  readings of each calibration and the readings Motion compares with its bar while armed, each with its time, saved to
 //  a file in the app's container for the device step's measurements. Nothing of it is in a Release build.
 //
@@ -10,13 +10,13 @@
 import Foundation
 
 #if DEBUG
-/// The development build's record of Motion's readings (part 2 (e)), for the device step that measures surfaces for 1.16's
+/// The development build's record of Motion's readings, for the device step that measures surfaces for 1.16's
 /// estimate. Each calibration starts a file, `Documents/MotionReadings/calibration-<time>.csv`: its calibration's readings
 /// first, then each reading Motion reads while armed, until the next calibration. One line a reading: the kind
 /// (`calibration` or `armed`), the phone's clock to the millisecond, the uptime in seconds, the reading in g to the
 /// millionth, and for an armed reading the jolt bar in force when it was read (empty while a trip's latch skips the
 /// compare); a reading that trips on a tilt was compared with the tilt's threshold, not that bar. Test Sensors, which runs
-/// Motion while disarmed, starts no file and adds no line (the end look's astra-13). Under the test runner it writes only
+/// Motion while disarmed, starts no file and adds no line. Under the test runner it writes only
 /// to a test's folder. Armed readings stop at `armedLimit` a file, about half an hour's, so an armed session left
 /// overnight cannot fill the phone.
 @MainActor
@@ -31,7 +31,7 @@ enum MotionReadingsRecorder {
     /// A test's folder for the files; nil writes to the container's, and nothing under the test runner.
     static var folderForTesting: URL?
 
-    /// Set while Test Sensors runs, whose readings are no armed session's (the end look's astra-13). A test that reads
+    /// Set while Test Sensors runs, whose readings are no armed session's. A test that reads
     /// the files sets it false first: Test Sensors an earlier test left running leaves it set.
     static var testSensorsRunning = false
 

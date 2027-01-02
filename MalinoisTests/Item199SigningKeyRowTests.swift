@@ -2,12 +2,10 @@
 //  Item199SigningKeyRowTests.swift
 //  MalinoisTests
 //
-//  BACKLOG 199 (from item 198's Fable-2 and DeepSeek-2; the owner, 2026-11-07: "as you recommend, wording approved"). A
-//  check ties a ZIP to the key that signed it, and the app showed no one that key. Settings now has a row of its own,
-//  "Signing key": the certified key's ID as the verifier prints a key (its first eight characters), with Copy for the
-//  whole ID; before Apple has certified a key, that it waits for Apple; nothing where this iPhone cannot sign. App Attest
-//  does not run in the Simulator, so the signer's stand-in plays it, as in Item90SignerTests. Written before the code, red
-//  at that commit (against compile-only stubs).
+//  A check ties a ZIP to the key that signed it, so Settings has a row for that key, "Signing key": the certified key's
+//  first eight characters, as the verifier names a key in its report, with Copy for the whole ID, which the check prints
+//  under THE EXPORT (ADR 0130); before Apple has certified a key, that it waits for Apple; nothing where this iPhone cannot sign. App
+//  Attest does not run in the Simulator, so the signer's stand-in plays it, as in Item90SignerTests.
 //
 
 import DeviceCheck
@@ -32,17 +30,17 @@ final class Item199SigningKeyRowTests: XCTestCase {
 
     // MARK: - The words
 
-    /// The row's words, as the owner approved them. The footer says "Each evidence ZIP" since item 218's Codex-4 (the
-    /// owner, 2026-11-09: "as you recommend, wording approved"): 1.12 adds a ZIP that is not signed, a set-aside log's, so
-    /// "Each ZIP you share is signed with this key" no longer held; "a ZIP" in its next sentence became "one".
+    /// The row's words, as the developer approved them. The footer says "Each evidence ZIP", since a set-aside log's ZIP is
+    /// not signed; and it asks for the whole ID to be given, and says where the check prints the one to compare with it:
+    /// eight characters are too few, and a report can list other keys whole.
     func testTheRowSaysWhatTheOwnerApproved() {
         XCTAssertEqual(SigningKeyRow.title, "Signing key")
         XCTAssertEqual(SigningKeyRow.copy, "Copy")
         XCTAssertEqual(SigningKeyRow.value(.waitingForApple), "Waiting for Apple to certify it (needs a network connection)")
-        XCTAssertEqual(SigningKeyRow.footer, "Each evidence ZIP you share is signed with this key, and its check names the key by "
-                       + "these eight characters. Give someone this ID before you send them one, and they can tell it was signed "
-                       + "on this iPhone. Malinois makes a new key after it is deleted and installed again, on a new iPhone, or "
-                       + "if Apple's App Attest loses this one.")
+        XCTAssertEqual(SigningKeyRow.footer, "Each evidence ZIP you share is signed with this key, and its check prints the "
+                       + "whole ID under THE EXPORT. Give someone the whole ID (tap Copy) before you send them one, and they can "
+                       + "tell it was signed on this iPhone. Malinois makes a new key after it is deleted and installed again, on a new "
+                       + "iPhone, or if Apple's App Attest loses this one.")
         XCTAssertNil(SigningKeyRow.copyText(.waitingForApple), "nothing to copy before a key is certified")
     }
 
@@ -97,7 +95,7 @@ final class Item199SigningKeyRowTests: XCTestCase {
 
     /// Settings, laid out with a signer, has the row, read from the signer each time it opens: before a key is certified,
     /// that it waits for Apple, with no footer; opened again once one is, that key, with Copy for the whole ID and the
-    /// footer under it. No row without a signer (since 1.17; the screen's source was read before).
+    /// footer under it. No row without a signer.
     func testSettingsShowsTheRowFromTheSigner() async throws {
         TestIsolation.setUp(folderPrefix: "MalinoisItem199")
         defer { TestIsolation.tearDown() }
@@ -107,7 +105,7 @@ final class Item199SigningKeyRowTests: XCTestCase {
         var open = try await settings.open(.security)
         let waits = await Item265Rig.waitUntil(timeout: 5) { open.shown.contains(SigningKeyRow.waiting) }
         XCTAssertTrue(waits, "\(open.shown)")
-        XCTAssertFalse(open.shown.contains(SigningKeyRow.footer), "no eight characters to speak of yet")
+        XCTAssertFalse(open.shown.contains(SigningKeyRow.footer), "no ID to speak of yet")
         XCTAssertNil(open.actions[SigningKeyRow.copy], "nothing to copy")
         await settings.close()
 

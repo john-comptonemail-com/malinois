@@ -119,6 +119,7 @@ final class Item243RoundSTests: XCTestCase {
     /// The launch takes the list before its background task, and that task removes only the list (read from the
     /// source: a test cannot launch the app).
     func testTheLaunchListsTheLeftoverExportsBeforeItsBackgroundTask() throws {
+        try skipWithoutTheRepository()
         let app = try source("Malinois/MalinoisApp.swift")
         let list = try XCTUnwrap(app.range(of: "let leftoverExports = EvidenceExporter.leftoverFolders()"),
                                  "the list, taken at launch")
@@ -134,6 +135,7 @@ final class Item243RoundSTests: XCTestCase {
     /// without it every share goes without one, and nothing on the screen says so (347). Read from the scene's part of the
     /// source, as above.
     func testEachLaunchAsksIOSToRegisterForPushes() throws {
+        try skipWithoutTheRepository()
         let app = try source("Malinois/MalinoisApp.swift")
         let start = try XCTUnwrap(app.range(of: "var body: some Scene {"), "the app's scene - a control")
         let rest = app[start.upperBound...]
@@ -149,6 +151,7 @@ final class Item243RoundSTests: XCTestCase {
     /// Once its permission refresh says notifications are allowed, the watch hands over the alerts it owes (read from
     /// the source, as item 219's watch tests are: the watch's target is not in this bundle).
     func testTheWatchHandsOverOwedAlertsWhenItComesToTheFrontWithNotificationsAllowed() throws {
+        try skipWithoutTheRepository()
         let delegate = try source("MalinoisWatch/WatchAppDelegate.swift")
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         let active = try XCTUnwrap(delegate.range(of: "func applicationDidBecomeActive()"), "the foreground's handler")
@@ -302,10 +305,10 @@ final class Item243RoundSTests: XCTestCase {
         return (store, url)
     }
 
-    /// An engine on `store`, on the free tier, as the screens' rigs make one.
+    /// An engine on `store`, as the screens' rigs make one.
     private func engine(on store: EventStore) -> MonitoringEngine {
         TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                             camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
+                                             camera: FakeCamera(),
                                              timing: EngineCharacterizationTests.fastTiming))
     }
 

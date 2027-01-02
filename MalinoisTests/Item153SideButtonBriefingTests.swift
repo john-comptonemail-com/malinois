@@ -31,7 +31,7 @@ final class Item153SideButtonBriefingTests: XCTestCase {
     private static let pendingReArmKey = "com.malinois.recovery.pendingReArm"
     private static let shortScreen = CGSize(width: 375, height: 667)
     private static let noCamera = Just(false).eraseToAnyPublisher()
-    private static let approvedText = "In Guided Access's Options, turn Side Button OFF (Sleep/Wake Button on older "
+    private static let approvedText = "In Guided Access's Session Settings, turn Side Button OFF (Sleep/Wake Button on older "
         + "phones). If it is on, one press locks the screen, and nothing is watched until you unlock. Malinois can't "
         + "see this setting, so this is up to you."
 
@@ -70,7 +70,6 @@ final class Item153SideButtonBriefingTests: XCTestCase {
         settings.requireGuidedAccess = false
         return TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
                                                     cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                    entitlements: ProEntitlements(resolvedAs: .trial),
                                                     timing: EngineCharacterizationTests.fastTiming))
     }
 
@@ -191,15 +190,13 @@ final class Item153SideButtonBriefingTests: XCTestCase {
     func testTheAutomaticReArmNeverShowsTheSideButtonPart() {
         acknowledgments(disarm: true, guidedAccess: true, voiceControl: true, sideButton: false)
         UserDefaults.standard.set(true, forKey: Self.pendingReArmKey)
-        let entitlements = ProEntitlements.unresolvedForTesting()
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
-                                                          cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: EventStore(),
+                                                              cloud: CloudExfiltrator(), camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming))
         engine.simulateGuidedAccessForTesting(on: true)
-        entitlements.resolveForTesting(as: .free)
+        engine.letTheStartsStepGoForTesting()
         let deadline = Date().addingTimeInterval(3)
         while engine.state != .arming && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertEqual(engine.state, .arming, "the owed re-arm starts its countdown")
@@ -213,7 +210,7 @@ final class Item153SideButtonBriefingTests: XCTestCase {
     /// The owner's approved words (2026-11-04).
     func testThePartUsesTheApprovedWords() {
         XCTAssertEqual(FirstArmBriefing.sideButtonHeading, "Side Button")
-        XCTAssertEqual(FirstArmBriefing.sideButtonText, Self.approvedText)
+        XCTAssertEqual(FirstArmBriefing.sideButtonText(onIOS: 27), Self.approvedText)
     }
 
     /// The part alone shows its heading and text under the screen's title, footnote and button, and nothing of the

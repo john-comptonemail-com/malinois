@@ -2,8 +2,8 @@
 //  SettingsChanges.swift
 //  Malinois
 //
-//  The changes made in Settings that iCloud or iOS answers later (BACKLOG 278; docs/design/1.17/settings/design.md,
-//  Appendix B): which are under way, and what each came to. The engine keeps them, so a change goes on, once, whatever
+//  The changes made in Settings that iCloud or iOS answers later:
+//  which are under way, and what each came to. The engine keeps them, so a change goes on, once, whatever
 //  the owner does meanwhile, and its result waits until it has been on screen. iOS ending Malinois loses both, as ever.
 //
 
@@ -86,8 +86,7 @@ struct SettingsChanges: Equatable {
         }
     }
 
-    /// The result of `change` has been on screen; not once Settings has been told to close, so that it waits for the next time
-    /// (mythos-117-4).
+    /// The result of `change` has been on screen; not once Settings has been told to close, so that it waits for the next time.
     mutating func saw(_ change: Change) {
         guard !toldToClose else { return }
         results[change]?.seen = true
@@ -117,7 +116,7 @@ struct SettingsChanges: Equatable {
     static let backupStillOffLine = "iCloud backup is still off: it can be changed only while disarmed."
     static let backupStillOnLine = "iCloud backup is still on: it can be changed only while disarmed."
     static let backupNotConfirmedLine = "iCloud backup is still on: turning it off needs Face ID, Touch ID or your passcode, with Guided Access ended."
-    /// Where no account is verified, the switch is this iPhone's own (full-81): the device check declined, and what iOS asks
+    /// Where no account is verified, the switch is this iPhone's own: the device check declined, and what iOS asks
     /// it for.
     static let alertsStillOnLine = "Cross-device alerts are still on: turning them off needs Face ID, Touch ID or your passcode, with Guided Access ended."
     static let alertsOffHereReason = "Turn off Cross-device alerts on this iPhone"
@@ -127,11 +126,13 @@ struct SettingsChanges: Equatable {
 
     /// What Settings says once a purge has run: the events of which iCloud deleted a full photo or clip, as the Event Log's
     /// entry counts them, a name already gone counting for none; when part failed, that count with the failure's words,
-    /// or the failure's words alone when nothing was confirmed deleted (ADR 0117; the owner's approved words, 2026-12-14).
+    /// or the failure's words alone when nothing was confirmed deleted (ADR 0117).
+    static let nothingDeleted = "Nothing was deleted. The last 30 days always stay. If iCloud is full, make room in iOS Settings → your name → iCloud."
+
     static func purgeNote(_ result: CloudExfiltrator.CloudPurgeResult) -> String {
         let deleted = "Deleted full media from \(result.eventsDeleted) event(s)."
         let failed = "Some records couldn't be deleted - check iCloud and try again."
-        guard result.failed else { return deleted }
+        guard result.failed else { return result.eventsDeleted > 0 ? deleted : nothingDeleted }
         return result.eventsDeleted > 0 ? deleted + " " + failed : failed
     }
 }

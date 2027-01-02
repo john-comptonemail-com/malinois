@@ -3,8 +3,8 @@
 //  MalinoisTests
 //
 //  BACKLOG 265's group 6, part 3 (docs/design/arming-share-settings.md, section 3; ADR 0115): Share's sentence for a
-//  record the log marks "You (disarm)" and for a signal loss is a log entry, never "detected tampering" (W10, W11), and
-//  the event's screen shows the mark (W12). The Mac verifier's half is Item265VerifierRecordTests. Written before the
+//  record that the right PIN marked and for a signal loss is a log entry, never "detected tampering" (W10, W11), and
+//  the event's screen shows the mark (W12), "Right PIN entered" since 1.18. The Mac verifier's half is Item265VerifierRecordTests. Written before the
 //  change, red at that commit.
 //
 
@@ -15,8 +15,8 @@ import XCTest
 @MainActor
 final class Item265ShareWordsTests: XCTestCase {
     private static let at = "Dec 5, 2026 at 2:15 PM"
-    private static let mark = "while the phone was being disarmed, and the correct PIN followed, so the log marks it You (disarm)."
-    static let screenMark = "You (disarm): recorded while the phone was being disarmed, and the correct PIN followed"
+    private static let mark = "while the phone was being disarmed. The log marks it Right PIN entered."
+    static let screenMark = "Right PIN entered: recorded while the phone was being disarmed"
 
     override func setUp() {
         super.setUp()
@@ -74,6 +74,31 @@ final class Item265ShareWordsTests: XCTestCase {
         }
     }
 
+    /// Somebody typed a wrong PIN while the camera was busy, and the photo came later: whoever gets the event must not take the person in it for the one who typed. So the
+    /// sentence has the words that the event's screen has. Not without a photo here, and not where the photo came in time. Red: the time of the typing and the photo, and no
+    /// word between.
+    func testAPhotoThatCameLaterIsSharedWithThatWord() {
+        var typed = record([.touch], marked: false, wrongPINs: 1)
+        for reason in [CaptureFailureReason.cameraBusy, .interruptedByAnotherApp] {
+            typed.captureFailure = reason.rawValue
+            typed.mediaFilename = nil
+            XCTAssertEqual(typed.shareSentence(timestamp: Self.at), "Malinois tamper event on \(Self.at) - \(typed.shareClause).", "no photo goes with it")
+            typed.mediaFilename = "late.jpg"
+            XCTAssertEqual(typed.shareSentence(timestamp: Self.at),
+                           "Malinois tamper event on \(Self.at) - \(typed.shareClause). This photo was taken when the camera came back.", reason.rawValue)
+        }
+        typed.captureFailure = nil
+        XCTAssertEqual(typed.shareSentence(timestamp: Self.at), "Malinois tamper event on \(Self.at) - \(typed.shareClause).", "it came in time")
+    }
+
+    /// The size limit took that photo, and its small picture is left: that one goes along, so the words do too. Red: they went with the photo.
+    func testALatePhotosSmallPictureIsSharedWithThatWordToo() {
+        var typed = record([.touch], marked: false, wrongPINs: 1)
+        (typed.captureFailure, typed.mediaFilename, typed.thumbnailData) = (CaptureFailureReason.cameraBusy.rawValue, nil, Data([0xFF, 0xD8]))
+        XCTAssertEqual(typed.shareSentence(timestamp: Self.at),
+                       "Malinois tamper event on \(Self.at) - \(typed.shareClause). This photo was taken when the camera came back.")
+    }
+
     /// A flood with tripwires, a wrong PIN, a tamper record, a status entry and an interruption read as before (controls).
     func testOtherRecordsReadAsBefore() {
         let flood = record([.motion, .touch], marked: false, flood: 4)
@@ -96,24 +121,46 @@ final class Item265ShareWordsTests: XCTestCase {
         func shown(_ event: Event) throws -> [String] {
             try shownOnScreen(NavigationStack { EventDetailView(event: event) }
                 .environmentObject(phone.store)
-                .environmentObject(phone.engine)
-                .environmentObject(phone.entitlements)).shown
+                .environmentObject(phone.engine)).shown
         }
         XCTAssertTrue(try shown(record([.touch])).contains(Self.screenMark), "the mark")
         XCTAssertFalse(try shown(record([.touch], marked: false)).contains(Self.screenMark), "a control: unmarked")
     }
 
-    /// In the Event Log only an entry that the owner's own disarm accounts for has the mark "You (disarm)". One nobody accounted for
+    /// In the Event Log only an entry made at a disarm with the right PIN has the mark "Right PIN entered". One nobody accounted for
     /// has none, whether its mark is missing, as on almost every entry, or says no. Otherwise a stranger's trip stands in the log
-    /// as the owner's own, and the owner passes over it (BACKLOG 290, the audit's 169).
+    /// as one that a disarm explains, and the owner passes over it (BACKLOG 290, the audit's 169). Red: "You (disarm)", though Malinois knows the PIN and
+    /// not who typed it.
     func testTheLogsRowHasTheMarkOnlyWhereItIsSet() throws {
-        let entitlements = ProEntitlements(resolvedAs: .free)
         var denied = record([.touch], marked: false)
         denied.ownerAttributed = false
-        for (what, event, mark) in [("the owner's own", record([.touch]), true), ("no mark", record([.touch], marked: false), false),
+        for (what, event, mark) in [("made at a disarm", record([.touch]), true), ("no mark", record([.touch], marked: false), false),
                                     ("a mark that says no", denied, false)] {
-            let row = try shownOnScreen(EventRow(event: event).environmentObject(entitlements)).shown
-            XCTAssertEqual(row.contains(EventRow.ownerWord), mark, "\(what): \(row)")
+            let row = try shownOnScreen(EventRow(event: event)).shown
+            XCTAssertEqual(row.contains("Right PIN entered"), mark, "\(what): \(row)")
+            XCTAssertFalse(row.contains { $0.contains("You (") }, "\(what): \(row)")
         }
+    }
+
+    /// Its symbol is a key, the PIN's, and no person: Malinois doesn't know who typed it. Red: a person with a check mark.
+    func testTheMarksSymbolIsAKey() {
+        XCTAssertEqual(EventRow.rightPINSymbol, "key.fill")
+    }
+
+    /// Its row is drawn as strong as any other's: whoever knows the PIN is somebody its owner has to see. Red: at half strength.
+    func testTheMarkedRowIsNotFaded() throws {
+        /// The darkest that the row has on white, 0 for black.
+        func darkest(_ event: Event) throws -> UInt8 {
+            let renderer = ImageRenderer(content: EventRow(event: event).frame(width: 380).background(.white).environment(\.colorScheme, .light))
+            let image = try XCTUnwrap(renderer.cgImage, "drawn")
+            var pixels = [UInt8](repeating: 255, count: image.width * image.height)
+            let context = try XCTUnwrap(CGContext(data: &pixels, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width,
+                                                  space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue))
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return try XCTUnwrap(pixels.min())
+        }
+        let plain = try darkest(record([.touch], marked: false)), marked = try darkest(record([.touch]))
+        XCTAssertLessThan(plain, 60, "a control: its time stands in black")
+        XCTAssertEqual(Int(marked), Int(plain), accuracy: 10)
     }
 }

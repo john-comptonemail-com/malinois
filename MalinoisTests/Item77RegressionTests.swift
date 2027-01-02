@@ -49,7 +49,6 @@ final class Item77RegressionTests: XCTestCase {
         let camera: FakeCamera
         let store: EventStore
         let settings: AppSettings
-        let entitlements: ProEntitlements
     }
 
     // The persisted recovery key these tests plant and read, spelled out (the item 73
@@ -71,10 +70,8 @@ final class Item77RegressionTests: XCTestCase {
     /// `configure` comes before `protectedDataAvailable` so a trailing closure binds to it (item 97:
     /// Swift 6 matches trailing closures forward only).
     private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
-                         entitlements: ProEntitlements? = nil,
                          _ configure: (AppSettings) -> Void = { _ in },
                          protectedDataAvailable: @escaping @MainActor () -> Bool = { true }) -> Rig {
-        let entitlements = entitlements ?? ProEntitlements(resolvedAs: .trial)
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
@@ -82,9 +79,9 @@ final class Item77RegressionTests: XCTestCase {
         let camera = FakeCamera()
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: camera, entitlements: entitlements, timing: timing,
+                                                          camera: camera, timing: timing,
                                                           protectedDataAvailable: protectedDataAvailable))
-        return Rig(engine: engine, camera: camera, store: store, settings: settings, entitlements: entitlements)
+        return Rig(engine: engine, camera: camera, store: store, settings: settings)
     }
 
     /// Spins the main run loop until `condition` holds or `timeout` passes.
@@ -541,34 +538,52 @@ final class Item77RegressionTests: XCTestCase {
         rig.engine.cancelArming()
     }
 
-    // MARK: - Finding 10: a cold push launch and the entitlement check
+    // MARK: - Finding 10: a push that starts Malinois
 
-    /// A push that cold-launches the app arrives while the entitlement check is still running;
-    /// deciding "free tier, nothing to pull" on the unresolved default skipped the fetch, and the
-    /// mirrored record landed only when the owner next opened the app.
-    func testAColdPushLaunchWaitsForTheEntitlementBeforeDecidingToFetch() async {
-        var timing = EngineCharacterizationTests.fastTiming
-        timing.pushResolveWait = 1.0
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let rig = makeRig(timing: timing, entitlements: entitlements)
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 150_000_000)
-            entitlements.resolveForTesting(as: .earlyAccess)
-        }
-        _ = await rig.engine.handleRemotePush()
-        XCTAssertTrue(rig.entitlements.hasResolved, "the push handler must not decide on an unresolved entitlement")
+    /// A push that starts Malinois reads iCloud at once, before the start's own step has run: iOS gives it little time, and the record
+    /// of another device that it came for would otherwise land only when Malinois is next opened.
+    func testAPushThatStartsMalinoisReadsICloudAtOnce() async {
+        let rig = TestIsolation.holdingTheStart(makeRig())
+        let at = Date()
+        let tamper = Event(startDate: at, endDate: at, triggeredSensors: [.motion], cloudSyncState: .synced, sourceDevice: "iPhone Air")
+        rig.engine.cloudFetchForTesting = { _ in ([tamper], true) }
+        let answer = await rig.engine.handleRemotePush()
+        XCTAssertEqual(answer, .newData, "what iOS is told")
+        XCTAssertTrue(rig.store.events.contains { $0.id == tamper.id }, "the other device's record is here")
+        XCTAssertFalse(rig.engine.startStepHasRun, "before the start's own step - a control")
     }
 
-    /// The wait is bounded: an entitlement that never resolves must not hold the push handler
-    /// past iOS's patience.
-    func testAColdPushLaunchGivesUpWaitingAfterTheBound() async {
-        var timing = EngineCharacterizationTests.fastTiming
-        timing.pushResolveWait = 0.3
-        let rig = makeRig(timing: timing, entitlements: ProEntitlements.unresolvedForTesting())
-        let started = Date()
-        let result = await rig.engine.handleRemotePush()
-        XCTAssertGreaterThanOrEqual(Date().timeIntervalSince(started), 0.25, "waited for the bound")
-        XCTAssertEqual(result, .noData, "still unresolved after the bound: nothing to pull")
+    /// Such a push reads iCloud only where the account in use was verified on this iPhone. With an account that is there and was never
+    /// verified iCloud is not asked at all, and iOS is told that the read failed; verified, it is asked once.
+    func testAPushReadsICloudOnlyWhereTheAccountWasVerified() async throws {
+        for verified in [false, true] {
+            let what = verified ? "verified" : "never verified"
+            let file = try XCTUnwrap(EventStore.rootOverrideForTesting)
+                .appendingPathComponent("grant-" + UUID().uuidString).appendingPathComponent("state.json")
+            let enrollment = CloudEnrollment(file: file, authenticate: { _ in true })
+            if verified {
+                let granted = await enrollment.enroll(account: "account-a", resolve: { "account-a" })
+                XCTAssertTrue(granted, "\(what) - a control")
+            }
+            let cloud = CloudExfiltrator(enrollment: enrollment)
+            cloud.accountIdentityForTesting = { "account-a" }
+            let store = EventStore()
+            let engine = TestIsolation.trackHeld(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud,
+                                                                  camera: FakeCamera(), timing: EngineCharacterizationTests.fastTiming))
+            engine.requiresCloudLeaseForTesting = true
+            let at = Date()
+            let tamper = Event(startDate: at, endDate: at, triggeredSensors: [.motion], cloudSyncState: .synced, sourceDevice: "iPhone Air")
+            var reads = 0
+            engine.cloudFetchForTesting = { _ in
+                reads += 1
+                return ([tamper], true)
+            }
+            let answer = await engine.handleRemotePush()
+            XCTAssertEqual(reads, verified ? 1 : 0, "\(what): how often iCloud is read")
+            XCTAssertEqual(answer, verified ? .newData : .failed, "\(what): what iOS is told")
+            XCTAssertEqual(store.events.contains { $0.id == tamper.id }, verified, "\(what): the other device's record")
+            XCTAssertFalse(engine.startStepHasRun, "\(what): before the start's own step - a control")
+        }
     }
 
     // MARK: - Finding 9: the vision tap's bookkeeping across the two camera sessions
@@ -594,34 +609,6 @@ final class Item77RegressionTests: XCTestCase {
         XCTAssertTrue(CameraController.shouldAwaitRecording(isRecording: true, callbackPending: true))
         XCTAssertTrue(CameraController.shouldAwaitRecording(isRecording: false, callbackPending: true))
         XCTAssertFalse(CameraController.shouldAwaitRecording(isRecording: false, callbackPending: false))
-    }
-
-    // MARK: - Finding 13: a sealed Keychain never mints a trial
-
-    /// On a locked device the Keychain answers "not now" for the trial start, which the old
-    /// read collapsed to "absent": after a reinstall (no UserDefaults mirror yet) a locked
-    /// background launch minted a start of now — a fresh trial for one launch, and a sweep of
-    /// a lapsed user's local-only evidence into iCloud on its strength. The decision is pure:
-    /// found is the answer; missing is the first launch, minted unless the mirror has it;
-    /// sealed is unknown — the mirror or nothing, never a mint.
-    func testASealedTrialStartIsNeverMintedFrom() {
-        let date = Date(timeIntervalSince1970: 1_700_000_000)
-        let found = KeychainService.ItemRead.found(Data("\(date.timeIntervalSince1970)".utf8))
-        let readable = ProEntitlements.trialStartDecision(keychain: found, mirror: nil)
-        XCTAssertEqual(readable.start, date)
-        XCTAssertFalse(readable.mint)
-        let first = ProEntitlements.trialStartDecision(keychain: .missing, mirror: nil)
-        XCTAssertNil(first.start)
-        XCTAssertTrue(first.mint, "the first launch records the install date")
-        let mirrored = ProEntitlements.trialStartDecision(keychain: .missing, mirror: date)
-        XCTAssertEqual(mirrored.start, date)
-        XCTAssertFalse(mirrored.mint, "the mirror still holds it: nothing to mint")
-        let sealedWithMirror = ProEntitlements.trialStartDecision(keychain: .sealed, mirror: date)
-        XCTAssertEqual(sealedWithMirror.start, date)
-        XCTAssertFalse(sealedWithMirror.mint)
-        let sealedAlone = ProEntitlements.trialStartDecision(keychain: .sealed, mirror: nil)
-        XCTAssertNil(sealedAlone.start)
-        XCTAssertFalse(sealedAlone.mint, "locked and no mirror: unknown, never a fresh trial")
     }
 
     // MARK: - Finding 18: the interruption record on a locked launch
@@ -663,7 +650,7 @@ final class Item77RegressionTests: XCTestCase {
         XCTAssertEqual(lapse?.sensorSummary, "Malinois left the screen before it was armed. Nothing is monitored until it is armed.")
         // The relaunch: a fresh engine over the same store and defaults finds the countdown's marker.
         let relaunched = TestIsolation.track(MonitoringEngine(settings: rig.settings, eventStore: rig.store, cloud: CloudExfiltrator(),
-                                                              camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                              camera: FakeCamera(),
                                                               timing: EngineCharacterizationTests.fastTiming))
         XCTAssertEqual(relaunched.state, .disarmed)
         let countdownRecords = rig.store.events.filter { ($0.interrupted ?? false) || $0.stateChange == "armingInterrupted" }

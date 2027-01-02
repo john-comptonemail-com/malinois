@@ -21,8 +21,7 @@
 //
 //  Batch B, what the log keeps:
 //  - R5: a status entry being uploaded had no protection from the log limit.
-//  - R6: removals made while the log loads at launch left no marker: nothing listened yet, and
-//    the Pro check had not answered.
+//  - R6: removals made while the log loads at launch left no marker: nothing listened yet.
 //  - R7: the media clean-up could wait for an upload that ended while it measured the files.
 //  - R9: the marker's once-a-day limit lived in memory and on a clock that can move back.
 //  - The marker says the events were not fully backed up: some may have their record in iCloud.
@@ -145,6 +144,7 @@ final class Item116ReviewTests: XCTestCase {
     /// checked only through `mayUpload`, every `save` re-reads the switch before each attempt, and
     /// a heartbeat reads it before it is sent.
     func testEveryUploadStepAndAttemptReadsTheSwitch() throws {
+        try skipWithoutTheRepository()
         let source = try text("Malinois/Services/CloudExfiltrator.swift")
         XCTAssertEqual(source.components(separatedBy: "enrollment.authorizeUpload(").count - 1, 1,
                        "ownership is checked in one place, beside the switch")
@@ -285,8 +285,7 @@ final class Item116ReviewTests: XCTestCase {
     // MARK: - R6: removals at launch still leave the marker
 
     /// The app ended while an upload held a full log one over its limit. At the next launch the
-    /// store trims it while loading, before anything listens and before the Pro check answers;
-    /// the removal is kept and reported once both are ready.
+    /// store trims it while loading, before anything listens; the removal is kept and reported once the engine does.
     func testRemovalsWhileTheLogLoadsStillLeaveTheMarker() async throws {
         let gate = CloudEnrollment(file: Self.enrollmentFile(), authenticate: { _ in true })
         let enrolled = await gate.enroll(account: "account-a", resolve: { "account-a" })
@@ -309,7 +308,6 @@ final class Item116ReviewTests: XCTestCase {
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: relaunched,
                                                           cloud: CloudExfiltrator(enrollment: gate),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         let marked = await waitUntil(timeout: 3) { relaunched.events.contains { $0.stateChange == "unsyncedRemoved" } }
@@ -459,7 +457,7 @@ final class Item116ReviewTests: XCTestCase {
         XCTAssertTrue(enrolled)
         let rig = makeRig(gate: gate)
         let listening = await waitUntil(timeout: 3) { rig.store.onCountEviction != nil }
-        XCTAssertTrue(listening, "the engine listens once the Pro check has answered")
+        XCTAssertTrue(listening, "the engine listens from its start's own step on")
         let day = Date().addingTimeInterval(-86_400)
         let backlog = (0..<EventStore.maxIncidentEvents).map { i in
             Event(startDate: day.addingTimeInterval(Double(i)), endDate: day, triggeredSensors: [.motion], cloudSyncState: .pending)
@@ -555,7 +553,7 @@ final class Item116ReviewTests: XCTestCase {
 
     /// Codex's case through the engine: the log left on disk holds 501 unsynced incidents and 700
     /// newer status entries; the relaunched store trims one incident and 600 entries while it loads,
-    /// and the incident's loss still leaves the marker once the Pro check answers.
+    /// and the incident's loss still leaves the marker once the engine listens.
     func testAMixedLaunchTrimStillLeavesTheMarker() async throws {
         let gate = CloudEnrollment(file: Self.enrollmentFile(), authenticate: { _ in true })
         let enrolled = await gate.enroll(account: "account-a", resolve: { "account-a" })
@@ -580,7 +578,6 @@ final class Item116ReviewTests: XCTestCase {
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: relaunched,
                                                           cloud: CloudExfiltrator(enrollment: gate),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         let marked = await waitUntil(timeout: 3) { relaunched.events.contains { $0.stateChange == "unsyncedRemoved" } }
@@ -662,7 +659,6 @@ final class Item116ReviewTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: enrollment)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: timing, thermalState: { .nominal }))
         engine.simulateConnectivityForTesting(online: true)
         return Rig(engine: engine, store: store, cloud: cloud, gate: enrollment)

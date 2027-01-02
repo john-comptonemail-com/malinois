@@ -65,9 +65,9 @@ final class Item252RoundGTests: XCTestCase {
                        "an event of the session: its arm and its disarm")
     }
 
-    /// f.6, through the launch: the app stopped between the disarm's entry and the removal of the armed marker. The next
-    /// launch records an interruption under the saved name; the old trip's ZIP still ends at the disarm.
-    func testAnInterruptionRecordedForASessionAlreadyDisarmedIsNotInItsZip() throws {
+    /// f.6, through the launch: the app stopped between the disarm's entry and the removal of the armed marker. Since 1.18 the next launch asks the log, which says
+    /// "disarmed", and records no interruption (ADR 0139); until then it recorded one, which the session's ZIP left out. The old trip's ZIP ends at the disarm.
+    func testAMarkerLeftBehindByADisarmRecordsNoInterruption() throws {
         let session = UUID()
         let arm = named(status(10, "armed", id: session), session.uuidString)
         let tripped = named(trip(12), session.uuidString)
@@ -76,11 +76,10 @@ final class Item252RoundGTests: XCTestCase {
         UserDefaults.standard.set(0.5, forKey: MonitoringEngine.armedMarkerKey)   // left behind by the stop
         UserDefaults.standard.set(session.uuidString, forKey: MonitoringEngine.armedSessionKey)
         let rig = plainRig(grace: 30)   // the next launch, the phone unlocked: the recovery runs at once
-        let record = try XCTUnwrap(rig.store.events.first { $0.interrupted == true }, "the interruption's record")
-        XCTAssertEqual(record.armedSession, session.uuidString, "written under the saved name")
+        XCTAssertFalse(rig.store.events.contains { $0.interrupted == true }, "it was over")
+        XCTAssertNil(UserDefaults.standard.object(forKey: MonitoringEngine.armedMarkerKey), "and the marker goes")
         XCTAssertEqual(EvidenceExporter.watch(around: tripped, in: rig.store.events), [arm.id, disarm.id],
                        "the session's ZIP ends at its disarm")
-        XCTAssertEqual(EvidenceExporter.watch(around: record, in: rig.store.events), [], "and that record comes alone")
     }
 
     /// The limit's "removed to make room" entry is written a step after the removal. A removal made during a session
@@ -241,7 +240,7 @@ final class Item252RoundGTests: XCTestCase {
         try FileManager.default.removeItem(at: journal)
         try FileManager.default.createSymbolicLink(at: journal, withDestinationURL: planted)
         // The log's write lands, and its checkpoint runs: the first one, the link being there since the add's own step.
-        let ran = await waitUntil(timeout: 5) { store.logFullSyncsForTesting >= 1 }
+        let ran = await waitUntil(timeout: 5) { store.checkpointsForTesting >= 1 }
         XCTAssertTrue(ran, "the checkpoint ran")
         store.drainIOForTesting()
         XCTAssertEqual(kind(of: journal), .typeSymbolicLink, "the link is left: never read, never replaced")
@@ -336,7 +335,7 @@ final class Item252RoundGTests: XCTestCase {
     private func verifiedEnrollment() async throws -> CloudEnrollment {
         let enrollment = CloudEnrollment(file: Self.enrollmentFile(), authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return enrollment
     }
 
@@ -352,7 +351,6 @@ final class Item252RoundGTests: XCTestCase {
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming, protectedDataAvailable: { true }))
         engine.simulateConnectivityForTesting(online: true)
         engine.simulateGuidedAccessForTesting(on: false)
@@ -361,7 +359,7 @@ final class Item252RoundGTests: XCTestCase {
         return (engine, settings, store, offered)
     }
 
-    /// An engine of its own on the free tier, its settings read, the phone unlocked.
+    /// An engine of its own, its settings read, the phone unlocked.
     private func plainRig(grace: Int = 0) -> (engine: MonitoringEngine, settings: AppSettings, store: EventStore) {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = grace
@@ -372,7 +370,6 @@ final class Item252RoundGTests: XCTestCase {
         let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .free),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           protectedDataAvailable: { true }))
         engine.simulateGuidedAccessForTesting(on: false)

@@ -2,7 +2,7 @@
 //  EvidenceHash.swift
 //  MalinoisEvidence
 //
-//  The hashes evidence signing uses (BACKLOG item 90): SHA-256 of bytes and of files, written in the fixed forms as
+//  The hashes evidence signing uses: SHA-256 of bytes and of files, written in the fixed forms as
 //  lowercase hex. Shared by the app and the Mac verifier.
 //
 

@@ -75,7 +75,7 @@ final class Item252RoundJTests: XCTestCase {
         let owners = try XCTUnwrap(enrollment.authorize(account: "owner"), "the account's lease")
         XCTAssertTrue(enrollment.registerRemoteEvents([copy], lease: owners), "the fetch notes whose copy it is")
         let other = await enrollment.enroll(account: "other", resolve: { "other" })
-        try XCTSkipUnless(other, "the second account could not be verified")
+        XCTAssertTrue(other, "the second account could not be verified")
         let rig = proRig(backup: true, enrollment: enrollment)
         defer { rig.engine.sweepUploadForTesting = nil }
         rig.store.mergeFromCloud([copy])
@@ -93,7 +93,7 @@ final class Item252RoundJTests: XCTestCase {
     func testALineWrittenAgainThatNothingTiesToAnAccountIsHeldNotBoundToTheAccountVerifiedNow() async throws {
         let enrollment = try await verifiedEnrollment()
         let other = await enrollment.enroll(account: "other", resolve: { "other" })
-        try XCTSkipUnless(other, "the second account could not be verified")
+        XCTAssertTrue(other, "the second account could not be verified")
         let rig = proRig(backup: true, enrollment: enrollment)
         defer { rig.engine.sweepUploadForTesting = nil }
         let id = UUID()
@@ -214,7 +214,7 @@ final class Item252RoundJTests: XCTestCase {
         try FileManager.default.removeItem(at: url)   // the store's delete had removed the log when Malinois stopped
         let note = try XCTUnwrap(notes()?.first, "the note")
         let other = await enrollment.enroll(account: "other", resolve: { "other" })
-        try XCTSkipUnless(other, "the second account could not be verified")
+        XCTAssertTrue(other, "the second account could not be verified")
         let next = proRig(backup: true, enrollment: enrollment)   // the next launch hands the note's entry over
         defer { next.engine.sweepUploadForTesting = nil }
         let written = await waitUntil(timeout: 5) { next.store.events.contains { $0.id == note.id } }
@@ -281,7 +281,6 @@ final class Item252RoundJTests: XCTestCase {
         XCTAssertTrue(store.isWaitingForUnlock, "the event log's reading waits")
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         _ = engine
         XCTAssertFalse(store.events.contains { $0.stateChange == "settingsReset" }, "not written while the reading waits")
@@ -317,7 +316,6 @@ final class Item252RoundJTests: XCTestCase {
         let store = EventStore(protectedDataAvailable: { phone.unlocked }, switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         _ = engine
         try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: log.path)
@@ -343,7 +341,6 @@ final class Item252RoundJTests: XCTestCase {
         let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         _ = engine
         XCTAssertTrue(store.events.contains { $0.stateChange == "settingsReset" }, "the record, written")
@@ -701,7 +698,7 @@ final class Item252RoundJTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString).appendingPathComponent("state.json")
         let enrollment = CloudEnrollment(file: file, authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return enrollment
     }
 
@@ -711,7 +708,7 @@ final class Item252RoundJTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString).appendingPathComponent("state.json")
         let first = CloudEnrollment(file: file, authenticate: { _ in true })
         let verified = await first.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return file
     }
 
@@ -733,7 +730,6 @@ final class Item252RoundJTests: XCTestCase {
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming, protectedDataAvailable: { false }))
         return Rig(engine: engine, store: store, settings: settings)
     }
@@ -750,7 +746,6 @@ final class Item252RoundJTests: XCTestCase {
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming, protectedDataAvailable: { true }))
         engine.simulateConnectivityForTesting(online: true)
         engine.simulateGuidedAccessForTesting(on: false)

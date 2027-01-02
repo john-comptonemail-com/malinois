@@ -58,8 +58,7 @@ final class Item265RefusedFileTests: XCTestCase {
             .environmentObject(phone.engine)
             .environmentObject(phone.settings)
             .environmentObject(phone.cloud)
-            .environmentObject(phone.store)
-            .environmentObject(phone.entitlements)).shown
+            .environmentObject(phone.store)).shown
     }
 
     // MARK: - The rule (pure)
@@ -366,6 +365,295 @@ final class Item265RefusedFileTests: XCTestCase {
         await phone.engine.exfiltrate(event)
         XCTAssertEqual(Set(phone.saves.attempted("photo-")),
                        [Rig.photoName(event, camera: "front"), Rig.photoName(event, camera: "rear")], "both files go")
+    }
+
+    /// One of two photos is in iCloud, and the other was refused. Then iCloud's copies are deleted, which the ordinary check finds by the other entries. What was noted of the
+    /// first photo is over with them, whether the event still waits or a retry has sent the rest just before, as at each start. So both photos go up, and the size limit takes
+    /// none that is only here. Red: the first photo was never sent again, the event read as synced, and the limit took it.
+    func testAfterICloudsCopiesWereDeletedAPartlySentEventGoesUpWhole() async throws {
+        for cameras in [["front", "rear"], ["rear", "front"]] {
+            for isRetriedFirst in [false, true] {
+                let label = "\(cameras), a retry first: \(isRetriedFirst)", phone = try await Rig.phone()
+                await Rig.launchReadIsOver(phone)
+                for minutes in 1...3 {
+                    phone.store.setSyncState(.synced, for: try Rig.evidence(phone, cameras: [], at: Date().addingTimeInterval(-60 * Double(minutes))).id)
+                }
+                let event = try Rig.evidence(phone, cameras: cameras), photos = cameras.map { Rig.photoName(event, camera: $0) }
+                phone.saves.answer = { $0.recordID.recordName == photos[1] ? CKError(.quotaExceeded) : nil }
+                await phone.engine.exfiltrate(event)
+                XCTAssertEqual(Rig.logged(phone, event)?.uploadedMedia, [cameras[0]], "\(label): one is there - a control")
+
+                phone.saves.reset()   // the copies are deleted: only what lands from now on is there
+                phone.saves.answer = { _ in nil }
+                phone.engine.cloudAccountForTesting = "account-a"
+                phone.engine.cloudPresenceForTesting = { names in Set(names).intersection(phone.saves.landed) }
+                if isRetriedFirst {
+                    await phone.engine.exfiltrate(try XCTUnwrap(Rig.logged(phone, event)))
+                    XCTAssertEqual(Rig.logged(phone, event)?.cloudSyncState, .synced, "\(label): a control")
+                }
+                await phone.engine.checkCloudCopies()
+                await Rig.waitUntil(timeout: 3) {
+                    !phone.engine.pendingSweepActive && Set(photos).isSubset(of: phone.saves.landed) && Rig.logged(phone, event)?.cloudSyncState == .synced
+                }
+                XCTAssertEqual(Set(phone.saves.landed("photo-")), Set(photos), "\(label): both photos are in iCloud")
+
+                phone.store.mediaBudgetForTesting = 10
+                try Rig.evidence(phone, cameras: [])
+                let isTaken = await Rig.waitUntil(timeout: 3) { Rig.logged(phone, event)?.storedCameraNames == [] }
+                XCTAssertTrue(isTaken, "\(label): the limit takes both - a control")
+                XCTAssertNil(Rig.logged(phone, event)?.mediaDiscardUnchecked, "\(label): as an event that iCloud has")
+            }
+        }
+    }
+
+    /// An event and its photo are in iCloud, whose copies are then deleted. The right PIN marks the event, and that goes up alone: iCloud has its record again,
+    /// without the photo. A check that finds the deletion by the others sends the photo too. Red: the record was there, so the photo was never sent again.
+    func testAfterICloudsCopiesWereDeletedAnEventThatAMarkBroughtBackGoesUpWhole() async throws {
+        let phone = try await Rig.phone()
+        await Rig.launchReadIsOver(phone)
+        for minutes in 1...3 {
+            phone.store.setSyncState(.synced, for: try Rig.evidence(phone, cameras: [], at: Date().addingTimeInterval(-60 * Double(minutes))).id)
+        }
+        let event = try Rig.evidence(phone, cameras: ["front"]), photo = Rig.photoName(event, camera: "front")
+        await phone.engine.exfiltrate(event)
+        XCTAssertEqual(phone.saves.landed("photo-"), [photo], "it is there - a control")
+
+        phone.saves.reset()   // the copies are deleted: only what lands from now on is there
+        phone.engine.cloudCoordinator.reopenUntilItsFactLands(event.id)
+        phone.store.markOwnerAttributed([event.id])
+        phone.engine.reExfiltrateOwnerAttributed([event.id])
+        await Rig.waitUntil(timeout: 3) { Rig.logged(phone, event)?.cloudSyncState == .synced }
+        XCTAssertEqual(phone.saves.landed, ["meta-v2-" + event.id.uuidString], "its mark alone - a control")
+        phone.engine.cloudAccountForTesting = "account-a"
+        phone.engine.cloudPresenceForTesting = { names in Set(names).intersection(phone.saves.landed) }
+        await phone.engine.checkCloudCopies()
+        await Rig.waitUntil(timeout: 3) { !phone.engine.pendingSweepActive && phone.saves.landed.contains(photo) }
+        XCTAssertEqual(phone.saves.landed("photo-"), [photo], "its photo is in iCloud again")
+        XCTAssertEqual(Rig.logged(phone, event)?.ownerAttributed, true, "with its mark")
+    }
+
+    /// Three events that iCloud had, one with its photo, which has gone up in full in this run; then iCloud's copies are deleted.
+    private func afterADeletion() async throws -> (phone: Item265Phone, event: Event, photo: String) {
+        let phone = try await Rig.phone()
+        await Rig.launchReadIsOver(phone)
+        for minutes in 1...3 {
+            phone.store.setSyncState(.synced, for: try Rig.evidence(phone, cameras: [], at: Date().addingTimeInterval(-60 * Double(minutes))).id)
+        }
+        let event = try Rig.evidence(phone, cameras: ["front"]), photo = Rig.photoName(event, camera: "front")
+        await phone.engine.exfiltrate(event)
+        XCTAssertEqual(phone.saves.landed("photo-"), [photo], "it is there - a control")
+        phone.saves.reset()   // only what lands from now on is there
+        phone.engine.cloudAccountForTesting = "account-a"
+        phone.engine.cloudPresenceForTesting = { names in Set(names).intersection(phone.saves.landed) }
+        return (phone, event, photo)
+    }
+
+    /// A long handling ends, and its count is sent once more though it hasn't grown: nothing was saved, so the row stood as synced all the while. iCloud has the record
+    /// again, without the photo. A check that finds the deletion by the others sends the photo too. Red: it was never sent again.
+    func testAfterICloudsCopiesWereDeletedARecordThatWasSentAloneGoesUpWhole() async throws {
+        let (phone, event, photo) = try await afterADeletion()
+        phone.engine.pushFactIfCloud(try XCTUnwrap(Rig.logged(phone, event)))   // as the handling's quiet timer does
+        await Rig.waitUntil(timeout: 3) { !phone.saves.landed.isEmpty }
+        XCTAssertEqual(phone.saves.landed, ["meta-v2-" + event.id.uuidString], "the record alone - a control")
+        XCTAssertEqual(Rig.logged(phone, event)?.cloudSyncState, .synced, "synced all the while - a control")
+        await phone.engine.checkCloudCopies()
+        await Rig.waitUntil(timeout: 3) { !phone.engine.pendingSweepActive && phone.saves.landed.contains(photo) }
+        XCTAssertEqual(phone.saves.landed("photo-"), [photo], "its photo is in iCloud again")
+    }
+
+    /// The right PIN's mark has sent the record alone; then a check that finds the deletion waits for iCloud's answer, and meanwhile another recovery sends the event
+    /// whole. What the check comes back with is older than that: the new receipt stands, and the photo doesn't go a second time. Red: the check took the receipt back.
+    func testAnOldAnswerTakesNoNewReceiptBack() async throws {
+        let (phone, event, photo) = try await afterADeletion(), gate = Item265Gate()
+        phone.engine.cloudCoordinator.reopenUntilItsFactLands(event.id)
+        phone.store.markOwnerAttributed([event.id])
+        phone.engine.reExfiltrateOwnerAttributed([event.id])
+        await Rig.waitUntil(timeout: 3) { Rig.logged(phone, event)?.cloudSyncState == .synced }
+        XCTAssertEqual(phone.saves.landed, ["meta-v2-" + event.id.uuidString], "its mark alone - a control")
+        phone.engine.cloudPresenceForTesting = { names in
+            guard gate.opened else {
+                await gate.wait()
+                return []   // of before the other recovery
+            }
+            return Set(names).intersection(phone.saves.landed)
+        }
+        let check = Task { await phone.engine.checkCloudCopies() }
+        let isHeld = await Rig.waitUntil(timeout: 3) { gate.waiting }
+        XCTAssertTrue(isHeld)
+        phone.store.requeueForReupload { $0.id == event.id }   // another recovery
+        await phone.engine.exfiltrate(try XCTUnwrap(Rig.logged(phone, event)))
+        XCTAssertEqual(phone.saves.landed("photo-"), [photo], "whole again - a control")
+        gate.open()
+        await check.value
+        await Rig.waitUntil(timeout: 3) { !phone.engine.pendingSweepActive }
+        let now = try XCTUnwrap(Rig.logged(phone, event))
+        XCTAssertEqual(now.receiptEpoch, 1, "not voided again")
+        XCTAssertEqual(now.uploadedMedia, ["front"], "its new receipt")
+        XCTAssertEqual(now.cloudSyncState, .synced)
+        XCTAssertEqual(phone.saves.landed("photo-"), [photo], "and no second upload")
+        XCTAssertNotNil(phone.engine.cloudResetNotice, "the deletion was found - a control")
+    }
+
+    /// The same, but Malinois is closed in between: the next start knows nothing of what the last one sent. It asks for the photos by name, sends the one that is
+    /// gone, and tells of the three events that were gone and no more. Red: the event read as synced, with no photo in iCloud.
+    func testAfterARestartAnEventWithoutItsPhotoInICloudIsSentWhole() async throws {
+        let (before, event, photo) = try await afterADeletion()
+        before.engine.pushFactIfCloud(try XCTUnwrap(Rig.logged(before, event)))
+        await Rig.waitUntil(timeout: 3) { !before.saves.landed.isEmpty }
+        let inICloud = before.saves.landed
+        before.store.drainIOForTesting()
+        let phone = try await Rig.phone(enrollment: before.enrollment, store: EventStore())
+        await Rig.launchReadIsOver(phone)
+        XCTAssertEqual(Rig.logged(phone, event)?.cloudSyncState, .synced, "a control")
+        phone.engine.cloudAccountForTesting = "account-a"
+        phone.engine.cloudPresenceForTesting = { names in Set(names).intersection(inICloud + phone.saves.landed) }
+        await phone.engine.checkCloudCopies()
+        await Rig.waitUntil(timeout: 3) { !phone.engine.pendingSweepActive && phone.saves.landed.contains(photo) }
+        XCTAssertEqual(phone.saves.landed("photo-"), [photo], "its photo is in iCloud again")
+        XCTAssertEqual(phone.engine.cloudResetNotice, MonitoringCloudCoordinator.cloudReuploadNotice(requeued: 3, backupOn: true))
+    }
+
+    /// Four events are gone from iCloud. Two newer ones came after that and are there with their photos. What is told are the four. The newer ones go up once more too, since
+    /// nothing here says which photos are there after a deletion, and after that no more. (With the change: until then the photos were asked for by name.)
+    func testWhatIsThereWithItsPhotoIsNotTold() async throws {
+        let (phone, _, photo) = try await afterADeletion()
+        let newer = try (0..<2).map { _ in try Rig.evidence(phone, cameras: ["front"]) }
+        for one in newer { await phone.engine.exfiltrate(one) }
+        let photos = newer.map { Rig.photoName($0, camera: "front") }
+        XCTAssertEqual(phone.saves.landed("photo-").sorted(), photos.sorted(), "a control: theirs")
+        for _ in 1...3 {
+            await phone.engine.checkCloudCopies()
+            await Rig.waitUntil(timeout: 3) { !phone.engine.pendingSweepActive && phone.saves.landed.contains(photo) }
+        }
+        XCTAssertEqual(phone.engine.cloudResetNotice, MonitoringCloudCoordinator.cloudReuploadNotice(requeued: 4, backupOn: true))
+        XCTAssertEqual(phone.saves.attempted("photo-").sorted(), (photos + photos + [photo]).sorted())
+    }
+
+    /// Two events, one of them 400 days old, are in iCloud with their photos. The copies are deleted, and then the record of each is sent alone. The clean-up in iCloud may
+    /// have deleted the old one's photo by its period of six months: it is not sent there again, the newer one's is. A guard.
+    func testAPhotoThatTheCleanUpMayHaveDeletedIsNotSentAgain() async throws {
+        let (sent, newer, _) = try await photosSentAgain(after: .months6)
+        XCTAssertEqual(sent, [newer])
+    }
+
+    /// The same without a clean-up: both photos go again, however old. So it is the period, and nothing else, that holds the old one back. A guard.
+    func testWithoutACleanUpAnOldPhotoThatIsGoneIsSentAgain() async throws {
+        let (sent, newer, old) = try await photosSentAgain(after: .forever)
+        XCTAssertEqual(Set(sent), [newer, old])
+        XCTAssertEqual(sent.count, 2, "each once")
+    }
+
+    private func photosSentAgain(after period: CloudRetention) async throws -> (sent: [String], newer: String, old: String) {
+        let (phone, event, photo) = try await afterADeletion()
+        let old = try Rig.evidence(phone, cameras: ["front"], at: Date().addingTimeInterval(-400 * 86_400)), oldPhoto = Rig.photoName(old, camera: "front")
+        await phone.engine.exfiltrate(old)
+        XCTAssertEqual(phone.saves.landed("photo-"), [oldPhoto], "it is there - a control")
+        phone.saves.reset()   // deleted too
+        for one in [event, old] { phone.engine.pushFactIfCloud(try XCTUnwrap(Rig.logged(phone, one))) }
+        await Rig.waitUntil(timeout: 3) { phone.saves.landed.count == 2 }
+        XCTAssertEqual(Set(phone.saves.landed), Set([event, old].map { "meta-v2-" + $0.id.uuidString }), "the records alone - a control")
+        XCTAssertEqual([event, old].map { Rig.logged(phone, $0)?.cloudSyncState }, [.synced, .synced], "a control")
+        phone.engine.settings.cloudRetention = period
+        phone.engine.recordProtectionChanges()
+        XCTAssertEqual(MonitoringEngine.recordedProtection()?.cloudRetention, period, "a control: the period is on record")
+        await phone.engine.checkCloudCopies()
+        await Rig.waitUntil(timeout: 3) { !phone.engine.pendingSweepActive && phone.saves.landed.contains(photo) }
+        XCTAssertNotNil(phone.engine.cloudResetNotice, "the deletion was found - a control")
+        return (phone.saves.landed("photo-"), photo, oldPhoto)
+    }
+
+    /// iCloud's copies are deleted, and a check asks for them. While it waits for the answer the right PIN marks one of the events, whose record is on its way when the answer
+    /// comes. It is gone like the others: it is told with them, and goes up with its photo. Red: its mark went up alone, it read as synced, and the photo was nowhere but
+    /// here.
+    func testAnEventThatIsMarkedWhileTheAnswerIsAwaitedGoesUpWhole() async throws {
+        let (phone, event, photo) = try await afterADeletion(), answer = Item265Gate(), sending = Item265Gate()
+        phone.engine.cloudPresenceForTesting = { names in
+            let there = Set(names).intersection(phone.saves.landed)
+            await answer.wait()
+            return there
+        }
+        phone.saves.gate = { $0.recordID.recordName == "meta-v2-" + event.id.uuidString ? sending : nil }
+        let check = Task { await phone.engine.checkCloudCopies() }
+        let isHeld = await Rig.waitUntil(timeout: 3) { answer.waiting }
+        XCTAssertTrue(isHeld, "a control")
+        phone.engine.cloudCoordinator.reopenUntilItsFactLands(event.id)
+        phone.store.markOwnerAttributed([event.id])
+        phone.engine.reExfiltrateOwnerAttributed([event.id])
+        let isOnItsWay = await Rig.waitUntil(timeout: 3) { sending.waiting }
+        XCTAssertTrue(isOnItsWay, "a control")
+        XCTAssertEqual(Rig.logged(phone, event)?.cloudSyncState, .pending, "a control")
+        answer.open()
+        await check.value
+        sending.open()
+        await Rig.waitUntil(timeout: 3) { !phone.engine.pendingSweepActive && Rig.logged(phone, event)?.cloudSyncState == .synced }
+        XCTAssertEqual(phone.saves.landed("photo-"), [photo], "its photo is in iCloud again")
+        XCTAssertEqual(Rig.logged(phone, event)?.ownerAttributed, true, "with its mark")
+        XCTAssertEqual(phone.engine.cloudResetNotice, MonitoringCloudCoordinator.cloudReuploadNotice(requeued: 4, backupOn: true))
+    }
+
+    /// iCloud's copies are deleted. The right PIN's mark has an event waiting, with the old receipt of its photo; its record couldn't be sent yet. A check finds the
+    /// deletion by the others, and the run that follows sends all of them. At no moment does the event count as in iCloud while its photo isn't there, so the size limit
+    /// never takes the only one for a copy. Red: the run sent its record alone, and it read as synced while iCloud was asked for the photo.
+    func testAnEventThatWaitsWithAnOldReceiptIsNeverSyncedWithoutItsPhoto() async throws {
+        let (phone, event, photo) = try await afterADeletion(), photosAskedFor = Item265Gate()
+        defer { photosAskedFor.open() }
+        phone.engine.cloudPresenceForTesting = { names in
+            if names.contains(where: { $0.hasPrefix("photo-") }) { await photosAskedFor.wait() }
+            return Set(names).intersection(phone.saves.landed)
+        }
+        phone.saves.answer = { _ in CKError(.networkFailure) }
+        phone.engine.cloudCoordinator.reopenUntilItsFactLands(event.id)
+        phone.store.markOwnerAttributed([event.id])
+        phone.engine.reExfiltrateOwnerAttributed([event.id])
+        await Rig.waitUntil(timeout: 3) { !phone.engine.pendingSweepActive && !phone.saves.attempts.isEmpty }
+        XCTAssertEqual(Rig.logged(phone, event)?.cloudSyncState, .pending, "a control")
+        XCTAssertEqual(Rig.logged(phone, event)?.uploadedMedia, ["front"], "a control: its old receipt")
+        var tooSoon = false
+        let watch = phone.store.$events.sink { events in
+            if let row = events.first(where: { $0.id == event.id }), EventStore.isInICloud(row), !phone.saves.landed.contains(photo) { tooSoon = true }
+        }
+        phone.saves.answer = { _ in nil }
+        let check = Task { await phone.engine.checkCloudCopies() }
+        await Rig.waitUntil(timeout: 3) { Rig.logged(phone, event)?.cloudSyncState == .synced }
+        XCTAssertFalse(tooSoon, "synced without its photo")
+        XCTAssertEqual(phone.saves.landed("photo-"), [photo], "which is there")
+        XCTAssertEqual(Rig.logged(phone, event)?.ownerAttributed, true, "with its mark")
+        photosAskedFor.open()
+        await check.value
+        withExtendedLifetime(watch) {}
+    }
+
+    /// iCloud's copies are deleted, and the record of an event with a photo was sent alone since. The check finds the deletion, the run after it brings the records back, and
+    /// Malinois stops before one photo has gone. At the next start iCloud has every record again, so no check could find anything: the log itself says what is still to be
+    /// sent. Red: it read as synced, and nothing but a reminder beside the log, which a sudden stop can lose, knew that its photo was missing.
+    func testAStopAfterADeletionWasFoundLosesNoPhoto() async throws {
+        let (before, event, photo) = try await afterADeletion(), photosAskedFor = Item265Gate(), onItsWay = Item265Gate()
+        defer { [photosAskedFor, onItsWay].forEach { $0.open() } }
+        before.engine.pushFactIfCloud(try XCTUnwrap(Rig.logged(before, event)))
+        await Rig.waitUntil(timeout: 3) { !before.saves.landed.isEmpty }
+        before.saves.gate = { $0.recordID.recordName.hasPrefix("photo-") ? onItsWay : nil }   // where the stop finds it
+        before.engine.cloudPresenceForTesting = { names in
+            if names.contains(where: { $0.hasPrefix("photo-") }) { await photosAskedFor.wait() }
+            return Set(names).intersection(before.saves.landed)
+        }
+        let records = before.store.events.filter { !$0.isStateChange }.map { "meta-v2-" + $0.id.uuidString }
+        Task { await before.engine.checkCloudCopies() }
+        let areBack = await Rig.waitUntil(timeout: 5) { Set(records).isSubset(of: before.saves.landed) }
+        XCTAssertTrue(areBack, "every record is there again - a control")
+        XCTAssertEqual(before.saves.landed("photo-"), [], "and no photo - a control")
+        try await Task.sleep(for: .milliseconds(200))   // what landed is noted in the log
+        before.store.drainIOForTesting()
+        let inICloud = before.saves.landed
+        UserDefaults.standard.removeObject(forKey: "com.malinois.retention.cloudPhotosNotAskedAbout")   // the reminder of before the change, lost in the stop
+
+        let phone = try await Rig.phone(enrollment: before.enrollment, store: EventStore())
+        await Rig.launchReadIsOver(phone)
+        phone.engine.cloudAccountForTesting = "account-a"
+        phone.engine.cloudPresenceForTesting = { names in Set(names).intersection(inICloud + phone.saves.landed) }
+        await phone.engine.checkCloudCopies()
+        await Rig.waitUntil(timeout: 3) { !phone.engine.pendingSweepActive && phone.saves.landed.contains(photo) }
+        XCTAssertEqual(phone.saves.landed("photo-"), [photo])
+        XCTAssertEqual(Rig.logged(phone, event)?.cloudSyncState, .synced)
     }
 
     /// Both cameras, one refused and one failing on the network: the refusal outranks, "Local only" and the general

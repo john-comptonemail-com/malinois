@@ -2,12 +2,12 @@
 //  PINStrength.swift
 //  Malinois
 //
-//  The easy-to-guess PIN check for setup and PIN changes (item 106).
+//  The easy-to-guess PIN check for setup and PIN changes.
 //
 
 import Foundation
 
-/// Pure (unit-tested; item 106): whether a PIN is among the first an intruder would try. Setup and
+/// Pure (unit-tested): whether a PIN is among the first an intruder would try. Setup and
 /// Change PIN warn on these and offer "Use Anyway"; nothing is blocked. The rules cover the
 /// patterns studies of real PINs find most common: one repeated digit, a run up or down in steps
 /// of 1 or 2, a repeated pair or half, doubled digits, a mirror image, a year from 1900 to 2039,

@@ -351,24 +351,6 @@ final class CoreTypesTests: XCTestCase {
         XCTAssertEqual(frame.luma[VisionFrame.width - 1], 200, "right edge is bright")
     }
 
-    /// The per-row "on but not running" warning fires only for an enabled Pro tripwire on the
-    /// free tier. Getting any of the three conditions wrong is a visible bug: warning on a
-    /// free sensor is noise, and failing to warn is the original defect — a toggle that reads
-    /// ON while the sensor is clamped off at arm time.
-    func testIsInertWithoutProRequiresEnabledProTripwireAndNoEntitlement() {
-        XCTAssertTrue(SensorType.audio.isInertWithoutPro(enabled: true, pro: false),
-                      "enabled Pro tripwire without Pro is inert and must be surfaced")
-        XCTAssertTrue(SensorType.vision.isInertWithoutPro(enabled: true, pro: false))
-        XCTAssertFalse(SensorType.audio.isInertWithoutPro(enabled: true, pro: true),
-                       "entitled — it actually runs")
-        XCTAssertFalse(SensorType.audio.isInertWithoutPro(enabled: false, pro: false),
-                       "switched off — nothing to warn about")
-        for free in SensorType.tripwires where !SensorType.proTripwires.contains(free) {
-            XCTAssertFalse(free.isInertWithoutPro(enabled: true, pro: false),
-                           "\(free.rawValue) is free and must never be reported inert")
-        }
-    }
-
     // MARK: - The vision row must not blame the wrong thing (BACKLOG 16)
 
     /// "No frames" has two very different causes, and the app already had copy for only one of
@@ -492,6 +474,7 @@ final class CoreTypesTests: XCTestCase {
     /// next typo'd symbol fails a test instead of a user. The two floor assertions keep the
     /// sweep honest: a broken path or regex must fail loudly, never pass by finding nothing.
     func testEverySymbolLiteralInTheAppResolves() throws {
+        try skipWithoutTheRepository()
         let sourcesRoot = URL(fileURLWithPath: #filePath)   // …/MalinoisTests/CoreTypesTests.swift
             .deletingLastPathComponent()                    // …/MalinoisTests
             .deletingLastPathComponent()                    // repo root

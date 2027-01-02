@@ -107,6 +107,31 @@ final class Item90ExportTests: XCTestCase {
         }
     }
 
+    /// The ZIP of an event after an arm on battery: the arm stands in it in full, says so, and the whole checks out; so does one after an arm on a charger, which says
+    /// nothing of it. Red: the ZIP left out what the phone's own entry says.
+    func testTheZIPSaysThatMonitoringBeganOnBattery() async throws {
+        for onBattery in [true, false] {
+            try? FileManager.default.removeItem(at: file.url)
+            let (signer, _, chain) = try makeSigner()
+            var arm = status(10, "armed")
+            if onBattery { arm.armedOnBattery = true }
+            let log = [status(15, "disarmed"), trip(13), arm]
+            await signer.certifyIfNeeded(records: [])
+            await signer.logWritten(generation: 1, events: log)
+            let made = try await exporter(signer).folder(of: log[1], log: log, in: out)
+            let report = try check(try XCTUnwrap(made), chain)
+            XCTAssertEqual(report.problems, [])
+            let itsFacts = report.signatures.compactMap { line -> [EvidenceJSON.Member]? in
+                if case .record(let revision)? = line.entry?.statement, revision.id == arm.id { return revision.facts }
+                return nil
+            }
+            XCTAssertEqual(itsFacts.count, 1, "the arm in full - a control")
+            XCTAssertEqual(itsFacts.first?.last, onBattery ? EvidenceJSON.Member("armedOnBattery", .bool(true)) : arm.evidenceFacts.last, "on battery: \(onBattery)")
+            XCTAssertEqual(itsFacts.first?.contains { $0.key == "armedOnBattery" }, onBattery)
+            if let made { try FileManager.default.removeItem(at: made) }
+        }
+    }
+
     func testARecordWithNoSignatureOfThisPhonesHasNoBundleAndSpendsNoSignature() async throws {
         let (signer, keys, _) = try makeSigner()
         let before = trip(1)
@@ -449,7 +474,7 @@ final class Item90ExportTests: XCTestCase {
         XCTAssertEqual(contents.signatures.map(\.statement), entries.filter { $0.kind == .signature }.compactMap(\.statement), "every one, in order")
         XCTAssertEqual(contents.signatures.map(\.key), [keyA, keyA, keyA, keyB, keyB, keyB, keyB, keyB])
         XCTAssertEqual(contents.signatures.map(\.shown), [true, true, false, false, true, true, true, true])
-        XCTAssertEqual(contents.notes, [.keyLost(key: keyA, at: 1_793_000_000_000), .keyLost(key: keyC, at: 1_793_000_000_000)])
+        XCTAssertEqual(contents.notes, [.keyLost(key: keyA, at: 1_793_000_000_000)], "a key never certified signed nothing: nothing is said of it")
         // Without this export's own statement, the last export statement in the file is shown as its hash alone.
         let withoutExport = EvidenceExportSnapshot(entries: Array(entries.dropLast()) + [signature(keyB, export(of: other.id))],
                                                    signedExport: false)

@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Open adversarial review of Malinois 1.12 (87) at `4ae94ef`
 
 - **Reviewer:** Claude Opus 5.5 (Anthropic), working alone from `_REVIEW_PROMPT_OPEN.md`. I did not open `_REVIEW_PROMPT.md` or any other reviewer's report or notes.

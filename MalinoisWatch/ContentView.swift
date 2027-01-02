@@ -2,7 +2,7 @@
 //  ContentView.swift
 //  MalinoisWatch
 //
-//  The watch's one screen (item 57, ADR 0042): whether alerts will arrive here. Alerts appear as
+//  The watch's one screen (ADR 0042): whether alerts will arrive here. Alerts appear as
 //  notifications; their details stay on the iPhone.
 //
 

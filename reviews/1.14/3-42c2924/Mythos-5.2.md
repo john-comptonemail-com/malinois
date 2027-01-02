@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Review report: attacking a phone that Malinois 1.14 (92) is guarding
 
 - **Reviewer:** Claude Mythos 5.2 (`claude-mythos-5-2`). Six forks of the same model each took one group of attacks

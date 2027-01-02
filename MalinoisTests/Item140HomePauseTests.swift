@@ -26,7 +26,6 @@ final class Item140HomePauseTests: XCTestCase {
         let engine: MonitoringEngine
         let settings: AppSettings
         let store: EventStore
-        let entitlements: ProEntitlements
     }
 
     override func setUp() {
@@ -182,7 +181,7 @@ final class Item140HomePauseTests: XCTestCase {
         let shown = try await home(rig, expecting: MonitoringEngine.backupOffNotice)
         XCTAssertTrue(shown.contains(MonitoringEngine.backupOffNotice), "\(shown)")
         XCTAssertNil(line(rig))
-        XCTAssertNil(HomeView.iCloudPauseLine(proActive: true, backupOn: false, verified: false, newEventsBound: false,
+        XCTAssertNil(HomeView.iCloudPauseLine(backupOn: false, verified: false, newEventsBound: false,
                                               cloudUnavailable: false), "never verified, backup off")
     }
 
@@ -197,14 +196,13 @@ final class Item140HomePauseTests: XCTestCase {
         let store = EventStore()
         let cloud = CloudExfiltrator(enrollment: gate)
         cloud.accountStatusForTesting = .available   // iOS reports an account, also to Home's own check
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         try? await Task.sleep(nanoseconds: 200_000_000)   // the launch sweep finds no identity and ends
         XCTAssertTrue(settings.cloudBackup)
-        return Rig(gate: gate, cloud: cloud, engine: engine, settings: settings, store: store, entitlements: entitlements)
+        return Rig(gate: gate, cloud: cloud, engine: engine, settings: settings, store: store)
     }
 
     /// What the real Home shows once the expected row has actually appeared. The async wait lets Home's
@@ -214,13 +212,12 @@ final class Item140HomePauseTests: XCTestCase {
             .environmentObject(rig.engine)
             .environmentObject(rig.settings)
             .environmentObject(rig.cloud)
-            .environmentObject(rig.store)
-            .environmentObject(rig.entitlements), until: { $0.contains(text) }).shown
+            .environmentObject(rig.store), until: { $0.contains(text) }).shown
     }
 
     /// Home's orange iCloud line for the rig's state, on a device whose build has its iCloud container.
     private func line(_ rig: Rig) -> String? {
-        HomeView.iCloudPauseLine(proActive: rig.entitlements.proActive, backupOn: rig.settings.cloudBackup,
+        HomeView.iCloudPauseLine(backupOn: rig.settings.cloudBackup,
                                  verified: rig.gate.verified, newEventsBound: rig.gate.newEventsBindToVerifiedAccount,
                                  cloudUnavailable: false, anotherAccount: rig.engine.anotherAccountSignedIn)
     }

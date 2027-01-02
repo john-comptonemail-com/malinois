@@ -454,7 +454,7 @@ final class Item290CoveredScreenTests: XCTestCase {
         await phone.engine.retryPendingSync()
         await Item265Rig.waitUntil(timeout: 5) { !phone.engine.pendingSweepActive }
         XCTAssertEqual(phone.saves.attempted("meta-v2-") + phone.saves.attempted("disarm-v2-"), [], "no alert to the other devices")
-        XCTAssertEqual(WatchAlertRelay.alerts(for: written, alertsOn: true, proActive: true), [], "none to the watch")
+        XCTAssertEqual(WatchAlertRelay.alerts(for: written, alertsOn: true), [], "none to the watch")
         XCTAssertFalse(phone.engine.alertActive, "no warning")
         XCTAssertEqual(phone.store.events.filter { !$0.isStateChange }.count, 0, "no trip, so no photo and no siren")
         XCTAssertEqual(phone.engine.state, .armed)

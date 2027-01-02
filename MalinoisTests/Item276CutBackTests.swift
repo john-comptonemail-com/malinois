@@ -214,7 +214,7 @@ final class Item276CutBackTests: XCTestCase {
         let rig = makeRig()
         rig.engine.cloudFetchForTesting = { _ in ([], false) }
         rig.engine.simulateConnectivityForTesting(online: true)
-        rig.entitlements.resolveForTesting(as: .trial)
+        rig.engine.letTheStartsStepGoForTesting()
         try await waitUntil("the launch's pull") { rig.engine.launchPullsEndedForTesting > 0 }
         _ = await rig.engine.handleRemotePush()
         XCTAssertNil(rig.engine.lastCloudPull)
@@ -417,17 +417,6 @@ final class Item276CutBackTests: XCTestCase {
         XCTAssertTrue(try eventLog(p).contains(Self.unreadWords))
     }
 
-    /// On free, today's words. Coverage.
-    func testTheEmptyEventLogOnFreeSaysTodaysWords() async throws {
-        let rig = makeRig()
-        rig.engine.simulateConnectivityForTesting(online: true)
-        rig.entitlements.resolveForTesting(as: .free)
-        try await Task.sleep(for: .milliseconds(100))
-        let shown = try eventLog(rig)
-        XCTAssertFalse(shown.contains(Self.unreadWords), "\(shown)")
-        XCTAssertTrue(shown.contains(Self.todaysEmptyWords), "\(shown)")
-    }
-
     /// On Pro and never verified, how to see iCloud's events here, in the owner's words (1.17's S1, 2026-12-21: "approve all
     /// ten"): a pull-down cannot read without a verification (s2), and such a device can show another's alert. Red: "No
     /// tamper events have been recorded.", a false all-clear after that alert (1.16's mythos-3). The stand-in fetch asks
@@ -438,7 +427,7 @@ final class Item276CutBackTests: XCTestCase {
         rig.engine.cloudFetchForTesting = { _ in ([], false) }
         rig.engine.requiresCloudLeaseForTesting = true
         rig.engine.simulateConnectivityForTesting(online: true)
-        rig.entitlements.resolveForTesting(as: .trial)
+        rig.engine.letTheStartsStepGoForTesting()
         try await waitUntil("the launch's pull") { rig.engine.launchPullsEndedForTesting > 0 }
         XCTAssertFalse(rig.cloud.enrollment.verified)
         XCTAssertNotNil(rig.store.restoreOwedSince, "a control: a restore owed")
@@ -529,6 +518,7 @@ final class Item276CutBackTests: XCTestCase {
     /// the other tests here read: with "No tamper events have been recorded." written there instead, they would still pass, over an
     /// all-clear nobody confirmed (BACKLOG 290, the audit's 167).
     func testTheEmptyEventLogsPictureIsNoAllClear() throws {
+        try skipWithoutTheRepository()
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let log = try String(contentsOf: root.appendingPathComponent("Malinois/Views/EventLogView.swift"), encoding: .utf8)
         XCTAssertFalse(log.contains("checkmark.shield"))
@@ -564,26 +554,24 @@ final class Item276CutBackTests: XCTestCase {
         let store: EventStore
         let cloud: CloudExfiltrator
         let settings: AppSettings
-        let entitlements: ProEntitlements
     }
 
-    /// A new install (an empty log, so a restore is owed), the Pro check not yet answered.
+    /// A new install (an empty log, so a restore is owed), its start's own step held.
     private func makeRig(cloud: CloudExfiltrator = CloudExfiltrator()) -> Rig {
         let store = EventStore()
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
+                                                              camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming))
         addTeardownBlock { @MainActor in store.drainIOForTesting() }
-        return Rig(engine: engine, store: store, cloud: cloud, settings: settings, entitlements: entitlements)
+        return Rig(engine: engine, store: store, cloud: cloud, settings: settings)
     }
 
-    /// The Pro check answers and the launch's pull runs to the end.
+    /// The start's own step goes, and the launch's pull runs to the end.
     private func launchFinished(_ rig: Rig) async throws {
         rig.engine.cloudFetchForTesting = { _ in ([], true) }
         rig.engine.simulateConnectivityForTesting(online: true)
-        rig.entitlements.resolveForTesting(as: .trial)
+        rig.engine.letTheStartsStepGoForTesting()
         try await waitUntil("the launch's pull") { rig.engine.lastCloudPull != nil && !rig.engine.cloudRestoreInProgress }
     }
 
@@ -599,7 +587,7 @@ final class Item276CutBackTests: XCTestCase {
         cloud.accountIdentityForTesting = { throw CKError(.networkFailure) }
         let rig = makeRig(cloud: cloud)
         rig.engine.simulateConnectivityForTesting(online: true)
-        rig.entitlements.resolveForTesting(as: .trial)
+        rig.engine.letTheStartsStepGoForTesting()
         try await waitUntil("the launch's pull") {
             rig.engine.launchPullsEndedForTesting > 0 && !rig.engine.cloudRestoreInProgress
         }
@@ -608,8 +596,9 @@ final class Item276CutBackTests: XCTestCase {
 
     /// A verified Pro phone (group 265's rig) whose launch pull has ended, iOS answering "available", reads given two
     /// seconds.
-    private func settledPhone() async throws -> Item265Phone {
-        let phone = try await Item265Rig.phone()
+    /// With `backup` off, signing out has no entry (1.18, row 21), and the log stays empty.
+    private func settledPhone(backup: Bool = true) async throws -> Item265Phone {
+        let phone = try await Item265Rig.phone { $0.cloudBackup = backup }
         try await waitUntil("the launch's pull ended") {
             phone.engine.launchPullsEndedForTesting > 0 && !phone.engine.cloudRestoreInProgress
         }
@@ -629,24 +618,24 @@ final class Item276CutBackTests: XCTestCase {
     private func home(_ rig: Rig) throws -> [String] {
         try shownOnScreen(HomeView()
             .environmentObject(rig.engine).environmentObject(rig.settings).environmentObject(rig.cloud)
-            .environmentObject(rig.store).environmentObject(rig.entitlements)).shown
+            .environmentObject(rig.store)).shown
     }
 
     /// What the real Event Log shows.
     private func eventLog(_ rig: Rig) throws -> [String] {
         try shownOnScreen(NavigationStack { EventLogView() }.environmentObject(rig.store)
-            .environmentObject(rig.engine).environmentObject(rig.cloud).environmentObject(rig.entitlements)).shown
+            .environmentObject(rig.engine).environmentObject(rig.cloud)).shown
     }
 
     private func eventLog(_ phone: Item265Phone) throws -> [String] {
         try shownOnScreen(NavigationStack { EventLogView() }.environmentObject(phone.store)
-            .environmentObject(phone.engine).environmentObject(phone.cloud).environmentObject(phone.entitlements)).shown
+            .environmentObject(phone.engine).environmentObject(phone.cloud)).shown
     }
 
     /// The same, once `settled` says of what it shows.
     private func eventLog(_ phone: Item265Phone, until settled: ([String]) -> Bool) async throws -> [String] {
         try await shownOnScreen(NavigationStack { EventLogView() }.environmentObject(phone.store)
-            .environmentObject(phone.engine).environmentObject(phone.cloud).environmentObject(phone.entitlements), until: settled).shown
+            .environmentObject(phone.engine).environmentObject(phone.cloud), until: settled).shown
     }
 
     /// The Event Log in a window that stays up until `close()`.
@@ -667,7 +656,7 @@ final class Item276CutBackTests: XCTestCase {
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
         window.rootViewController = UIHostingController(rootView: NavigationStack { EventLogView() }
             .environmentObject(phone.store).environmentObject(phone.engine).environmentObject(phone.cloud)
-            .environmentObject(phone.entitlements).environment(\.onScreenRecorder, recorder))
+            .environment(\.onScreenRecorder, recorder))
         window.isHidden = false
         return LogScreen(recorder: recorder, window: window)
     }
@@ -1005,7 +994,7 @@ extension Item276CutBackTests {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         let controller = UIHostingController(rootView: NavigationStack { EventLogView() }.environmentObject(p.store)
-            .environmentObject(p.engine).environmentObject(p.cloud).environmentObject(p.entitlements))
+            .environmentObject(p.engine).environmentObject(p.cloud))
         window.rootViewController = controller
         window.isHidden = false
         defer {
@@ -1026,6 +1015,276 @@ extension Item276CutBackTests {
         try await waitUntil("the opening read answered") { !cancelled.limits.isEmpty }
         XCTAssertEqual(cancelled.limits, [1], "the close cancelled the opening read")
         XCTAssertEqual(p.engine.lastCloudPull?.complete, true)
+    }
+
+    /// What `screen` says of the read of iCloud, as an all-clear or not; its log is empty, or filled with one entry that was read before.
+    private func saysNothingHappened(_ screen: LogScreen, filled: Bool) -> Bool {
+        let shown = screen.recorder.shown
+        XCTAssertNotEqual(shown.contains(filled ? "Nothing" : Self.todaysEmptyWords), shown.contains(filled ? "Nothing on this device" : Self.unreadWords),
+                          "one or the other: \(shown)")
+        return shown.contains(filled ? "Nothing" : Self.todaysEmptyWords)
+    }
+
+    private func pullDown(_ screen: LogScreen) throws {
+        let control = try XCTUnwrap(Self.refreshControl(in: XCTUnwrap(screen.window.rootViewController?.view)))
+        control.beginRefreshing()
+        control.sendActions(for: .valueChanged)
+    }
+
+    /// A phone whose log is empty, or has one entry that was read at an earlier visit, with nothing new since.
+    private func phoneReadBefore(filled: Bool) async throws -> Item265Phone {
+        let p = try await settledPhone()
+        guard filled else { return p }
+        p.store.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [], cloudSyncState: .synced, stateChange: "disarmed"))
+        p.store.markAllSeen(opening: true)
+        p.store.markAllSeen()
+        p.store.markAllSeen(opening: true)
+        return p
+    }
+
+    /// The Event Log has read iCloud, and stays open. Then there is no network, or iCloud breaks the next read off: a pull-down learns nothing, and the log
+    /// no longer says that nothing happened anywhere, but only what this device knows. The next read that gets through says it again. Red: it went on saying it.
+    func testAPullDownThatLearnsNothingTakesTheAllClearBack() async throws {
+        for filled in [false, true] {
+            for offline in [true, false] {
+                let what = "filled \(filled), offline \(offline)", p = try await phoneReadBefore(filled: filled), asked = Asked()
+                p.engine.cloudFetchForTesting = { limit in
+                    asked.add(limit)
+                    return ([], offline || asked.limits.count != 2)
+                }
+                let screen = try layOut(p)
+                defer { screen.close() }
+                try await waitUntil("the opening read's end, \(what)") { screen.recorder.shown.contains(filled ? "Nothing" : Self.todaysEmptyWords) }
+                p.engine.simulateConnectivityForTesting(online: !offline)
+                try pullDown(screen)
+                try await waitUntil("the pull-down's end, \(what)") { offline || asked.limits.count == 2 }
+                try await Task.sleep(for: .milliseconds(700))
+                XCTAssertFalse(screen.recorder.shown.contains(Self.todaysEmptyWords) || screen.recorder.shown.contains("Nothing"), "\(what): \(screen.recorder.shown)")
+                XCTAssertEqual(screen.recorder.shown.contains(CloudPullOutcome.logIncomplete), !offline, "\(what): the orange line as before: \(screen.recorder.shown)")
+                p.engine.simulateConnectivityForTesting(online: true)
+                try pullDown(screen)
+                try await waitUntil("read again, \(what)") { screen.recorder.shown.contains(filled ? "Nothing" : Self.todaysEmptyWords) }
+            }
+        }
+    }
+
+    /// Two reads run side by side, the opening one and a pull-down's. The one that began last decides, whichever ends first, so an older one that breaks off
+    /// later takes nothing back, and an older one that gets through later gives nothing back. Red: any that got through decided for the whole visit.
+    func testOfTwoReadsSideBySideTheLaterOneDecides() async throws {
+        for laterGetsThrough in [true, false] {
+            let p = try await phoneReadBefore(filled: true), asked = Asked(), opening = PullGate(), later = PullGate()
+            defer { [opening, later].forEach { $0.letGo() } }
+            p.engine.cloudFetchForTesting = { limit in
+                asked.add(limit)
+                let isTheOpening = asked.limits.count == 1
+                await (isTheOpening ? opening : later).wait()
+                return ([], isTheOpening != laterGetsThrough)
+            }
+            let screen = try layOut(p)
+            defer { screen.close() }
+            try await waitUntil("the opening read") { opening.waiting }
+            try pullDown(screen)
+            try await waitUntil("the pull-down's own read") { later.waiting }
+            XCTAssertFalse(saysNothingHappened(screen, filled: true), "neither has ended")
+            later.letGo()
+            try await Task.sleep(for: .milliseconds(700))
+            XCTAssertEqual(saysNothingHappened(screen, filled: true), laterGetsThrough, "the later one has ended")
+            opening.letGo()
+            try await waitUntil("both have ended") { !screen.recorder.shown.contains(Self.checkingWords) }
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertEqual(saysNothingHappened(screen, filled: true), laterGetsThrough, "and then the older one")
+        }
+    }
+
+    /// A pull-down reads to its end and finds a record that this version can't read, as from a newer one on another device. So the log knows of nothing new on this device,
+    /// and no more. The opening read, begun before it, ends after it and has seen no such record: it takes neither that nor the line back. The next read that finds none does.
+    /// Red: "Nothing", and the line was gone with the older read.
+    func testARecordThatCannotBeReadIsNotNothing() async throws {
+        let p = try await phoneReadBefore(filled: true), asked = Asked(), opening = PullGate(), later = PullGate()
+        defer { [opening, later].forEach { $0.letGo() } }
+        p.engine.cloudFetchForTesting = { limit in
+            asked.add(limit)
+            if asked.limits.count < 3 { await (asked.limits.count == 1 ? opening : later).wait() }
+            return ([], true)
+        }
+        let screen = try layOut(p), line = CloudPullOutcome.unreadableLine(1)
+        defer { screen.close() }
+        try await waitUntil("the opening read") { opening.waiting }
+        try pullDown(screen)
+        try await waitUntil("the pull-down's own read") { later.waiting }
+        p.engine.cloudUnreadableForTesting = 1
+        later.letGo()
+        try await waitUntil("the line") { screen.recorder.shown.contains(line) }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertFalse(saysNothingHappened(screen, filled: true), "\(screen.recorder.shown)")
+        p.engine.cloudUnreadableForTesting = 0
+        opening.letGo()
+        try await waitUntil("both have ended") { !screen.recorder.shown.contains(Self.checkingWords) }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertFalse(saysNothingHappened(screen, filled: true), "after the older one: \(screen.recorder.shown)")
+        XCTAssertTrue(screen.recorder.shown.contains(line), "the line stands: \(screen.recorder.shown)")
+        try pullDown(screen)
+        try await waitUntil("a read that finds none") { screen.recorder.shown.contains("Nothing") }
+        XCTAssertFalse(screen.recorder.shown.contains(line), "\(screen.recorder.shown)")
+    }
+
+    /// The open log's own read found a record that this version can't read. Then iOS says that something about the account has changed, and what the read had found goes
+    /// with the verification: nothing is known, so no all-clear stands there, not once the account is verified again, nor after an alert's shorter read, which looks at
+    /// the newest records alone. The log's next own read says it (1.18's full review, astra-118R-28). Red: the all-clear, or "Nothing", from the notice on.
+    func testAnAccountNoticeTakesWhatTheVisitHadReadBack() async throws {
+        for filled in [false, true] {
+            let p = try await phoneReadBefore(filled: filled), line = CloudPullOutcome.unreadableLine(1), what = "filled \(filled)"
+            p.engine.cloudFetchForTesting = { _ in ([], true) }
+            p.engine.cloudUnreadableForTesting = 1
+            let screen = try layOut(p)
+            defer { screen.close() }
+            try await waitUntil("the line, \(what)") { screen.recorder.shown.contains(line) }
+            p.cloud.noteAccountChanged()
+            try await waitUntil("the line goes, \(what)") { !screen.recorder.shown.contains(line) }
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertFalse(saysNothingHappened(screen, filled: filled), "after iOS's notice, \(what): \(screen.recorder.shown)")
+            _ = await p.cloud.acquireCloudLease()
+            try await waitUntil("verified again, \(what)") { p.enrollment.verified }
+            p.engine.cloudUnreadableForTesting = 0
+            _ = await p.engine.handleRemotePush()
+            XCTAssertEqual(p.engine.lastCloudPull, CloudPullOutcome(complete: true, unreadable: 0), "a control, \(what): the alert's read found none")
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertFalse(saysNothingHappened(screen, filled: filled), "after an alert's read, \(what): \(screen.recorder.shown)")
+            try pullDown(screen)
+            try await waitUntil("its own read again, \(what)") { screen.recorder.shown.contains(filled ? "Nothing" : Self.todaysEmptyWords) }
+        }
+    }
+
+    /// The open log's read of iCloud goes 600 records back, a push's or Home's 100. A record that can't be read lies further back than those: a shorter read that finds none
+    /// says nothing of it. It can add to the count, and only one that goes as far takes it back. Red: the next push took the line and the "on this device" away.
+    func testAShorterReadLowersNoDeeperCount() async throws {
+        let p = try await settledPhone()
+        p.engine.cloudFetchForTesting = { _ in ([], true) }
+        func read(_ unreadable: Int, deep: Bool) async -> CloudPullOutcome? {
+            p.engine.cloudUnreadableForTesting = unreadable
+            if deep { await p.engine.eventLogPullDown() } else { _ = await p.engine.handleRemotePush() }
+            return p.engine.lastCloudPull
+        }
+        var outcome = await read(1, deep: true)
+        XCTAssertEqual(outcome, CloudPullOutcome(complete: true, unreadable: 1), "a control")
+        outcome = await read(0, deep: false)
+        XCTAssertEqual(outcome, CloudPullOutcome(complete: true, unreadable: 1), "a push finds none among the newest")
+        outcome = await read(2, deep: false)
+        XCTAssertEqual(outcome, CloudPullOutcome(complete: true, unreadable: 2), "another finds two")
+        outcome = await read(0, deep: true)
+        XCTAssertEqual(outcome, CloudPullOutcome(complete: true, unreadable: 0), "one that goes as far finds none")
+        _ = await read(1, deep: false)
+        outcome = await read(0, deep: false)
+        XCTAssertEqual(outcome, CloudPullOutcome(complete: true, unreadable: 0), "and one as short takes back what a short one found")
+    }
+
+    /// A deep read finds a record that can't be read. One of Home's is cut off after it, and a push's then finds none among the newest. The record is where it was, further
+    /// back than either looked, and the count stands until a read that goes as far finds none. Red: the read that was cut off took it away, and the next one the last trace.
+    func testAReadThatIsCutOffLowersNoDeeperCount() async throws {
+        let p = try await settledPhone()
+        var getsThrough = true
+        p.engine.cloudFetchForTesting = { _ in ([], getsThrough) }
+        p.engine.cloudUnreadableForTesting = 1
+        await p.engine.eventLogPullDown()
+        XCTAssertEqual(p.engine.lastCloudPull, CloudPullOutcome(complete: true, unreadable: 1), "a control")
+        (getsThrough, p.engine.cloudUnreadableForTesting) = (false, 0)
+        await p.engine.pullForHome()
+        XCTAssertEqual(p.engine.lastCloudPull, CloudPullOutcome(complete: false, unreadable: 1), "Home's is cut off")
+        getsThrough = true
+        _ = await p.engine.handleRemotePush()
+        XCTAssertEqual(p.engine.lastCloudPull, CloudPullOutcome(complete: true, unreadable: 1), "a push's finds none among the newest")
+        await p.engine.eventLogPullDown()
+        XCTAssertEqual(p.engine.lastCloudPull, CloudPullOutcome(complete: true, unreadable: 0), "one that goes as far finds none")
+    }
+
+    /// The hundred places of other devices' entries are taken. The spare iPhone was offline for weeks, and what somebody tried there comes only now: older than all of them,
+    /// it has no place here. The read got to its end, and yet not all that came is here. An entry that was seen before and comes again is no news. Red: "Nothing".
+    func testAnEntryThatCameAndHadNoPlaceIsNotNothing() async throws {
+        let p = try await settledPhone()
+        p.store.completeRestore()
+        func entry(_ minutesAgo: Double, _ kind: String) -> Event {
+            let at = Date().addingTimeInterval(-60 * minutesAgo)
+            return Event(startDate: at, endDate: at, triggeredSensors: [], cloudSyncState: .synced, stateChange: kind, sourceDevice: "Spare iPhone")
+        }
+        let first = entry(5_000, "settingsReset"), late = entry(6_000, WrongPINPad.log.kind)
+        p.store.mergeFromCloud([first])
+        for _ in 0..<2 { p.store.markAllSeen(opening: true); p.store.markAllSeen() }
+        p.store.mergeFromCloud((0..<EventStore.maxMirroredAuditEvents).map { entry(Double($0 + 1), "settingsReset") })
+        XCTAssertFalse(p.store.events.contains { $0.id == first.id }, "pushed out - a control")
+        p.store.markAllSeen(opening: true)
+        p.store.markAllSeen()
+        for (brought, says) in [(first, "Nothing"), (late, "Nothing on this device")] {
+            p.store.markAllSeen(opening: true)
+            p.engine.cloudFetchForTesting = { _ in ([brought], true) }
+            let screen = try layOut(p)
+            defer { screen.close() }
+            try await waitUntil("the read's end") { screen.recorder.shown.contains(EventLogView.readEnded) && !screen.recorder.shown.contains(Self.checkingWords) }
+            try await Task.sleep(for: .milliseconds(400))
+            XCTAssertFalse(p.store.events.contains { $0.id == brought.id }, "it has no place - a control")
+            XCTAssertEqual(saysNothingHappened(screen, filled: true), says == "Nothing", "\(says): \(screen.recorder.shown)")
+            p.store.markAllSeen()
+        }
+    }
+
+    /// The journal of the log could not be read in full at the start. Home says so until the log is opened; the log then says it itself for that visit, and "Since then" is
+    /// "Unknown". The next visit is an ordinary one. Red: the opening took the line away, and the log said "Nothing".
+    func testALogOfWhichAPartIsMissingSaysSoAndNotNothing() async throws {
+        let enrollment = try await Item265Rig.verifiedEnrollment()
+        let earlier = EventStore()
+        earlier.completeRestore()
+        earlier.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [], cloudSyncState: .synced, stateChange: "disarmed"))
+        earlier.markAllSeen(opening: true)
+        earlier.markAllSeen()
+        earlier.drainIOForTesting()
+        let folder = try XCTUnwrap(EventStore.rootOverrideForTesting)
+        try Data("no line of a journal\n".utf8).write(to: folder.appendingPathComponent(Item290Stop.journalName))
+        let p = try await Item265Rig.phone(enrollment: enrollment, store: EventStore())
+        await Item265Rig.launchReadIsOver(p)
+        XCTAssertTrue(p.store.journalNotReadInFull, "a control: Home says it")
+        p.store.homeCouldBeRead()
+        p.engine.cloudFetchForTesting = { _ in ([], true) }
+        for visit in 1...2 {
+            p.store.markAllSeen(opening: true)
+            XCTAssertFalse(p.store.journalNotReadInFull, "a control: Home no longer does")
+            let screen = try layOut(p)
+            defer { screen.close() }
+            try await waitUntil("the read's end") { screen.recorder.shown.contains(EventLogView.readEnded) && !screen.recorder.shown.contains(Self.checkingWords) }
+            try await Task.sleep(for: .milliseconds(400))
+            let shown = screen.recorder.shown
+            XCTAssertEqual(shown.contains(HomeView.journalNotReadInFullNotice), visit == 1, "visit \(visit): \(shown)")
+            XCTAssertEqual(shown.contains { $0.hasPrefix("Spoken: ") && $0.contains("Since then: Unknown") }, visit == 1, "visit \(visit): \(shown)")
+            XCTAssertEqual(shown.contains("Nothing"), visit == 2, "visit \(visit): \(shown)")
+            p.store.markAllSeen()
+        }
+    }
+
+    /// An empty log that fills while a pull-down reads has another list from then on, and that ends the pull-down's task: a read that was only cancelled
+    /// takes nothing back. A guard.
+    func testAReadThatWasOnlyCancelledTakesNothingBack() async throws {
+        let p = try await phoneReadBefore(filled: false), asked = Asked(), gate = PullGate(), wasCancelled = Asked()
+        defer { gate.letGo() }
+        p.engine.cloudFetchForTesting = { limit in
+            asked.add(limit)
+            guard asked.limits.count > 1 else { return ([], true) }
+            await gate.wait()
+            wasCancelled.add(Task.isCancelled ? 1 : 0)
+            return ([], !Task.isCancelled)
+        }
+        let screen = try layOut(p)
+        defer { screen.close() }
+        try await waitUntil("the opening read's end") { screen.recorder.shown.contains(Self.todaysEmptyWords) }
+        try pullDown(screen)
+        try await waitUntil("the pull-down's read") { gate.waiting }
+        p.store.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [], cloudSyncState: .synced, stateChange: "disarmed"))
+        p.store.markAllSeen(opening: true)
+        p.store.markAllSeen()
+        p.store.markAllSeen(opening: true)
+        try await Task.sleep(for: .milliseconds(300))
+        gate.letGo()
+        try await waitUntil("its end") { !wasCancelled.limits.isEmpty }
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(wasCancelled.limits, [1], "the list that was pulled down is gone, and its task with it - a control")
+        XCTAssertTrue(saysNothingHappened(screen, filled: true), "\(screen.recorder.shown)")
     }
 
     private static func refreshControl(in view: UIView) -> UIRefreshControl? {
@@ -1063,7 +1322,7 @@ extension Item276CutBackTests {
     /// Signed out: the lookup fails to authenticate, then iOS says no account. A pull-down puts up no line, and the
     /// empty log asks for no pull-down (g3). Red: the retry line.
     func testSignedOutAtTheLookupFirstPutsUpNoLineAndNoQ7() async throws {
-        let p = try await settledPhone()
+        let p = try await settledPhone(backup: false)
         p.cloud.accountIdentityForTesting = { throw CKError(.notAuthenticated) }
         await p.engine.eventLogPullDown()
         XCTAssertFalse(p.enrollment.verified)
@@ -1077,9 +1336,9 @@ extension Item276CutBackTests {
         XCTAssertFalse(shown.contains(Self.todaysEmptyWords), "no all-clear: \(shown)")
     }
 
-    /// Everywhere iCloud can't be read at all, on Pro and once verified: signed out, restricted, another account named, and a verification record that is
-    /// damaged. No all-clear, no pull-down that could not read, and nothing on verifying. A read that ran to its end in this visit has its own words, and
-    /// without Pro they are as before. Red: "No tamper events have been recorded." in all four (astra-117-2).
+    /// Everywhere iCloud can't be read at all, once verified: signed out, restricted, another account named, and a verification record that is
+    /// damaged. No all-clear, no pull-down that could not read, and nothing on verifying. A read that ran to its end in this visit has its own words.
+    /// Red: "No tamper events have been recorded." in all four (astra-117-2).
     func testAnEmptyEventLogThatCannotReadICloudIsNoAllClear() async throws {
         func isOutOfReach(_ what: String, _ p: Item265Phone) throws {
             let shown = try eventLog(p)
@@ -1088,7 +1347,7 @@ extension Item276CutBackTests {
             XCTAssertFalse(shown.contains { $0.contains(Self.retryWords) || $0.contains("verify iCloud access") }, "\(what): \(shown)")
         }
         for status in [CloudExfiltrator.AccountState.noAccount, .restricted] {
-            let p = try await settledPhone()
+            let p = try await settledPhone(backup: status != .noAccount)
             p.cloud.accountStatusForTesting = status
             await p.cloud.refreshAccountState()
             XCTAssertTrue(p.enrollment.grantStands, "a control: the account alone is away")
@@ -1107,14 +1366,11 @@ extension Item276CutBackTests {
         XCTAssertFalse(damaged.noAccountEverGranted || damaged.grantStands, "a control")
         XCTAssertTrue(damaged.isDamaged, "a control")
         try isOutOfReach("a damaged record", p)
-        let free = try shownOnScreen(NavigationStack { EventLogView() }.environmentObject(p.store).environmentObject(p.engine)
-            .environmentObject(p.cloud).environmentObject(ProEntitlements(resolvedAs: .free))).shown
-        XCTAssertTrue(free.contains(Self.todaysEmptyWords) && !free.contains(Self.outOfReachWords), "without Pro: \(free)")
     }
 
     /// The other order: iOS says no account, then a pull-down's lookup fails to authenticate (g3). Red: the retry line.
     func testSignedOutAtIOSFirstPutsUpNoLineAndNoQ7() async throws {
-        let p = try await settledPhone()
+        let p = try await settledPhone(backup: false)
         p.cloud.accountStatusForTesting = .noAccount
         await p.cloud.refreshAccountState()
         p.cloud.accountIdentityForTesting = { throw CKError(.notAuthenticated) }
@@ -1259,7 +1515,7 @@ extension Item276CutBackTests {
     private func home(_ phone: Item265Phone) throws -> [String] {
         try shownOnScreen(HomeView()
             .environmentObject(phone.engine).environmentObject(phone.settings).environmentObject(phone.cloud)
-            .environmentObject(phone.store).environmentObject(phone.entitlements)).shown
+            .environmentObject(phone.store)).shown
     }
 
     /// After a notice, Verify names another account and the device check is declined: Home asks for a verification,
@@ -1489,7 +1745,7 @@ extension Item276CutBackTests {
         p.cloud.accountStatusAskForTesting = { _ in asked += 1 }   // and no answer
         let screen = HomeView()
             .environmentObject(p.engine).environmentObject(p.settings).environmentObject(p.cloud)
-            .environmentObject(p.store).environmentObject(p.entitlements)
+            .environmentObject(p.store)
         _ = try await shownOnScreen(screen, until: { $0.contains("iCloud error - check iCloud in iOS Settings") }, timeout: .seconds(10))
         XCTAssertGreaterThan(asked, 0, "a control: Home asked iOS")
     }

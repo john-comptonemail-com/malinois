@@ -47,7 +47,7 @@ final class Item152IdentityFailureTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: policy)
         cloud.accountIdentityForTesting = { "account-A" }
         let enrolled = await cloud.enrollCloudAccess().granted
-        try XCTSkipUnless(enrolled, "the enrollment could not be written")
+        XCTAssertTrue(enrolled, "the enrollment could not be written")
         return CloudRig(policy: policy, cloud: cloud, directory: directory)
     }
 
@@ -215,7 +215,6 @@ final class Item152IdentityFailureTests: XCTestCase {
             let store = EventStore(switchesForTesting: switches)
             let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: rig.cloud,
                                                               camera: FakeCamera(),
-                                                              entitlements: ProEntitlements(resolvedAs: .trial),
                                                               timing: timing))
             engine.requiresCloudLeaseForTesting = true
             let event = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.touch])
@@ -273,7 +272,7 @@ final class Item152IdentityFailureTests: XCTestCase {
             }
         }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: rig.cloud,
-                                                          camera: camera, entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: camera,
                                                           timing: EngineCharacterizationTests.fastTiming))
         defer { camera.releaseStills(); engine.disarm(); rig.cloud.saveAttemptForTesting = nil }
         engine.beginArming()
@@ -450,7 +449,7 @@ final class Item152IdentityFailureTests: XCTestCase {
             }
         }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: rig.cloud,
-                                                          camera: camera, entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: camera,
                                                           timing: EngineCharacterizationTests.fastTiming))
         defer { camera.releaseStills(); engine.disarm(); store.drainIOForTesting(); rig.cloud.saveAttemptForTesting = nil }
         engine.beginArming()
@@ -498,14 +497,14 @@ final class Item152IdentityFailureTests: XCTestCase {
             }
         }
         let recoveredEngine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: recovered, cloud: newCloud,
-                                                                   camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                                   camera: FakeCamera(),
                                                                    timing: EngineCharacterizationTests.fastTiming))
         defer { recoveredEngine.disarm(); recovered.drainIOForTesting(); newCloud.saveAttemptForTesting = nil }
         let leaseValue = await newCloud.acquireCloudLease()
         let lease = try XCTUnwrap(leaseValue)
         XCTAssertTrue(newPolicy.authorizeUpload(event: restored, lease: lease), "the account authorizes the upload")
         try? await Task.sleep(nanoseconds: 200_000_000)
-        _ = await waitFor({ !recoveredEngine.pendingSweepActive }, timeout: 3)
+        _ = await waitFor({ !recoveredEngine.pendingSweepActive }, timeout: 10)   // it tries the alerts for five seconds, in vain here (1.18)
         await recoveredEngine.retryPendingSync()
         XCTAssertGreaterThan(recoveredPhotoAttempts, 0, "the relaunch's sweep offers the only photo")
         recovered.mediaBudgetForTesting = 0
@@ -569,7 +568,7 @@ final class Item152IdentityFailureTests: XCTestCase {
         timing.sweepWaitCeiling = 2
         rig.cloud.saveAttemptForTesting = { _ in }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: rig.cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: timing))
         defer { engine.disarm(); rig.cloud.saveAttemptForTesting = nil }
         engine.simulateConnectivityForTesting(online: true)

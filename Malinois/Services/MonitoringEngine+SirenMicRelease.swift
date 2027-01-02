@@ -2,10 +2,10 @@
 //  MonitoringEngine+SirenMicRelease.swift
 //  Malinois
 //
-//  Item 152's lead 6 (item 145 step 15): the siren waits for the camera to release the microphone, but not for ever.
+//  The siren waits for the camera to release the microphone, but not for ever.
 //  `CameraController.dropMicAndWait` resumes only when its block runs on the camera's session queue, which the app
 //  treats as able to block (ADR 0038); an unbounded wait left the alarm silent for the rest of the watch. Kept apart
-//  from MonitoringEngine.swift, which sits at the lint size limits.
+//  from MonitoringEngine.swift, which sat at the lint size limits.
 //
 
 import Foundation

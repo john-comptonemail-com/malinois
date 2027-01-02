@@ -56,7 +56,7 @@ final class Item144LockoutValueTests: XCTestCase {
     // MARK: - (f) The live path, against a real Keychain
 
     private func lockOutWithFiveFailures() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4321"), "Keychain unavailable in this build")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4321"))
         KeychainService.resetAttempts()
         for _ in 0..<5 { _ = KeychainService.recordFailure() }
         KeychainService.clearMirroredLockoutForTesting()   // the in-process copy would mask the stored damage
@@ -85,7 +85,7 @@ final class Item144LockoutValueTests: XCTestCase {
 
     /// Below the threshold there is nothing to lock: the damaged value is removed and the pad is open.
     func testADamagedLockoutValueBelowTheThresholdIsRemoved() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4321"), "Keychain unavailable in this build")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4321"))
         defer { KeychainService.resetAttempts(); KeychainService.wipeStalePINData() }
         KeychainService.resetAttempts()
         for _ in 0..<2 { _ = KeychainService.recordFailure() }
@@ -127,7 +127,7 @@ final class Item144LockoutValueTests: XCTestCase {
     /// refused, the count stays at its limit, and the pad is locked for the longest wait. Red at the step's red commit:
     /// the test host crashed, so that run held this test alone.
     func testAFailureCountAtItsLimitRefusesAWrongPINWithoutCrashing() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable in this build")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         defer { KeychainService.resetAttempts(); KeychainService.wipeStalePINData() }
         KeychainService.resetAttempts()
         KeychainService.writeFailedAttemptsValueForTesting(String(Int.max))

@@ -56,7 +56,6 @@ final class Item129F3F4T1Tests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: camera,
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return (engine, camera, store)
     }
@@ -180,7 +179,6 @@ final class Item129F3F4T1Tests: XCTestCase {
         store.mediaBudgetForTesting = 8
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let now = Date()
         let mirrors = (0..<3).map { index in
@@ -243,7 +241,6 @@ final class Item129F3F4T1Tests: XCTestCase {
             camera.videoPermission = permission
             let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
                                                               cloud: CloudExfiltrator(), camera: camera,
-                                                              entitlements: ProEntitlements(resolvedAs: .trial),
                                                               timing: EngineCharacterizationTests.fastTiming))
             engine.beginArming()
             // The warm-up is decided at the tap; only an allowed or denied camera starts one.

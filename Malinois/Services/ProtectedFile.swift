@@ -24,9 +24,9 @@ enum ProtectedFile {
         case notKnown
     }
 
-    /// What is at `url`, a link's own attributes read, never its file's: three ways of not being a plain file told apart
-    /// (item 228's Codex-7 and Codex-8). Nothing under a name is not a link whose file cannot be reached (item 224's point
-    /// 11: `fileExists` follows a link, and answers no when it cannot get there), and a look that failed is neither.
+    /// What is at `url`, a link's own attributes read, never its file's: three ways of not being a plain file told apart.
+    /// Nothing under a name is not a link whose file cannot be reached
+    /// (`fileExists` follows a link, and answers no when it cannot get there), and a look that failed is neither.
     nonisolated static func look(at url: URL) -> Looked {
         do {
             let type = try FileManager.default.attributesOfItem(atPath: url.path)[.type] as? FileAttributeType
@@ -79,12 +79,22 @@ enum ProtectedFile {
 
     /// `find`, with UIKit asked only when a read failed (ADR 0016's rule): sealed while it says locked, unreadable once
     /// it says unlocked. UIKit's "locked" inside `MalinoisApp.init` reads an unlocked phone as locked, which only defers.
+    /// One that failed is read once more where UIKit says unlocked, and UIKit asked again if that fails too: the phone can be
+    /// unlocked between the read and the question, and a whole file would then be taken for broken.
     @MainActor static func read(_ url: URL, protectedDataAvailable: @MainActor () -> Bool) -> Reading {
-        switch find(url) {
+        if let reading = settled(find(url)) { return reading }
+        guard protectedDataAvailable() else { return .sealed }
+        if let reading = settled(find(url)) { return reading }
+        return protectedDataAvailable() ? .unreadable : .sealed
+    }
+
+    /// What `found` is where the lock has no part in it; nil for a read that failed.
+    nonisolated private static func settled(_ found: Found) -> Reading? {
+        switch found {
         case .nothing: return .nothing
         case .bytes(let data): return .bytes(data)
         case .notAPlainFile: return .notAPlainFile
-        case .readFailed: return protectedDataAvailable() ? .unreadable : .sealed
+        case .readFailed: return nil
         }
     }
 }

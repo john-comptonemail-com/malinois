@@ -198,6 +198,7 @@ final class Item290ResponseTodayTests: XCTestCase {
             let alerts = sent.ids.count
             for _ in 0..<3 {
                 pump(0.35)   // past the time between two flood photos
+                wait("the photo before it is through - a control") { !phone.engine.cadenceCaptureBusy }   // a trip during it gets none, and on a busy Mac it takes longer
                 trip(phone, .motion)
             }
             pump(0.2)
@@ -552,19 +553,19 @@ final class Item290ResponseTodayTests: XCTestCase {
         XCTAssertEqual(records(phone).compactMap(\.mediaFilename).count, 2, "with their photos")
     }
 
-    /// A wrong PIN in the same moment as a trip, before the trip's photo is asked for: it joins that record, and is lost nowhere. The right PIN on
-    /// that pad does not mark the record, which holds a wrong one (the page's change 9). Red: marked.
-    func testAWrongPINThatJoinsARecordNotYetWritten() {
+    /// A wrong PIN in the same moment as a trip, before the trip's photo is asked for: it has a record of its own, and is lost nowhere. The right PIN on
+    /// that pad marks neither (the page's change 9). Red: marked.
+    func testAWrongPINInTheMomentOfATripHasItsOwnRecord() {
         let phone = armed()
         phone.engine.beginDisarmEntry()
         phone.engine.handleTrip(.motion)
         XCTAssertEqual(records(phone).map(\.wrongPINCount), [nil], "the trip's record alone - a control")
         phone.engine.noteWrongDisarmPIN()
-        wait("answered - a control") { phone.engine.sessionPhase == .watching && records(phone).count == 1 }
-        XCTAssertEqual(records(phone).first?.wrongPINCount, 1)
-        XCTAssertEqual(records(phone).first?.triggeredSensors, [.motion, .touch], "the trip and the typing")
+        XCTAssertEqual(records(phone).map(\.wrongPINCount), [nil, 1], "at once")
+        wait("answered - a control") { phone.engine.sessionPhase == .watching }
+        XCTAssertEqual(records(phone).map(\.triggeredSensors), [[.motion, .touch], [.touch]], "the trip and the typing")
         phone.engine.disarm()
-        XCTAssertEqual(records(phone).map(\.ownerAttributed), [nil])
+        XCTAssertEqual(records(phone).map(\.ownerAttributed), [nil, nil])
     }
 
     /// The right PIN marks what came after the last wrong one, and nothing before it: a trip on the open pad, a wrong PIN, and a trip after it. Red: all
@@ -584,8 +585,8 @@ final class Item290ResponseTodayTests: XCTestCase {
         XCTAssertEqual(records(phone).first { $0.triggeredSensors == [.power] }?.ownerAttributed, true, "after it")
     }
 
-    /// A wrong PIN that joins a trip's photo takes the mark from that record for good: a trip that joins it later does not give it back. Red: marked.
-    func testARecordThatHoldsAWrongPINStaysUnmarked() {
+    /// A wrong PIN during a trip's photo takes the mark from that trip's record for good: a trip that joins it later does not give it back. Red: marked.
+    func testARecordFromBeforeAWrongPINStaysUnmarked() {
         let phone = armed()
         phone.camera.holdStills = true
         phone.engine.beginDisarmEntry()
@@ -594,11 +595,11 @@ final class Item290ResponseTodayTests: XCTestCase {
         phone.engine.noteWrongDisarmPIN()
         phone.engine.handleTrip(.power)
         phone.camera.releaseStills()
-        wait("answered - a control") { phone.engine.sessionPhase == .watching && records(phone).count == 1 }
-        XCTAssertEqual(records(phone).first?.wrongPINCount, 1, "a control")
+        wait("answered - a control") { phone.engine.sessionPhase == .watching && records(phone).count == 2 }
+        XCTAssertEqual(records(phone).last?.wrongPINCount, 1, "a control")
         XCTAssertEqual(records(phone).first?.triggeredSensors.contains(.power), true, "a control")
         phone.engine.disarm()
-        XCTAssertEqual(records(phone).map(\.ownerAttributed), [nil])
+        XCTAssertEqual(records(phone).map(\.ownerAttributed), [nil, nil])
     }
 
     /// A wrong PIN, Cancel, the screen pressed again and the right PIN: nothing from before the second press is marked, and the press is. A guard.

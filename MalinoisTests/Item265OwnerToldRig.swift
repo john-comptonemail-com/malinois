@@ -65,6 +65,18 @@ final class Item265Saves {
     }
 }
 
+/// The account's alerts, as they are saved: one that forgot them would have Malinois say that somebody turned them off.
+@MainActor
+final class Item265Alerts {
+    private(set) var there: [CKSubscription] = []
+
+    func keep(_ alert: CKSubscription) -> Bool {
+        there.removeAll { $0.subscriptionID == alert.subscriptionID }
+        there.append(alert)
+        return true
+    }
+}
+
 /// The ARM tap's check's saves and deletes (part 3), each noted, answered and held as the test says.
 @MainActor
 final class Item265Checks {
@@ -104,7 +116,6 @@ struct Item265Phone {
     let engine: MonitoringEngine
     let store: EventStore
     let settings: AppSettings
-    let entitlements: ProEntitlements
     let cloud: CloudExfiltrator
     let enrollment: CloudEnrollment
     let saves: Item265Saves
@@ -114,6 +125,9 @@ struct Item265Phone {
 
 @MainActor
 enum Item265Rig {
+
+    /// The alerts of each installation's account: a phone made of it again, as at a relaunch, finds those that the first one set up.
+    private static let alertsOf = NSMapTable<CloudEnrollment, Item265Alerts>.weakToStrongObjects()
 
     /// An installation verified for `account`, its grant in the test's folder.
     static func verifiedEnrollment(account: String = "account-a") async throws -> CloudEnrollment {
@@ -131,8 +145,10 @@ enum Item265Rig {
         let cloud = CloudExfiltrator(enrollment: enrollment)
         cloud.accountIdentityForTesting = { "account-a" }
         cloud.accountStatusForTesting = .available
-        cloud.existingSubscriptionsForTesting = { [] }
-        cloud.subscriptionSaveForTesting = { _ in true }
+        let alerts = alertsOf.object(forKey: enrollment) ?? Item265Alerts()
+        alertsOf.setObject(alerts, forKey: enrollment)
+        cloud.existingSubscriptionsForTesting = { alerts.there }
+        cloud.subscriptionSaveForTesting = { alerts.keep($0) }
         cloud.readSubmitForTesting = { _ in }
         cloud.readDeadlineForTesting = 0.2
         cloud.saveAttemptForTesting = { records in try await saves.save(records) }
@@ -143,13 +159,13 @@ enum Item265Rig {
         return cloud
     }
 
-    /// A Pro phone verified for "account-a", Cross-device alerts and backup on, online, the alarm on signal loss on, a
+    /// A phone verified for "account-a", Cross-device alerts and backup on, online, the alarm on signal loss on, a
     /// minute's countdown, no camera or microphone tripwire, the volume and passcode stood in.
-    /// The launch's own sweeps (the Pro answer's, the connection's) have run before it returns, on the log as it was, with
+    /// The launch's own sweeps (the start step's, the connection's) have run before it returns, on the log as it was, with
     /// iCloud answering as `answering` sets the phone's saves before the engine exists (a relaunch's sweep included). It
     /// comes after `configure`, so a trailing closure still configures the settings.
     static func phone(enrollment: CloudEnrollment? = nil, store: EventStore? = nil, settings given: AppSettings? = nil,
-                      pro: Bool = true, timing: EngineTiming = EngineCharacterizationTests.fastTiming,
+                      timing: EngineTiming = EngineCharacterizationTests.fastTiming,
                       configure: (AppSettings) -> Void = { _ in },
                       answering: (Item265Saves) -> Void = { _ in }) async throws -> Item265Phone {
         let grant: CloudEnrollment
@@ -169,10 +185,9 @@ enum Item265Rig {
         }
         configure(settings)
         let log = store ?? EventStore()
-        let entitlements = ProEntitlements(resolvedAs: pro ? .trial : .free)
         let camera = FakeCamera()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: log, cloud: cloud,
-                                                          camera: camera, entitlements: entitlements,
+                                                          camera: camera,
                                                           timing: timing, thermalState: { .nominal }))
         engine.simulateConnectivityForTesting(online: true)
         engine.outputVolumeForTesting = { 1.0 }
@@ -180,7 +195,7 @@ enum Item265Rig {
         engine.settingsWereResetForTesting = false
         try? await Task.sleep(nanoseconds: 100_000_000)
         await waitUntil(timeout: 3) { !engine.pendingSweepActive }
-        return Item265Phone(engine: engine, store: log, settings: settings, entitlements: entitlements, cloud: cloud,
+        return Item265Phone(engine: engine, store: log, settings: settings, cloud: cloud,
                             enrollment: grant, saves: saves, checks: checks, camera: camera)
     }
 
@@ -293,13 +308,13 @@ enum Item265SealedStore {
         hidden = [:]
     }
 
-    /// The owner's settings stored (backup and Cross-device alerts on, a minute's countdown, no Guided Access required),
+    /// The owner's settings stored (backup on, and Cross-device alerts unless `alertsOn` says no; a minute's countdown, no Guided Access required),
     /// then the store sealed: the settings returned wait for the unlock, on their defaults meanwhile. A sealed store answers nothing for
     /// any key: name those the test is about in `hiding`, and they are back at the unlock.
-    @MainActor static func sealedSettings(hiding keys: [String] = []) throws -> AppSettings {
+    @MainActor static func sealedSettings(hiding keys: [String] = [], alertsOn: Bool = true) throws -> AppSettings {
         let owner = AppSettings(alarm: true)
         owner.cloudBackup = true
-        owner.notifyOtherDevices = true
+        owner.notifyOtherDevices = alertsOn
         owner.gracePeriodSeconds = 60
         owner.requireGuidedAccess = false
         owner.enabledSensors = [.touch, .motion]

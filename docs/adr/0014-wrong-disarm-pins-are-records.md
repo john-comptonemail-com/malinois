@@ -1,6 +1,9 @@
 # ADR 0014: A wrong disarm PIN is a record; the right one is not
 
 - **Status:** accepted
+- **Decision 2 replaced 2026-12-28** (1.18, BACKLOG 290; ruled by the developer, 2026-12-25, and accepted, 2026-12-28): an attempt while a capture is running is a record of its own as well, saved and sent at
+  once. It joined that capture's record when the capture ended, and was in memory alone until then. That record gets the typing's Touch, at once. The attempt's says that the camera was
+  busy, and one photo from the front camera follows if it can, for the last of several, also where the running capture itself fails. Old records keep their count.
 - **Date:** 2026-09-26
 - **Amended 2026-10-27** (1.8.2, BACKLOG 168's deepseek-5): decision 3 stands for the armed
   screen's pad. On the automatic re-arm's countdown, which only the PIN stops (R-04), the right

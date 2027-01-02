@@ -131,7 +131,7 @@ final class Item290ArmedLaunchTests: XCTestCase {
     /// unlock. The re-arm's countdown runs by the second, and a second pass would take its mark for another stop.
     func testALaunchActsOnceForThreeSignals() throws {
         let row = try XCTUnwrap(Self.rows.first { $0.marks == [.armed] && !$0.leftScreen && $0.between == .nothing }, "the row - a control")
-        let (phone, _) = try Item290ArmedRig.launch(after: try stop(row), entitlements: ProEntitlements(resolvedAs: .trial), unlocked: false)
+        let (phone, _) = try Item290ArmedRig.launch(after: try stop(row), held: false, unlocked: false)
         phone.engine.handleScenePhase(true)
         XCTAssertEqual(phone.engine.state, .arming, "the re-arm's countdown runs - a control")
         phone.engine.handleScenePhase(true)
@@ -143,25 +143,24 @@ final class Item290ArmedLaunchTests: XCTestCase {
 
     // MARK: - May the re-arm start?
 
-    /// A re-arm that has to wait, for Pro, a PIN recovery or the settings, was not tried: it stays owed, and the time of the last
-    /// try stays as it was, or the wait itself would use up the 90 seconds. The PIN recovery's end
-    /// asks again, and then the settings' reading, which starts it. (Pro's answer asks in the two tests on the 90 seconds, the
+    /// A re-arm that has to wait, for the start's own step, a PIN recovery or the settings, was not tried: it stays owed, and the time of
+    /// the last try stays as it was, or the wait itself would use up the 90 seconds. The PIN recovery's end
+    /// asks again, and then the settings' reading, which starts it. (The start's own step asks in the two tests on the 90 seconds, the
     /// screen in the next one.)
     func testAReArmHeldBackIsNotATryAndStartsWhenTheLastWaitEnds() throws {
         let settings = try Item265SealedStore.sealedSettings()
         MonitoringEngine.recoveryPendingForTesting = true
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let (phone, _) = try Item290ArmedRig.launch(after: owed(), entitlements: entitlements, settings: settings)
+        let (phone, _) = try Item290ArmedRig.launch(after: owed(), settings: settings)
         func waits(_ why: String) {
             Item290ArmedRig.pump(until: { phone.engine.state != .disarmed }, timeout: 0.3)
             XCTAssertEqual(phone.engine.state, .disarmed, "not started: \(why)")
             XCTAssertNotNil(Item290Mark.saved()[.reArmOwed], "still owed: \(why)")
             XCTAssertNil(Item290Mark.saved()[.lastReArm], "not a try: \(why)")
         }
-        waits("Pro is not known")
+        waits("the start's own step has not run")
         phone.engine.handleScenePhase(true)
-        waits("Pro is not known, Malinois on screen again")
-        entitlements.resolveForTesting(as: .trial)
+        waits("the start's own step has not run, Malinois on screen again")
+        phone.engine.letTheStartsStepGoForTesting()
         waits("a PIN recovery is under way")
         MonitoringEngine.recoveryPendingForTesting = false
         phone.engine.noteRecoveryFinished(nil)
@@ -176,7 +175,7 @@ final class Item290ArmedLaunchTests: XCTestCase {
     /// Malinois coming on screen asks as well, so that a re-arm whose own signal was missed is not owed for good.
     func testComingOnScreenAsksForAReArmStillOwed() throws {
         MonitoringEngine.recoveryPendingForTesting = true
-        let (phone, _) = try Item290ArmedRig.launch(after: owed(), entitlements: ProEntitlements(resolvedAs: .trial))
+        let (phone, _) = try Item290ArmedRig.launch(after: owed(), held: false)
         Item290ArmedRig.pump(until: { phone.engine.state != .disarmed }, timeout: 0.3)
         XCTAssertEqual(phone.engine.state, .disarmed, "held back by a PIN recovery - a control")
         MonitoringEngine.recoveryPendingForTesting = false   // ended, and nothing said so
@@ -188,16 +187,15 @@ final class Item290ArmedLaunchTests: XCTestCase {
     // MARK: - The 90 seconds
 
     /// The 90 seconds are counted when the re-arm is tried, not when Malinois starts: one launched 88 seconds after the last one had
-    /// armed the phone, whose Pro answer takes more than another two seconds, re-arms.
+    /// armed the phone, whose start's own step comes more than another two seconds later, re-arms.
     func testTheNinetySecondsAreCountedAtTheTry() throws {
-        let entitlements = ProEntitlements.unresolvedForTesting()
         let tried = Date().addingTimeInterval(-148)
-        let (phone, _) = try Item290ArmedRig.launch(after: owed(lastTry: 148), entitlements: entitlements, grace: 60)
+        let (phone, _) = try Item290ArmedRig.launch(after: owed(lastTry: 148), grace: 60)
         XCTAssertLessThan(Date().timeIntervalSince(tried), 150,
                           "started within the 90 seconds and the arming delay's 60, so a check made then would decline - a control")
         Item290ArmedRig.pump(until: { false }, timeout: 2.5)
-        XCTAssertEqual(phone.engine.state, .disarmed, "it waits for Pro - a control")
-        entitlements.resolveForTesting(as: .trial)
+        XCTAssertEqual(phone.engine.state, .disarmed, "it waits for the start's own step - a control")
+        phone.engine.letTheStartsStepGoForTesting()
         XCTAssertTrue(Item290ArmedRig.pump(until: { phone.engine.state == .arming || phone.engine.reArmSkipped }, timeout: 3), "tried")
         XCTAssertEqual(phone.engine.state, .arming, "more than 90 seconds by then")
         XCTAssertFalse(phone.engine.reArmSkipped)
@@ -206,10 +204,9 @@ final class Item290ArmedLaunchTests: XCTestCase {
     /// Within the 90 seconds it is declined, once, with its entry; and that ends the count of the tries: what comes next is an arm its owner begins, whose
     /// first stop is no second one of this loop (117c-5; until then a declined try counted as the last one).
     func testADeclinedTryIsSaidAndEndsTheCount() throws {
-        let entitlements = ProEntitlements.unresolvedForTesting()
         let stop = owed(lastTry: 60)
-        let (phone, _) = try Item290ArmedRig.launch(after: stop, entitlements: entitlements)
-        entitlements.resolveForTesting(as: .trial)
+        let (phone, _) = try Item290ArmedRig.launch(after: stop)
+        phone.engine.letTheStartsStepGoForTesting()
         XCTAssertTrue(Item290ArmedRig.pump(until: { phone.engine.reArmSkipped }, timeout: 3), "declined")
         XCTAssertEqual(phone.engine.state, .disarmed)
         XCTAssertEqual(phone.store.events.filter { $0.stateChange == "reArmSkipped" }.count, 1, "its entry")

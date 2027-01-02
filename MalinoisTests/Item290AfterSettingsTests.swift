@@ -149,7 +149,7 @@ final class Item290AfterSettingsTests: XCTestCase {
         _ = await phone.cloud.acquireCloudLease()
         func page() throws -> [String] {
             try shownOnSettingsPage(.iCloud, on: SettingsView().environmentObject(phone.settings).environmentObject(phone.cloud)
-                .environmentObject(phone.entitlements).environmentObject(phone.engine).environmentObject(phone.store)
+                .environmentObject(phone.engine).environmentObject(phone.store)
                 .environmentObject(CameraController()))
         }
         for (state, said) in [(CloudExfiltrator.AccountState.available, true), (.temporarilyUnavailable, true), (.error("x"), true),
@@ -198,12 +198,12 @@ final class Item290AfterSettingsTests: XCTestCase {
         await phone.engine.refreshNotificationHealth()
         func home() throws -> [String] {
             try shownOnScreen(HomeView().environmentObject(phone.engine).environmentObject(phone.settings)
-                .environmentObject(phone.cloud).environmentObject(phone.store).environmentObject(phone.entitlements)
+                .environmentObject(phone.cloud).environmentObject(phone.store)
                 .environmentObject(CameraController())).shown
         }
         // By the rule, for a build with its iCloud container, which the test host is not.
         func orangeLine() -> String? {
-            HomeView.iCloudPauseLine(proActive: true, backupOn: phone.settings.cloudBackup, verified: phone.enrollment.verified,
+            HomeView.iCloudPauseLine(backupOn: phone.settings.cloudBackup, verified: phone.enrollment.verified,
                                      newEventsBound: phone.enrollment.newEventsBindToVerifiedAccount, cloudUnavailable: false,
                                      anotherAccount: phone.engine.anotherAccountSignedIn)
         }
@@ -248,7 +248,7 @@ final class Item290AfterSettingsTests: XCTestCase {
     func testHomeAndTheArmingListSayThatAnotherAccountIsSignedIn() async throws {
         let phone = try await Item265Rig.phone()
         func home(backupOn: Bool = true) -> String? {
-            HomeView.iCloudPauseLine(proActive: true, backupOn: backupOn, verified: phone.enrollment.verified,
+            HomeView.iCloudPauseLine(backupOn: backupOn, verified: phone.enrollment.verified,
                                      newEventsBound: phone.enrollment.newEventsBindToVerifiedAccount, cloudUnavailable: false,
                                      anotherAccount: phone.engine.anotherAccountSignedIn)
         }
@@ -278,6 +278,36 @@ final class Item290AfterSettingsTests: XCTestCase {
         (never.verified, never.newEventsBound) = (false, false)
         XCTAssertEqual(ArmCheck.lines(never).map(\.text).filter { $0 == ArmCheck.iCloudNotVerifiedLine }.count, 1,
                        "a control: never verified")
+    }
+
+    /// Where iCloud access was never verified, the arming list says so, and the greyed "Send a test alert" under it says the step alone (the first look at 1.18's
+    /// pictures, 06). Settings has no list, and there the button says all of it, as before. With another account signed in nothing on that screen says "Verify", which
+    /// would send every new event to that account: a guard. Red: the list's sentence twice in one box.
+    func testUnderTheArmingListTheGreyedTestAlertSaysTheStepAlone() async throws {
+        func firstArmingScreen(_ phone: Item265Phone) throws -> [String] {
+            phone.engine.beginArming()
+            defer { phone.engine.cancelArming() }
+            return try shownOnScreen(ArmingView().environmentObject(phone.engine).environmentObject(phone.settings), in: CGSize(width: 402, height: 2_000)).shown
+        }
+        let step = "Verify iCloud access in Settings first."
+        let never = try await Item265Rig.phone(enrollment: CloudEnrollment(file: FileManager.default.temporaryDirectory
+            .appendingPathComponent("MalinoisItem290-\(UUID().uuidString)/enrollment.json")))
+        XCTAssertEqual(never.engine.testAlertAvailability, .greyed(ArmCheck.iCloudNotVerifiedLine), "a control: greyed, and why")
+        let shown = try firstArmingScreen(never)
+        XCTAssertEqual(shown.filter { $0 == ArmCheck.iCloudNotVerifiedLine }.count, 1, "the list's sentence, once: \(shown)")
+        XCTAssertEqual(shown.filter { $0 == step }.count, 1, "the step, under the button: \(shown)")
+        let inSettings = try shownOnScreen(TestAlertRow(engine: never.engine, showsCaption: true)).shown
+        XCTAssertTrue(inSettings.contains(ArmCheck.iCloudNotVerifiedLine), "in Settings as before: \(inSettings)")
+        XCTAssertFalse(inSettings.contains(step), "\(inSettings)")
+
+        let other = try await Item265Rig.phone()
+        other.cloud.accountIdentityForTesting = { "account-b" }
+        let lease = await other.cloud.acquireCloudLease()
+        XCTAssertNil(lease, "a control: another account")
+        XCTAssertEqual(other.engine.testAlertAvailability, .greyed(Self.otherAccountInTheList), "a control: greyed, and why")
+        let withAnother = try firstArmingScreen(other)
+        XCTAssertTrue(withAnother.contains(Self.otherAccountInTheList), "a control: \(withAnother)")
+        XCTAssertEqual(withAnother.filter { $0.localizedCaseInsensitiveContains("verify") }, [], "nobody is sent to verify the other account")
     }
 
     /// A test alert whose own lookup is the first to find another iCloud account says so in the list's words (number 24), as its button
@@ -470,8 +500,9 @@ final class Item290AfterSettingsTests: XCTestCase {
     func testFourCaptionsSayWhatTheyLeftOut() {
         XCTAssertTrue(SettingsView.backupCaption.hasPrefix("Uploads this iPhone's events, photos and clips to your private iCloud, over "
             + "mobile data and roaming too: up to about 1 GB for each armed session. Off: nothing new uploads"), SettingsView.backupCaption)
-        XCTAssertEqual(SettingsView.purgeMessage, "Event facts, thumbnails, and arm/disarm records are kept. Events newer than 30 days "
-            + "are protected. A photo or clip that is no longer on the iPhone that recorded it will be gone for good. This cannot be undone.")
+        XCTAssertEqual(SettingsView.purgeMessage, "Event facts, thumbnails, and arm/disarm records are kept. This covers the photos and "
+            + "clips of all your devices. Events newer than 30 days are protected. A photo or clip that is no longer on the iPhone that "
+            + "recorded it will be gone for good. This cannot be undone.")
         XCTAssertEqual(CameraChoice.auto.pickerCaption, "Rear while the phone lies face down, front in every other position, decided at "
             + "each event. If the phone is lifted during a clip, the clip goes on with the same camera, so it can show the floor. Both "
             + "uses the front and rear cameras at once, so the screen side is photographed too.")
@@ -510,11 +541,11 @@ final class Item290AfterSettingsTests: XCTestCase {
         XCTAssertEqual(EventStore.unsyncedCount(in: [kept]), 0, "nor waiting")
         let summary = EventLogView.syncSummary(events: [kept], enrollment: phone.enrollment)
         XCTAssertEqual([summary.heldCount, summary.retryableCount], [0, 0])
-        let row = try shownOnScreen(EventRow(event: kept).environmentObject(phone.entitlements)).shown
+        let row = try shownOnScreen(EventRow(event: kept)).shown
         XCTAssertTrue(row.contains("Local only") && row.contains(CloudSyncState.BadgeTint.grey.reported), "\(row)")
         let screen = try shownOnScreen(NavigationStack { EventDetailView(event: kept) }
             .environmentObject(phone.store).environmentObject(phone.engine).environmentObject(phone.cloud)
-            .environmentObject(phone.settings).environmentObject(phone.entitlements)).shown
+            .environmentObject(phone.settings)).shown
         XCTAssertTrue(screen.contains("Local only"), "\(screen)")
         XCTAssertNil(phone.enrollment.uploadHoldReason(for: kept), "no other reason is given")
 
@@ -538,7 +569,7 @@ final class Item290AfterSettingsTests: XCTestCase {
             window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
             window.rootViewController = UIHostingController(rootView: NavigationStack { EventDetailView(event: entry) }
                 .environmentObject(phone.store).environmentObject(phone.engine).environmentObject(phone.cloud)
-                .environmentObject(phone.settings).environmentObject(phone.entitlements)
+                .environmentObject(phone.settings)
                 .environment(\.onScreenRecorder, recorder))
             window.isHidden = false
             let laidOut = await Item265Rig.waitUntil(timeout: 5) { recorder.shown.contains("iCloud copy") }
@@ -576,7 +607,7 @@ final class Item290AfterSettingsTests: XCTestCase {
         XCTAssertTrue(Item265Rig.armCheck(phone).contains(HomeView.settingsResetNotice), "\(Item265Rig.armCheck(phone))")
         func home() throws -> [String] {
             try shownOnScreen(HomeView().environmentObject(phone.engine).environmentObject(phone.settings)
-                .environmentObject(phone.cloud).environmentObject(phone.store).environmentObject(phone.entitlements)
+                .environmentObject(phone.cloud).environmentObject(phone.store)
                 .environmentObject(CameraController())).shown
         }
         XCTAssertTrue(try home().contains(HomeView.settingsResetNotice), "a control: Home says it")
@@ -608,7 +639,7 @@ final class Item290AfterSettingsTests: XCTestCase {
             XCTAssertEqual(page.contains(SettingsView.warningReport(true)), reset, "the page, a reset \(reset): \(page)")
             let phone = try await Item265Rig.phone(configure: off)
             let overview = try shownOnScreen(SettingsView().environmentObject(phone.settings).environmentObject(phone.cloud)
-                .environmentObject(phone.entitlements).environmentObject(phone.engine).environmentObject(phone.store)
+                .environmentObject(phone.engine).environmentObject(phone.store)
                 .environmentObject(CameraController()), in: CGSize(width: 402, height: 12_000)).shown
             XCTAssertTrue(overview.contains(SettingsView.rowReport("iCloud", .init(words: "Backup off", warns: reset))),
                           "the row, a reset \(reset): \(overview)")
@@ -686,7 +717,7 @@ final class Item290AfterSettingsTests: XCTestCase {
         await phone.engine.refreshNotificationHealth()
         XCTAssertTrue(phone.engine.otherDeviceKnown, "a control: another device seen")
         let home = try shownOnScreen(HomeView().environmentObject(phone.engine).environmentObject(phone.settings)
-            .environmentObject(phone.cloud).environmentObject(phone.store).environmentObject(phone.entitlements)
+            .environmentObject(phone.cloud).environmentObject(phone.store)
             .environmentObject(CameraController())).shown
         XCTAssertTrue(home.contains(MonitoringEngine.backupOffNotice), "a control: \(home)")
         XCTAssertTrue(home.contains("iCloud off or signed out"), "\(home)")

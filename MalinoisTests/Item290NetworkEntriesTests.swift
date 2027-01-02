@@ -215,14 +215,12 @@ final class Item290NetworkEntriesTests: XCTestCase {
     /// there is none, though "Signal loss" follows it.
     func testATripOnALossThatIsWrittenAlready() {
         let clock = Clock(), phone = armed(30, clock) { $0.jammingResponse = true; $0.enabledSensors.remove(.camera) }
-        /// Lost, with Motion just before it so that the loss alone has no alarm, and long enough; then a touch, whose record cannot go out.
+        /// Lost, long enough, and moved just before the 30 seconds are over, so that the loss alone has no alarm; then a touch, whose record cannot go out.
         func loseAndTouch() {
-            phone.engine.handleTrip(.motion)
-            wait("answered - a control") { phone.engine.sessionPhase == .watching }
             lose(phone)
             clock.forward(40)
+            phone.engine.tripNoteMotion()
             phone.engine.networkHasBeenGoneForLongForTesting()
-            pump(2.1)   // past the two seconds between Wi-Fi and cellular
             phone.engine.handleTrip(.touch)
             wait("its alarm - a control") { phone.engine.escalation == .blackout }
         }

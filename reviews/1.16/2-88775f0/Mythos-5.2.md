@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 Claude Mythos 5.2 (`claude-mythos-5-2`), reasoning effort max when the review began (the harness lowered it while the helpers' results were merged). Eight cold-start helpers of the same model read parts of this folder; I walked neon-1 myself and re-read every line a finding cites.
 
 # The outside look at build 96 of Malinois 1.16 (`88775f0`)

@@ -9,6 +9,12 @@
   evicted still on a marked Vision event no longer arises from it. Two more of the limits below no longer hold since
   1.16: deletions iCloud confirmed in a batch that then timed out now count, and an older check that queues nothing
   again after an encrypted-data reset no longer replaces the notice with one saying 0 records upload again.
+- **The size limit spares the latest armed session's first files since 1.18 (ADR 0146, 2026-12-28; accepted by the developer, 2026-12-28),** which decision 4 left to it.
+- **Decision 4's order replaced by ADR 0133** (1.18), with what the amendments of 2026-12-23 say of records marked "You (disarm)", now "Right PIN
+  entered": those count like any other, seen or not. What is never taken, and how a long handling is thinned out, holds as it stands here.
+- **Added to decision 7 in 1.18** (2026-12-28; accepted by the developer, 2026-12-28): where the check finds iCloud's copies deleted, an event of which only one file had gone up, and that still waits, loses what was noted of that file and goes up
+  whole. So does one that a retry of the same run had sent on by that note just before, as at each start. One sent on so in an earlier run isn't found yet.
+- **Changed in 1.18** (2026-12-27; ADR 0136, decision 5): where a pass found nothing to delete, the next look through the old events comes after a week.
 - **Date:** 2026-12-05
 - **Summary:** a new install starts at Keep forever, and the automatic clean-up acts only on the period the log
   recorded, with one entry at its first deletion under each period; the live armed session's first rows stay on a full
@@ -31,7 +37,7 @@ only after a pull, and sent everything bound to the account again when it found 
 
 ## Decision
 
-1. **The clean-up's period.** A new install starts at Keep forever (question 1, A); an install updated from an earlier
+1. **The clean-up's period.** A new install starts at Keep forever (question 1, A; called "Never auto-delete" since 1.18, ADR 0136); an install updated from an earlier
    version reads what it stored, 12 months included (question 2, A), and one that never had its settings stored, with
    a readable protection baseline, goes on with the baseline's period, or 12 months where it has none, with no change
    entry. The automatic clean-up acts only on the period the log last recorded (the baseline Settings' close and an arm
@@ -54,6 +60,9 @@ only after a pull, and sent everything bound to the account again when it found 
    session, one quiet entry says so, once per armed session, on every tier, naming that session; while the session is
    live the limit passes over it, and over the allowance's entry, as over the first rows; the restart's estimate of when
    monitoring last ran leaves it out.
+   Amended 2026-12-29 (1.18, BACKLOG 290): the first 50 incidents of the latest armed session stay until the next
+   arming, not only while it is live. The limit can wait for an upload that ends after the disarm, and took the
+   night's first event then, just before its owner looked.
 5. **An allowance per armed session** (question 6, A, 1 GB). The engine counts, for each armed session, the bytes of
    every uploadable camera file stored for its records (both cameras', never the Vision reference), on every tier. Once
    a session has stored 1 GB, each later event of it is marked as it is built; its record, thumbnail and alert go as
@@ -61,6 +70,9 @@ only after a pull, and sent everything bound to the account again when it found 
    so another device offers no download; the storage cap never takes a marked file for one iCloud has, and marks its
    discard a loss at once, a synced record going up again with it. The first marked event of a session armed with Pro
    and backup on writes one entry naming the session, if that event is built before the disarm.
+   Amended 2026-12-30 (1.18, BACKLOG 290; the developer's ruling): a wrong PIN's photo always goes up, past the
+   gigabyte too, and uses up nothing of it. It shows who tried, and the waits after wrong PINs let only about 19 of
+   them come in a night.
 6. **One retention statement** (item 184's plan). Each retention statement names, besides the counters it retires, the
    counter of every earlier retention statement in the file and every counter those named, and the earlier ones leave
    the file with the signatures retired; a share that finds several first signs one naming them, at the share's time,
@@ -72,6 +84,19 @@ only after a pull, and sent everything bound to the account again when it found 
    reads deleted, the rest are asked about in batches, and only the records found missing, still synced at the receipt
    generation the check read, go up again; a batch with no answer is asked about at the next check, whatever its groups
    read.
+   Amended 2026-12-29 (1.18, BACKLOG 290): at a start the check begins before what waits is sent, so that what was
+   just sent doesn't count as proof that the rest is there, and once more after the read. An event of which only the
+   right PIN's mark or a last count was sent again, without its photo, goes up whole where the same run finds a
+   deletion.
+   Amended 2026-12-29 (1.18, BACKLOG 290): where checks are asked for while one runs, one more runs after it for them
+   all, not only for the unlock's, since the running one's answer can be older than a deletion, or never come. After
+   a check without an answer the next goes by the records that were there at that one.
+   Amended 2026-12-30 (1.18, BACKLOG 290): where a deletion is found, every event of this phone's with a photo or clip
+   noted as sent goes up whole again, in one change of the log with the records that are gone, whether its own record is
+   there or waits; not one that the clean-up's period is past. A photo that is there after all goes up a second time.
+   Home and the log give the number of records that were gone, not of all that go up again. Records that a check got no
+   answer on don't count when the next one judges whether there was a deletion, since they are of the one found before.
+   After a check without an answer on one record alone, the next goes by all.
 8. **The new entries' sessions.** The clean-up's entry names none; the removal's and the allowance's name their session,
    so a ZIP of the session's records shows them, but for a removals' entry written after the disarm (a report replayed
    at a later launch), past the ZIP's window. None is a kind written only while disarmed.
@@ -128,7 +153,7 @@ Amended 2026-12-23 (1.17, BACKLOG 290): decision 4's order holds for records the
 first only once the Event Log has been opened after it; until then it has the place of any other record of its class, since the mark says
 that the correct PIN followed, not who entered it. And in the status budget the first ten wrong-PIN entries of this phone that nobody has
 seen are passed over, as the live session's first rows are, until the Event Log has been opened. Ten, so that most of the budget stays
-free. Tests: `Item290FullLogTests`.
+free. Tests: `Item290FullLogTests`. Since 1.18 more kinds stay so, and a second ten: ADR 0132, decision 6.
 
 Amended 2026-12-23 (1.17, BACKLOG 290): **which of a long handling's photos go.** Decision 4's order took them from the oldest on, so on a full log somebody who came
 in the middle of a long noise was in none of the photos that were left, while its beginning and its end were. Now, among the photos of one handling, each time the one

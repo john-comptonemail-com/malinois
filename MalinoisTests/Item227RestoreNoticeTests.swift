@@ -43,7 +43,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
             asked.value = true
             return ([], false)
         }
-        rig.entitlements.resolveForTesting(as: .trial)
+        rig.engine.letTheStartsStepGoForTesting()
         try await waitUntil("the launch's pull") { asked.value && !rig.engine.cloudRestoreInProgress }
         XCTAssertNil(rig.engine.lastCloudPull, "the launch's failure puts up nothing")
         let shown = try home(rig)
@@ -61,7 +61,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
         XCTAssertTrue(rig.store.events.isEmpty, "nothing else to list")
         let shown = try shownOnScreen(NavigationStack { EventLogView() }
             .environmentObject(rig.store).environmentObject(rig.engine)
-            .environmentObject(rig.cloud).environmentObject(rig.entitlements)).shown
+            .environmentObject(rig.cloud)).shown
         XCTAssertTrue(shown.contains(CloudPullOutcome.logIncomplete), "\(shown)")
     }
 
@@ -122,7 +122,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
         XCTAssertFalse(home.contains(CloudPullOutcome.homeIncomplete), "not while a pull runs: \(home)")
         let log = try shownOnScreen(NavigationStack { EventLogView() }
             .environmentObject(rig.store).environmentObject(rig.engine)
-            .environmentObject(rig.cloud).environmentObject(rig.entitlements)).shown
+            .environmentObject(rig.cloud)).shown
         XCTAssertFalse(log.contains(CloudPullOutcome.logIncomplete), "nor in the Event Log: \(log)")
         gate.letGo()
         await verify.value
@@ -147,7 +147,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
                              triggeredSensors: [.motion], cloudSyncState: .synced)
         let good = CloudExfiltrator.makeMetaRecord(readable, deviceName: "iPhone Air", thumbnailURL: nil)
         let bad = CKRecord(recordType: good.recordType, recordID: CKRecord.ID(recordName: "meta-v2-" + UUID().uuidString))
-        rig.entitlements.resolveForTesting(as: .trial)   // the launch: its retry, then its pull
+        rig.engine.letTheStartsStepGoForTesting()   // the launch: its retry, then its pull
         var answered = 0
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: .seconds(10))
@@ -180,7 +180,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
     func testAPullThatCannotStartIsSaidOnHome() async throws {
         let (cloud, queries) = try await verifiedCloud()
         let rig = makeRig(cloud: cloud)
-        rig.entitlements.resolveForTesting(as: .trial)   // the launch: its retry, then its pull
+        rig.engine.letTheStartsStepGoForTesting()   // the launch: its retry, then its pull
         try await answer(queries, count: 4)
         try await waitUntil("the launch's pull") { rig.engine.lastCloudPull != nil && !rig.engine.cloudRestoreInProgress }
         XCTAssertEqual(rig.engine.lastCloudPull, CloudPullOutcome(complete: true, unreadable: 0), "the launch's pull ran to the end")
@@ -196,7 +196,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
     /// account): it says nothing of the event log, since the account has lines of its own.
     func testAPullWithNoVerifiedAccountSaysNothing() async throws {
         let rig = makeRig()
-        rig.entitlements.resolveForTesting(as: .trial)
+        rig.engine.letTheStartsStepGoForTesting()
         XCTAssertFalse(rig.cloud.enrollment.verified, "no verified account here")
         _ = await rig.engine.syncFromCloud()
         XCTAssertNil(rig.engine.lastCloudPull, "a pull that could not start, with no account to read from")
@@ -224,6 +224,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
     /// The engine's pulls take each fetch's own result (read from the source tree, as built): the pull's outcome, an owed
     /// restore's settling, and a push's answer to iOS.
     func testThePullsUseEachFetchsOwnResult() throws {
+        try skipWithoutTheRepository()
         let transfers = try String(contentsOf: Self.root.appendingPathComponent(
             "Malinois/Services/MonitoringCloudCoordinator+Transfers.swift"), encoding: .utf8)
         // Since 1.16 the pull's own lease goes with it (ADR 0116): one lookup per pull.
@@ -244,7 +245,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
         let (cloud, queries) = try await verifiedCloud()
         let rig = makeRig(cloud: cloud)
         XCTAssertNotNil(rig.store.restoreOwedSince, "a new install owes a restore")
-        rig.entitlements.resolveForTesting(as: .trial)   // the launch: its retry, then its pull
+        rig.engine.letTheStartsStepGoForTesting()   // the launch: its retry, then its pull
         try await answer(queries, count: 4, failing: 0)
         try await waitUntil("the launch's pull") { !rig.engine.cloudRestoreInProgress && cloud.lastFetchFailed }
         try await Task.sleep(for: .milliseconds(100))
@@ -259,7 +260,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
     func testAPushAnswersWithItsOwnPullsResult() async throws {
         let (cloud, queries) = try await verifiedCloud()
         let rig = makeRig(cloud: cloud)
-        rig.entitlements.resolveForTesting(as: .trial)
+        rig.engine.letTheStartsStepGoForTesting()
         try await answer(queries, count: 4)
         try await waitUntil("the launch's pull") { rig.engine.lastCloudPull != nil && !rig.engine.cloudRestoreInProgress }
         XCTAssertFalse(cloud.lastFetchFailed, "precondition: the launch's fetch ran to the end")
@@ -289,14 +290,13 @@ final class Item227RestoreNoticeTests: XCTestCase {
         let store = EventStore(protectedDataAvailable: { true })
         XCTAssertTrue(store.loadFailed, "precondition: neither read nor set aside")
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements(resolvedAs: .free)
         let cloud = CloudExfiltrator()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let shown = try shownOnScreen(HomeView()
             .environmentObject(engine).environmentObject(settings).environmentObject(cloud)
-            .environmentObject(store).environmentObject(entitlements)).shown
+            .environmentObject(store)).shown
         let words = "The event log couldn't be read and new events aren't being saved on this iPhone. Close Malinois and "
             + "open it again to retry. Reinstalling starts a new log, but deletes every photo, clip and set-aside log on "
             + "this iPhone."
@@ -305,7 +305,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
         // And where the owner goes for the truth (full-194; BACKLOG 290, the second round). Red: "No tamper events have been
         // recorded.", a false all-clear of a log nobody could read.
         let log = try shownOnScreen(NavigationStack { EventLogView() }
-            .environmentObject(engine).environmentObject(cloud).environmentObject(store).environmentObject(entitlements)).shown
+            .environmentObject(engine).environmentObject(cloud).environmentObject(store)).shown
         XCTAssertTrue(log.contains(words), "in the Event Log: \(log)")
         XCTAssertFalse(log.contains("No tamper events have been recorded."), "\(log)")
         // And before an arm, whose records would not be kept: first on the arming list (BACKLOG 290, the audit's 102).
@@ -314,7 +314,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
         defer { engine.cancelArming() }
         XCTAssertEqual(ArmCheck.lines(engine.armCheckInput).first?.text, words, "first on the list")
         let arming = try shownOnScreen(ArmingView()
-            .environmentObject(engine).environmentObject(settings).environmentObject(entitlements)).shown
+            .environmentObject(engine).environmentObject(settings)).shown
         XCTAssertTrue(arming.contains(words), "on the arming screen: \(arming)")
         // And Start countdown asks once more, instead of starting an armed session that leaves no record (the audit's 237).
         XCTAssertFalse(store.persistDegraded, "no save was tried, so only the reading can ask - a control")
@@ -343,24 +343,22 @@ final class Item227RestoreNoticeTests: XCTestCase {
         let store: EventStore
         let cloud: CloudExfiltrator
         let settings: AppSettings
-        let entitlements: ProEntitlements
     }
 
-    /// A new install (an empty log, so a restore is owed), the Pro check not yet answered.
+    /// A new install (an empty log, so a restore is owed), its start's own step held.
     private func makeRig(cloud: CloudExfiltrator = CloudExfiltrator()) -> Rig {
         let store = EventStore()
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
+                                                              camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming))
         addTeardownBlock { @MainActor in store.drainIOForTesting() }
-        return Rig(engine: engine, store: store, cloud: cloud, settings: settings, entitlements: entitlements)
+        return Rig(engine: engine, store: store, cloud: cloud, settings: settings)
     }
 
-    /// The Pro check answers: the launch runs its retry and its pull, which this waits for.
+    /// The start's own step goes: the launch runs its retry and its pull, which this waits for.
     private func launch(_ rig: Rig) async throws {
-        rig.entitlements.resolveForTesting(as: .trial)
+        rig.engine.letTheStartsStepGoForTesting()
         try await waitUntil("the launch's pull") { rig.engine.lastCloudPull != nil && !rig.engine.cloudRestoreInProgress }
     }
 
@@ -404,7 +402,7 @@ final class Item227RestoreNoticeTests: XCTestCase {
     private func home(_ rig: Rig) throws -> [String] {
         try shownOnScreen(HomeView()
             .environmentObject(rig.engine).environmentObject(rig.settings).environmentObject(rig.cloud)
-            .environmentObject(rig.store).environmentObject(rig.entitlements)).shown
+            .environmentObject(rig.store)).shown
     }
 
     /// Lets the main run loop turn until `condition` holds; after ten seconds, fails, naming what it waited for.

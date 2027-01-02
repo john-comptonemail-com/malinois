@@ -2,10 +2,10 @@
 //  MonitoringEngine+Reinstall.swift
 //  Malinois
 //
-//  The reinstall record (BACKLOG 148's 5, item 145 step 9): a launch that recognises a reinstall (a PIN survived in the
+//  The reinstall record: a launch that recognises a reinstall (a PIN survived in the
 //  Keychain while the setup flag and the log did not) owes one status entry in the new log, written at the first
 //  successful Verify iCloud access or the first watch, whichever comes first. Whether the log survived is asked when
-//  the resume screen first shows (item 242's A10, ADR 0109). Kept apart from MonitoringEngine.swift, which sits at the
+//  the resume screen first shows (ADR 0109). Kept apart from MonitoringEngine.swift, which sat at the
 //  lint size limit.
 //
 
@@ -18,7 +18,7 @@ extension MonitoringEngine {
     /// at most one.
     nonisolated static let reinstallRecordOwedKey = "com.malinois.recovery.reinstallRecordOwed"
 
-    /// Whether this install still owes its reinstall record, read anew each time: the empty Event Log says it meanwhile (BACKLOG 290).
+    /// Whether this install still owes its reinstall record, read anew each time: the empty Event Log says it meanwhile.
     var owesReinstallRecord: Bool { UserDefaults.standard.bool(forKey: Self.reinstallRecordOwedKey) }
 
     /// Pure (unit-tested): whether a finished launch recovery owes the record. Only a recognised reinstall: a PIN
@@ -29,14 +29,16 @@ extension MonitoringEngine {
         recovery == .lostSetupFlag && !priorLocalEvidence
     }
 
-    /// Whether a PIN recovery is pending (item 152's lead 18), or might be: the Keychain's answer, unless a test injects
-    /// one, and a sealed Keychain counts as pending (item 155's A5: nothing is known about the PIN, so the watch waits and
-    /// the re-arm stays owed; the next foreground asks again). No automatic re-arm runs while it is (`performRecoveryReArm`).
+    /// Whether a PIN recovery is pending, or might be: the Keychain's answer, unless a test injects
+    /// one, and a sealed Keychain counts as pending (nothing is known about the PIN, so the watch waits and
+    /// the re-arm stays owed; `RootView` asks again once the Keychain answers, and so does the next foreground). That is asked first: with the
+    /// phone unlocked between the two questions, the other order had "no" for both. No automatic re-arm runs while it is
+    /// (`performRecoveryReArm`).
     var pinRecoveryPending: Bool {
         #if DEBUG
         if let injected = Self.recoveryPendingForTesting { return injected }
         #endif
-        return KeychainService.pendingRecovery != nil || KeychainService.pinPresence == .sealedByLock   // sealed: not known usable (item 155's A5)
+        return KeychainService.pinPresence == .sealedByLock || KeychainService.pendingRecovery != nil   // sealed: not known usable
     }
 
     #if DEBUG
@@ -73,18 +75,18 @@ extension MonitoringEngine {
         if Self.reinstallRecordOwed(recovery: recovery, priorLocalEvidence: priorLocalEvidence) {
             defaults.set(true, forKey: Self.reinstallRecordOwedKey)
         }
-        tryTheOwedReArm()   // it waited for this (item 152's lead 18)
+        tryTheOwedReArm()   // it waited for this
     }
 
-    /// Writes the owed record, once: at a successful Verify iCloud access, where it binds to the verified account and,
-    /// with Pro, uploads as a silent fact the owner's other devices see; or at the first watch, where an install that
+    /// Writes the owed record, once: at a successful Verify iCloud access, where it binds to the verified account and
+    /// uploads as a silent fact the owner's other devices see; or at the first watch, where an install that
     /// has not verified keeps it on this phone (a record made before verifying is tied to no account for good). Never
     /// a siren or an alert. The flag is cleared after the write, so a kill between the two writes the record again
-    /// rather than never, as for the interruption record (item 144 (d)).
+    /// rather than never, as for the interruption record.
     func writeOwedReinstallRecord() {
         let defaults = UserDefaults.standard
         guard defaults.bool(forKey: Self.reinstallRecordOwedKey) else { return }
-        logStateChange("reinstalled")
+        logStateChange(.fixed(.reinstalled))
         defaults.removeObject(forKey: Self.reinstallRecordOwedKey)
     }
 
@@ -92,12 +94,14 @@ extension MonitoringEngine {
     /// entry, once per continuous watch. The log knows the session from that entry (ADR 0095), its name published the moment before so that
     /// the entry names itself: it is written under the session's name, its own ID, which is saved beside the armed
     /// marker, planted a step before, for the next launch's record of an interruption; the reinstall record, written
-    /// first, names none.
+    /// first, names none. What didn't work as monitoring began goes in with the "armed" entry (`armFacts`).
     func logWatchStart(_ session: UUID) {
+        let facts = armFacts
+        if visionTapWanted, !facts.visionHadNoCamera { visionToWatchAtTheCountdown = true }   // the entry says that it watches, whatever the charger does next
         writeOwedReinstallRecord()
         liveArmedSession = session
         saved.named(session)
-        logStateChange("armed", id: session, motionBar: armedMotionBar)
+        logStateChange(.fixed(.armed), id: session, filling: facts.fill)
     }
 
     /// What a record written now says of its armed session: the live one's name, or none (ADR 0095).

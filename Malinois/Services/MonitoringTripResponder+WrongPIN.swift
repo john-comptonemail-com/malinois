@@ -5,32 +5,21 @@ import OSLog
 
 extension MonitoringTripResponder {
 
-    /// A wrong PIN on the armed screen's disarm pad (item 49): the attempt to defeat the alarm is
+    /// A wrong PIN on the armed screen's disarm pad: the attempt to defeat the alarm is
     /// itself evidence. `KeychainService.verify` has already counted it for the lockout, which
-    /// this never touches. While a capture is running the attempt joins that record, like any
-    /// trip during a capture (the typing is its Touch); otherwise it mints its own record through
-    /// the trigger response — the fact first, pushed like any trip, then one front still.
+    /// this never touches. It mints its own record through the trigger response — the fact first,
+    /// pushed like any trip, then one front still; while a capture is running, its record without
+    /// one (`recordAWrongPINDuringAnAnswer`), or it would be in memory alone until that capture ends.
     /// Armed sessions only (the calibration review included, like `handleTrip`): a wrong PIN on
     /// any other pad is a status entry naming it, with no photo (`MonitoringEngine.noteWrongPIN(on:)`,
     /// ADR 0109). The alarm and the flash keep their rule —
-    /// no fresh alarm or flash while the owner is typing (A-02); a running alarm is kept up.
-    /// The right PIN after it marks nothing up to it as the owner's, this record least of all (BACKLOG 290).
+    /// no fresh alarm or flash while the owner is typing; a running alarm is kept up.
+    /// The right PIN after it marks nothing up to it as the owner's, this record least of all.
     func noteWrongDisarmPIN() {
         guard !dryRunActive else { return }
         host?.tripNoteWrongPIN()
-        let itsRecord = kept(.aWrongPINArrives).record
-        if itsRecord != .none { noteThatATripCame() }
-        switch itsRecord {
-        case .joinsTheCapture:
-            // An until-clear recording treats the attempt as activity, like any trip.
-            if capturePipeline.isCapturingUntilClear { capturePipeline.noteActivity() }
-            tripsDuringCapture[armSession, default: []].insert(.touch)
-            wrongPINsDuringCapture[armSession, default: 0] += 1
-            show(.somethingJoinsTheCapture)
-        case .ofAWrongPIN:
-            startAnswer(to: [.touch], since: Date(), wrongPIN: true)
-        default:
-            break
-        }
+        guard kept(.aWrongPINArrives).record == .ofAWrongPIN else { return }
+        noteThatATripCame()
+        if isHandlingTrigger { recordAWrongPINDuringAnAnswer() } else { startAnswer(to: [.touch], since: Date(), wrongPIN: true) }
     }
 }

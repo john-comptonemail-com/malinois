@@ -7,6 +7,8 @@
   the mark or the switch's refusals went with it. Corrected as its code was written (Claude, told to the developer):
   decision 6 named the discard check and the flag that owes it; the event's screen offers no download for such a
   record either, the offer's fetch naming the record as the check's would.
+- **A start's record of an interruption is no such record any more** (1.18, ADR 0139): a start waits for the settings, so that record goes where the backup
+  switch says. The other writers named here are as they were.
 - **Amended** (round i; the developer, 2026-11-18): decision 7 is
   new, decision 6 names every place a record is named to iCloud, three sentences are corrected, and two limits are
   stated (N2 and D1, as the developer ruled) (gpt6.2-astra's look at round h, BACKLOG item 252; the developer's

@@ -43,7 +43,7 @@ final class Item79RegressionTests: XCTestCase {
         super.tearDown()
     }
 
-    /// A Pro engine on a throwaway store. The entitlement resolving at construction fires the
+    /// A Pro engine on a throwaway store. The start's own step fires the
     /// launch sweep once; it finds no iCloud on the simulator and ends, and the short settle
     /// lets it, so every sweep a test then sees is the one the test started.
     private func makeRig() async -> Rig {
@@ -53,7 +53,6 @@ final class Item79RegressionTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming))
         // Online is pinned, so the host Mac's own network cannot decide a follow-up pass.
         engine.simulateConnectivityForTesting(online: true)

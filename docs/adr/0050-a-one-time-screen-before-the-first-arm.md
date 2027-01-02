@@ -69,4 +69,6 @@ arm, and before the first arm under Guided Access, both on one screen when they 
 - The arming screen itself (the Guided Access step with Start countdown, before this screen) keeps auto-lock off with
   no time limit, as before 1.8.1: the owner is expected to be holding the phone there. Weighed for the next release and
   kept as it is (the developer's ruling, 2026-10-23, BACKLOG 157); SECURITY.md (Covert operation) and the README's arming
-  steps say so.
+  steps say so. **Amended 2026-12-30** (1.18; the developer, 2026-12-29): after five minutes without a touch it goes back to Home, disarmed and without
+  an entry, as by its Cancel, and there the phone may sleep as on Home (`EngineTiming.firstArmingScreenTimeout`). The five minutes stand still while "Before you arm" is over it or
+  Malinois isn't in front, and begin anew after that. Until then it keeps the phone awake: the owner starts Guided Access from there, which takes no touch of Malinois.

@@ -50,7 +50,7 @@ final class Item85RegressionTests: XCTestCase {
         settings.requireGuidedAccess = false
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           protectedDataAvailable: protectedDataAvailable))
         return Rig(engine: engine, store: store)

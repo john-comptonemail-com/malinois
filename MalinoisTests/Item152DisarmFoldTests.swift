@@ -5,7 +5,7 @@
 //  BACKLOG 152's lead 14 (1.8.2's step 24; the owner's ruling (a)). Trips that land while a capture is running are folded
 //  into that capture's record when it finishes (34-review M1). A disarm before the capture ended cleared them, so the
 //  record lost the tripwires that fired during it, though SECURITY.md promises the record names every tripwire that
-//  fired. They are now kept through a disarm, as wrong PINs typed during a capture already were (item 49); a new
+//  fired. They are now kept through a disarm, as wrong PINs typed during a capture were then (item 49); a new
 //  watch's trips stay with the new watch (item 129's F3, `Item129F3F4T1Tests`). Written before the change, red at that
 //  commit.
 //
@@ -49,7 +49,6 @@ final class Item152DisarmFoldTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: camera,
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return (engine, camera, store)
     }

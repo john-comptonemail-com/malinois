@@ -147,7 +147,7 @@ final class Item291ProximityTests: XCTestCase {
         XCTAssertEqual(settings.filter { $0.contains("Proximity") }, [], "nor in any other row or text that Settings reports to a test")
         let phone = phoneAfterTheUpdate(stored)
         let shown = try await shownOnScreen(DryRunView().environmentObject(phone.engine).environmentObject(phone.settings)
-            .environmentObject(phone.entitlements).environmentObject(CameraController()),
+            .environmentObject(CameraController()),
                                             until: { $0.contains("Test Sensors: Power / Cable") }).shown
         XCTAssertFalse(shown.contains("Test Sensors: Proximity"), "its row: \(shown)")
         XCTAssertEqual(shown.filter { $0.contains("Proximity") || $0 == "Not available on this device" }, [],
@@ -176,28 +176,26 @@ final class Item291ProximityTests: XCTestCase {
         phone.engine.cancelArming()
     }
 
-    /// The two sentences that named it beside others name the others alone. Red: both named it.
-    func testTheTwoSentencesThatNamedItNameTheOthersAlone() throws {
-        XCTAssertEqual(SettingsView.sensitivityCaption, "Power and Touch have no sensitivity: a cable change or any touch trips them.")
-        let welcome = try shownOnScreen(TrialWelcomeView(onDismiss: {}).environmentObject(ProEntitlements(resolvedAs: .trial)),
-                                        in: CGSize(width: 402, height: 2_000)).shown
-        XCTAssertTrue(welcome.contains("Motion, touch and power tripwires, with photo and video evidence."), "\(welcome)")
+    /// The sentence that named it beside others names the others alone.
+    func testTheSentenceThatNamedItNamesTheOthersAlone() {
+        XCTAssertEqual(SettingsView.sensitivityCaption, "Power and Touch have no sensitivity: any change of power and any touch trips them. "
+                       + "A loud noise that goes on can be recorded at any Sound sensitivity.")
     }
 
     // MARK: - What 1.16 left on the phone
 
     /// The phone after the update: the engine on the settings as they loaded.
     private func phoneAfterTheUpdate(_ settings: AppSettings) -> Item265ArmingPhone {
-        let store = EventStore(), camera = FakeCamera(), entitlements = ProEntitlements(resolvedAs: .trial)
+        let store = EventStore(), camera = FakeCamera()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: camera, entitlements: entitlements,
+                                                          camera: camera,
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return Item265ArmingPhone(engine: engine, camera: camera, store: store, settings: settings, entitlements: entitlements)
+        return Item265ArmingPhone(engine: engine, camera: camera, store: store, settings: settings)
     }
 
     /// The rows and texts that the arming screen reports to a test, the arming list's among them.
     private func armingScreen(_ phone: Item265ArmingPhone) throws -> [String] {
-        try shownOnScreen(ArmingView().environmentObject(phone.engine).environmentObject(phone.entitlements)
+        try shownOnScreen(ArmingView().environmentObject(phone.engine)
             .environmentObject(phone.settings)).shown
     }
 
@@ -303,16 +301,15 @@ final class Item291ProximityTests: XCTestCase {
         XCTAssertEqual(settingsEntries(phone), ["settingOff.power"], "once")
     }
 
-    /// Whatever puts it among the settings again, it doesn't stay, as Touch can't be missing; nor does an arm run it, on Pro or on the free
-    /// tier. Red: it stayed.
+    /// Whatever puts it among the settings again, it doesn't stay, as Touch can't be missing; nor does an arm run it. Red: it stayed.
     func testItCannotBeAmongTheSettingsAgain() {
         let settings = AppSettings(alarm: true)
         settings.enabledSensors.insert(.proximity)
         XCTAssertEqual(settings.enabledSensors, [.motion, .power, .camera, .touch])
         settings.enabledSensors = [.proximity]
         XCTAssertEqual(settings.enabledSensors, [.touch])
-        XCTAssertEqual(AppSettings.effectiveSensors([.proximity, .motion, .audio], pro: true), [.motion, .audio, .touch], "nor at an arm")
-        XCTAssertEqual(AppSettings.effectiveSensors([.proximity, .motion, .audio], pro: false), [.motion, .touch], "nor on the free tier")
+        settings.enabledSensors = [.proximity, .motion, .audio]
+        XCTAssertEqual(settings.effectiveEnabledSensors, [.motion, .audio, .touch], "nor at an arm")
     }
 
     // MARK: - Events from before (guards: they pass on both sides)

@@ -29,7 +29,7 @@ final class Item290SmallFixesTests: XCTestCase {
     // MARK: - 1. A vague camera warning never replaces a precise one (1.16's mythos-18, f3e4)
 
     private static let refusedCamera =
-        "Camera access is denied - no photo or video evidence can be captured. Allow Camera in iOS Settings → Privacy."
+        "Camera access is denied - no photo or video evidence can be captured. Allow Camera under iOS Settings → Apps → Malinois."
     private static let failedWarmUp = "Camera unavailable - evidence capture may fail. Check camera permission."
     private static let failedCapture = "A camera capture failed - an event may be missing its photo or clip."
     /// What iOS says of an error, which no line on screen repeats.
@@ -306,29 +306,26 @@ final class Item290SmallFixesTests: XCTestCase {
     private struct ScreenRig {
         let store: EventStore
         let engine: MonitoringEngine
-        let entitlements: ProEntitlements
     }
 
     private func screenRig(budget: Int64? = nil) -> ScreenRig {
         let store = EventStore()
         if let budget { store.mediaBudgetForTesting = budget }
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
         addTeardownBlock { @MainActor in store.drainIOForTesting() }
-        return ScreenRig(store: store, engine: engine, entitlements: entitlements)
+        return ScreenRig(store: store, engine: engine)
     }
 
     private func detail(_ event: Event, _ rig: ScreenRig) -> some View {
         NavigationStack { EventDetailView(event: event) }
-            .environmentObject(rig.store).environmentObject(rig.engine).environmentObject(rig.entitlements)
+            .environmentObject(rig.store).environmentObject(rig.engine)
     }
 
     /// What the Event Log's row and the event's screen show of `event`.
     private func bothScreens(_ event: Event, _ rig: ScreenRig) throws -> [(name: String, shown: [String])] {
-        [("the row", try shownOnScreen(EventRow(event: event).environmentObject(rig.entitlements)).shown),
+        [("the row", try shownOnScreen(EventRow(event: event)).shown),
          ("the screen", try shownOnScreen(detail(event, rig)).shown)]
     }
 
@@ -461,10 +458,9 @@ final class Item290SmallFixesTests: XCTestCase {
         }
         XCTAssertNil(EventRow.summaryLineLimit(for: entry("unsyncedRemoved")))
         XCTAssertEqual(EventRow.summaryLineLimit(for: entry("disarmed")), 1, "a control: another entry as before")
-        let rig = screenRig()
         let size = CGSize(width: 320, height: 400)
         func height(_ kind: String) throws -> CGFloat {
-            let frames = try shownOnScreen(EventRow(event: entry(kind)).environmentObject(rig.entitlements), in: size).frames
+            let frames = try shownOnScreen(EventRow(event: entry(kind)), in: size).frames
             return try XCTUnwrap(frames[EventRow.summaryFrame], "\(kind): no summary").height
         }
         let oneLine = try height("disarmed")
@@ -474,20 +470,21 @@ final class Item290SmallFixesTests: XCTestCase {
     // MARK: - 5. Recalibrate in Test Sensors (f3f5, 1.16's astra-10)
 
     /// f3f5: Recalibrate empties the rows at once, and the new test reads from nothing earlier. Red: the last reading stays
-    /// through the countdown and the calibration.
+    /// through the countdown and the calibration. Vision's row, which always says something, shows that the test is watching.
     func testRecalibrateEmptiesTheOldReadings() throws {
-        let phone = Item265ArmingRig.phone { $0.enabledSensors = [.touch, .motion] }
+        let phone = Item265ArmingRig.phone { $0.enabledSensors = [.touch, .motion, .vision, .camera] }
         let motion = try XCTUnwrap(phone.engine.monitorForTesting(.motion) as? MotionMonitor)
         phone.engine.startDryRun()
         defer { phone.engine.stopDryRun() }
-        XCTAssertTrue(pump(until: { phone.engine.dryRunReadings[.motion] != nil }, timeout: 8), "the test is watching")
+        XCTAssertTrue(pump(until: { phone.engine.dryRunReadings[.vision] != nil }, timeout: 8), "the test is watching")
         motion.sampleForTesting(gravity: (0, 0, -1), accel: 0.004, at: Date())   // under its bar: no trip
         XCTAssertTrue(pump(until: { phone.engine.dryRunReadings[.motion]?.value == "0.004 g" }, timeout: 2), "a reading")
         phone.engine.recalibrateDryRun()
         XCTAssertNotNil(phone.engine.dryRunCountdown, "a control: it calibrates again")
         XCTAssertTrue(phone.engine.dryRunReadings.isEmpty, "no old reading: \(phone.engine.dryRunReadings)")
-        XCTAssertTrue(pump(until: { phone.engine.dryRunReadings[.motion] != nil }, timeout: 8), "it watches again")
-        XCTAssertEqual(phone.engine.dryRunReadings[.motion]?.value, "0.000 g", "and reads from nothing earlier")
+        XCTAssertEqual(motion.recentTrace(), [], "nor does Motion hold one: by its age alone the row would lose it only later")
+        XCTAssertTrue(pump(until: { phone.engine.dryRunReadings[.vision] != nil }, timeout: 8), "it watches again")
+        XCTAssertNil(phone.engine.dryRunReadings[.motion], "and shows nothing earlier, nor a 0.000 g that nobody measured")
     }
 
     /// astra-10: with the Power tripwire off, Recalibrate leaves iOS reporting the charger, which the camera's Auto mode
@@ -604,7 +601,7 @@ final class Item290SmallFixesTests: XCTestCase {
         phone.engine.confirmGuidedAccessAndStartGrace()
         defer { phone.engine.disarm() }
         let screens = try [DynamicTypeSize.xxLarge, .xxxLarge].map { size in
-            (size, try layOut(ArmingView().environmentObject(phone.engine).environmentObject(phone.entitlements)
+            (size, try layOut(ArmingView().environmentObject(phone.engine)
                 .environmentObject(phone.settings).environment(\.dynamicTypeSize, size), size: Self.small))
         }
         defer { screens.forEach { $0.1.close() } }
@@ -705,7 +702,7 @@ final class Item290SmallFixesTests: XCTestCase {
         phone.engine.beginArming()
         phone.engine.confirmGuidedAccessAndStartGrace()
         defer { phone.engine.cancelArming() }
-        let screen = try layOut(ArmingView().environmentObject(phone.engine).environmentObject(phone.entitlements)
+        let screen = try layOut(ArmingView().environmentObject(phone.engine)
             .environmentObject(phone.settings), size: CGSize(width: 402, height: 874))
         defer { screen.close() }
         let says = await settles { screen.recorder.shown.contains { $0.contains(SettingsView.sirenClipNote) } }

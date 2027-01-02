@@ -84,6 +84,24 @@ final class Item265OwedDisarmAlertTests: XCTestCase {
         XCTAssertEqual(owed, [newer.id], "the newest's failed alert is owed, the muted one is not")
     }
 
+    /// Two late disarms go up after a time without internet. The newest, which was to carry the one alert, is refused, so the older one's is sent in its place,
+    /// though at that moment iCloud can't be asked for the account: the run knows it already. Red: the alert was dropped, and nothing owed it.
+    func testTheAlertInItsPlaceGoesThoughTheAccountCannotBeLookedUpForAMoment() async throws {
+        let phone = try await Rig.phone()
+        let older = disarm(phone, minutesAgo: 50), newer = disarm(phone, minutesAgo: 30)
+        let refused = record(newer), last = record(older)
+        phone.saves.answer = { [cloud = phone.cloud] saved in
+            let name = saved.recordID.recordName
+            if name == last { cloud.accountIdentityForTesting = { throw CKError(.networkFailure) } }
+            return name == refused ? CKError(.permissionFailure) : nil
+        }
+        await phone.engine.retryPendingSync()
+        await Rig.waitUntil(timeout: 5) { phone.saves.landed.contains(self.alert(older)) }
+        XCTAssertEqual(Rig.logged(phone, older)?.cloudSyncState, .synced, "the older one's record landed - a control")
+        XCTAssertNotEqual(Rig.logged(phone, newer)?.cloudSyncState, .synced, "the newest's didn't - a control")
+        XCTAssertEqual(phone.saves.landed(alert(older)), [alert(older)], "its alert went")
+    }
+
     /// 21 owed alerts drop the oldest; a repeated ID is one entry. Red: the stub added nothing.
     func testTwentyOneOwedAlertsDropTheOldestAndARepeatedIDIsOneEntry() {
         let ids = (0..<21).map { _ in UUID() }

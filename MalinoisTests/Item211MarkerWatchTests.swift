@@ -103,7 +103,6 @@ final class Item211MarkerWatchTests: XCTestCase {
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: gate),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         return Rig(engine: engine, store: store, gate: gate)

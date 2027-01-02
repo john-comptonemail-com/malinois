@@ -1,6 +1,7 @@
 # ADR 0037: Recover interrupted first-hand media attachments
 
 - **Status:** accepted; amends ADR 0005's media-update loss window
+- **A clip's two moves replaced by ADR 0147, 2026-12-28** (1.18; accepted by the developer, 2026-12-28): it stays where it was recorded until all is ready, and is moved once.
 - **Date:** 2026-10-11
 
 ## Context
@@ -65,6 +66,12 @@ uncertain evidence.
   producer authentication will be presented to the developer before any implementation.
 - The existing retention limits remain. An event deliberately evicted by those limits
   is not resurrected from an attachment intent.
+
+## Amendment (2026-12-28, 1.18): the Simulator's exception stands in one place
+
+The step below left the Simulator out at each caller of `EventStore.protects`, and one was missed: the evidence signer's file.
+`protects` now sets no class in the Simulator by itself, so no caller can miss it. The iPhone's code does what it did.
+Test: `testTheSimulatorSetsNoProtectionClassOnTheSignatureFile`, beside the store's own in `Item152LockedSaveTests`.
 
 ## Amendment (2026-10-28, 1.8.2): the class a sealed phone will not change, and Codex's look
 

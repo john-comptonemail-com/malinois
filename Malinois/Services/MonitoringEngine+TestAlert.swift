@@ -2,7 +2,7 @@
 //  MonitoringEngine+TestAlert.swift
 //  Malinois
 //
-//  The test alert's button and its sending (BACKLOG item 248's round m; ADR 0102; the owner's rulings of 2026-11-20):
+//  The test alert's button and its sending (ADR 0102):
 //  iCloud's part first, when it can go, then the watch's, whenever a real alert would reach the watch; the line under
 //  the button says what went and why the rest did not. A test enters no event log, here or anywhere.
 //
@@ -12,14 +12,14 @@ import Foundation
 extension MonitoringEngine {
     /// The test alert's button, as the screens show it: from what the arm check reads, the link's answer for the watch,
     /// a test under way, the minute since the last began, and the alerts switch's change under way, which greys it on
-    /// every screen that shows it (`TestAlert.availability`; GPT-6-m4.12).
+    /// every screen that shows it (`TestAlert.availability`).
     var testAlertAvailability: TestAlert.Availability {
         TestAlert.availability(armCheckInput, watchReady: testAlertWatchReady, sending: testAlertSending,
                                tooSoon: testAlertTooSoon(now: Date()), switchChanging: cloud.alertsChoiceChangeUnderWay)
     }
 
     /// The test's line as the screens show it: one that names a full iCloud is not shown while iCloud says there is no
-    /// account, as Home and the arm check name none then; the line itself stays for the account's return (GPT-6-m5.4).
+    /// account, as Home and the arm check name none then; the line itself stays for the account's return.
     var testAlertLineShown: String? {
         guard let line = testAlertLine else { return nil }
         return TestAlert.namesFullICloud(line) && ArmCheck.accountConfirmedAbsent(cloud.accountState) ? nil : line
@@ -53,18 +53,18 @@ extension MonitoringEngine {
     }
 
     /// Sends a test alert (ADR 0102), when its button is ready, the iPhone is not armed and the alerts switch's change
-    /// is not under way (the switch reads the owner's old choice until it lands: GPT-6-m3.11). The last test's line goes
-    /// as it begins (GPT-6-m3.1). iCloud's part goes first when it can (`CloudExfiltrator.sendTestAlert`): its outcome
+    /// is not under way (the switch reads the owner's old choice until it lands). The last test's line goes
+    /// as it begins. iCloud's part goes first when it can (`CloudExfiltrator.sendTestAlert`): its outcome
     /// notes a full iCloud as an upload's refusal does, and clears a full iCloud's refusal noted before it began when it
     /// goes through (ADR 0103); whether the alert setup is owed is noted as soon as the setup has answered, as an arm's
-    /// is (GPT-6-m3.12). The watch's part follows iCloud's answer, whenever a real alert would reach the watch (the
-    /// owner's (2), 2026-11-20), and the line names the time it went, not the tap's (GPT-6-m3.3).
+    /// is. The watch's part follows iCloud's answer, whenever a real alert would reach the watch,
+    /// and the line names the time it went, not the tap's.
     func sendTestAlert() async {
         guard state != .armed, !cloud.alertsChoiceChangeUnderWay,
               case .ready(let iCloudReason, _) = testAlertAvailability else { return }
         let started = testAlertNow
         let attempt = UUID()
-        testAlertAttempt = attempt   // a countdown ends it for good (GPT-6-m2.8)
+        testAlertAttempt = attempt   // a countdown ends it for good
         testAlertSending = true
         testAlertLine = nil
         testAlertLastStart = lapseNow
@@ -82,7 +82,7 @@ extension MonitoringEngine {
             noteTestAlertRefusal(outcome, begun: refusalsBefore)
         }
         // A countdown begun meanwhile ended the test, even one cancelled since, and its sending with it: no watch part,
-        // and nothing of a newer test's is changed (gpt-6.2-astra-m.5, GPT-6-m2.8, m3.10).
+        // and nothing of a newer test's is changed.
         guard testAlertAttempt == attempt, testAlertPhaseAllowsIt else {
             if testAlertAttempt == attempt {
                 testAlertSending = false
@@ -92,33 +92,32 @@ extension MonitoringEngine {
             if iCloudReason == nil { await cloud.removeEarlierTestRecords(forTest: id) }
             return
         }
-        // The watch's part is decided now, by the link as it is (gpt-6.2-astra-m.16), and before this iPhone's earlier
-        // test records are removed (gpt-6.2-astra-m.17).
+        // The watch's part is decided now, by the link as it is, and before this iPhone's earlier
+        // test records are removed.
         let sentAt = testAlertNow
-        let watchSent = testAlertWatchReady && entitlements.proActive && settings.notifyOtherDevices
+        let watchSent = testAlertWatchReady && settings.notifyOtherDevices
         if watchSent { sendTestToWatch(WatchAlertMessage(kind: .test, eventID: id, at: sentAt)) }
         testAlertLine = TestAlert.line(iCloud: outcome, watchSent: watchSent, at: sentAt)
-        // The send has ended; the earlier records' removal follows it, only where iCloud's part ran (GPT-6-m2.1, m2.9;
-        // gemini-4-neon-m2.1, m2.8).
+        // The send has ended; the earlier records' removal follows it, only where iCloud's part ran.
         testAlertSending = false
         if iCloudReason == nil { await cloud.removeEarlierTestRecords(forTest: id) }
     }
 
     /// Whether the arming has not gone past its first screen: a test runs from Settings or that screen, and stops once a
-    /// countdown begins (gpt-6.2-astra-m.5).
+    /// countdown begins.
     private var testAlertPhaseAllowsIt: Bool { !countdownHasBegun }
 
     /// Whether the test `attempt` may go on, asked by iCloud's part after each wait: still this test (no countdown has
-    /// ended it), the owner's switch on, and the arming not past its first screen (gpt-6.2-astra-m.5, GPT-6-m2.8).
+    /// ended it), the owner's switch on, and the arming not past its first screen.
     private func testAlertMayGoOn(_ attempt: UUID) -> Bool {
         testAlertAttempt == attempt && settings.notifyOtherDevices && testAlertPhaseAllowsIt
     }
 
-    /// A test refused for a full iCloud sets the arm check's and Home's full-iCloud line, as an upload's refusal does
-    /// (the owner's (3), 2026-11-20), for this run of the app: since 1.15 it is not saved across a launch, where the next
-    /// ARM tap's check finds a full iCloud again (BACKLOG 265's group 3, part 3(c)). A test that goes through clears
-    /// a full iCloud's refusal, and only that one, if none was noted since the test began (`begun`, the count then:
-    /// GPT-6-m3.6): another refusal stays for the upload it is about (the second path inventory's D11). ADR 0103.
+    /// A test refused for a full iCloud sets the arm check's and Home's full-iCloud line, as an upload's refusal does,
+    /// for this run of the app: since 1.15 it is not saved across a launch, where the next
+    /// ARM tap's check finds a full iCloud again. A test that goes through clears
+    /// a full iCloud's refusal, and only that one, if none was noted since the test began (`begun`, the count then):
+    /// another refusal stays for the upload it is about. ADR 0103.
     private func noteTestAlertRefusal(_ outcome: TestAlert.ICloudOutcome, begun: Int) {
         switch outcome {
         case .full:

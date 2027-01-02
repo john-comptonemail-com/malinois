@@ -2,12 +2,12 @@
 //  EvidenceTestSupport.swift
 //  MalinoisTests
 //
-//  BACKLOG item 90, phase 1: what the evidence tests make for themselves, without the code they test (only its value
-//  types). A CBOR writer, a DER writer, and certificate chains made at run time with CryptoKit keys, in the shape of
-//  Apple's App Attest chain (a P-384 root and intermediate; the key's P-256 certificate, signed with SHA-256, valid from
-//  a day before its certification to two days after, carrying the nonce in Apple's extension). Apple's real certificate
-//  from the Air names the developer's team ID, which stays out of the repository, so the chain rules are checked on
-//  these instead. The keys exist only while a test runs.
+//  What the evidence tests make for themselves, without the code they test (only its value types). A CBOR writer, a DER
+//  writer, and certificate chains made at run time with CryptoKit keys, in the shape of Apple's App Attest chain (a
+//  P-384 root and intermediate; the key's P-256 certificate, signed with SHA-256, valid from a day before its
+//  certification to two days after, carrying the nonce in Apple's extension). Apple's real certificate from an iPhone
+//  Air names the developer's team ID, which stays out of the repository, so the chain rules are checked on these
+//  instead. The keys exist only while a test runs.
 //
 
 import CryptoKit
@@ -114,6 +114,24 @@ enum TestDER {
         let text = digits + String(format: "%02d%02d%02d%02d%02dZ", parts.month ?? 0, parts.day ?? 0, parts.hour ?? 0,
                                     parts.minute ?? 0, parts.second ?? 0)
         return tlv(generalized ? 0x18 : 0x17, Data(text.utf8))
+    }
+}
+
+/// How a reader's time grows with what it reads: about 10 for one that goes through ten times as much once, about 100 for
+/// one that compares every item with every other. The processor's time for this thread is taken, not the clock's, and the
+/// fastest of three readings, so that what else the Mac does hardly shows.
+enum TestGrowth {
+    static func ofTime(from small: Int, reading read: (Int) throws -> () throws -> Void) throws -> Double {
+        func fastest(_ size: Int) throws -> Double {
+            let work = try read(size)
+            return try (0..<3).map { _ in
+                let start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+                try work()
+                return Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start)
+            }.min() ?? 0
+        }
+        let one = try fastest(small)
+        return try fastest(small * 10) / max(one, 1)
     }
 }
 
@@ -256,7 +274,7 @@ struct TestCertifiedKey {
 /// What a test may change in an attestation, one thing at a time.
 struct TestAttestationShape {
     var appID = TestApp.id
-    /// The App ID's hash, when not `appID`'s: Malinois's own, for the verifier run as a program (item 187).
+    /// The App ID's hash, when not `appID`'s: Malinois's own, for the verifier run as a program.
     var appIDHash: Data?
     var environment = TestApp.development
     var counter: UInt32 = 0
@@ -369,9 +387,9 @@ extension TestAttestationChain {
 // The app's tests only: the evidence core's macOS run (run-core-macos.zsh) builds the core alone, without the app's
 // EvidenceKeyService, which this stand-in plays.
 #if canImport(UIKit)
-/// App Attest stood in for a test (BACKLOG item 90, phase 2): keys made with CryptoKit, certified by a test chain in
-/// Apple's format, each signing with a counter that rises from 1, as the Air's did. It answers as App Attest does: a key
-/// signs only once certified, and a key it has lost is invalid. What it was asked is kept for the test to read.
+/// App Attest stood in for a test: keys made with CryptoKit, certified by a test chain in Apple's format, each signing
+/// with a counter that rises from 1, as an iPhone Air's did. It answers as App Attest does: a key signs only once
+/// certified, and a key it has lost is invalid. What it was asked is kept for the test to read.
 actor FakeKeyService: EvidenceKeyService {
     nonisolated let isSupported: Bool
     let chain: TestAttestationChain
@@ -379,11 +397,15 @@ actor FakeKeyService: EvidenceKeyService {
     private var keys: [String: P256.Signing.PrivateKey] = [:]
     private var counters: [String: UInt32] = [:]
     private var certified: Set<String> = []
-    private var lost: Set<String> = []
+    private var lost: [String: Loss] = [:]
+    /// The lost keys that `invalidInput` was answered for.
+    private var answeredInvalidInput: Set<String> = []
     private var countHeld = false
     private var assertionsUnreadable = false
+    private var shape = TestAttestationShape()
     private var attestFailures: [any Error] = []
     private var assertionFailures: [any Error] = []
+    private var keyFailures: [any Error] = []
     /// Each certification asked for, in order: the key and the hash.
     private(set) var attestRequests: [(key: String, hash: Data)] = []
     /// How many keys were made.
@@ -395,7 +417,7 @@ actor FakeKeyService: EvidenceKeyService {
     private var holdNext = false
     private var held: CheckedContinuation<Void, Never>?
     private var holdNextSignature = false
-    /// Signatures to let through before the hold or the failures set for the next ones (item 193's tests).
+    /// Signatures to let through before the hold or the failures set for the next ones.
     private var signaturesBeforeHold = 0
     private var signaturesBeforeFailing = 0
     private var heldSignature: CheckedContinuation<Void, Never>?
@@ -410,24 +432,41 @@ actor FakeKeyService: EvidenceKeyService {
 
     /// The next certifications fail with these, in order.
     func failNextAttestations(_ errors: [any Error]) { attestFailures = errors }
-    /// The next signatures fail with these, in order.
-    /// The next signatures fail with these, in order, once `after` more have been made (item 193: the one right
+    /// The next signatures fail with these, in order, once `after` more have been made (as for the one right
     /// after an export's).
     func failNextAssertions(_ errors: [any Error], after: Int = 0) {
         assertionFailures = errors
         signaturesBeforeFailing = after
     }
-    /// App Attest's count of `keyID` goes back by `steps`, and it gives those counters out again, as a forced restart made it
-    /// do on the owner's phone in TestFlight 84 (item 205).
+    /// App Attest's count of `keyID` goes back by `steps`, and it gives those counters out again, as a forced restart can
+    /// make it do (ADR 0077).
     func rollBackCount(of keyID: String, by steps: UInt32) {
         counters[keyID] = (counters[keyID] ?? 0) - min(steps, counters[keyID] ?? 0)
     }
-    /// The count stops rising, or starts again (item 205's bound on asking).
+    /// The count stops rising, or starts again: for the limit on how often a signature is asked for again (ADR 0077).
     func holdCount(_ held: Bool) { countHeld = held }
-    /// The signatures from now on hold nothing a counter can be read from (item 205's guard).
+    /// The signatures from now on hold nothing a counter can be read from.
     func giveUnreadableAssertions() { assertionsUnreadable = true }
-    /// App Attest no longer has `keyID` (a restore from a backup).
-    func lose(_ keyID: String) { lost.insert(keyID) }
+    /// The next certifications are of this environment: `TestApp.development` unless a test asks for the other, that of the
+    /// App Store's and TestFlight's copies.
+    func certify(in environment: Data) { shape.environment = environment }
+    /// The next keys can't be made, for these reasons, in order.
+    func failNextKeys(_ errors: [any Error]) { keyFailures = errors }
+    /// What App Attest answers for a key it no longer has. An iPhone answered `invalidInput` as often as it was asked, after a
+    /// relaunch too, and `invalidKey` from the moment the app had made another key, certified or not (iOS 27.3.1, 2026-12-28).
+    /// Another iPhone or iOS may answer otherwise, so tests of a loss go through the other three as well.
+    enum Loss: CaseIterable, Sendable {
+        case invalidInputUntilAnotherKeyIsMade, invalidKey, invalidInputOnce, invalidInputForEver
+    }
+    /// App Attest no longer has `keyID` (a restore from a backup), and answers `loss` for it.
+    func lose(_ keyID: String, answering loss: Loss = .invalidInputUntilAnotherKeyIsMade) { lost[keyID] = loss }
+    private func refusal(of keyID: String) -> DCError {
+        let first = answeredInvalidInput.insert(keyID).inserted, another = keys.keys.contains { $0 != keyID && lost[$0] == nil }
+        return switch lost[keyID] {
+        case .invalidInputOnce where first, .invalidInputUntilAnotherKeyIsMade where !another, .invalidInputForEver: DCError(.invalidInput)
+        default: DCError(.invalidKey)
+        }
+    }
     /// The next certification, once asked for (in `attestRequests`), waits for `releaseHeldAttestation()`.
     func holdNextAttestation() { holdNext = true }
     func releaseHeldAttestation() {
@@ -435,13 +474,13 @@ actor FakeKeyService: EvidenceKeyService {
         held = nil
     }
     /// The next signature, once asked for (in `assertionRequests`), waits for `releaseHeldAssertion()`.
-    /// As `holdNextAssertion()`, once `after` more signatures have been made (item 193).
+    /// As `holdNextAssertion()`, once `after` more signatures have been made.
     func holdNextAssertion(after: Int = 0) {
         holdNextSignature = true
         signaturesBeforeHold = after
     }
     /// Lets the held signature go on; a hold no signature has taken yet is dropped, so a later one never waits for a
-    /// release that already came (item 188's tests).
+    /// release that already came.
     func releaseHeldAssertion() {
         holdNextSignature = false
         signaturesBeforeHold = 0
@@ -452,6 +491,7 @@ actor FakeKeyService: EvidenceKeyService {
     func generateKey() async throws -> String {
         keyRequests += 1
         guard isSupported else { throw DCError(.featureUnsupported) }
+        if !keyFailures.isEmpty { throw keyFailures.removeFirst() }
         let key = P256.Signing.PrivateKey()
         let id = TestApp.sha256(key.publicKey.x963Representation).base64EncodedString()
         keys[id] = key
@@ -466,9 +506,9 @@ actor FakeKeyService: EvidenceKeyService {
             await withCheckedContinuation { held = $0 }
         }
         if !attestFailures.isEmpty { throw attestFailures.removeFirst() }
-        guard let key = keys[keyID], !lost.contains(keyID), !certified.contains(keyID) else { throw DCError(.invalidKey) }
+        guard let key = keys[keyID], lost[keyID] == nil, !certified.contains(keyID) else { throw refusal(of: keyID) }
         certified.insert(keyID)
-        return try chain.attestation(for: key, clientDataHash: clientDataHash, certifiedAt: certifiedAt)
+        return try chain.attestation(for: key, clientDataHash: clientDataHash, certifiedAt: certifiedAt, shape: shape)
     }
 
     func generateAssertion(_ keyID: String, clientDataHash: Data) async throws -> Data {
@@ -484,7 +524,7 @@ actor FakeKeyService: EvidenceKeyService {
         } else if !assertionFailures.isEmpty {
             throw assertionFailures.removeFirst()
         }
-        guard let key = keys[keyID], certified.contains(keyID), !lost.contains(keyID) else { throw DCError(.invalidKey) }
+        guard let key = keys[keyID], certified.contains(keyID), lost[keyID] == nil else { throw refusal(of: keyID) }
         let counter = (counters[keyID] ?? 0) + (countHeld ? 0 : 1)
         counters[keyID] = counter
         if assertionsUnreadable { return Data([0]) }

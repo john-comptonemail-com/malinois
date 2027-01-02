@@ -2,9 +2,9 @@
 //  MonitoringEngine+SoundHealth.swift
 //  Malinois
 //
-//  The Sound tripwire's health records (item 105, F-09): a microphone that stops working during a
+//  The Sound tripwire's health records: a microphone that stops working during a
 //  live watch leaves a quiet status entry, and another when it works again. Kept apart from
-//  MonitoringEngine.swift, which sits at the lint size limits.
+//  MonitoringEngine.swift, which sat at the lint size limits.
 //
 
 import Foundation
@@ -23,14 +23,16 @@ extension MonitoringEngine {
     /// call or another app looks the same as one taken on purpose.
     func handleSoundHealthReport(_ report: SoundHealthTracker.Report) {
         guard isLive else { return }
-        logStateChange(Self.soundHealthRecordKind(report))
+        for kind in Self.soundHealthRecordKinds(report) { logStateChange(.fixed(kind)) }
     }
 
-    /// Pure: the status record each report writes.
-    nonisolated static func soundHealthRecordKind(_ report: SoundHealthTracker.Report) -> String {
+    /// Pure: the status records each report writes, in their order.
+    nonisolated static func soundHealthRecordKinds(_ report: SoundHealthTracker.Report) -> [StatusKind.Fixed] {
         switch report {
-        case .unavailable: return "soundUnavailable"
-        case .restored: return "soundRestored"
+        case .unavailable: return [.soundUnavailable]
+        case .restored: return [.soundRestored]
+        case .unavailableRepeatedly: return [.soundUnavailableRepeatedly]
+        case .outageThatIsOver: return [.soundUnavailable, .soundRestored]
         }
     }
 }

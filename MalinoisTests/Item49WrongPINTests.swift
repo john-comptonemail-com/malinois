@@ -60,7 +60,6 @@ final class Item49WrongPINTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: camera,
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: timing ?? EngineCharacterizationTests.fastTiming))
         return Rig(engine: engine, camera: camera, store: store)
     }
@@ -126,9 +125,9 @@ final class Item49WrongPINTests: XCTestCase {
                        "the event says of each camera's clip that it can't be relied on as a whole one")
     }
 
-    /// Attempts that land while a capture is running join THAT record, like any trip during a
-    /// capture (34-review M1): no second record, no second capture, the count on the one record.
-    func testWrongPINsDuringACaptureFoldIntoThatRecord() {
+    /// Attempts that land while a capture is running are records of their own, each at once (ADR 0126): the running capture's has the typing as its Touch, and
+    /// no count. One photo is taken after it, for the last.
+    func testWrongPINsDuringACaptureAreRecordsOfTheirOwn() {
         let rig = makeRig()
         arm(rig)
         rig.camera.holdStills = true
@@ -137,20 +136,21 @@ final class Item49WrongPINTests: XCTestCase {
 
         rig.engine.noteWrongDisarmPIN()
         rig.engine.noteWrongDisarmPIN()
+        XCTAssertEqual(attemptRecords(rig).map(\.wrongPINCount), [1, 1], "at once")
         rig.camera.releaseStills()
 
-        XCTAssertTrue(pump(until: { rig.engine.state == .armed }, timeout: 3))
+        XCTAssertTrue(pump(until: { rig.engine.state == .armed && self.attemptRecords(rig).first?.mediaFilename != nil }, timeout: 3), "the last one's photo")
         let records = rig.store.events.filter { !$0.isStateChange }
-        XCTAssertEqual(records.count, 1, "the in-flight record takes the attempts")
-        XCTAssertEqual(records.first?.wrongPINCount, 2)
-        XCTAssertEqual(records.first?.triggeredSensors, [.motion, .touch])
-        XCTAssertEqual(rig.camera.stills.count, 1, "and no second capture")
+        XCTAssertEqual(records.count, 3)
+        XCTAssertNil(records.last?.wrongPINCount)
+        XCTAssertEqual(records.last?.triggeredSensors, [.motion, .touch])
+        XCTAssertNil(attemptRecords(rig).last?.mediaFilename)
+        XCTAssertEqual(rig.camera.stills.count, 2, "and no third photo")
         rig.engine.disarm()
     }
 
-    /// Attempts typed during a running capture stay on its record when the right PIN lands
-    /// before the capture ends: a PIN-holder who fumbles and then gets in leaves the fumble on
-    /// the record the capture was taking, not just the disarm. (The response still finishes
+    /// An attempt typed during a running capture is on record when the right PIN lands before the capture ends: a PIN-holder
+    /// who fumbles and then gets in leaves the fumble in the log, not just the disarm. (The response still finishes
     /// after a disarm; here the stopped camera fails the shot, as it does on a device.)
     func testAttemptsDuringACaptureSurviveADisarmBeforeItEnds() {
         let rig = makeRig()
@@ -161,14 +161,14 @@ final class Item49WrongPINTests: XCTestCase {
 
         rig.engine.noteWrongDisarmPIN()
         rig.engine.disarm()   // the right PIN, with the still still open
+        XCTAssertEqual(attemptRecords(rig).map(\.wrongPINCount), [1], "on record at the disarm")
         rig.camera.stillError = CameraController.CameraError.captureFailed
         rig.camera.releaseStills()
 
         XCTAssertTrue(pump(until: {
-            rig.store.events.contains { !$0.isStateChange && $0.captureFailure != nil }
+            rig.store.events.contains { !$0.isStateChange && $0.wrongPINCount == nil && $0.captureFailure != nil }
         }, timeout: 3), "the in-flight record closes after the disarm")
-        XCTAssertEqual(rig.store.events.first { !$0.isStateChange }?.wrongPINCount, 1,
-                       "the attempt stays on the record it landed in")
+        XCTAssertEqual(attemptRecords(rig).map(\.wrongPINCount), [1], "and takes nothing from it")
         XCTAssertEqual(rig.engine.state, .disarmed)
     }
 
@@ -375,11 +375,9 @@ final class Item49WrongPINTests: XCTestCase {
 
     // MARK: - The 2026-09-28 review (item 89, A2)
 
-    /// Each capture keeps its own session's wrong PINs. A capture still running when the owner
-    /// disarms and re-arms used to fold the NEW session's attempt into its record (the fold ran
-    /// before the session check, over one shared counter), and the new session's first trigger
-    /// reset that counter, dropping the old capture's own attempts. Two sessions, each with a
-    /// minting attempt and one typed during its held capture: each record ends with its two.
+    /// Each attempt is on record in its own session. A capture still running when the owner disarms and re-arms takes nothing of
+    /// the new session's, and the new session's first drops nothing of the old one's. Two sessions, each with an attempt whose
+    /// photo is held and one typed during it: two records each, with the session's name.
     func testEachCaptureKeepsItsOwnSessionsWrongPINs() {
         let rig = makeRig()
         arm(rig)
@@ -394,12 +392,13 @@ final class Item49WrongPINTests: XCTestCase {
         rig.engine.noteWrongDisarmPIN()          // typed during session 2's capture
         rig.camera.releaseStills()
         XCTAssertTrue(pump(until: { rig.engine.state == .armed }, timeout: 5), "session 2's response re-arms")
-        XCTAssertTrue(pump(until: { self.attemptRecords(rig).allSatisfy { $0.wrongPINCount == 2 } }, timeout: 5),
+        XCTAssertTrue(pump(until: { self.attemptRecords(rig).allSatisfy { $0.captureFailure != nil || $0.mediaFilename != nil } }, timeout: 5),
                       "the old response may finish after the replacement watch has re-armed")
         let records = attemptRecords(rig).sorted { $0.startDate < $1.startDate }
-        XCTAssertEqual(records.count, 2, "one record per session")
-        XCTAssertEqual(records.first?.wrongPINCount, 2, "session 1: its own attempt and the one typed during its capture")
-        XCTAssertEqual(records.last?.wrongPINCount, 2, "session 2: likewise, none taken by session 1")
+        XCTAssertEqual(records.map(\.wrongPINCount), [1, 1, 1, 1])
+        XCTAssertEqual(Set(records.prefix(2).map(\.armedSession)).count, 1, "session 1's two")
+        XCTAssertEqual(Set(records.suffix(2).map(\.armedSession)).count, 1, "session 2's")
+        XCTAssertNotEqual(records.first?.armedSession, records.last?.armedSession)
         rig.engine.disarm()
     }
 }

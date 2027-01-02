@@ -58,8 +58,9 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
             for index in log.indices where isForgotten(log[index]) { log[index].armedSession = nil }
         }
 
-        func story(_ state: HomeAfterDisarm.LogState = .whole, seenIsKnown: Bool = true, reArmNotice: Bool = false) -> HomeAfterDisarm {
-            HomeAfterDisarm(log: log.reversed(), seen: seenIsKnown ? seen : nil, state: state, reArmNotice: reArmNotice)
+        func story(_ state: HomeAfterDisarm.LogState = .whole, seenIsKnown: Bool = true, reArmNotice: Bool = false,
+                   openedSince: (Date) -> Bool = { _ in false }) -> HomeAfterDisarm {
+            HomeAfterDisarm(log: log.reversed(), seen: seenIsKnown ? seen : nil, state: state, reArmNotice: reArmNotice, openedSince: openedSince)
         }
         func lines(_ state: HomeAfterDisarm.LogState = .whole) -> [Line] { story(state).lines }
     }
@@ -98,10 +99,15 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
                        "settingOff.otherDeviceAlerts", "settingOff.jammingResponse", "settingSet.responseMode.stealth",
                        "settingSet.sensitivity.motion.low", "settingSet.gracePeriod.60", "settingSet.cameraReadiness.battery",
                        "settingSet.illumination.off", "settingSet.cloudRetention.months1", "wrongPIN.changePIN",
-                       "wrongPIN.deleteSetAside"]),
+                       "settingSet.cameraPosition.rear", "settingSet.captureMode.photo", "settingOff.clipAudio", "settingOn.clipAudio",
+                       "iCloudAvailableAgain"]),
         (.interrupted, ["resumed.95", "lapsesCapped", "motionStalled", "motionNotBack", "motionRestored.95", "soundUnavailable", "soundRestored",
-                        "visionStoodDown", "visionInterrupted", "visionNotStarted", "visionCaptureStuck", "visionRestored.95"]),
+                        "visionStoodDown", "visionInterrupted", "visionNotStarted", "visionCaptureStuck", "visionRestored.95",
+                        "timeAway.9.3840", "timeAwayBeforeStop.9.3840", "visionNoPictures", "soundUnavailableRepeatedly",
+                        "visionUnavailableRepeatedly"]),
         (.cancelled, ["armingCancelled"]),
+        (.armingStopped, ["armingLeftUntouched"]),
+        (.entriesMissing, ["eventsNotSaved"]),
         (.endedBeforeArming, ["armingInterrupted", "stayedDisarmed"]),
         (.homesOwnNotice, ["reArmSkipped"]),
         (.readTheLog, ["cameraError", "covered", "coversCapped", "voiceOverOn", "assistiveTouchOn", "voiceOverOnWhileArming",
@@ -114,7 +120,12 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
                        "settingOff.biometricUnlock.changed", "settingOff.biometricUnlock", "wrongPIN.stopReArm",
                        // None of these needs the PIN.
                        "wrongPIN.log", "wrongPIN.settings", "wrongPIN.test", "wrongPIN.arm", "wrongPIN.resume", "restoredFromBackup.1772000000",
-                       "signaturesMissing", "signedRecordsGone.3", "signedRecordsGone.1.1772000000.1772000000"])
+                       // Nor does this one, where a face or finger opens the Event Log.
+                       "wrongPIN.deleteSetAside",
+                       "signaturesMissing", "newSigningKey", "signedRecordsGone.3", "signedRecordsGone.1.1772000000.1772000000",
+                       "biometricRefused.log", "biometricRefused.test", "iCloudOffOrSignedOut", "sirenInterrupted",
+                       "sirenInterruptedNoCause",
+                       "iCloudMediaPurgeStopped.6", "iCloudMediaPurgeUnconfirmed.6", "iCloudAlertsOff", "iCloudAlertsPartlyOff"])
     ]
 
     /// Each kind has the place the table gives it, and so has every value of the families whose values the app lists. A kind with none, as a
@@ -134,7 +145,7 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
             XCTAssertNotNil(HomeAfterDisarm.place(ofKind: kind), "in the table, with no place on Home: \(kind)")
         }
         for kind in TableRecords.refused { XCTAssertNil(HomeAfterDisarm.place(ofKind: kind), "a kind no version writes: \(kind)") }
-        let fixed = Set(Self.places.flatMap(\.kinds).filter { !$0.contains(".") })
+        let fixed = Set(Self.places.flatMap(\.kinds).filter { !$0.contains(".") || $0.hasPrefix("biometricRefused.") })
         XCTAssertEqual(fixed.subtracting(TableRecords.fixed), [], "placed on Home, and not in the table")
         for kind in ["aKindOfALaterVersion", "", "Armed", "wrongPIN.disarm", "resumed.0", "settingOff.touch", "clockChanged.0"] {
             XCTAssertNil(HomeAfterDisarm.place(ofKind: kind), kind)
@@ -190,7 +201,7 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
     /// Each entry that is not quiet takes the calm line away, wherever in the night it is, and what stands instead is the table's; beside a quiet
     /// one the calm line stays. So does it beside one that is never asked. Red: nothing is said.
     func testAnEntryThatIsNotQuietEndsTheCalm() {
-        for (place, kinds) in Self.places where ![.cancelled, .endedBeforeArming].contains(place) {
+        for (place, kinds) in Self.places where ![.cancelled, .armingStopped, .endedBeforeArming].contains(place) {
             for kind in kinds where !["armed", "disarmed"].contains(kind) {
                 let expected: Line = switch place {
                 case .quiet, .neverAsked: .noEventsUntil(seconds: 14)
@@ -209,14 +220,35 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
         XCTAssertEqual(gentle.lines(), [.readTheLog], "armed with Motion less sensitive")
     }
 
+    /// An arm at which Sound got no readings is no quiet one: the night was not watched as its owner chose. Nor is one at which Vision had no camera and that
+    /// Malinois began by itself; at the owner's own the arming list has said so. Home asks for the log. An ordinary arm, and one that Malinois began by itself, stay
+    /// quiet. So does Sound without its microphone's permission, by the same rule. Red: "No events recorded until 14 seconds before the disarm.", and for Vision, and then
+    /// for that microphone, at the owner's own arm the log was asked for.
+    func testAnArmWithoutSoundsReadingsOrVisionsCameraIsNotQuiet() {
+        func night(_ change: @escaping (inout Event) -> Void) -> [Line] {
+            var phone = Phone()
+            phone.arm(Self.evening, change)
+            phone.trip(Self.morning.addingTimeInterval(-14))
+            phone.disarm(Self.morning)
+            return phone.lines()
+        }
+        XCTAssertEqual(night { $0.soundHadNoReadings = true }, [.readTheLog], "Sound")
+        XCTAssertEqual(night { ($0.visionHadNoCamera, $0.armedByItself) = (true, true) }, [.readTheLog], "Vision, armed by itself")
+        XCTAssertEqual(night { ($0.soundHadNoReadings, $0.soundWasNotAllowed, $0.armedByItself) = (true, true, true) }, [.readTheLog], "no permission, armed by itself")
+        for quiet in [{ _ in }, { $0.armedByItself = true }, { $0.visionHadNoCamera = true }, { ($0.soundHadNoReadings, $0.soundWasNotAllowed) = (true, true) },
+                      { ($0.soundHadNoReadings, $0.visionHadNoCamera) = (false, false) }] as [(inout Event) -> Void] {
+            XCTAssertEqual(night(quiet), [.noEventsUntil(seconds: 14)], "- a control")
+        }
+    }
+
     /// A log put back from a backup, signatures or signed records that are gone, and a wrong PIN on a pad that anybody can reach: none of them needs the
     /// PIN, so each asks for the log to be read, after a quiet night, from before it, and with no night at all, until the log is opened. Not beside a
-    /// sentence that asks for it already, and not for another device's copy (the developer, 2026-12-23). Red: they were never asked, and the
-    /// calm line stood beside them.
+    /// sentence that asks for it already, and not for another device's copy (the developer, 2026-12-23). A set-aside log's Delete is such a pad too: a face or finger
+    /// can open the Event Log (1.18's large review, C2-5). Red: they were never asked, and the calm line stood beside them.
     func testWhatNeedsNoPINAsksForTheLogToBeRead() {
         let calm = Line.noEventsUntil(seconds: 14), first = Self.time(22, 2, 14), later = Self.time(22, 7, 30)
         for kind in ["restoredFromBackup.1772000000", "signaturesMissing", "signedRecordsGone.3", "wrongPIN.log", "wrongPIN.settings", "wrongPIN.test",
-                     "wrongPIN.arm", "wrongPIN.resume"] {
+                     "wrongPIN.arm", "wrongPIN.resume", "wrongPIN.deleteSetAside"] {
             var after = night()
             XCTAssertEqual(after.lines(), [calm], "a control: a quiet night")
             after.add(later, kind: kind)
@@ -251,11 +283,9 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
             for _ in 0..<5 { after.add(later.addingTimeInterval(120), kind: kind) }
             XCTAssertEqual(after.lines(.lacksSome), [.readTheLog], "\(kind), several, in a log that some have dropped out of: once")
         }
-        for kind in ["wrongPIN.changePIN", "wrongPIN.deleteSetAside"] {
-            var behindThePIN = night()
-            behindThePIN.add(later, kind: kind)
-            XCTAssertEqual(behindThePIN.lines(), [calm], "\(kind): that pad is reached only behind the PIN")
-        }
+        var behindThePIN = night()
+        behindThePIN.add(later, kind: "wrongPIN.changePIN")
+        XCTAssertEqual(behindThePIN.lines(), [calm], "Change PIN is reached only through Settings, behind the PIN")
     }
 
     /// Entries are known to be missing, and nobody has anything left to read: an empty log after a set-aside, one that was read whole, and one with
@@ -335,17 +365,19 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
         XCTAssertEqual(older.lines(), [.noEventsUntil(seconds: 14)], "a control: an ordinary night with no names")
     }
 
-    /// A wrong PIN on the armed screen, which somebody else may have typed, a signal loss, and a noise that persists.
+    /// A wrong PIN on the armed screen, which somebody else may have typed, a signal loss, and a noise that persists, whether or not a tripwire joined it.
     private static let noDisarmsOwn: [(what: String, make: (inout Event) -> Void)] = [
         ("a wrong PIN", { $0.triggeredSensors = [.touch]; $0.wrongPINCount = 1 }),
         ("a signal loss", { $0.triggeredSensors = [] }),
-        ("a noise that persists", { $0.triggeredSensors = [.audio]; $0.persistentNoise = true })
+        ("a noise that persists", { $0.triggeredSensors = [.audio]; $0.persistentNoise = true }),
+        ("a noise that a touch joined", { $0.triggeredSensors = [.touch, .audio]; $0.persistentNoise = true }),
+        ("a noise that a touch and a sudden sound joined", { $0.triggeredSensors = [.touch, .audio]; $0.persistentNoise = false })
     ]
 
     /// The 30 seconds before a disarm are for a pick-up, the hold and the PIN. With one of those three among them none of the events in them is the disarm's
     /// own: Home names the first of all, a touch of some seconds before it too, and asks for the log to be read. So it is where the hold comes after it,
     /// where the session's start is no longer in the log, and where no entry names its armed session, as before 1.14. Red: "No events recorded until 18
-    /// seconds before the disarm." (gemini2, G2-1).
+    /// seconds before the disarm." (gemini2, G2-1), since 1.17 for a noise that something joined alone.
     func testAWrongPINASignalLossOrANoiseIsNoPartOfTheDisarm() {
         let at = Self.morning.addingTimeInterval(-18), touch = Self.morning.addingTimeInterval(-24)
         for (what, make) in Self.noDisarmsOwn {
@@ -365,14 +397,13 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
         }
     }
 
-    /// A guard: what the owner's own handling can bring stays the disarm's own: a touch, a flood, a sudden sound, and a noise that a touch joined. Nor does it
-    /// matter what another device recorded in those seconds, or what stood in the log before the phone was armed again.
+    /// A guard: what the owner's own handling can bring stays the disarm's own: a touch, a flood, a sudden sound. Nor does it matter what another device
+    /// recorded in those seconds, or what stood in the log before the phone was armed again.
     func testTheOwnersOwnHandlingStaysTheDisarmsOwn() {
         let at = Self.morning.addingTimeInterval(-18), calm = [Line.noEventsUntil(seconds: 18)]
         let own: [(what: String, make: (inout Event) -> Void)] = [
             ("a touch", { $0.triggeredSensors = [.touch] }), ("a flood", { $0.triggeredSensors = [.motion, .touch]; $0.sustainedCount = 30 }),
-            ("a sudden sound", { $0.triggeredSensors = [.audio] }), ("no wrong PIN", { $0.triggeredSensors = [.touch]; $0.wrongPINCount = 0 }),
-            ("a noise that a touch joined", { $0.triggeredSensors = [.touch, .audio]; $0.persistentNoise = true })
+            ("a sudden sound", { $0.triggeredSensors = [.audio] }), ("no wrong PIN", { $0.triggeredSensors = [.touch]; $0.wrongPINCount = 0 })
         ]
         for (what, make) in own { XCTAssertEqual(night(pickedUp: 6) { $0.add(at, make) }.lines(), calm, what) }
         for (what, make) in Self.noDisarmsOwn {
@@ -428,7 +459,7 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
         phone.trip(Self.time(22, 3, 10))
         phone.trip(Self.morning.addingTimeInterval(-9))
         phone.disarm(Self.morning)
-        XCTAssertEqual(phone.lines(), [.firstEvent(first)])
+        XCTAssertEqual(said(phone, onDay: 22), [Self.twice + "First event at 2:08 AM, last at 3:10 AM. " + Self.read])
         XCTAssertEqual(phone.story().lastArmed, DateInterval(start: Self.time(22, 2, 31), end: Self.morning), "of the later one: its start tells it")
         phone.openTheLog()
         XCTAssertEqual(phone.story(), HomeAfterDisarm(log: [], seen: [], state: .whole, reArmNotice: false), "the log was opened")
@@ -440,6 +471,7 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
         silent.arm(Self.time(22, 2, 31))
         silent.disarm(Self.morning)
         XCTAssertEqual(silent.lines(), [.readTheLog], "two disarms, and no event of the first")
+        XCTAssertEqual(silent.story().disarms, 2, "and why")
 
         let both = night { $0.trip(first); $0.interrupted(Self.time(22, 3, 0), .backgrounded); $0.add(Self.time(22, 3, 1), kind: "covered") }
         XCTAssertEqual(both.lines(), [.firstEvent(first), .interrupted])
@@ -448,6 +480,156 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
         stopped.trip(first)
         stopped.interrupted(Self.time(22, 3, 0), .terminated, ends: true)
         XCTAssertEqual(stopped.lines(), [.firstEvent(first), .interrupted], "no disarm: every event counts")
+    }
+
+    /// The first event can be the owner's own hand, just after the arm or at an earlier disarm. So where a later one did not come with the last disarm either, Home has
+    /// the time of the last of them too: with it and without it the two nights no longer read the same (1.18's large review, G4-1). One's own disarm is never the
+    /// last, and what comes within a minute of the first is one handling. Nobody takes the first time away by touching the phone again. Red: the first time alone.
+    func testALaterEventHasItsTimeBesideTheFirst() {
+        let own = Self.time(21, 23, 2), other = Self.time(22, 3, 12), first = "First event at Mon 11:02 PM"
+        XCTAssertEqual(said(night { $0.trip(own) }, onDay: 22), [first + ". " + Self.read], "nothing later - a control")
+        XCTAssertEqual(said(night { $0.trip(own); $0.trip(other) }, onDay: 22), [first + ", last at 3:12 AM. " + Self.read])
+        XCTAssertEqual(said(night { $0.trip(own); $0.trip(other) }), [first + ", last at Tue 3:12 AM. " + Self.read], "read two days later")
+        XCTAssertEqual(said(night { $0.trip(own); $0.trip(other); $0.trip(Self.time(22, 4, 30)) }, onDay: 22), [first + ", last at 4:30 AM. " + Self.read],
+                       "touched once more: the first time stays")
+        for (seconds, later) in [(60.0, ""), (61, ", last at Mon 11:03 PM")] {
+            XCTAssertEqual(said(night { $0.trip(own); $0.trip(own.addingTimeInterval(seconds)) }, onDay: 22), [first + later + ". " + Self.read], "\(seconds) seconds later")
+        }
+        let wrongPIN = night(pickedUp: 6) { $0.trip(own); $0.add(Self.morning.addingTimeInterval(-18)) { $0.triggeredSensors = [.touch]; $0.wrongPINCount = 1 } }
+        XCTAssertEqual(said(wrongPIN, onDay: 22), [first + ", last at 7:00 AM. " + Self.read], "with a wrong PIN among them none is the disarm's own")
+
+        func twoNights(_ during: (inout Phone) -> Void) -> [String] {
+            var phone = nights(1, touched: true)
+            phone.arm(Self.time(22, 22, 1))
+            during(&phone)
+            phone.trip(Self.time(23, 7, 0, 46))
+            phone.disarm(Self.time(23, 7, 1))
+            return said(phone, onDay: 23)
+        }
+        XCTAssertEqual(twoNights { _ in }, [Self.twice + "First event at Tue 7:00 AM. " + Self.read], "two quiet nights - a control")
+        XCTAssertEqual(twoNights { $0.trip(Self.time(23, 3, 12)) }, [Self.twice + "First event at Tue 7:00 AM, last at 3:12 AM. " + Self.read])
+    }
+
+    /// Nobody has opened the log for more than six days: the first event was on Monday of last week, the last on this Monday. The first has its date, so that the
+    /// last doesn't read as before it (1.18's second look, mythos-118K-3); so have "Last armed" and an arm that left the screen. Red: "First event at Mon 11:02 PM, last
+    /// at Mon 9:00 PM."
+    func testATimeOfLastWeekHasItsDate() {
+        var phone = Phone()
+        phone.arm(Self.time(14, 22, 1))
+        phone.trip(Self.time(14, 23, 2))
+        phone.trip(Self.time(21, 21, 0))
+        phone.disarm(Self.morning)
+        XCTAssertEqual(said(phone, onDay: 22), ["First event at Dec 14, 11:02 PM, last at Mon 9:00 PM. " + Self.read])
+        XCTAssertEqual(said(phone, .lacksSome, onDay: 22), ["Events at Dec 14, 11:02 PM and Mon 9:00 PM. " + Self.read])
+        XCTAssertEqual(phone.story().lastArmed.map { HomeAfterDisarmLines.lastArmedWords($0, asOf: Self.now).replacingOccurrences(of: "\u{202F}", with: " ") },
+                       "Last armed Dec 14, 10:01 PM – 7:01 AM · 177:00:00")
+        XCTAssertEqual(Line.leftBeforeArming(Self.time(14, 23, 42)).words(asOf: Self.now).replacingOccurrences(of: "\u{202F}", with: " "),
+                       "Nothing was monitored from Dec 14, 11:42 PM until now: Malinois left the screen before it was armed.")
+    }
+
+    /// Where the log lacks something, nobody can say which event was the first or the last, wherever in the night the gap is: both times stand there, and neither is called so
+    /// (1.18's second look, astra-118K-1). Red: "Event at Mon 11:02 PM, last at 3:12 AM."
+    func testALaterEventHasItsTimeWhereTheLogLacksSomething() {
+        let phone = night { $0.trip(Self.time(21, 23, 2)); $0.trip(Self.time(22, 3, 12)) }, says = "Events at Mon 11:02 PM and 3:12 AM. " + Self.read
+        XCTAssertEqual(said(phone, .lacksSome, onDay: 22), [says])
+        for (gap, times) in [("between the two", [(21, 23, 2), (21, 23, 30), (22, 3, 12)]), ("after them", [(21, 23, 2), (22, 5, 40), (22, 3, 12)])] {
+            let unsaved = night {
+                $0.trip(Self.time(times[0].0, times[0].1, times[0].2))
+                if gap == "after them" { $0.trip(Self.time(times[2].0, times[2].1, times[2].2)) }
+                $0.add(Self.time(times[1].0, times[1].1, times[1].2), kind: "eventsNotSaved")
+                if gap == "between the two" { $0.trip(Self.time(times[2].0, times[2].1, times[2].2)) }
+            }
+            XCTAssertEqual(said(unsaved, onDay: 22), [says], "entries were never saved, \(gap)")
+        }
+    }
+
+    // MARK: - Several disarms
+
+    private static let twice = "Disarmed twice since the Event Log was last opened. ", read = "Read every entry in the Event Log."
+
+    /// Nights with nothing but the touch of their own disarm, or without even that, as with VoiceOver on. The first is Monday's.
+    private func nights(_ number: Int, touched: Bool, _ during: (inout Phone) -> Void = { _ in }) -> Phone {
+        var phone = Phone()
+        for night in 0..<number {
+            phone.arm(Self.time(21 + night, 22, 1))
+            if night == 0 { during(&phone) }
+            if touched { phone.trip(Self.time(22 + night, 7, 0, 46)) }
+            phone.disarm(Self.time(22 + night, 7, 1))
+        }
+        return phone
+    }
+
+    private func said(_ phone: Phone, _ state: HomeAfterDisarm.LogState = .whole, onDay day: Int = 24) -> [String] {
+        let story = phone.story(state), now = Self.time(day, 7, 5)
+        return story.lines.map { story.words(of: $0, asOf: now).replacingOccurrences(of: "\u{202F}", with: " ") }
+    }
+
+    /// From the second disarm that nobody has read on, Home says why it asks for the log: whoever disarmed once knows then that somebody else has the PIN. After
+    /// nights in which nothing happened that is the only reason; where the first disarm's own touch is the first event, the number stands before that,
+    /// in the same notice. One disarm, or the log opened, and nothing is said of it. Red: "Read every entry in the Event Log." and not why.
+    func testSeveralDisarmsThatNobodyHasReadAreCounted() {
+        let read = "Read every entry in the Event Log."
+        XCTAssertEqual(said(nights(2, touched: false)), [Self.twice + read])
+        XCTAssertEqual(said(nights(3, touched: false)), ["Disarmed 3 times since the Event Log was last opened. " + read])
+        XCTAssertEqual(said(nights(2, touched: true)), [Self.twice + "First event at Tue 7:00 AM. " + read], "the first disarm's own touch")
+        XCTAssertEqual(said(nights(12, touched: true), onDay: 33), ["Disarmed 12 times since the Event Log was last opened. First event at Dec 22, 7:00 AM, last at Fri 7:00 AM. "
+                                                                    + read], "the last is the eleventh disarm's own")
+        XCTAssertEqual(said(nights(1, touched: false)), ["No events recorded while armed."], "one disarm - a control")
+        var phone = nights(2, touched: true)
+        phone.openTheLog()
+        XCTAssertEqual(said(phone), [], "the log was opened")
+        phone.arm(Self.time(24, 8, 0))
+        phone.disarm(Self.time(24, 9, 0))
+        XCTAssertEqual(said(phone), ["No events recorded while armed."], "one since")
+        phone.add(Self.time(24, 9, 10), kind: "disarmed") { $0.sourceDevice = "iPad mini"; $0.armedSession = nil }
+        XCTAssertEqual(said(phone), ["No events recorded while armed."], "another device's disarm is none of this iPhone's")
+    }
+
+    /// The list of what was read is lost, or an older one is back, so Monday's disarm counts as unread though the log was opened since. Nobody can say then how often the
+    /// phone was disarmed since: Home asks for the log, without a number that would make you suspect somebody else. Red: "Disarmed twice since …".
+    func testNoNumberWhereItIsNotKnownWhatWasRead() {
+        for touched in [false, true] {
+            let phone = nights(2, touched: touched)
+            func story(openedAt opened: Date) -> HomeAfterDisarm { phone.story(openedSince: { $0 <= opened }) }
+            let since = story(openedAt: Self.time(22, 12, 0))
+            XCTAssertNil(since.disarms, "opened between the two, touched: \(touched)")
+            XCTAssertEqual(since.lines, phone.lines(), "it asks for the log all the same, touched: \(touched)")
+            XCTAssertEqual(story(openedAt: Self.time(21, 12, 0)).disarms, 2, "opened before both - a control, touched: \(touched)")
+        }
+    }
+
+    /// A cancelled countdown after two such nights has its own line, and the number stands before the one that asks for the log.
+    func testTheNumberStandsBeforeTheLineThatAsksForTheLog() {
+        var phone = nights(2, touched: false)
+        phone.add(Self.time(23, 8, 10), kind: "armingCancelled")
+        XCTAssertEqual(said(phone, onDay: 23), ["Countdown cancelled at 8:10 AM. Nothing has been monitored since.",
+                                                Self.twice + "Read every entry in the Event Log."])
+        phone.arm(Self.time(23, 9, 0))
+        phone.disarm(Self.time(23, 9, 30))
+        XCTAssertEqual(said(phone, onDay: 23), ["Countdown cancelled at 8:10 AM. Read every entry in the Event Log."], "armed since, that line asks for it")
+    }
+
+    /// Where something else asks for the log, that is the reason and stands alone; and no number is said where the log lacks entries, where it isn't read, or
+    /// where new entries were never saved: a disarm may be among them. A guard.
+    func testTheNumberIsLeftOutWhereAnotherReasonStandsOrNobodyCanBeSure() {
+        let read = "Read every entry in the Event Log.", at = Self.time(22, 2, 14)
+        func has(_ words: [String]) -> Bool { words.contains { $0.contains("Disarmed") } }
+        for touched in [false, true] {
+            let away = nights(2, touched: touched) { $0.interrupted(at, .locked) }
+            XCTAssertTrue(said(away).contains("Monitoring was interrupted while armed. " + read), "- a control")
+            XCTAssertFalse(has(said(away)), "beside an interruption, touched: \(touched)")
+            for state in [HomeAfterDisarm.LogState.lacksSome, .notRead] {
+                XCTAssertFalse(has(said(nights(2, touched: touched), state)), "\(state), touched: \(touched)")
+            }
+            let unsaved = nights(2, touched: touched) { $0.add(at, kind: "eventsNotSaved") }
+            XCTAssertTrue(said(unsaved).last?.hasSuffix(read) == true, "- a control")
+            XCTAssertFalse(has(said(unsaved)), "entries were never saved, touched: \(touched)")
+            XCTAssertNil(unsaved.story().disarms, "nor is there a number, touched: \(touched)")
+        }
+        XCTAssertEqual(said(nights(2, touched: false) { $0.add(at, kind: "covered") }), [read], "a covered screen is the reason")
+        var endless = nights(2, touched: false)
+        endless.arm(Self.time(23, 8, 0))
+        XCTAssertEqual(said(endless), [read], "an armed session with no end is the reason")
     }
 
     // MARK: - An arm that came to nothing
@@ -473,6 +655,137 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
         var tripped = night { $0.trip(Self.time(22, 2, 14)); $0.interrupted(Self.time(22, 3, 0), .locked) }
         tripped.add(at, kind: "armingCancelled")
         XCTAssertEqual(tripped.lines(), [.firstEvent(Self.time(22, 2, 14)), .interrupted, cancelled])
+    }
+
+    /// An arm that ended by itself on the "Before you arm" screen is told in the same two forms, with words of its own: whoever walked away may
+    /// believe that the phone was armed. Red: the log was to be read, and nothing said since when.
+    func testAnArmThatStoppedByItselfIsTold() {
+        let at = Self.time(22, 8, 10)
+        for read in [false, true] {
+            var phone = night()
+            if read { phone.openTheLog() }
+            phone.add(at, kind: "armingLeftUntouched")
+            XCTAssertEqual(phone.lines(), [.armingStopped(at, armedSince: false)], "in place of the calm line, read before: \(read)")
+            phone.arm(Self.time(22, 9, 0))
+            phone.disarm(Self.time(22, 12, 0))
+            let first: [Line] = read ? [] : [.firstEvent(Self.morning.addingTimeInterval(-14))]
+            XCTAssertEqual(phone.lines(), first + [.armingStopped(at, armedSince: true)], "armed again, read before: \(read)")
+            phone.openTheLog()
+            XCTAssertEqual(phone.lines(), [], "the log was opened")
+        }
+    }
+
+    /// Beside a cancelled countdown the first of the two that nobody has read is told, and the log is to be read for the other: nobody without the
+    /// PIN takes the line away or moves its time by starting another arm. Red: only the cancelled countdown had a line.
+    func testOfACancelledCountdownAndAnArmThatStoppedTheFirstIsTold() {
+        let first = Self.time(22, 8, 10), second = Self.time(22, 9, 20)
+        var stopped = night()
+        stopped.add(first, kind: "armingLeftUntouched")
+        stopped.add(second, kind: "armingCancelled")
+        XCTAssertEqual(stopped.lines(), [.armingStopped(first, armedSince: false), .readTheLog])
+        var cancelled = night()
+        cancelled.add(first, kind: "armingCancelled")
+        cancelled.add(second, kind: "armingLeftUntouched")
+        XCTAssertEqual(cancelled.lines(), [.cancelled(first, armedSince: false), .readTheLog])
+        var left = night()
+        left.leave(first)
+        left.add(second, kind: "armingLeftUntouched")
+        XCTAssertEqual(left.lines(), [.armingStopped(second, armedSince: false), .leftBeforeArming(first)], "an arm that left the screen has its own line")
+    }
+
+    /// New entries were never saved, so the log's last armed session may not be the last one: no "Last armed" of an earlier night, nothing calm, and
+    /// the log is to be read. An armed session after that entry is whole in the log again, and has its line. Red: the earlier night was named.
+    func testWhereEntriesWereNeverSavedNoEarlierNightIsNamed() {
+        var phone = night()
+        XCTAssertNotNil(phone.story().lastArmed, "a control")
+        phone.add(Self.time(22, 8, 10), kind: "eventsNotSaved")
+        XCTAssertEqual(phone.lines(), [.readTheLog])
+        XCTAssertNil(phone.story().lastArmed)
+        let armed = Self.time(22, 9, 0), disarmed = Self.time(22, 12, 0)
+        phone.arm(armed)
+        phone.disarm(disarmed)
+        XCTAssertEqual(phone.story().lastArmed, DateInterval(start: armed, end: disarmed))
+        XCTAssertFalse(phone.lines().contains(where: Self.isCalm), "the entry is still unread")
+        phone.openTheLog()
+        XCTAssertEqual(phone.lines(), [])
+    }
+
+    /// Nor is any event called the first where entries were never saved, whichever came before it in the log: one that is missing may have been
+    /// earlier. The time stands, and the log is to be read. Read, the next night's is the first again. Red: "First event at 10:00 AM."
+    func testWhereEntriesWereNeverSavedNoEventIsCalledTheFirst() {
+        let trip = Self.time(22, 10, 0)
+        func morningAfter(_ phone: inout Phone) {
+            phone.arm(Self.time(22, 9, 0))
+            phone.trip(trip)
+            phone.disarm(Self.time(22, 12, 0))
+        }
+        var phone = night()
+        phone.openTheLog()
+        phone.add(Self.time(22, 8, 10), kind: "eventsNotSaved")
+        morningAfter(&phone)
+        XCTAssertEqual(phone.lines(), [.event(trip)])
+        phone.openTheLog()
+        phone.arm(Self.time(22, 13, 0))
+        phone.trip(Self.time(22, 14, 0))
+        phone.disarm(Self.time(22, 15, 0))
+        XCTAssertEqual(phone.lines(), [.firstEvent(Self.time(22, 14, 0))], "with that entry read")
+        var whole = night()
+        whole.openTheLog()
+        morningAfter(&whole)
+        XCTAssertEqual(whole.lines(), [.firstEvent(trip)], "with nothing missing - a control")
+        var before = night { $0.trip(Self.time(22, 2, 14)) }
+        before.add(Self.time(22, 8, 10), kind: "eventsNotSaved")
+        XCTAssertEqual(before.lines(), [.event(Self.time(22, 2, 14))], "an event from before the entry")
+    }
+
+    /// Nor where the log lacks something: a full log dropped an entry that nobody had read, or a part of it couldn't be read, or nothing of it, and that may have been an
+    /// earlier event. Red: "First event at 2:14 AM.", and for a log that couldn't be read at all until 1.18's full review (G-8).
+    func testWhereTheLogLacksSomethingNoEventIsCalledTheFirst() {
+        let trip = Self.time(22, 2, 14)
+        let phone = night { $0.trip(trip) }
+        XCTAssertEqual(phone.lines(.lacksSome), [.event(trip)])
+        XCTAssertEqual(phone.lines(.notRead), [.event(trip)], "nothing of it could be read")
+        XCTAssertEqual(phone.lines(.whole), [.firstEvent(trip)], "with nothing missing - a control")
+    }
+
+    /// iCloud was off, the owner read that, and it came back before the arm: that alone takes the calm line from no quiet night (1.18's full review, G-10). Back while
+    /// armed, or the entry that it was off still unread, and Home asks for the log as before. Red: "Read every entry in the Event Log." after a quiet night.
+    func testThatICloudIsBackBeforeTheArmLeavesAQuietNightCalm() {
+        func morning(offIsRead: Bool, backAt: Date, whileArmed: Bool = false) -> [Line] {
+            var phone = Phone()
+            phone.add(Self.time(21, 20, 0), kind: "iCloudOffOrSignedOut")
+            if offIsRead { phone.openTheLog() }
+            if !whileArmed { phone.add(backAt, kind: "iCloudAvailableAgain") }
+            phone.arm(Self.evening)
+            if whileArmed { phone.add(backAt, kind: "iCloudAvailableAgain") }
+            phone.trip(Self.morning.addingTimeInterval(-14))
+            phone.disarm(Self.morning)
+            return phone.lines()
+        }
+        XCTAssertEqual(morning(offIsRead: true, backAt: Self.time(21, 21, 0)), [.noEventsUntil(seconds: 14)])
+        XCTAssertEqual(morning(offIsRead: true, backAt: Self.time(22, 2, 14), whileArmed: true), [.readTheLog], "back while armed")
+        XCTAssertEqual(morning(offIsRead: false, backAt: Self.time(21, 21, 0)), [.readTheLog], "nobody has read that it was off")
+    }
+
+    /// Nor does Home say that nothing was monitored since an arm that came to nothing, where entries were never saved after it: the phone may have been
+    /// armed and disarmed meanwhile. What came to nothing after that entry is told as ever. Red: "Nothing has been monitored since." and
+    /// "Nothing was monitored from … until now" stood over it.
+    func testWhereEntriesWereNeverSavedNobodyCanSayThatNothingWasMonitored() {
+        let at = Self.time(22, 8, 10), missing = Self.time(22, 9, 0), later = Self.time(22, 9, 30)
+        let begun: [(name: String, told: Line, write: (inout Phone) -> Void)] = [
+            ("a cancelled countdown", .cancelled(at, armedSince: true), { $0.add(at, kind: "armingCancelled") }),
+            ("an arm that stopped by itself", .armingStopped(at, armedSince: true), { $0.add(at, kind: "armingLeftUntouched") }),
+            ("a departure, opened again", .readTheLog, { $0.leave(at) })
+        ]
+        for (name, told, write) in begun {
+            var phone = night()
+            phone.openTheLog()
+            write(&phone)
+            phone.add(missing, kind: "eventsNotSaved")
+            XCTAssertEqual(phone.lines(), [told], name)
+            phone.add(later, kind: "armingCancelled")
+            XCTAssertEqual(phone.lines(), [.cancelled(later, armedSince: false), .readTheLog], "\(name), and a countdown cancelled after that")
+        }
     }
 
     /// The start of an armed session can be missing from the log while its disarm is there, which shows too that the phone was monitored. What came to
@@ -568,7 +881,7 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
     }
 
     /// After a stop the automatic re-arm comes first, and a departure during its countdown is not one of an arm the owner started: it goes on by itself.
-    /// Malinois closed meanwhile, the next start waits for Pro's answer or for the PIN's recovery, and nothing follows the departure yet. Home
+    /// Malinois closed meanwhile, the next start waits for the settings or for the PIN's recovery, and nothing follows the departure yet. Home
     /// asks for the log to be read. Once the re-arm was stopped with the PIN or left out, the next arm is the owner's; and so is one that has "stays
     /// disarmed" after it, whatever came before, since a re-arm never has. Red: a re-arm's departure was told as the owner's.
     func testAReArmsDepartureIsNotToldAsTheOwners() {
@@ -586,6 +899,10 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
         var alone = stopped(read: true)
         alone.leave(left, then: nil)
         XCTAssertEqual(alone.lines(), [.readTheLog], "the stop was read before")
+        var unsaved = stopped(read: true)
+        unsaved.add(stop.addingTimeInterval(60), kind: "eventsNotSaved")
+        unsaved.leave(left, then: nil)
+        XCTAssertEqual(unsaved.lines(), [.readTheLog], "nor where entries before it were never saved")
         alone.interrupted(left.addingTimeInterval(60), .rebooted)
         XCTAssertEqual(alone.lines(), [.interrupted], "and a restart while it waited")
         for kind in ["armingCancelled", "reArmSkipped"] {
@@ -611,11 +928,13 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
         let at = Self.time(22, 23, 42)
         let begun: [(name: String, line: Line, write: (inout Phone) -> Void)] = [
             ("a cancelled countdown", .cancelled(at, armedSince: false), { $0.add(at, kind: "armingCancelled") }),
-            ("left before it was armed", .leftBeforeArming(at), { $0.leave(at) })
+            ("left before it was armed", .leftBeforeArming(at), { $0.leave(at) }),
+            ("an arm that stopped by itself", .armingStopped(at, armedSince: false), { $0.add(at, kind: "armingLeftUntouched") })
         ]
         let later: [(name: String, write: (inout Phone, Date) -> Void)] = [
             ("ARM and Cancel", { $0.add($1, kind: "armingCancelled") }),
             ("ARM and a lock", { $0.leave($1) }),
+            ("ARM, left alone", { $0.add($1, kind: "armingLeftUntouched") }),
             ("ARM and a close", { $0.add($1, kind: "armingInterrupted") }),
             ("ARM, a lock and a close", { $0.leave($1, then: "armingInterrupted") }),
             ("ARM, a lock, back in time, Cancel", { $0.leave($1, then: "armingCancelled") }),
@@ -664,7 +983,7 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
             var phone = Phone(), truth = Truth(), now = Self.evening, story = [String]()
             for _ in 0..<Int.random(in: 1...7, using: &random) {
                 now += TimeInterval(Int.random(in: 60...20_000, using: &random))
-                switch Int.random(in: 0..<9, using: &random) {
+                switch Int.random(in: 0..<11, using: &random) {
                 case 0, 1, 2, 3:
                     let had = ["nothing", "nothing", "an event", "a covered screen"].randomElement(using: &random) ?? ""
                     story.append("a night with \(had)")
@@ -679,7 +998,15 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
                 case 4, 5:
                     story.append("ARM and Cancel")
                     phone.add(now, kind: "armingCancelled")
-                    truth.cancelled = truth.cancelled ?? now
+                    truth.stopped = truth.stopped ?? .cancelled(now, armedSince: false)
+                case 9:
+                    story.append("ARM, left alone")
+                    phone.add(now, kind: "armingLeftUntouched")
+                    truth.stopped = truth.stopped ?? .armingStopped(now, armedSince: false)
+                case 10:
+                    story.append("a start after entries that were never saved")
+                    phone.add(now, kind: "eventsNotSaved")
+                    truth.nobodyCanSay()
                 case 6, 7:
                     story.append("ARM and a lock")
                     phone.leave(now, then: Bool.random(using: &random) ? "stayedDisarmed" : "armingInterrupted", after: 30)
@@ -691,37 +1018,58 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
                     truth = Truth()
                 }
                 let lines = phone.lines(), what = "\(number): \(story.joined(separator: ", ")): \(lines)"
-                XCTAssertEqual(lines.filter { if case .cancelled(_, armedSince: false) = $0 { true } else { false } },
-                               truth.cancelled.map { [.cancelled($0, armedSince: false)] } ?? [], what)
+                XCTAssertEqual(lines.filter {
+                    switch $0 {
+                    case .cancelled(_, armedSince: false), .armingStopped(_, armedSince: false): true
+                    default: false
+                    }
+                }, truth.stopped.map { [$0] } ?? [], what)
                 XCTAssertEqual(lines.filter { if case .leftBeforeArming = $0 { true } else { false } }, truth.left.map { [.leftBeforeArming($0)] } ?? [], what)
-                XCTAssertEqual(lines.filter { if case .firstEvent = $0 { true } else { false } }, truth.firstEvent.map { [.firstEvent($0)] } ?? [], what)
+                XCTAssertEqual(lines.filter {
+                    switch $0 {
+                    case .firstEvent, .event: true
+                    default: false
+                    }
+                }.map { $0.words(asOf: now) }, truth.eventWords(asOf: now).map { [$0] } ?? [], what)
                 XCTAssertEqual(lines.filter(Self.isCalm), truth.isCalm ? [.noEventsUntil(seconds: 12)] : [], what)
                 XCTAssertEqual(lines.isEmpty, truth == Truth(), what)
                 lines.forEach { said.insert(String("\($0)".prefix(9))) }
             }
         }
-        XCTAssertEqual(said.count, 5, "a control: the calm line, an event, a cancelled countdown, a departure and the log to be read all came up: \(said)")
+        XCTAssertEqual(said.count, 7, "a control: the calm line, a first event, an event, a cancelled countdown, an arm left alone, a departure and the log to be read all "
+                       + "came up: \(said)")
     }
 
     /// What is true of a phone since its log was opened, kept beside the log.
     private struct Truth: Equatable {
-        /// The first since the phone was last armed.
-        var cancelled: Date?, left: Date?
-        /// The first event but the last disarm's own.
-        private(set) var firstEvent: Date?
+        /// The first since the phone was last armed: of a cancelled countdown and an arm that stopped by itself together, and a departure.
+        var stopped: Line?, left: Date?
+        /// The first event but the last disarm's own, and the last of them.
+        private var firstEvent: Date?, lastEvent: Date?
         private var pickedUp: Date?
         /// Something else that nobody has read.
         var isUnquiet = false
+        /// Entries were never saved, and nobody has read that.
+        private(set) var entriesAreMissing = false
 
-        var isCalm: Bool { pickedUp != nil && firstEvent == nil && !isUnquiet && cancelled == nil && left == nil }
+        var isCalm: Bool { pickedUp != nil && firstEvent == nil && !isUnquiet && stopped == nil && left == nil }
 
         mutating func armed() {
             if let pickedUp { event(pickedUp) }   // an earlier disarm's own event is one as any other
-            if cancelled != nil || left != nil { isUnquiet = true }
-            (pickedUp, cancelled, left) = (nil, nil, nil)
+            if stopped != nil || left != nil { isUnquiet = true }
+            (pickedUp, stopped, left) = (nil, nil, nil)
         }
-        mutating func event(_ at: Date) { firstEvent = firstEvent ?? at }
+        /// Entries are missing: the phone may have been armed since.
+        mutating func nobodyCanSay() { (isUnquiet, entriesAreMissing, stopped, left) = (true, true, nil, nil) }
+        mutating func event(_ at: Date) { (firstEvent, lastEvent) = (firstEvent ?? at, at) }
         mutating func disarmed(pickedUp at: Date) { pickedUp = at }
+        /// What Home says of them; every two are more than a minute apart here.
+        @MainActor func eventWords(asOf now: Date) -> String? {
+            guard let firstEvent, let lastEvent else { return nil }
+            let first = firstEvent.clockWithItsDay(asOf: now), last = lastEvent.clockWithItsDay(asOf: now), read = ". " + Item290HomeAfterDisarmTests.read
+            if lastEvent == firstEvent { return (entriesAreMissing ? "Event at " : "First event at ") + first + read }
+            return entriesAreMissing ? "Events at \(first) and \(last)" + read : "First event at \(first), last at \(last)" + read
+        }
     }
 
     /// The same numbers at every run.
@@ -755,19 +1103,23 @@ final class Item290HomeAfterDisarmTests: XCTestCase {
         XCTAssertEqual(said(.noEvents), "No events recorded while armed.")
         XCTAssertEqual(said(.firstEvent(Self.time(22, 2, 14))), "First event at 2:14 AM. Read every entry in the Event Log.")
         XCTAssertEqual(said(.firstEvent(Self.time(21, 23, 14))), "First event at Mon 11:14 PM. Read every entry in the Event Log.")
+        XCTAssertEqual(said(.event(Self.time(22, 10, 0))), "Event at 10:00 AM. Read every entry in the Event Log.")
         XCTAssertEqual(said(.interrupted), "Monitoring was interrupted while armed. Read every entry in the Event Log.")
         XCTAssertEqual(said(.cancelled(Self.time(22, 6, 10), armedSince: false)), "Countdown cancelled at 6:10 AM. Nothing has been monitored since.")
         XCTAssertEqual(said(.cancelled(Self.time(22, 6, 10), armedSince: true)), "Countdown cancelled at 6:10 AM. Read every entry in the Event Log.")
+        XCTAssertEqual(said(.armingStopped(Self.time(22, 8, 10), armedSince: false)), "Arming stopped at 8:10 AM. Nothing has been monitored since.")
+        XCTAssertEqual(said(.armingStopped(Self.time(22, 8, 10), armedSince: true)), "Arming stopped at 8:10 AM. Read every entry in the Event Log.")
         XCTAssertEqual(said(.leftBeforeArming(Self.time(21, 23, 42))),
                        "Nothing was monitored from Mon 11:42 PM until now: Malinois left the screen before it was armed.")
-        XCTAssertEqual(Line.leftBeforeArming(Self.evening).advice, "To prevent this, arm under Guided Access with Side Button off in its Options.")
+        XCTAssertEqual(Line.leftBeforeArming(Self.evening).advice(onIOS: 27), "To prevent this, arm under Guided Access with Side Button off in its Session Settings.")
         XCTAssertEqual(said(.readTheLog), "Read every entry in the Event Log.")
         let last = DateInterval(start: Self.evening, end: Self.morning)
         XCTAssertEqual(HomeAfterDisarmLines.lastArmedWords(last, asOf: Self.now).replacingOccurrences(of: "\u{202F}", with: " "),
                        "Last armed Mon 10:01 PM – 7:01 AM · 9:00:00")
         let lines: [Line] = [.noEventsUntil(seconds: 3), .noEvents, .firstEvent(Self.morning), .interrupted, .cancelled(Self.morning, armedSince: false),
-                             .cancelled(Self.morning, armedSince: true), .leftBeforeArming(Self.morning), .readTheLog]
-        XCTAssertEqual(lines.map(\.warns), [false, false, false, true, true, true, true, false], "orange: nothing was monitored for a time")
+                             .cancelled(Self.morning, armedSince: true), .leftBeforeArming(Self.morning), .readTheLog,
+                             .armingStopped(Self.morning, armedSince: false), .armingStopped(Self.morning, armedSince: true), .event(Self.morning)]
+        XCTAssertEqual(lines.map(\.warns), [false, false, false, true, true, true, true, false, true, true, false], "orange: nothing was monitored for a time")
         for line in lines {
             XCTAssertNotNil(UIImage(systemName: line.icon), "\(line): an SF Symbol this iOS has")
             // Anybody can read Home (item 221's ruling 4, item 245).

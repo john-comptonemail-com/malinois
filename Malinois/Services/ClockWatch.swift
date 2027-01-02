@@ -2,7 +2,7 @@
 //  ClockWatch.swift
 //  Malinois
 //
-//  Item 113 (from item 108, F4): a changed clock moves event times, the log's order, the armed timer
+//  A changed clock moves event times, the log's order, the armed timer
 //  and the late-disarm rule, and nothing noticed it. While a watch is live, this compares the device
 //  clock with a clock no setting can move and reports each jump of a minute or more, which the engine
 //  logs as a quiet status entry.
@@ -15,7 +15,7 @@ import UIKit
 /// the device sleeps, and reports each jump of the wall clock of at least `threshold`.
 @MainActor
 final class ClockWatch {
-    /// The smallest jump worth a record (the owner's ruling). Automatic network time corrections
+    /// The smallest jump worth a record. Automatic network time corrections
     /// are far smaller.
     nonisolated static let threshold: TimeInterval = 60
 
@@ -74,7 +74,7 @@ final class ClockWatch {
 
     #if DEBUG
     /// The device clock has moved by `seconds` since the last look, as iOS Settings or false network time moves it: the engine's own
-    /// watch runs on the real clocks, which no test can move (BACKLOG 290).
+    /// watch runs on the real clocks, which no test can move.
     func clockMovedForTesting(by seconds: TimeInterval) { reference?.wall -= seconds }
     #endif
 

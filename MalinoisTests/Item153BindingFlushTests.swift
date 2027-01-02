@@ -41,7 +41,7 @@ final class Item153BindingFlushTests: XCTestCase {
                                          authenticate: { _ in true })
         let start = CloudEnrollment.fullSyncsForTesting
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         XCTAssertEqual(CloudEnrollment.fullSyncsForTesting, start + 1, "the verification's write was synced")
         enrollment.registerLocalEvent(record())
         XCTAssertEqual(CloudEnrollment.fullSyncsForTesting, start + 2, "the binding's write was synced")
@@ -56,7 +56,7 @@ final class Item153BindingFlushTests: XCTestCase {
         settings.captureMode = .photo
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.beginArming()
         engine.confirmGuidedAccessAndStartGrace()

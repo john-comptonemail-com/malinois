@@ -2,7 +2,7 @@
 //  ArmedSession.swift
 //  Malinois
 //
-//  The armed session as one value (BACKLOG 290; ADR 0122): what it is, which part of it Malinois is in, the ten moves that
+//  The armed session as one value (ADR 0122): what it is, which part of it Malinois is in, the ten moves that
 //  change it, and beside it the last completed watch. What an armed session has counted is a second value, `SessionTally`. No
 //  screen, sensor or iCloud type is in either. The engine keeps both and gives the older names (`state`, `armedSince`, …) as
 //  read-only views of them (MonitoringEngine+ArmedSession.swift).
@@ -10,7 +10,7 @@
 
 import Foundation
 
-/// Who began an arm (BACKLOG 265's group 3, part 3): the owner's ARM tap, or the automatic re-arm after a relaunch, which
+/// Who began an arm: the owner's ARM tap, or the automatic re-arm after a relaunch, which
 /// runs no check of iCloud and which only the PIN cancels.
 enum ArmOrigin: Equatable, Sendable { case ownerTap, automaticReArm }
 
@@ -42,9 +42,10 @@ struct ArmedSession: Equatable, Sendable {
     /// The steps before the sensors run.
     enum Step: Equatable, Sendable {
         case firstScreen
+        /// Its end is a moment on the clock that no setting moves: a countdown takes as long as it says, whatever becomes of the iPhone's own.
         /// `leftAt`: Malinois is off the screen since then, and nothing goes on from here until it is back. A calibration that was left waits
-        /// here too, its countdown long over.
-        case countdown(endsAt: Date, leftAt: Moment?)
+        /// here too, its countdown over.
+        case countdown(endsAt: ContinuousClock.Instant, leftAt: Moment?)
         case calibrating(run: Int)
     }
 
@@ -62,8 +63,6 @@ struct ArmedSession: Equatable, Sendable {
         /// The attempt's own: work that began under another number is late (`number`).
         let number: Int
         let origin: ArmOrigin
-        /// Pro as it answered at the arm: an entitlement that ends meanwhile takes nothing from this session.
-        let pro: Bool
         /// The display's level while the owner still held the phone.
         let brightness: CGFloat
         /// "Require Guided Access" was lifted for this one attempt.
@@ -77,6 +76,8 @@ struct ArmedSession: Equatable, Sendable {
     struct Watch: Equatable, Sendable {
         let id: UUID
         let since: Date
+        /// The same moment on the clock that no setting moves.
+        var liveSince = ContinuousClock.now
     }
 
     /// A completed watch, from going live to the disarm.
@@ -88,8 +89,6 @@ struct ArmedSession: Equatable, Sendable {
     /// Why a move was refused.
     enum Refusal: String, Equatable, Sendable {
         case alreadyUnderWay
-        /// The Pro check has not answered yet.
-        case proNotKnown
         case notOnTheFirstScreen
         /// No countdown runs, or this is not its deadline, or the deadline has not passed.
         case notThisCountdownsEnd
@@ -111,7 +110,7 @@ struct ArmedSession: Equatable, Sendable {
         /// The countdown has time left.
         case countsDown
         /// It has run out, or the calibration it had come to was left: calibration begins, from its beginning, after this deadline.
-        case calibrates(after: Date)
+        case calibrates(after: ContinuousClock.Instant)
         /// It is over as well, and the owner had started it: it goes no further.
         case stops
     }
@@ -172,7 +171,7 @@ struct ArmedSession: Equatable, Sendable {
     /// The current attempt's number, or, with none, the next one's: never that of an attempt which has ended.
     var number: Int { currentTerms?.number ?? numbersGiven + 1 }
 
-    var countdownEndsAt: Date? {
+    var countdownEndsAt: ContinuousClock.Instant? {
         guard case .arming(_, .countdown(let deadline, _)) = stage else { return nil }
         return deadline
     }
@@ -185,17 +184,17 @@ struct ArmedSession: Equatable, Sendable {
 
     // MARK: - The moves
 
-    func refusalToBegin(proKnown: Bool) -> Refusal? {
+    var refusalToBegin: Refusal? {
         guard case .disarmed = stage else { return .alreadyUnderWay }
-        return proKnown ? nil : .proNotKnown
+        return nil
     }
 
     /// The ARM tap, or the automatic re-arm: the first arming screen, under a number of its own. The last completed watch stays.
     @discardableResult
-    mutating func begin(origin: ArmOrigin, proKnown: Bool, pro: Bool, brightness: CGFloat) -> Answer<Terms> {
-        if let refusal = refusalToBegin(proKnown: proKnown) { return .refused(refusal) }
+    mutating func begin(origin: ArmOrigin, brightness: CGFloat) -> Answer<Terms> {
+        if let refusal = refusalToBegin { return .refused(refusal) }
         numbersGiven += 1
-        let terms = Terms(number: numbersGiven, origin: origin, pro: pro, brightness: brightness)
+        let terms = Terms(number: numbersGiven, origin: origin, brightness: brightness)
         stage = .arming(terms, .firstScreen)
         return .admitted(terms)
     }
@@ -207,7 +206,7 @@ struct ArmedSession: Equatable, Sendable {
 
     /// The countdown, to `deadline`. Asked twice, the first deadline stands.
     @discardableResult
-    mutating func startCountdown(endsAt deadline: Date) -> Answer<Terms> {
+    mutating func startCountdown(endsAt deadline: ContinuousClock.Instant) -> Answer<Terms> {
         guard refusalToStartCountdown == nil, let terms else { return .refused(.notOnTheFirstScreen) }
         stage = .arming(terms, .countdown(endsAt: deadline, leftAt: nil))
         return .admitted(terms)
@@ -216,7 +215,7 @@ struct ArmedSession: Equatable, Sendable {
     /// The countdown to `deadline` has run out at `now`, once: calibration, as a run of its own, whose number the caller needs. Not while
     /// Malinois is off the screen, where the sensors would soon be stopped by iOS and nothing watched.
     @discardableResult
-    mutating func startCalibrating(after deadline: Date, now: Date) -> Answer<Int> {
+    mutating func startCalibrating(after deadline: ContinuousClock.Instant, now: ContinuousClock.Instant) -> Answer<Int> {
         guard !isEnding, case .arming(let terms, .countdown(let own, let leftAt)) = stage, own == deadline, now >= deadline else {
             return .refused(.notThisCountdownsEnd)
         }
@@ -275,33 +274,29 @@ struct ArmedSession: Equatable, Sendable {
         case .firstScreen:                 return .refused(.notCountingDown)
         case .countdown(_, .some):         return .refused(.alreadyAway)
         case .countdown(let deadline, nil): stage = .arming(terms, .countdown(endsAt: deadline, leftAt: now))
-        case .calibrating:                 stage = .arming(terms, .countdown(endsAt: .distantPast, leftAt: now))   // over, however soon it is back
+        case .calibrating:                 stage = .arming(terms, .countdown(endsAt: now.instant, leftAt: now))   // over, however soon it is back
         }
         return .admitted(terms)
     }
 
-    /// Malinois is back on the screen at `now`. How long it was away is measured on the clock no setting moves; the phone's own may have been set or
-    /// corrected meanwhile. With time left the countdown goes on to the end it had, moved with the clock where that was moved by a second or more, so
-    /// that the time that was left is still left. Otherwise an arm the owner started stops, and nothing of it goes on from here: they have the phone in
-    /// their hand and want to see what happened. For an automatic re-arm, which only the PIN ends, calibration is due.
+    /// Malinois is back on the screen at `now`. With time left the countdown goes on to the end it had. Otherwise an arm the owner started stops, and
+    /// nothing of it goes on from here: they have the phone in their hand and want to see what happened. For an automatic re-arm, which only the PIN
+    /// ends, calibration is due.
     @discardableResult
-    mutating func comeBack(at now: Moment) -> Answer<Return> {
+    mutating func comeBack(at now: ContinuousClock.Instant) -> Answer<Return> {
         guard !isEnding, case .arming(var terms, .countdown(let deadline, .some(let left))) = stage else { return .refused(.notAway) }
-        let away = max((now.instant - left.instant) / .seconds(1), 0)
-        guard away >= deadline.timeIntervalSince(left.date) else {
-            let moved = now.date.timeIntervalSince(left.date) - away
-            stage = .arming(terms, .countdown(endsAt: abs(moved) < 1 ? deadline : deadline.addingTimeInterval(moved), leftAt: nil))
+        guard now >= deadline else {
+            stage = .arming(terms, .countdown(endsAt: deadline, leftAt: nil))
             return .admitted(.countsDown)
         }
         if terms.origin == .ownerTap { return .admitted(.stops) }
         if terms.notMonitoredSince == nil { terms.notMonitoredSince = left.date }
-        let end = now.date < deadline ? .distantPast : deadline   // over, whatever the phone's clock says
-        stage = .arming(terms, .countdown(endsAt: end, leftAt: nil))
-        return .admitted(.calibrates(after: end))
+        stage = .arming(terms, .countdown(endsAt: deadline, leftAt: nil))
+        return .admitted(.calibrates(after: deadline))
     }
 
-    /// The disarm has begun: from here the attempt's number counts no more, nor who began it, nor a lift, while its Pro answer, its ID,
-    /// its start and its brightness are still to be read (`terms`, `watch`) for what the disarm writes. Nothing on screen changes with it.
+    /// The disarm has begun: from here the attempt's number counts no more, nor who began it, nor a lift, while its ID, its start and its
+    /// brightness are still to be read (`terms`, `watch`) for what the disarm writes. Nothing on screen changes with it.
     mutating func stopsCounting() { if terms != nil { isEnding = true } }
 
     /// The disarm is complete: never refused. A live session becomes the last completed watch; a cancelled attempt leaves that
@@ -337,27 +332,33 @@ struct ArmedSession: Equatable, Sendable {
 
 /// What an armed session has counted and written once, for the limits on its entries: made afresh by each arm.
 struct SessionTally: Equatable, Sendable {
-    /// Its new signal losses, for the cap on their records (BACKLOG 265's group 3, part 6).
+    /// Its new signal losses, for the cap on their records.
     var signalLosses = 0
-    /// Its lost networks that have a quiet entry, for the cap on those, which is their own (BACKLOG 290).
+    /// Its lost networks that have a quiet entry, for the cap on those, which is their own.
     var networkLosses = 0
-    /// Its times off the screen, for the cap on their records (BACKLOG 265's group 6, part 7).
+    /// Its times off the screen, for the cap on their records.
     var lapses = 0
-    /// Whether Guided Access was on at any moment of its countdown or calibration (full-199, BACKLOG 290).
+    /// How long they were in all, those that have ended.
+    var timeOffScreen = Duration.zero
+    /// Whether Guided Access was on at any moment of its countdown or calibration.
     var guidedAccessWhileArming = false
-    /// The volume, output and battery entries it has written, each once (part 8).
+    /// The volume, output and battery entries it has written, each once.
     var entriesLogged: Set<String> = []
-    /// The heat records it has written, each once (item 38).
+    /// The heat records it has written, each once.
     var thermalKindsLogged: Set<String> = []
-    /// When the motion sensor last tripped, for the stationary check. Cleared at go-live too: a late sample can move it meanwhile.
-    var lastMotionTrip: Date?
+    /// When the motion sensor last tripped, for the stationary check, on the clock that no setting moves. Cleared at go-live too: a late sample can move it meanwhile.
+    var lastMotionTrip: ContinuousClock.Instant?
     /// Whether a usable network path has been seen in this armed session: what the network shows when the sensors start, or a
     /// path seen at any moment since, by a returning connection or a five-minute check (ADR 0100's decision 4). Only a loss of
     /// a path we had is treated as suspicious.
     var connectionSeen = false
-    /// Whether a two-camera start failed in this armed session, in a capture's fallback or in the engine's (BACKLOG 265's group
-    /// 2, B's rule 5): the engine then warms the front camera alone until the next arm. Captures still try both each time.
+    /// Whether a two-camera start failed in this armed session, in a capture's fallback or in the engine's:
+    /// the engine then warms the front camera alone until the next arm. Captures still try both each time.
     var bothCamerasFailed = false
+    /// Whether the media volume was at half or more as monitoring began, on whichever output; nil where it was, but not on the iPhone's own speaker, and where nobody knew it.
+    var volumeWasAtHalf: Bool?
+    /// Whether the arming list had said that the media volume is low, as the countdown began. Never where Malinois armed the phone again by itself: nobody read one.
+    var theListSaidLowVolume = false
 }
 
 // MARK: - The three names

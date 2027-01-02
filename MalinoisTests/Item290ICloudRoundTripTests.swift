@@ -102,7 +102,7 @@ final class Item290ICloudRoundTripTests: XCTestCase {
     private func home(_ phone: Item265Phone) throws -> [String] {
         try shownOnScreen(HomeView()
             .environmentObject(phone.engine).environmentObject(phone.settings).environmentObject(phone.cloud)
-            .environmentObject(phone.store).environmentObject(phone.entitlements)).shown
+            .environmentObject(phone.store)).shown
     }
 
     // MARK: - What is sent is what is read

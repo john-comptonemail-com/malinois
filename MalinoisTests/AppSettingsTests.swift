@@ -10,6 +10,12 @@ import SwiftUI
 
 final class AppSettingsTests: XCTestCase {
 
+    /// The app's own file that says "settings were stored" outlives a test, and a load that finds none stored would take that for a loss (ADR 0141).
+    override func setUp() {
+        super.setUp()
+        try? FileManager.default.removeItem(at: AppSettings.canaryURL)
+    }
+
     func testDefaults() {
         let s = AppSettings()
         XCTAssertEqual(s.illumination, .auto)
@@ -246,43 +252,6 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertFalse(d.biometricUnlock, "Face ID unlock decodes off for settings saved before it existed")
     }
 
-    // MARK: - Pro gating (paywall spec)
-
-    /// Audio is the only Pro *tripwire*; every other sensor stays free so the free tier still
-    /// detects the primary threats. Pro is a pass-through.
-    func testEffectiveSensorsGateOnlyProTripwires() {
-        let all: Set<SensorType> = [.motion, .power, .touch, .audio, .vision]
-        XCTAssertEqual(AppSettings.effectiveSensors(all, pro: true), all, "Pro keeps everything")
-        XCTAssertEqual(AppSettings.effectiveSensors(all, pro: false),
-                       [.motion, .power, .touch], "free drops audio and vision")
-        // Motion — the primary threat — is never gated.
-        XCTAssertTrue(AppSettings.effectiveSensors([.motion], pro: false).contains(.motion))
-    }
-
-    /// Drift guard. The Pro pair is declared once in `SensorType.proTripwires` and read from
-    /// three unrelated places: this clamp, the Settings row, and the Test Sensors row. If the
-    /// clamp and the declaration ever disagree, the failure is silent and nasty — a toggle
-    /// reads ON, the sensor never runs at arm time, and a clean event log looks like proof
-    /// that nothing happened. Derived from `allCases` so a newly added sensor is covered
-    /// automatically rather than needing this test updated.
-    func testEffectiveSensorsStripsExactlyTheDeclaredProTripwires() {
-        let all = Set(SensorType.allCases).subtracting(SensorType.retiredTripwires)
-        let stripped = all.subtracting(AppSettings.effectiveSensors(all, pro: false))
-        XCTAssertEqual(stripped, SensorType.proTripwires,
-                       "the entitlement clamp must strip exactly SensorType.proTripwires — no more, no less")
-        XCTAssertEqual(AppSettings.effectiveSensors(all, pro: true), all,
-                       "Pro is a pass-through regardless of what is declared Pro")
-    }
-
-    /// Multi-cam ("Both") clamps to front on the free tier; single-camera choices pass through.
-    func testEffectiveCameraClampsBothToFront() {
-        XCTAssertEqual(AppSettings.effectiveCamera(.both, pro: false), .front)
-        XCTAssertEqual(AppSettings.effectiveCamera(.both, pro: true), .both)
-        for c in [CameraChoice.front, .rear, .auto] {
-            XCTAssertEqual(AppSettings.effectiveCamera(c, pro: false), c, "single-camera choices are free")
-        }
-    }
-
     /// Item 74 line 2, ruled "captions only" (owner, 2026-09-29): with Rear or Auto, a touch
     /// landing during a rear capture gets no front photo, so their captions point at Both. The
     /// Vision tripwire's hint sent a phone lying face down to Both until 1.16, where Vision
@@ -301,76 +270,6 @@ final class AppSettingsTests: XCTestCase {
         for text in [CameraChoice.rear.pickerCaption, CameraChoice.auto.pickerCaption, CameraChoice.faceDownVisionHint] {
             XCTAssertFalse(text?.contains("\u{2014}") == true, "no em-dashes on screens")
         }
-    }
-
-    /// Longer video (5s / until-clear) clamps to the free 3s clip; photo and 3s pass through.
-    func testEffectiveCaptureClampsLongerVideoToThreeSecondClip() {
-        XCTAssertEqual(AppSettings.effectiveCapture(.clip5, pro: false), .clip3)
-        XCTAssertEqual(AppSettings.effectiveCapture(.untilClear, pro: false), .clip3)
-        XCTAssertEqual(AppSettings.effectiveCapture(.photo, pro: false), .photo, "photo is free")
-        XCTAssertEqual(AppSettings.effectiveCapture(.clip3, pro: false), .clip3, "3s clip is free")
-        XCTAssertEqual(AppSettings.effectiveCapture(.untilClear, pro: true), .untilClear, "Pro keeps it")
-    }
-
-    /// A free user whose only chosen tripwire is the Pro audio sensor used to have no
-    /// *effective* tripwire and needed the warning. Since item 83 Touch is always on, so the
-    /// free tier is never inert: audio is clamped off, Touch still counts.
-    func testProAwareTripwireKeepsTouchWhenOnlyAudioChosenOnFree() {
-        let s = AppSettings()
-        s.enabledSensors = [.audio]
-        XCTAssertTrue(s.hasActiveTripwire(pro: false), "audio is clamped off without Pro, Touch still counts")
-        XCTAssertEqual(s.effectiveEnabledSensors(pro: false), [.touch])
-        XCTAssertTrue(s.hasActiveTripwire(pro: true), "with Pro the audio tripwire counts too")
-        s.enabledSensors = [.audio, .motion]
-        XCTAssertTrue(s.hasActiveTripwire(pro: false), "motion still protects the free tier")
-    }
-
-    /// Cross-device alerts are Pro-only, whatever the saved switch says. (iCloud backup's Pro rule
-    /// is the engine's `cloudAllowed`.)
-    func testCrossDeviceAlertsAreProOnly() {
-        let s = AppSettings()
-        s.notifyOtherDevices = true
-        XCTAssertFalse(s.notifyOtherDevicesEffective(pro: false), "no cross-device push on free")
-        XCTAssertTrue(s.notifyOtherDevicesEffective(pro: true))
-    }
-
-    /// The 30-day trial window: open within 30 days of the start, closed after, and never
-    /// active without a recorded start. A backward device clock fails toward the user.
-    func testTrialWindow() {
-        let start = Date()
-        XCTAssertFalse(ProEntitlements.trialActive(start: nil, now: start), "no start → not in trial")
-        XCTAssertTrue(ProEntitlements.trialActive(start: start, now: start.addingTimeInterval(29 * 86_400)))
-        XCTAssertFalse(ProEntitlements.trialActive(start: start, now: start.addingTimeInterval(31 * 86_400)))
-        // Exactly at the boundary is expired (>= 30 days).
-        XCTAssertFalse(ProEntitlements.trialActive(start: start, now: start.addingTimeInterval(30 * 86_400)))
-        // Clock moved earlier than the start → still active, not expired early.
-        XCTAssertTrue(ProEntitlements.trialActive(start: start, now: start.addingTimeInterval(-10 * 86_400)))
-    }
-
-    /// Early-Access (BACKLOG 66): a purchase wins; a member is Pro for good, program open or
-    /// closed; while the program is open anyone is; after it closes a newcomer gets the trial,
-    /// then free. And 1.3 ships with the program open (owner ruling 2026-09-04).
-    @MainActor
-    func testResolvedStatusDuringAndAfterEarlyAccess() {
-        let now = Date()
-        let fresh = now.addingTimeInterval(-86_400)
-        let lapsed = now.addingTimeInterval(-40 * 86_400)
-        XCTAssertEqual(ProEntitlements.resolvedStatus(purchased: true, member: true, programOpen: true,
-                                                      trialStart: nil, now: now), .pro)
-        XCTAssertEqual(ProEntitlements.resolvedStatus(purchased: false, member: true, programOpen: false,
-                                                      trialStart: lapsed, now: now), .earlyAccess,
-                       "a member keeps Pro after the program closes, however old the install")
-        XCTAssertEqual(ProEntitlements.resolvedStatus(purchased: false, member: false, programOpen: true,
-                                                      trialStart: lapsed, now: now), .earlyAccess,
-                       "while the program is open everyone has Pro — even a 1.2 install whose trial ran out")
-        XCTAssertEqual(ProEntitlements.resolvedStatus(purchased: false, member: false, programOpen: false,
-                                                      trialStart: fresh, now: now), .trial,
-                       "after the program closes a newcomer gets the trial")
-        XCTAssertEqual(ProEntitlements.resolvedStatus(purchased: false, member: false, programOpen: false,
-                                                      trialStart: lapsed, now: now), .free)
-        XCTAssertTrue(ProEntitlements.earlyAccessProgramOpen, "1.3 ships with Early-Access open")
-        XCTAssertTrue(ProEntitlements(resolvedAs: .earlyAccess).proActive, "Early-Access is Pro for every gate")
-        XCTAssertNil(ProEntitlements(resolvedAs: .earlyAccess).trialDaysRemaining, "and it has no clock")
     }
 
     // MARK: - Onboarding
@@ -399,32 +298,6 @@ final class AppSettingsTests: XCTestCase {
             completedASession: false, guidedAccessOn: false, alreadySeen: false))
     }
 
-    // MARK: - The launch window before entitlement is known
-
-    /// Reported from TestFlight 2026-08-26: opening the app flashed "Pro trial ended" with a
-    /// $9.99 upsell before settling on the trial that was still active. `status` starts `.free`
-    /// — the right default for capability, since nothing should unlock before entitlement is
-    /// proven — but read as messaging it says "this owner has no entitlement" during every
-    /// launch's StoreKit round trip.
-    func testTrialEndedStaysQuietUntilEntitlementIsActuallyKnown() {
-        XCTAssertFalse(ProEntitlements.trialHasEnded(status: .free, hasTrialStart: true,
-                                                     hasResolved: false),
-                       "an unchecked entitlement must never announce a downgrade")
-        XCTAssertTrue(ProEntitlements.trialHasEnded(status: .free, hasTrialStart: true,
-                                                    hasResolved: true),
-                      "once resolved, a free status with a recorded start is a used-up trial")
-    }
-
-    func testAnActiveTrialOrPurchaseNeverReportsTheTrialEnded() {
-        XCTAssertFalse(ProEntitlements.trialHasEnded(status: .trial, hasTrialStart: true,
-                                                     hasResolved: true))
-        XCTAssertFalse(ProEntitlements.trialHasEnded(status: .pro, hasTrialStart: true,
-                                                     hasResolved: true))
-        XCTAssertFalse(ProEntitlements.trialHasEnded(status: .free, hasTrialStart: false,
-                                                     hasResolved: true),
-                       "no recorded start means the trial was never begun, not that it lapsed")
-    }
-
     /// ADR 0012 (owner ruling 2026-09-05): Front is the default — it faces whoever handles the
     /// phone — and Rear/Auto serve the Vision tripwire's watching-the-room setup, so they are
     /// kept only while Vision is on and clamp to Front otherwise; Both keeps the front lens.
@@ -434,8 +307,15 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(AppSettings.cameraChoice(.rear, visionOn: false), .front)
         XCTAssertEqual(AppSettings.cameraChoice(.auto, visionOn: true), .auto)
         XCTAssertEqual(AppSettings.cameraChoice(.both, visionOn: false), .both, "Both includes the front lens; not gated")
-        XCTAssertEqual(AppSettings.effectiveCamera(.rear, pro: true, visionOn: false), .front)
-        XCTAssertEqual(AppSettings.effectiveCamera(.rear, pro: true, visionOn: true), .rear)
+        // The camera an arm uses, from what is saved: the rule holds there too.
+        let settings = AppSettings()
+        settings.cameraPosition = .rear
+        settings.enabledSensors = [.motion, .camera]
+        XCTAssertEqual(settings.effectiveCameraPosition, .front, "Vision off")
+        settings.enabledSensors = [.motion, .camera, .vision]
+        settings.cameraPosition = .rear
+        XCTAssertEqual(settings.effectiveCameraPosition, .rear, "Vision on")
+        XCTAssertEqual(settings.effectiveEnabledSensors, [.motion, .camera, .vision, .touch], "Touch among the tripwires, though it was not set")
     }
 
     // MARK: - A corrupt settings blob must not silently reset everything (review finding 16)

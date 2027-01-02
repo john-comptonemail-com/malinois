@@ -17,15 +17,14 @@ struct Item265ArmingPhone {
     let camera: FakeCamera
     let store: EventStore
     let settings: AppSettings
-    let entitlements: ProEntitlements
 }
 
 @MainActor
 enum Item265ArmingRig {
 
-    /// A phone: Pro (the trial) unless `pro` is false, no countdown, Guided Access not required, the settings as
+    /// A phone: no countdown, Guided Access not required, the settings as
     /// `configure` leaves them.
-    static func phone(pro: Bool = true, timing: EngineTiming = EngineCharacterizationTests.fastTiming,
+    static func phone(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
                       camera: FakeCamera = FakeCamera(),
                       _ configure: (AppSettings) -> Void = { _ in }) -> Item265ArmingPhone {
         let settings = AppSettings(alarm: true)
@@ -33,11 +32,9 @@ enum Item265ArmingRig {
         settings.requireGuidedAccess = false
         configure(settings)
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: pro ? .trial : .free)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: camera, entitlements: entitlements, timing: timing))
-        return Item265ArmingPhone(engine: engine, camera: camera, store: store, settings: settings,
-                                  entitlements: entitlements)
+                                                          camera: camera, timing: timing))
+        return Item265ArmingPhone(engine: engine, camera: camera, store: store, settings: settings)
     }
 
     /// Spins the main run loop until `condition` holds or `timeout` passes.

@@ -41,7 +41,7 @@ final class Item278SettingsRowsTests: XCTestCase {
         let accounts: [CloudExfiltrator.AccountState] = [.available, .unknown, .noAccount, .restricted, .temporarilyUnavailable,
                                                          .error("x")]
         var broken: [String] = [], count = 0
-        for pro in [true, false] { for account in accounts { for access in Access.allCases { for backup in [true, false] {
+        for account in accounts { for access in Access.allCases { for backup in [true, false] {
         for alerts in [true, false] { for (heard, notifications) in Self.notificationStates { for other in [true, false] {
         for refusal in [nil, SettingsFacts.Refusal.full, .refused] { for owed in [false, true] { for online in [true, false] {
         for reset in backup ? [false] : [false, true] {
@@ -50,7 +50,6 @@ final class Item278SettingsRowsTests: XCTestCase {
             if access == .verified || access == .another, account == .noAccount || account == .restricted { continue }
             count += 1
             var facts = SettingsFacts()
-            facts.pro = pro
             facts.account = account
             facts.verified = access == .verified
             facts.waitsForICloud = access == .waits
@@ -65,26 +64,26 @@ final class Item278SettingsRowsTests: XCTestCase {
             facts.online = online
             let row = facts.iCloudRow, faults = facts.iCloudFaults
             let accountFaulty = account != .available && account != .unknown, heardFine = heard == "fine"
-            let works = pro && access == .verified && !accountFaulty && account == .available && backup && alerts
+            let works = access == .verified && !accountFaulty && account == .available && backup && alerts
                 && refusal == nil && !owed && heardFine && online
             let setupMatters = backup && alerts && owed && refusal != .full && access == .verified && account == .available
             let whateverIsOn = access == .another || reset
-            let due = pro && (((backup || alerts) && (accountFaulty || access == .paused)) || (backup && refusal != nil)
-                || setupMatters || (alerts && other && !heardFine) || whateverIsOn)
-            let state = "Pro \(pro), \(account), \(access), backup \(backup), alerts \(alerts), \(heard), another \(other), "
+            let due = ((backup || alerts) && (accountFaulty || access == .paused)) || (backup && refusal != nil)
+                || setupMatters || (alerts && other && !heardFine) || whateverIsOn
+            let state = "\(account), \(access), backup \(backup), alerts \(alerts), \(heard), another \(other), "
                 + "\(String(describing: refusal)), owed \(owed), online \(online), reset \(reset) says \(row)"
-            let known = pro && access == .verified && account == .unknown   // read again a moment later
+            let known = access == .verified && account == .unknown   // read again a moment later
             if !known, (row.words == "Access verified") != works { broken.append("good value: " + state) }
             if row.warns != due { broken.append("amber \(due ? "due, not shown" : "shown, not due"): " + state) }
             if faults.isEmpty == row.warns { broken.append("row and page differ: " + state) }
-            let named = pro && access == .another && !(backup && accountFaulty) && !reset
-            if pro, reset, row.words != "Backup off" { broken.append("a reset's backup off: " + state) }
+            let named = access == .another && !(backup && accountFaulty) && !reset
+            if reset, row.words != "Backup off" { broken.append("a reset's backup off: " + state) }
             if (row.words == "Another account") != named { broken.append("another account \(named ? "not named" : "named"): " + state) }
             if row.words == "Backup off", backup { broken.append("off while on: " + state) }
             if row.words == "Alerts off", alerts { broken.append("off while on: " + state) }
             if row.words == "No network", online || !backup || access != .verified { broken.append("no network: " + state) }
             if row.words.isEmpty { broken.append("says nothing: " + state) }
-        } } } } } } } } } } }
+        } } } } } } } } } }
         report(broken, of: count)
     }
 
@@ -145,10 +144,6 @@ final class Item278SettingsRowsTests: XCTestCase {
         XCTAssertEqual(plain.iCloudRow, .init(words: "Checking iCloud…"))
         plain.backupOn = false
         XCTAssertEqual(plain.iCloudRow, .init(words: "Backup off"))
-        plain.pro = false
-        XCTAssertEqual(plain.iCloudRow, .init(words: "Backup is Pro"))
-        plain.pro = nil
-        XCTAssertEqual(plain.iCloudRow, .init(words: ""), "nothing until the Pro check has answered")
     }
 
     /// The page's full sentences, one for each fault that has no words of its own beside a control: today's approved ones,
@@ -190,35 +185,31 @@ final class Item278SettingsRowsTests: XCTestCase {
     /// The count only when every tripwire that is on can work; the approved words in their order (D1 to D4). Red: no rule.
     func testTheTripwiresRowOverEveryCombination() {
         var broken: [String] = [], count = 0
-        for pro in [true, false] { for sound in [true, false] { for vision in [true, false] { for camera in [true, false] {
+        for sound in [true, false] { for vision in [true, false] { for camera in [true, false] {
         for video in [AVAuthorizationStatus.authorized, .denied, .notDetermined] {
         for mic in [CameraController.MicrophonePermission.granted, .undetermined, .denied] {
         for readiness in [CameraReadiness.auto, .instant, .batterySaver] {
             count += 1
             var facts = SettingsFacts()
-            facts.pro = pro
             facts.sensors = Set([.touch, .motion, .power] + (sound ? [.audio] : []) + (vision ? [.vision] : [])
                 + (camera ? [SensorType.camera] : []))
             facts.camera = video
             facts.microphone = mic
             facts.readiness = readiness
             let row = facts.tripwiresRow
-            let soundWorks = !sound || (pro && mic == .granted)
-            let visionWorks = !vision || (pro && camera && video == .authorized && readiness != .batterySaver)
-            let expected: SettingsFacts.Row = !pro && sound && vision ? .init(words: "Sound and Vision need Pro", warns: true)
-                : !pro && sound ? .init(words: "Sound needs Pro", warns: true)
-                : !pro && vision ? .init(words: "Vision needs Pro", warns: true)
-                : !soundWorks ? .init(words: "Microphone access needed", warns: true)
+            let soundWorks = !sound || mic == .granted
+            let visionWorks = !vision || (camera && video == .authorized && readiness != .batterySaver)
+            let expected: SettingsFacts.Row = !soundWorks ? .init(words: "Microphone access needed", warns: true)
                 : !visionWorks ? .init(words: "Vision won't monitor", warns: true)
-                : .init(words: "\(3 + (sound ? 1 : 0) + (vision ? 1 : 0)) of 5 on")
-            let state = "Pro \(pro), sound \(sound), vision \(vision), Camera \(camera), \(video.rawValue), \(mic), \(readiness)"
+                : .init(words: "\(2 + (sound ? 1 : 0) + (vision ? 1 : 0)) of 4 on")
+            let state = "sound \(sound), vision \(vision), Camera \(camera), \(video.rawValue), \(mic), \(readiness)"
             if row != expected { broken.append("\(state) says \(row), not \(expected)") }
             if facts.tripwiresFaults.isEmpty == row.warns { broken.append("row and page differ: " + state) }
-        } } } } } } }
+        } } } } } }
         report(broken, of: count)
         var facts = SettingsFacts()
         facts.sensors = [.motion, .power]
-        XCTAssertEqual(facts.tripwiresRow.words, "3 of 5 on", "Touch always counts")
+        XCTAssertEqual(facts.tripwiresRow.words, "2 of 4 on", "Touch, which has no switch, is not counted")
     }
 
     // MARK: - Capture
@@ -226,15 +217,14 @@ final class Item278SettingsRowsTests: XCTestCase {
     /// What would really be captured, only when it can be; the approved words in their order (D2, D7, D8, D14). Red: no rule.
     func testTheCaptureRowOverEveryCombination() {
         var broken: [String] = [], count = 0
-        for pro in [true, false] { for camera in [true, false] { for video in [AVAuthorizationStatus.authorized, .denied, .notDetermined] {
+        for camera in [true, false] { for video in [AVAuthorizationStatus.authorized, .denied, .notDetermined] {
         for mic in [CameraController.MicrophonePermission.granted, .denied] { for audio in [true, false] { for vision in [true, false] {
         for position in CameraChoice.allCases { for multi in [true, false] { for mode in CaptureMode.allCases {
         for response in ResponseMode.allCases { for held in [false, true] {
             if position.needsVision, !vision { continue }   // switching Vision off returns the camera to Front (ADR 0012)
             count += 1
             var facts = SettingsFacts()
-            facts.pro = pro
-            facts.sensors = Set([.touch] + (camera ? [SensorType.camera] : []) + (vision && pro ? [.vision] : []))
+            facts.sensors = Set([.touch] + (camera ? [SensorType.camera] : []) + (vision ? [.vision] : []))
             facts.camera = video
             facts.microphone = mic
             facts.clipAudio = audio
@@ -244,15 +234,13 @@ final class Item278SettingsRowsTests: XCTestCase {
             facts.responseMode = response
             facts.cameraHeld = held
             let row = facts.captureRow
-            let clip = mode != .photo && response != .siren, long = mode == .clip5 || mode == .untilClear
-            let bothRuns = position == .both && pro && multi
+            let clip = mode != .photo && response != .siren
+            let bothRuns = position == .both && multi
             let expected: SettingsFacts.Row
             if !camera { expected = .init(words: "Camera off")
             } else if video != .authorized { expected = .init(words: "Camera access needed", warns: true)
             } else if held { expected = .init(words: "Camera unavailable", warns: true)   // full-112
             } else if clip, audio, mic != .granted, !bothRuns { expected = .init(words: "Microphone access needed", warns: true)
-            } else if !pro, position == .both { expected = .init(words: "Both needs Pro", warns: true)
-            } else if !pro, clip, long { expected = .init(words: "Long clips need Pro", warns: true)
             } else if position == .both, !multi { expected = .init(words: "Can't use Both", warns: true)
             } else {
                 let which = [CameraChoice.front: "Front", .rear: "Rear", .auto: "Auto", .both: "Both"][position] ?? "?"
@@ -260,14 +248,11 @@ final class Item278SettingsRowsTests: XCTestCase {
                                               .untilClear: "until clear"][mode] ?? "?"
                 expected = .init(words: which + " · " + what)
             }
-            // Without Pro Vision does not run, so a saved Rear or Auto is not used either: the front camera is.
-            let unused = !pro && position.needsVision && !row.warns && camera
-            let state = "Pro \(pro), Camera \(camera), \(video.rawValue), \(mic), sound \(audio), \(position), two \(multi), "
+            let state = "Camera \(camera), \(video.rawValue), \(mic), sound \(audio), \(position), two \(multi), "
                 + "\(mode), \(response), held \(held)"
-            if unused { if !row.words.hasPrefix("Front · ") { broken.append("\(state) says \(row): not what is used") }
-            } else if row != expected { broken.append("\(state) says \(row), not \(expected)") }
+            if row != expected { broken.append("\(state) says \(row), not \(expected)") }
             if facts.captureFaults.isEmpty == row.warns { broken.append("row and page differ: " + state) }
-        } } } } } } } } } } }
+        } } } } } } } } } }
         report(broken, of: count)
         var held = SettingsFacts()
         held.cameraHeld = true
@@ -276,11 +261,14 @@ final class Item278SettingsRowsTests: XCTestCase {
 
     // MARK: - Tripwire Response and Security
 
-    /// D5. Red: no words.
+    /// D5. Red: no words. With "Alarm on suspected attack" on, the siren can sound in Alert too, so the row doesn't call it silent then (1.18's full review,
+    /// M2-4). Red: "Silent alert" with it on.
     func testTheResponseRow() {
-        for (mode, words) in [(ResponseMode.alert, "Silent alert"), (.stealth, "Stealth"), (.siren, "Siren")] {
+        for (mode, alarm, words) in [(ResponseMode.alert, false, "Silent alert"), (.alert, true, "Alert"), (.stealth, false, "Stealth"), (.stealth, true, "Stealth"),
+                                     (.siren, false, "Siren"), (.siren, true, "Siren")] {
             var facts = SettingsFacts()
             facts.responseMode = mode
+            facts.alarmOnSuspectedAttack = alarm
             XCTAssertEqual(facts.responseRow, .init(words: words))
         }
     }

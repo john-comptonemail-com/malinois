@@ -76,18 +76,15 @@ final class Item120ScreensTests: XCTestCase {
         rig.engine.cancelArming()
     }
 
-    /// Guard: no backup-off line with backup on, or on the free tier (whose own line says that
-    /// evidence stays on the device).
-    func testTheArmingScreensSayNothingAboutBackupWhenItIsOnOrOnTheFreeTier() throws {
-        for (tier, backup) in [(ProEntitlements.Status.trial, true), (.free, false)] {
-            let rig = makeRig(tier: tier) { $0.gracePeriodSeconds = 60 }
-            XCTAssertTrue(rig.engine.setCloudBackup(backup))
-            rig.engine.beginArming()
-            XCTAssertFalse(try shownTexts(on: arming(rig)).contains(Self.backupOff), "\(tier), backup \(backup)")
-            startCountdown(rig)
-            XCTAssertFalse(try shownTexts(on: arming(rig)).contains(Self.backupOff), "\(tier), backup \(backup)")
-            rig.engine.cancelArming()
-        }
+    /// Guard: no backup-off line with backup on.
+    func testTheArmingScreensSayNothingAboutBackupWhenItIsOn() throws {
+        let rig = makeRig { $0.gracePeriodSeconds = 60 }
+        XCTAssertTrue(rig.engine.setCloudBackup(true))
+        rig.engine.beginArming()
+        XCTAssertFalse(try shownTexts(on: arming(rig)).contains(Self.backupOff))
+        startCountdown(rig)
+        XCTAssertFalse(try shownTexts(on: arming(rig)).contains(Self.backupOff))
+        rig.engine.cancelArming()
     }
 
     // MARK: - F3: the arm-time notices
@@ -210,7 +207,7 @@ final class Item120ScreensTests: XCTestCase {
     func testTheRecoveryPINKeepsTheRECBadgeOnScreenAtTheLargestTextSize() throws {
         KeychainService.wipeStalePINData()
         defer { KeychainService.wipeStalePINData() }
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable in this build — skipped")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         for _ in 0..<5 { XCTAssertFalse(KeychainService.verify("0000")) }
         XCTAssertGreaterThan(KeychainService.lockoutRemaining(), 0, "locked out: the PIN at its tallest")
         let rig = makeRig { $0.gracePeriodSeconds = 60 }
@@ -279,7 +276,6 @@ final class Item120ScreensTests: XCTestCase {
         let store: EventStore
         let settings: AppSettings
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
     }
 
     /// Every text Home's iCloud row can show on Pro.
@@ -287,7 +283,7 @@ final class Item120ScreensTests: XCTestCase {
         CloudExfiltrator.AccountState.unknown, .available, .noAccount, .restricted, .error("")
     ].map(\.displayName) + ["iCloud verification needed", HomeView.iCloudWaitingRow]
 
-    private func makeRig(tier: ProEntitlements.Status = .trial, timing: EngineTiming = EngineCharacterizationTests.fastTiming,
+    private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
                          _ configure: (AppSettings) -> Void = { _ in }) -> Rig {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
@@ -298,12 +294,10 @@ final class Item120ScreensTests: XCTestCase {
         let camera = FakeCamera()
         let store = EventStore()
         let cloud = CloudExfiltrator()
-        let entitlements = ProEntitlements(resolvedAs: tier)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: entitlements,
+                                                          camera: camera,
                                                           timing: timing))
-        return Rig(engine: engine, camera: camera, store: store, settings: settings, cloud: cloud,
-                   entitlements: entitlements)
+        return Rig(engine: engine, camera: camera, store: store, settings: settings, cloud: cloud)
     }
 
     private func startCountdown(_ rig: Rig, file: StaticString = #filePath, line: UInt = #line) {
@@ -317,13 +311,11 @@ final class Item120ScreensTests: XCTestCase {
             .environmentObject(rig.settings)
             .environmentObject(rig.cloud)
             .environmentObject(rig.store)
-            .environmentObject(rig.entitlements)
     }
 
     private func arming(_ rig: Rig) -> some View {
         ArmingView()
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
             .environmentObject(rig.settings)
     }
 

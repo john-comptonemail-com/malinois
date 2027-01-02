@@ -109,8 +109,8 @@ final class Item252RoundJ4Tests: XCTestCase {
         defer { rig.engine.sweepUploadForTesting = nil }
         let write = MalinoisApp.signerLineWriter(for: rig.engine)
         let made = UUID(), owed = UUID()
-        XCTAssertTrue(write(Event.signaturesMissingKind, made, TestApp.date(2026, 11, 19, 3, 0), true), "written")
-        XCTAssertTrue(write(Event.signaturesMissingKind, owed, TestApp.date(2026, 11, 19, 3, 1), false), "written")
+        XCTAssertTrue(write(.fixed(.signaturesMissing), made, TestApp.date(2026, 11, 19, 3, 0), true), "written")
+        XCTAssertTrue(write(.fixed(.signaturesMissing), owed, TestApp.date(2026, 11, 19, 3, 1), false), "written")
         let first = try XCTUnwrap(rig.store.events.first { $0.id == made }, "the line made in this run")
         let again = try XCTUnwrap(rig.store.events.first { $0.id == owed }, "the line owed from an earlier launch")
         XCTAssertTrue(enrollment.isBound(first, to: "owner"), "its first writing: bound to the account verified now")
@@ -182,7 +182,7 @@ final class Item252RoundJ4Tests: XCTestCase {
             .appendingPathComponent(UUID().uuidString).appendingPathComponent("state.json")
         let enrollment = CloudEnrollment(file: file, authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return enrollment
     }
 
@@ -192,7 +192,7 @@ final class Item252RoundJ4Tests: XCTestCase {
             .appendingPathComponent(UUID().uuidString).appendingPathComponent("state.json")
         let first = CloudEnrollment(file: file, authenticate: { _ in true })
         let verified = await first.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return file
     }
 
@@ -214,7 +214,6 @@ final class Item252RoundJ4Tests: XCTestCase {
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           protectedDataAvailable: { true }))
         engine.sweepUploadForTesting = { _ in (.synced, nil) }   // each test clears it when it ends

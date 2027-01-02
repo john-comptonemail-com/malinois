@@ -181,7 +181,6 @@ final class Item163RecordCapsTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("MalinoisItem163Caps-\(UUID().uuidString).jpg")
         try Data([0xFF, 0xD8, 0xFF, 0xD9]).write(to: file)

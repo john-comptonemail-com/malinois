@@ -17,6 +17,7 @@
 //  missing microphone (f3f8), guards, each red under its undo mutation (astra's New A and New B).
 //
 
+import AVFoundation
 import Combine
 import XCTest
 @testable import Malinois
@@ -30,10 +31,6 @@ final class Item276ReadingsTests: XCTestCase {
     }
 
     override func tearDown() {
-        MainActor.assumeIsolated {
-            TestIsolation.letQueuedWorkLand()
-            TestIsolation.disarmTrackedEngines()
-        }
         TestIsolation.tearDown()
         super.tearDown()
     }
@@ -147,6 +144,12 @@ final class Item276ReadingsTests: XCTestCase {
         XCTAssertEqual(peaks.vision, 0, "no Vision peak")
     }
 
+    /// Vision waits a second as the Calibrated card's light goes off, and then takes the scene as its reference (the large review of 1.18, G1-2).
+    private func pastTheCardsLight(_ phone: Item265ArmingPhone) {
+        pump(until: { false }, timeout: VisionMonitor.waitAfterALight + 0.1)
+        for _ in 0...VisionMonitor.settleFrames { frame(phone, Self.scene) }
+    }
+
     /// gpt6.2-astra's second probe, turned round: Vision on through two armed sessions. In the first it reads a change;
     /// in the second, a fresh calibration and start, one unchanged frame is judged; the second session's record carries
     /// that one reading of no change and nothing of the first. Red: it carried the first session's change too.
@@ -154,14 +157,14 @@ final class Item276ReadingsTests: XCTestCase {
         let phone = phone { $0.enabledSensors = [.touch, .vision, .camera] }
         let vision = try XCTUnwrap(phone.engine.monitorForTesting(.vision) as? VisionMonitor)
         watching(phone)
-        frame(phone, Self.scene)
+        pastTheCardsLight(phone)
         frame(phone, Self.slightChange)
         XCTAssertEqual(vision.recentTrace().count, 1, "the first armed session read a change")
         XCTAssertGreaterThan(vision.recentTrace().first ?? 0, 0)
         phone.engine.disarm()
         watching(phone)
         defer { phone.engine.disarm() }
-        frame(phone, Self.scene)   // the reference: the calibration had no frame
+        pastTheCardsLight(phone)   // the reference: the calibration had no frame
         frame(phone, Self.scene)   // judged: nothing changed
         phone.engine.handleTrip(.touch)
         let touch = try XCTUnwrap(record(phone, sensors: [.touch]))
@@ -193,7 +196,7 @@ final class Item276ReadingsTests: XCTestCase {
         let motion = try XCTUnwrap(phone.engine.monitorForTesting(.motion) as? MotionMonitor)
         let vision = try XCTUnwrap(phone.engine.monitorForTesting(.vision) as? VisionMonitor)
         phone.engine.startDryRun()
-        XCTAssertTrue(pump(until: { phone.engine.dryRunReadings[.motion] != nil }, timeout: 8), "the first test is watching")
+        XCTAssertTrue(pump(until: { phone.engine.dryRunReadings[.vision] != nil }, timeout: 8), "the first test is watching")
         motion.sampleForTesting(gravity: (0, 0, -1), accel: 0.004, at: Date())   // under its bar: no trip
         XCTAssertTrue(pump(until: { phone.engine.dryRunReadings[.motion]?.value == "0.004 g" }, timeout: 2),
                       "the first test read Motion")
@@ -205,8 +208,129 @@ final class Item276ReadingsTests: XCTestCase {
         defer { phone.engine.stopDryRun() }
         XCTAssertEqual(motion.recentTrace(), [], "the second test starts from no reading")
         XCTAssertEqual(vision.recentTrace(), [], "Vision's too")
-        XCTAssertTrue(pump(until: { phone.engine.dryRunReadings[.motion] != nil }, timeout: 8), "the second test is watching")
-        XCTAssertEqual(phone.engine.dryRunReadings[.motion]?.value, "0.000 g", "its row shows nothing of the first test")
+        XCTAssertTrue(pump(until: { phone.engine.dryRunReadings[.vision] != nil }, timeout: 8), "the second test is watching")
+        XCTAssertNil(phone.engine.dryRunReadings[.motion], "its row shows nothing of the first test, nor a 0.000 g that nobody measured")
+    }
+
+    /// Recalibrate, and one frame of the new test: it is the new normal, and nothing was compared yet, so Vision's row has no result, and not the one from before that
+    /// would trip. The next frame has its own. Where no frame comes for more than five seconds the row has none either. Red: the old result, in red, until a second frame.
+    func testVisionShowsNoResultFromBeforeRecalibrate() throws {
+        let phone = phone { $0.enabledSensors = [.touch, .vision, .camera] }
+        let vision = try XCTUnwrap(phone.engine.monitorForTesting(.vision) as? VisionMonitor)
+        var uptime: TimeInterval = 1_000
+        vision.uptimeForTesting = { uptime }
+        phone.engine.startDryRun()
+        defer { phone.engine.stopDryRun() }
+        XCTAssertTrue(pump(until: { phone.engine.lastCalibration != nil }, timeout: 8), "the first test is watching")
+        frame(phone, Self.scene)
+        frame(phone, Self.handAcross)
+        XCTAssertEqual(vision.liveReading()?.hot, true, "a control: \(String(describing: vision.liveReading()))")
+        phone.engine.recalibrateDryRun()
+        XCTAssertTrue(pump(until: { phone.engine.lastCalibration != nil }, timeout: 8), "the second is watching")
+        frame(phone, Self.scene)
+        XCTAssertEqual(vision.liveReading()?.value, "-", "nothing compared yet")
+        frame(phone, Self.scene)
+        XCTAssertEqual(vision.liveReading()?.value, "0% of view changed")
+        uptime += 5
+        XCTAssertNotNil(vision.liveReading(), "five seconds without a frame")
+        uptime += 0.1
+        XCTAssertNil(vision.liveReading(), "and more")
+    }
+
+    /// A frame that Vision doesn't compare takes the last result away: after a gap in the frames, on another lens, after a light of Malinois's own, and the few that
+    /// follow each. Meanwhile the row waits, and doesn't say that Vision gets no readings, since frames come. Red: the old result, in red, under a fresh time.
+    func testAFrameThatIsNotComparedTakesTheLastResultAway() throws {
+        let phone = phone { $0.enabledSensors = [.touch, .vision, .camera] }
+        let vision = try XCTUnwrap(phone.engine.monitorForTesting(.vision) as? VisionMonitor), start = ContinuousClock.now
+        var uptime: TimeInterval = 1_000
+        vision.uptimeForTesting = { uptime }
+        phone.engine.startDryRun()
+        defer { phone.engine.stopDryRun() }
+        XCTAssertTrue(pump(until: { phone.engine.lastCalibration != nil }, timeout: 8), "a control: the test is watching")
+        phone.engine.lapseClockForTesting = { start + .seconds(60) }   // long past the first three seconds
+        frame(phone, Self.scene)
+        let row = { phone.engine.dryRunReadings[.vision] }
+        for why in ["a gap", "another lens", "a light of its own"] {
+            frame(phone, Self.scene)
+            vision.rearm()
+            frame(phone, Self.handAcross)
+            XCTAssertEqual(vision.liveReading()?.hot, true, "a control, \(why): \(String(describing: vision.liveReading()))")
+            switch why {
+            case "a gap": uptime += VisionMonitor.frameGapForResettle + 1
+            case "another lens":
+                vision.pauseForLensChange()
+                frame(phone, Self.scene)
+                XCTAssertEqual(vision.liveReading()?.value, "-", "while the lens changes")
+                vision.endLensPause()
+            default:
+                vision.lightWentOff()
+                frame(phone, Self.scene)
+                XCTAssertEqual(vision.liveReading()?.value, "-", "while it waits after the light")
+                uptime += VisionMonitor.waitAfterALight
+            }
+            for number in 0..<(why == "another lens" ? VisionMonitor.settleFrames : VisionMonitor.settleFrames + 1) {
+                frame(phone, Self.scene)
+                XCTAssertEqual(vision.liveReading()?.value, "-", "\(why), frame \(number)")
+                XCTAssertEqual(vision.liveReading()?.hot, false, "\(why), frame \(number)")
+            }
+            XCTAssertTrue(pump(until: { row()?.value == "-" }, timeout: 2), "\(why): \(String(describing: row()))")
+            XCTAssertEqual(row()?.detail, "…", "it waits, and is not silent")
+            frame(phone, Self.scene)
+            XCTAssertEqual(vision.liveReading()?.value, "0% of view changed", "\(why): the first that is compared")
+        }
+        uptime += VisionMonitor.frameGapForResettle + 1
+        XCTAssertTrue(pump(until: { row()?.detail == "Vision gets no readings, so it can't trip." }, timeout: 2), "none comes: \(String(describing: row()))")
+    }
+
+    /// The sentence at the top holds whichever tripwires are on: it asks for no noise, since Sound is off in a new install and nothing there would hear it. Sound's own row
+    /// asks for a clap or a word (the first look at 1.18's pictures, 02). Red: "make noise".
+    func testTheTopAsksForNoNoise() throws {
+        for sensors in [Set<SensorType>([.touch, .motion]), [.touch, .audio]] {
+            let phone = phone { $0.enabledSensors = sensors }
+            defer { phone.engine.stopDryRun() }
+            let shown = try shownOnScreen(DryRunView().environmentObject(phone.engine).environmentObject(phone.settings), in: CGSize(width: 402, height: 2_000)).shown
+            XCTAssertTrue(shown.contains("Move or tap the phone to see each sensor react. Nothing is recorded and no events are logged."), "\(sensors): \(shown)")
+            XCTAssertFalse(shown.contains { $0.contains("noise") }, "\(sensors): \(shown)")
+            XCTAssertEqual(shown.contains("Clap or speak close to the phone."), sensors.contains(.audio), "\(sensors): \(shown)")
+        }
+    }
+
+    /// Vision is on and Camera is off: its row says so in Settings' words from the start, and asks nobody to wave. With both on it has its hint, and with Vision off there is
+    /// no row. Red: a dash and the hint, for as long as the test ran.
+    func testVisionsRowSaysThatCameraIsOff() throws {
+        let says = "Camera is off, so Vision won't monitor. Turn Camera on in Capture."
+        for (sensors, told, asked) in [(Set<SensorType>([.touch, .vision]), true, false), ([.touch, .vision, .camera], false, true), ([.touch], false, false)] {
+            let phone = phone { $0.enabledSensors = sensors }
+            defer { phone.engine.stopDryRun() }
+            let shown = try shownOnScreen(DryRunView().environmentObject(phone.engine).environmentObject(phone.settings), in: CGSize(width: 402, height: 2_000)).shown
+            XCTAssertEqual(shown.contains(says), told, "\(sensors): \(shown)")
+            XCTAssertEqual(shown.contains(SensorType.vision.testHint), asked, "\(sensors): \(shown)")
+        }
+    }
+
+    /// Vision and Camera are on and iOS keeps the camera from Malinois, or Battery mode is Battery saver: Vision's row says that in Settings' words, and doesn't ask
+    /// for a charger or a wave (1.18's large review, G3-3). On Auto without a charger it says as before that no picture comes, and why. Red: "No frames", for all of them.
+    func testVisionsRowSaysWhyTheCameraGivesNoPicture() throws {
+        let refused = "Malinois isn't allowed to use the camera, so Vision won't monitor."
+        let neverAsked = "Camera access hasn't been allowed yet, so Vision won't monitor. Malinois asks for it at an ARM tap that needs it, with Guided Access off."
+        let saver = "Battery mode is Battery saver, so Vision won't monitor. Choose Auto or Instant in Capture."
+        let cases: [(what: String, video: AVAuthorizationStatus, mode: CameraReadiness, says: String?)] = [
+            ("refused", .denied, .auto, refused), ("not allowed to anybody", .restricted, .instant, refused), ("never asked", .notDetermined, .auto, neverAsked),
+            ("Battery saver", .authorized, .batterySaver, saver), ("Auto without a charger", .authorized, .auto, nil)
+        ]
+        for (what, video, mode, says) in cases {
+            let phone = phone { $0.enabledSensors = [.touch, .vision, .camera]; $0.cameraReadiness = mode }
+            phone.camera.videoPermission = video
+            phone.camera.visionTapActive = nil
+            phone.engine.chargingForTesting = false
+            defer { phone.engine.stopDryRun() }
+            phone.engine.startDryRun()
+            XCTAssertTrue(pump(until: { phone.engine.dryRunReadings[.vision]?.value == "No frames" }, timeout: 8), "\(what): no picture comes - a control")
+            let shown = try shownOnScreen(DryRunView().environmentObject(phone.engine).environmentObject(phone.settings), in: CGSize(width: 402, height: 2_000)).shown
+            for words in [refused, neverAsked, saver] { XCTAssertEqual(shown.contains(words), words == says, "\(what): \(words): \(shown)") }
+            XCTAssertEqual(shown.contains("needs the camera warm - plugged in (Auto) or Instant mode"), says == nil, "\(what): \(shown)")
+            XCTAssertEqual(shown.contains(SensorType.vision.testHint), says == nil, "\(what): \(shown)")
+        }
     }
 
     /// A tripwire off for the armed session gives its records nothing, whatever its monitor holds: here a reading
@@ -381,7 +505,7 @@ final class Item276ReadingsTests: XCTestCase {
         _ = fresh.evaluate(Self.smallChange, tripFraction: 0.05)
         XCTAssertGreaterThan(fresh.trace.first ?? 0, 0.04, "a fresh detector reads the change")
         XCTAssertEqual(vision.recentTrace(), [])
-        frame(phone, Self.scene)
+        pastTheCardsLight(phone)
         frame(phone, Self.smallChange)
         phone.engine.handleTrip(.touch)
         let touch = try XCTUnwrap(record(phone, sensors: [.touch]))
@@ -404,8 +528,7 @@ final class Item276ReadingsTests: XCTestCase {
             let warmUps = phone.camera.warmUps.count
             phone.engine.handleBatteryStateChange(charging: true)
             XCTAssertTrue(pump(until: { phone.camera.warmUps.count > warmUps }, timeout: 1), "plugged in: the camera warms")
-            pump(until: { false }, timeout: 0.1)
-            frame(phone, Self.scene)
+            pastTheCardsLight(phone)
             frame(phone, Self.changeOf64)
             let read = vision.recentTrace()
             XCTAssertTrue(pump(until: { !phone.engine.tripResponder.isHandlingTrigger }, timeout: 2))

@@ -15,31 +15,48 @@ import UserNotifications
 
 extension MonitoringCloudCoordinator {
 
-    /// Stamped only on an honestly-clean purge (the pre-R3-9 single stamp lives on as the
+    /// Stamped only on an honestly-clean purge (the single stamp of earlier versions lives on as the
     /// success key, so existing devices carry their cadence over without a re-purge storm).
     private static let cloudRetentionLastRunKey = "com.malinois.cloudRetention.lastRun"
 
-    /// Stamped before every attempt — the short-backoff half of the R3-9 cadence.
+    /// Stamped before every attempt — the short-backoff half of the purge's cadence.
     private static let cloudRetentionLastAttemptKey = "com.malinois.cloudRetention.lastAttempt"
 
-    /// When the last automatic clean-up failed, until one goes through (item 278, full-116).
+    /// When the last automatic clean-up failed, until one goes through.
     private static let cloudRetentionLastFailureKey = "com.malinois.cloudRetention.lastFailure"
     static var automaticCleanUpFailedAt: Date? { UserDefaults.standard.object(forKey: cloudRetentionLastFailureKey) as? Date }
 
     /// Pure (unit-tested): the automatic purge runs at most about daily on SUCCESS, and a
-    /// failed attempt retries after a short backoff instead of waiting the full day (R3-9)
+    /// failed attempt retries after a short backoff instead of waiting the full day
     /// — but never a hot loop: every attempt, failed included, backs off at least an hour. A saved time later than now
     /// (the clock moved back, or a damaged or edited store) is no recent run, as in the test alert's rule: the purge is
-    /// due, and its stamps replace it (f6q1).
+    /// due, and its stamps replace it.
     nonisolated static func autoPurgeDue(lastSuccess: Date?, lastAttempt: Date?, now: Date) -> Bool {
         if let elapsed = lastSuccess.map({ now.timeIntervalSince($0) }), elapsed >= 0 && elapsed < 20 * 3600 { return false }
         if let elapsed = lastAttempt.map({ now.timeIntervalSince($0) }), elapsed >= 0 && elapsed < 3600 { return false }
         return true
     }
 
+    /// When a pass last found no photo or clip to delete, and for which period.
+    nonisolated static let nothingWasThereKey = "com.malinois.retention.nothingWasThere"
+
+    /// Whether a pass for `months` found nothing to delete within the last week, less the hours by which a daily pass may come early. A time later than now,
+    /// after a clock set back, is no look.
+    nonisolated static func nothingWasThere(for months: Int, now: Date) -> Bool {
+        guard let last = UserDefaults.standard.dictionary(forKey: nothingWasThereKey), last["months"] as? Int == months,
+              let at = last["at"] as? Date else { return false }
+        let since = now.timeIntervalSince(at)
+        return since >= 0 && since < (7 * 24 - 4) * 3600
+    }
+
+    private static func noteWhetherAnythingWasThere(_ result: CloudExfiltrator.CloudPurgeResult, for months: Int) {
+        guard !result.failed, !result.stopped, result.eventsDeleted == 0 else { return UserDefaults.standard.removeObject(forKey: nothingWasThereKey) }
+        UserDefaults.standard.set(["months": months, "at": Date()] as [String: Any], forKey: nothingWasThereKey)
+    }
+
     /// The most watches one retention pass hands over for trimming: a year of nightly watches is
     /// hundreds, and each is a fetch and a delete, so a first pass works through them over a few
-    /// days (item 52's follow-up 2).
+    /// days.
     nonisolated static let beatTrimSessionsPerPass = 50
 
     /// The watches waiting for their trails to be trimmed, shared with log migration.
@@ -49,7 +66,7 @@ extension MonitoringCloudCoordinator {
         BeatSessionRegistry.save(sessions)
     }
 
-    /// A Pro watch going live joins the list (a free watch never beats, so it never does), after
+    /// A watch going live joins the list, after
     /// the log's own arm records if they were never added.
     func registerBeatSession(_ session: BeatSession) {
         seedBeatSessionsIfNeeded()
@@ -76,39 +93,37 @@ extension MonitoringCloudCoordinator {
 
     /// Rebuilds the account bindings, once the complete log is readable, when their file is missing (a restore from a
     /// device backup, which leaves it out, or an update from before 1.5.1): every restored first-hand record held, its
-    /// upload history noted as unknown (item 166's codex-29), and other devices' copies left for the next fetch to bind
-    /// (`CloudEnrollment.holdRestoredEvents`; codex-7 on 1.8.2, twice; the owner's ruling (a), hold rather than guess).
-    /// Then the bindings no record needs any longer go (item 153's MAL-08). Moved here from MonitoringEngine.swift, which
-    /// sits at the lint size limit.
+    /// upload history noted as unknown, and other devices' copies left for the next fetch to bind
+    /// (`CloudEnrollment.holdRestoredEvents`: hold rather than guess).
+    /// Then the bindings no record needs any longer go. Moved here from MonitoringEngine.swift, which
+    /// sat at the lint size limit.
     /// Where an earlier start had kept that file (`bindingsFileKeptKey`), a restore put this log back, and an entry says what may be
-    /// missing from it (BACKLOG 290's number 31): only once the rebuild is saved, or it came again at every return.
+    /// missing from it: only once the rebuild is saved, or it came again at every return.
     func seedCloudOwnershipIfReadable() {
         guard eventStore.hasReadTheLog else { return }
         let newestRestored = cloud.enrollment.holdRestoredEvents(eventStore.events)
         let keptBefore = UserDefaults.standard.bool(forKey: Self.bindingsFileKeptKey)
-        if keptBefore, let newestRestored, let news = Event.LogNews.fromABackup(newest: newestRestored) { logStateChange(news.kind) }
+        if keptBefore, let newestRestored, let news = Event.LogNews.fromABackup(newest: newestRestored) { logStateChange(.news(news)) }
         if !keptBefore { UserDefaults.standard.set(true, forKey: Self.bindingsFileKeptKey) }
         pruneCloudBindingsIfReadable()
     }
 
-    /// That a start of 1.17 or later has kept the bindings' file: in the preferences, which the iPhone's backup keeps, where it leaves
-    /// that file out. So a backup made by an earlier version is not told from an update.
+    /// That a start of 1.17 or later has kept the bindings' file. So a restore isn't always told from an update (ADR 0076).
     private static let bindingsFileKeptKey = "com.malinois.recovery.bindingsFileKept"
 
-    /// Prunes the account bindings no record needs any longer (item 153's MAL-08), once the complete log is read: a log
+    /// Prunes the account bindings no record needs any longer, once the complete log is read: a log
     /// not read from disk reads as empty, and pruning from it would drop every binding. Kept: the log's records,
     /// uploads under way, the bindings work still uses (`bindingsInUse`: fact pushes waiting their turn, and a response
     /// or capture from its record's registration until its upload ends, since a record can leave a full log during its
-    /// capture; Codex's codex-6, twice), the live flood's record (the engine still pushes it after its row has left a
+    /// capture), the live flood's record (the engine still pushes it after its row has left a
     /// full log), the event limit's removals whose unsynced-removal marker has not read them yet, or whose report is
-    /// still owed (item 114, round j2; the marker's rule reads their bindings), the Pro armed sessions whose heartbeat
+    /// still owed (the marker's rule reads their bindings), the armed sessions whose heartbeat
     /// trails iCloud may still have, the live armed session, and the records still owed a writing, whose next writing
     /// goes only where their binding says the first went (ADR 0098: a Delete's note, a signer's line owed, a settings
     /// reset's record owed). None is pruned before the evidence signer has named the lines it owes. Asked at the launch
     /// and at each foreground (`seedCloudOwnershipIfReadable`), when the signer first names its lines
     /// (`EventStore.onSignerNamedItsLines`), and at the end of the unlock's wait (`theReadingsWaitEnded`), so it runs once
-    /// the log is read and the lines named, whichever comes second, with no foreground needed (item 252's round j4:
-    /// gemini-4-neon-j.1, gpt6.2-astra-j.2).
+    /// the log is read and the lines named, whichever comes second, with no foreground needed.
     func pruneCloudBindingsIfReadable() {
         // Not before the evidence signer has named the lines it owes, whose bindings their next writing reads (ADR 0098's
         // decision 5): it names them once it has read its own file and the Keychain's list of its keys, and dealt with the
@@ -118,10 +133,11 @@ extension MonitoringCloudCoordinator {
         var keeping = Set(eventStore.events.map(\.id)).union(eventStore.uploadsUnderWay)
         keeping.formUnion(eventStore.idsOwedAWriting)
         if let reset = settings.pendingResetID { keeping.insert(reset) }   // a settings reset's record still owed
+        if let cleanUp = CleanUpOwed.noted { keeping.insert(cleanUp.id) }   // and a clean-up's entry
         keeping.formUnion(bindingsInUse.keys)
         if let liveFloodAnchorID { keeping.insert(liveFloodAnchorID) }
         keeping.formUnion(eventStore.removalsAwaitingReport)
-        keeping.formUnion(eventStore.recordsNamedByReportsOwed)   // their report owed's next run reads them (round j2)
+        keeping.formUnion(eventStore.recordsNamedByReportsOwed)   // their report owed's next run reads them
         keeping.formUnion(Self.beatSessions().map(\.id))
         if let heartbeatSession { keeping.insert(heartbeatSession) }
         let pruned = cloud.enrollment.pruneBindings(keeping: keeping)
@@ -171,15 +187,14 @@ extension MonitoringCloudCoordinator {
 
     /// Enforces the automatic cloud-retention policy, quietly and at most daily, on the period the log last recorded
     /// (ADR 0114): Settings' close or an arm records a period picked, and with no readable record it deletes nothing.
-    /// Only the auto modes delete anything here — Manual deletes solely through the owner's explicit Settings action,
-    /// and Keep-forever never deletes at all. Pro-gated like every cloud path, and never run while the settings wait
+    /// Only a period deletes anything here; the owner's own "Free up iCloud space…" is another action. Never run while the settings wait
     /// for the unlock, the defaults not being the owner's policy; device dates schedule attempts and shortlist sessions,
     /// but each deleting call derives the policy and 30-day floor from CloudKit system timestamps. What it deletes:
     /// full-resolution media past the setting, and the per-beat trails of this phone's armed sessions whose last beat is
     /// past it, each keeping its latest beat. Its first deletion of a full file under a period on this iPhone writes one
     /// entry (`noteAutomaticDeletion`).
     func enforceCloudRetentionIfDue() async {
-        guard entitlements.proActive, !settings.awaitingUnlock,   // the defaults are not the owner's policy (ADR 0055)
+        guard !settings.awaitingUnlock,   // the defaults are not the owner's policy (ADR 0055)
               let months = MonitoringEngine.recordedProtection()?.cloudRetention?.autoMonths else { return }
         let defaults = UserDefaults.standard
         let lastSuccess = defaults.object(forKey: Self.cloudRetentionLastRunKey) as? Date
@@ -187,20 +202,26 @@ extension MonitoringCloudCoordinator {
         guard Self.autoPurgeDue(lastSuccess: lastSuccess, lastAttempt: lastAttempt,
                                 now: Date()) else { return }
         // The attempt is stamped BEFORE the purge — a crash mid-purge must not hot-loop —
-        // and success only on an honestly-clean result (R3-3 made `failed` trustworthy:
+        // and success only on an honestly-clean result (`failed` can be trusted:
         // a walk that couldn't read every record now reports failure, so the retry it
         // earns actually happens on the shorter cadence).
         defaults.set(Date(), forKey: Self.cloudRetentionLastAttemptKey)
         let cutoff = CloudExfiltrator.purgeCutoff(monthsOld: months, now: Date())
-        // Asked again before every batch of deletions (item 169's codex-2): a period changed while the pass waits on
+        // Asked again before every batch of deletions: a period changed while the pass waits on
         // iCloud stops what it has not sent, and the next pass follows the one recorded.
         let wanted: @MainActor () -> Bool = { [weak self] in self?.automaticRetentionWants(months: months) ?? false }
-        let result = await cloud.purgeFullMedia(monthsOld: months, stillWanted: wanted)
+        // Nothing was there to delete at the last look: the next through all old events' photos comes after a week, or at once with another period.
+        // Old signs of life go daily all the same.
+        var result = CloudExfiltrator.CloudPurgeResult(eventsExamined: 0, recordsDeleted: 0, failed: false)
+        if !Self.nothingWasThere(for: months, now: Date()) {
+            result = await cloud.purgeFullMedia(monthsOld: months, stillWanted: wanted)
+            Self.noteWhetherAnythingWasThere(result, for: months)
+        }
         if !result.failed, !result.stopped {   // a stopped pass is tried again as soon as a failed one
             defaults.set(Date(), forKey: Self.cloudRetentionLastRunKey)
             defaults.removeObject(forKey: Self.cloudRetentionLastFailureKey)
         }
-        if result.failed { defaults.set(Date(), forKey: Self.cloudRetentionLastFailureKey) }   // Settings says so (full-116)
+        if result.failed { defaults.set(Date(), forKey: Self.cloudRetentionLastFailureKey) }   // Settings says so
         noteAutomaticDeletion(months: months, result)
         guard wanted() else { return }
         await trimOldBeatTrails(olderThan: cutoff, monthsOld: months, stillWanted: wanted)   // its progress is per watch

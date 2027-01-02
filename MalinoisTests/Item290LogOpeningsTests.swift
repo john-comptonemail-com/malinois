@@ -75,7 +75,7 @@ final class Item290LogOpeningsTests: XCTestCase {
     }
 
     private func assertTime(_ last: LogOpenings.LastOpening?, _ expected: Date, _ what: String, line: UInt = #line) {
-        guard case .at(let time) = last else { return XCTFail("\(what): \(String(describing: last))", line: line) }
+        guard case .at(let time, _) = last else { return XCTFail("\(what): \(String(describing: last))", line: line) }
         XCTAssertEqual(time.timeIntervalSince(expected), 0, accuracy: 1, what, line: line)
     }
 
@@ -121,6 +121,27 @@ final class Item290LogOpeningsTests: XCTestCase {
             } else {
                 assertTime(last, night, "set by \(hours) hours")
             }
+        }
+    }
+
+    /// Home asks whether the log may have been opened since a disarm. After such an opening its time is not known, so it may; it was given the clock's wrong time, by
+    /// which the disarm came later. With the clock left alone the time answers. Red: the wrong time.
+    func testAnOpeningWhoseTimeIsNotKnownMayHaveBeenSince() {
+        for hours in [-5.0, 0] {
+            let clocks = Clocks()
+            var store = launch(clocks)
+            visit(store)
+            clocks.pass(7)
+            let before = clocks.wall
+            clocks.pass(1)
+            clocks.set(by: hours)
+            visit(store)
+            clocks.set(by: -hours)
+            clocks.pass(1)
+            let after = clocks.wall
+            store = launch(clocks)
+            XCTAssertTrue(store.openings.mayHaveBeenOpened(since: before), "set by \(hours) hours")
+            XCTAssertEqual(store.openings.mayHaveBeenOpened(since: after), hours != 0, "since the opening, set by \(hours) hours")
         }
     }
 
@@ -299,6 +320,93 @@ final class Item290LogOpeningsTests: XCTestCase {
         XCTAssertEqual(visit(launch(clocks)), .notKnown)
     }
 
+    // MARK: - For how long it was open
+
+    private func openFor(_ last: LogOpenings.LastOpening?) -> TimeInterval? {
+        guard case .at(_, let openFor) = last else { return nil }
+        return openFor
+    }
+
+    private func post(_ notice: Notification.Name) { NotificationCenter.default.post(name: notice, object: nil) }
+
+    /// A quarter of an hour in the log, whoever closed it: the next visit has it, in the same run and after a launch, and whatever was done to the clock meanwhile.
+    /// Red: the time alone.
+    func testTheNextVisitKnowsForHowLongTheLogWasOpen() {
+        let clocks = Clocks()
+        for (relaunch, moved) in [(false, 0.0), (true, 0), (false, -3)] {
+            var store = launch(clocks)
+            store.markAllSeen(opening: true)
+            clocks.pass(0.125)
+            clocks.set(by: moved)
+            clocks.pass(0.125)
+            store.theLogCloses()
+            clocks.set(by: -moved)
+            clocks.pass(8)
+            if relaunch { store = launch(clocks) }
+            XCTAssertEqual(openFor(visit(store)) ?? -1, 900, accuracy: 1, "relaunched: \(relaunch), moved: \(moved)")
+        }
+    }
+
+    /// Malinois swiped away in the app switcher with the log open: it left the front first, and the length until then is there. Back in front, the visit goes on, and a
+    /// stop from there leaves none: a length that is too short would be false. Red: the time alone.
+    func testLeavingTheFrontKeepsTheLengthAndComingBackTakesItOut() {
+        let clocks = Clocks()
+        for back in [false, true] {
+            let store = launch(clocks)
+            store.markAllSeen(opening: true)
+            let at = clocks.wall
+            clocks.pass(0.25)
+            post(UIApplication.willResignActiveNotification)
+            if back { post(UIApplication.didBecomeActiveNotification) }
+            clocks.pass(8)
+            let last = visit(launch(clocks))   // stopped with the log open
+            assertTime(last, at, "its time, back: \(back)")
+            if back { XCTAssertNil(openFor(last)) } else { XCTAssertEqual(openFor(last) ?? -1, 900, accuracy: 1) }
+        }
+    }
+
+    /// Off the screen the log closes, and what the clocks do from then on is no reading. A guard.
+    func testAfterTheCloseNothingIsAdded() {
+        let clocks = Clocks(), store = launch(clocks)
+        store.markAllSeen(opening: true)
+        clocks.pass(0.25)
+        store.theLogCloses()
+        clocks.pass(3)
+        post(UIApplication.didBecomeActiveNotification)
+        post(UIApplication.willResignActiveNotification)
+        store.theLogCloses()
+        XCTAssertEqual(openFor(visit(launch(clocks))) ?? -1, 900, accuracy: 1)
+    }
+
+    /// The length is no opening: the count stays, and a file that can't be written keeps the opening's time. A guard.
+    func testTheLengthCountsNoOpeningAndLosesNoTime() throws {
+        let clocks = Clocks(), store = launch(clocks)
+        store.markAllSeen(opening: true)
+        let at = clocks.wall, count = UserDefaults.standard.integer(forKey: LogOpenings.countKey)
+        clocks.pass(0.25)
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder().path)
+        store.theLogCloses()
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder().path)
+        XCTAssertEqual(UserDefaults.standard.integer(forKey: LogOpenings.countKey), count)
+        let last = visit(launch(clocks))
+        assertTime(last, at, "its time is still there")
+        XCTAssertNil(openFor(last))
+    }
+
+    /// A file of 1.17, without a length, still gives its time. A guard.
+    func testAFileOfAnEarlierVersionGivesItsTime() throws {
+        let clocks = Clocks(), store = launch(clocks)
+        visit(store)
+        let at = clocks.wall
+        var kept = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file())) as? [String: Any])
+        kept["openFor"] = nil
+        try JSONSerialization.data(withJSONObject: kept).write(to: file())
+        clocks.pass(8)
+        let last = visit(launch(clocks))
+        assertTime(last, at, "1.17's")
+        XCTAssertNil(openFor(last))
+    }
+
     // MARK: - What nobody had seen
 
     /// By the seen mark, status entries and other devices' among them, whatever their dates; and a visit whose end was missed, Malinois
@@ -365,14 +473,16 @@ final class Item290LogOpeningsTests: XCTestCase {
         XCTAssertEqual(store.openings.visit?.unreadDropped, false, "the header has said so")
     }
 
-    /// Other devices' entries have a budget of their own and are in iCloud: that one drops out here is not told. A guard.
-    func testAnotherDevicesEntryThatDropsOutIsNotToldOf() {
+    /// What one read of iCloud brings and the limit takes at once never stood in the log, so it is not told. A guard; one that stood there is told since 1.18
+    /// (Item290OtherDevicesPlacesTests).
+    func testAnotherDevicesEntryThatComesAndGoesInOneReadIsNotToldOf() {
         let store = launch(Clocks())
         store.completeRestore()
         store.mergeFromCloud((0...EventStore.maxMirroredAuditEvents).map { entry("disarmed", from: "iPad", Double($0)) })
         XCTAssertEqual(store.events.count, EventStore.maxMirroredAuditEvents, "a control: the limit took one")
         visit(store)
         XCTAssertEqual(store.openings.visit?.unreadDropped ?? false, false)
+        XCTAssertEqual(store.openings.visit?.unreadCopiesDropped ?? false, false)
     }
 
     /// A launch trims a log that is over its limit before it reads what was seen: what goes is judged once that is known. Red: never said.

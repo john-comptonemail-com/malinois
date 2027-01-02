@@ -1,6 +1,7 @@
 # ADR 0124: The Event Log's header says when it was last opened, and a time that was not kept is "Unknown"
 
-- **Status:** accepted (the developer, 2026-12-23; BACKLOG 290)
+- **Status:** accepted (the developer, 2026-12-23; BACKLOG 290). Decision 5 widened by ADR 0133 (1.18): the row speaks for other devices'
+  unread entries too
 - **Date:** 2026-12-23
 
 ## Context
@@ -15,7 +16,8 @@ had come since; the developer had it made a short table, with the total in a col
 ## Decision
 
 1. **Above the entries, and scrolling with them, the log says when it was last opened, what came since then, and how many entries it has and
-   since when.** The opening is the one before this one. The first visit after the update has the total alone; an empty log has no header.
+   since when.** The opening is the one before this one. The first visit after the update has the total alone; an empty log has no header. Since 1.18 the header says "entries" where it said "status", since "3 status" did not say what it
+   counts. Since 1.18 it also says for how long the log was open, from the opening to the close, or to the moment at which Malinois left the front; a forced restart with the log open in front leaves no length, and a visit of less than a minute is given none.
 2. **An opening is noted when the PIN, or the unlock, opens the log, before anything is shown,** also while the log itself cannot be read or
    saved. Its time is kept on this device, beside the seen mark and with its protection.
 3. **A time that could not be kept or read, or that a change of the iPhone's clock puts in doubt, shows as "Unknown".** An older time never
@@ -24,6 +26,9 @@ had come since; the developer had it made a short table, with the total in a col
    starts; that an opening lies before the iPhone's last start proves nothing, since that start moves with the clock.
 4. **"Since then" goes by what nobody had seen, not by dates,** and counts what comes while the log is open. Entries of other devices count;
    history that a restore brings does not. Events and status entries are told apart as the log's limits tell them apart.
+   Amended 2026-12-30 (1.18, BACKLOG 290): where a part of the log could not be read as it opened, it says "Unknown" where it would say
+   "Nothing"; and "Nothing on this device" where a read of iCloud brought another device's entry that nobody has seen and that had no place
+   in a full log. A journal that could not be read in full has its line in the log too, for that visit.
 5. **An orange row, "Log full" and "Unread entries dropped out", stands only when the limit on the log's length took entries of this phone's
    own that nobody had read.** A log that is merely full says nothing. The row outlasts a restart and goes once a visit has shown it.
 6. **It is the Event Log's alone:** Malinois puts nothing of it on Home, in an alert, in iCloud or in a share.

@@ -25,15 +25,13 @@ final class Item155PasscodeLineTests: XCTestCase {
         super.tearDown()
     }
 
-    private func engine() -> (MonitoringEngine, AppSettings, ProEntitlements) {
+    private func engine() -> (MonitoringEngine, AppSettings) {
         let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
-        let entitlements = ProEntitlements(resolvedAs: .free)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return (engine, settings, entitlements)
+        return (engine, settings)
     }
 
     /// Only iOS's "no passcode is set" counts: a check that runs, or one that cannot for another reason (Face ID locked
@@ -61,13 +59,12 @@ final class Item155PasscodeLineTests: XCTestCase {
     /// The arming screen shows the line on a phone without a passcode, and not on one with.
     func testTheArmingScreenShowsTheLineOnlyWithoutAPasscode() throws {
         for missing in [true, false] {
-            let (engine, settings, entitlements) = engine()
+            let (engine, settings) = engine()
             engine.devicePasscodeMissingForTesting = missing
             engine.beginArming()
             XCTAssertEqual(engine.state, .guidedAccessCheck)
             let shown = try shownOnScreen(ArmingView()
                 .environmentObject(engine)
-                .environmentObject(entitlements)
                 .environmentObject(settings)).shown
             XCTAssertEqual(shown.contains(BiometricKind.current.noPasscodeWarning), missing,
                            "without a passcode: \(missing); shown: \(shown)")
@@ -78,7 +75,7 @@ final class Item155PasscodeLineTests: XCTestCase {
     /// Back on the arming screen from Settings with a passcode set, the line goes: the check runs again when the app
     /// is active again, there.
     func testTheCheckRunsAgainWhenTheAppIsBackOnTheArmingScreen() {
-        let (engine, _, _) = engine()
+        let (engine, _) = engine()
         engine.devicePasscodeMissingForTesting = true
         engine.beginArming()
         engine.refreshDevicePasscode()

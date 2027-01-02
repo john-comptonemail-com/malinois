@@ -168,8 +168,15 @@ One of Home's pulls runs at a time. A pull asked for meanwhile is owed and made 
   - the list in the Event Log, behind the PIN: Claude's recommendation for round n, and option (b) after the look at
     round o;
   - a pull on a timer, for what each pull downloads;
-  - an alert after a silence: ADR 0020's decision 5. Its measurement for 1.15 failed (2026-12-02), so it goes to
-    1.16, redesigned (BACKLOG item 265);
+  - an alert after a silence: ADR 0020's decision 5. Its measurement for 1.15 failed (2026-12-02), so it was to come in
+    1.16, redesigned (BACKLOG item 265). **Not built, and not planned any more (the developer, 2026-12-28):** the usual cause
+    of a silence is an empty battery, and an iPhone that is off shows nobody anything without its passcode. Back at the
+    phone, the Event Log normally says that monitoring stopped, and after a restart when the iPhone started again. Measured
+    for 1.15: a locked iPhone in Low Power Mode was woken for none of 142 heartbeats in a night, so it would have reported a
+    silence that was none, and a false alarm is worse than none. A server of our own could watch for a silence, and would
+    end the promise that an owner's data goes to their own iCloud alone. The first reason is the developer's; Claude had wanted to keep
+    the alert for a later release. What stays: Home on the owner's other devices says when each armed iPhone was last heard from, and its
+    battery;
   - the watch: ADR 0042;
   - ending a row on "reinstalled" (above);
   - a device told apart by an identifier of its own: records carry only a name, and a new field is a schema step.

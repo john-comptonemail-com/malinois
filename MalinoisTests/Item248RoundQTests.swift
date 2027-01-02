@@ -40,7 +40,7 @@ final class Item248RoundQTests: XCTestCase {
     /// words), not "Checking iCloud", which claims a read that is not happening; online again, it reads. Red: it said
     /// "Checking iCloud" for the whole outage.
     func testAnOfflineRowWithNoAnswerSaysICloudCouldNotBeChecked() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         // Home's pulls answered whole after a pause: on the simulator's own route a pull asked again and again would
         // never suspend, and this test would hang where it should fail (round r).
         await settle(rig)
@@ -88,7 +88,7 @@ final class Item248RoundQTests: XCTestCase {
     /// A reconnect while one of Home's pulls runs makes one more attempt once that pull ends incomplete, rather than
     /// waiting for Home's next request; one more and no more. Red: the second attempt waited.
     func testAReconnectWhileAPullRunsMakesOneMoreAttemptWhenItEndsIncomplete() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         let hold = Hold()
         defer { hold.open = true }
@@ -118,7 +118,7 @@ final class Item248RoundQTests: XCTestCase {
     /// A connection that comes back while a Home pull runs owes nothing when that pull ran to the end (the subagent's look
     /// at round q, Q.2: a needless full pull). Red: one more pull followed.
     func testAReconnectDuringAPullThatRanToTheEndMakesNoOtherAttempt() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         let hold = Hold()
         defer { hold.open = true }
@@ -145,7 +145,7 @@ final class Item248RoundQTests: XCTestCase {
     /// Guard (round r, GPT-6-q.4): when the attempt a reconnect added fails too, as under a lasting iCloud error, no
     /// third follows at once: the pull is owed, and the connection's next return makes it, once.
     func testARetryAfterAReconnectThatFailsTooIsTheLastUntilTheNextReturn() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         let hold = Hold()
         let mended = Hold()   // open: iCloud's error is over, and a pull runs to the end
@@ -187,7 +187,7 @@ final class Item248RoundQTests: XCTestCase {
     /// its last answer, its time and battery. Red: the row lost them for "Could not check iCloud".
     func testAReadThatFailsAsTheConnectionDropsKeepsTheLastAnswer() async throws {
         Heartbeat.otherDevicesReadIntervalForTesting = 0.2
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         rig.store.merge([mirrored("armed", from: "Office iPad", at: 100)])
         var asked = 0
         let connectivity = rig.engine.connectivity
@@ -211,7 +211,7 @@ final class Item248RoundQTests: XCTestCase {
     /// Once a read sees the connection gone, the round reads no other device until the connection returns (ADR 0107's
     /// decision 4; the subagent's look at round q). Red: the next device was read offline.
     func testNothingIsReadOfflineOnceAReadSeesTheDrop() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         rig.store.merge([mirrored("armed", from: "Office iPad", at: 100), mirrored("armed", from: "Hall iPhone", at: 200)])
         var asked = 0
         let connectivity = rig.engine.connectivity
@@ -233,7 +233,7 @@ final class Item248RoundQTests: XCTestCase {
     /// subagent's R.1): a row with no answer says the same words offline, so the connection is pinned online, the read
     /// is counted, and while it is held the row says "Checking iCloud", so the words come from its answer.
     func testAReadThatFailsWhileOnlineSaysICloudCouldNotBeChecked() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         rig.engine.connectivity.simulateForTesting(online: true)
         let arm = mirrored("armed", from: "Office iPad", at: 100)
         rig.store.merge([arm])
@@ -264,18 +264,16 @@ final class Item248RoundQTests: XCTestCase {
         let store: EventStore
         let settings: AppSettings
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
     }
 
-    private func makeRig(_ status: ProEntitlements.Status) -> Rig {
+    private func makeRig() -> Rig {
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements(resolvedAs: status)
         let cloud = CloudExfiltrator()
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return Rig(engine: engine, store: store, settings: settings, cloud: cloud, entitlements: entitlements)
+        return Rig(engine: engine, store: store, settings: settings, cloud: cloud)
     }
 
     /// Gives the engine's own launch work, its launch pull among it, 300 ms to end before a test counts Home's pulls.
@@ -291,7 +289,7 @@ final class Item248RoundQTests: XCTestCase {
     private func home(_ rig: Rig) -> some View {
         HomeView()
             .environmentObject(rig.engine).environmentObject(rig.settings).environmentObject(rig.cloud)
-            .environmentObject(rig.store).environmentObject(rig.entitlements)
+            .environmentObject(rig.store)
     }
 
     /// A record mirrored from another device, `seconds` into a fixed day.

@@ -22,7 +22,7 @@ final class ConnectivityMonitor: ObservableObject {
     /// True while any usable network path exists.
     @Published private(set) var isOnline = true
 
-    /// The snapshot-safe reading (R1-L2): connectivity that has actually been OBSERVED.
+    /// The snapshot-safe reading: connectivity that has actually been OBSERVED.
     /// `isOnline` deliberately defaults optimistic for live behavior, but an arm-time
     /// snapshot taken before NWPath's first report (the crash-recovery re-arm at launch is
     /// the realistic window) must read offline — otherwise an offline arm records "had a
@@ -43,7 +43,7 @@ final class ConnectivityMonitor: ObservableObject {
     private var started = false
 
     #if DEBUG
-    /// Test seam (item 77): once a test has spoken, the monitor reports what the test says and
+    /// Test seam: once a test has spoken, the monitor reports what the test says and
     /// ignores NWPath — the simulator's path never drops, and the jamming canary's behavior
     /// around a loss is exactly what the tests pin. Debug-only, like the engine's other seams.
     private var simulatedForTesting = false

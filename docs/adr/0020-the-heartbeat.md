@@ -9,6 +9,10 @@
   (`CloudExfiltrator.awaitedPriority`), and so does everything else the owner or an armed session waits for: the ARM tap's
   check, the alerts' setup and removal, the test alert, and every read. iCloud's clean-up of old photos, clips and heartbeats
   stays below it. Not measured on an iPhone, so the documents go on advising against Low Power Mode (the developer, 2026-12-22).
+- **Amended 2026-12-28** (BACKLOG 290): the measurement that was missing. An iPhone with 1.17 on iOS 27.3.1 was armed on battery
+  for one night with Low Power Mode on, and its log shows no two beats in a row missed; so from 1.17 on the documents no longer
+  advise against the mode, and keep the advice for earlier versions (the developer, 2026-12-28). It was one night on one iPhone,
+  and the log doesn't show a single missed beat, nor one that iCloud was too busy to take.
 - **Date:** 2026-09-28
 
 ## Context
@@ -37,7 +41,8 @@ when every field is encrypted, a per-session record saved over (choice (a) of th
    latest record's server modification time, fetched by name. No record reads "No heartbeat on
    record"; a failed fetch reads "Could not check iCloud".
 5. **Silent:** no subscription names the type, so a beat never alerts; a gap is never a siren on
-   the phone (ADR 0001: no escalation on ambiguous evidence).
+   the phone (ADR 0001: no escalation on ambiguous evidence). Why no alert follows a silence on the owner's other
+   devices either: ADR 0107, under "Not chosen" (the developer, 2026-12-28).
 
 ## Consequences
 

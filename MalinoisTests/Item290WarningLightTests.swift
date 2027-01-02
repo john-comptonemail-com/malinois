@@ -10,6 +10,7 @@
 
 import Combine
 import SwiftUI
+import UIKit
 import XCTest
 @testable import Malinois
 
@@ -122,14 +123,17 @@ final class Item290WarningLightTests: XCTestCase {
         let lit = try shownOnScreen(screen).shown
         XCTAssertTrue(lit.contains("Warning: black on white"), "\(lit)")
         XCTAssertTrue(lit.contains(AppSettings.defaultAlertMessage), "\(lit)")
-        let drawn = try drawing(screen)
+        // Drawn by the system from a window, as somebody at the phone sees it. SwiftUI's own `ImageRenderer`, which the app uses nowhere, twice gave a
+        // picture without the words though the warning was up (iOS 18.0, 2026-12-30).
+        let drawn = try drawnInAWindow(screen)
+        XCTAssertTrue(phone.engine.alertActive && phone.engine.captureFlash, "the warning is up, and the light on - a control")
         XCTAssertGreaterThan(drawn.bright, 0.8, "the screen is white")
-        XCTAssertGreaterThan(drawn.dark, 0.002, "and the warning can be read on it")
+        XCTAssertGreaterThan(drawn.dark, 0.002, "and the warning can be read on it: \(drawn)")
         phone.camera.releaseStills()
         XCTAssertTrue(pump(until: { !phone.engine.captureFlash }, timeout: 3), "the photo is taken")
         let after = try shownOnScreen(screen).shown
         XCTAssertTrue(after.contains("Warning: white on black"), "\(after)")
-        XCTAssertGreaterThan(try drawing(screen).dark, 0.8, "the screen is black again")
+        XCTAssertGreaterThan(try drawnInAWindow(screen).dark, 0.8, "the screen is black again")
     }
 
     /// The warning leaves the screen light enough to light the scene, with the longest standard text and the tip on how to disarm, on a
@@ -180,10 +184,27 @@ final class Item290WarningLightTests: XCTestCase {
             for sensor in [SensorType.touch, .motion, .power] {
                 handle(phone, sensor)
                 XCTAssertEqual(floodsPhoto(phone, lights), [true], "\(sensor), \(mode)")
-                phone.engine.tripResponder.lastHandled = Date().addingTimeInterval(-MonitoringTripResponder.handledFor - 1)
+                phone.engine.tripResponder.lastHandled = ContinuousClock.now - .seconds(MonitoringTripResponder.handledFor + 1)
                 XCTAssertEqual(floodsPhoto(phone, lights), [], "over a minute after it, \(mode)")
             }
         }
+    }
+
+    @MainActor private final class SteadyClock { var ahead = Duration.zero }
+
+    /// That minute runs on the clock that no setting moves. Red: on the iPhone's own, which can be set back, and the room then flashed on for as long.
+    func testTheMinuteAfterAHandRunsOnTheSteadyClock() {
+        let (phone, lights) = armed(.alert), clock = SteadyClock()
+        phone.engine.lapseClockForTesting = { ContinuousClock.now + clock.ahead }
+        defer { phone.engine.disarm() }
+        startAFlood(phone)
+        handle(phone, .touch)
+        XCTAssertEqual(floodsPhoto(phone, lights), [true], "just after it - a control")
+        clock.ahead += .seconds(30)
+        for _ in 0...ResponseTable.tripsOfOneTripwire { phone.engine.handleTrip(.audio) }   // the noise goes on
+        XCTAssertEqual(floodsPhoto(phone, lights), [true], "half a minute later - a control")
+        clock.ahead += .seconds(31)
+        XCTAssertEqual(floodsPhoto(phone, lights), [], "over a minute after it")
     }
 
     /// A guard: what is lit today stays lit. In Stealth, where no warning is up, the photo of a noise's flood can be the only picture of
@@ -220,12 +241,10 @@ final class Item290WarningLightTests: XCTestCase {
 
     // MARK: - Drawn
 
-    /// How much of `view`, as drawn, is near white and near black, and its mean light, each from 0 to 1.
-    private func drawing<V: View>(_ view: V, in size: CGSize = CGSize(width: 402, height: 874)) throws
-        -> (bright: Double, dark: Double, light: Double) {
-        let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height))
-        renderer.scale = 1
-        let image = try XCTUnwrap(renderer.cgImage, "nothing drawn")
+    /// How much of a picture is near white and near black, and its mean light, each from 0 to 1.
+    private typealias Shades = (bright: Double, dark: Double, light: Double)
+
+    private func shades(of image: CGImage) -> Shades {
         var grey = [UInt8](repeating: 0, count: image.width * image.height)
         let drawn = grey.withUnsafeMutableBytes { bytes -> Bool in
             guard let context = CGContext(data: bytes.baseAddress, width: image.width, height: image.height, bitsPerComponent: 8,
@@ -235,8 +254,49 @@ final class Item290WarningLightTests: XCTestCase {
             return true
         }
         XCTAssertTrue(drawn, "no picture to measure")
+        var bright = 0, dark = 0, light = 0
+        for shade in grey {
+            if shade > 200 { bright += 1 }
+            if shade < 60 { dark += 1 }
+            light += Int(shade)
+        }
         let count = Double(grey.count)
-        return (Double(grey.filter { $0 > 200 }.count) / count, Double(grey.filter { $0 < 60 }.count) / count,
-                grey.reduce(0.0) { $0 + Double($1) } / count / 255)
+        return (Double(bright) / count, Double(dark) / count, Double(light) / count / 255)
+    }
+
+    /// `view` drawn by itself, in no window.
+    private func drawing<V: View>(_ view: V, in size: CGSize) throws -> Shades {
+        let renderer = ImageRenderer(content: view.frame(width: size.width, height: size.height))
+        renderer.scale = 1
+        return shades(of: try XCTUnwrap(renderer.cgImage, "nothing drawn"))
+    }
+
+    /// `view` as the system draws it in a window the size of a phone's screen, half a second after it came up, past its fades.
+    private func drawnInAWindow<V: View>(_ view: V) throws -> Shades {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
+                                  "the test host has no window scene")
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        let controller = UIHostingController(rootView: view)
+        controller.safeAreaRegions = []
+        window.rootViewController = controller
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        pump(until: { false }, timeout: 0.5)
+        controller.view.layoutIfNeeded()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = max(1, window.traitCollection.displayScale)
+        format.opaque = true
+        format.preferredRange = .standard
+        let bounds = window.bounds
+        var drewAll = false
+        let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+            drewAll = window.drawHierarchy(in: bounds, afterScreenUpdates: true)
+        }
+        XCTAssertTrue(drewAll, "the window drawn")
+        return shades(of: try XCTUnwrap(image.cgImage, "nothing drawn"))
     }
 }

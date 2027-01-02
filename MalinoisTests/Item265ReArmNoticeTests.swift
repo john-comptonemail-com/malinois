@@ -29,19 +29,17 @@ final class Item265ReArmNoticeTests: XCTestCase {
         super.tearDown()
     }
 
-    /// An engine launched on `settings` (fresh ones when nil), the Pro check resolved as on the phone.
+    /// An engine launched on `settings` (fresh ones when nil), its start's own step gone as on the phone.
     private func launch(settings given: AppSettings? = nil) -> MonitoringEngine {
-        let entitlements = ProEntitlements.unresolvedForTesting()
         let settings = given ?? AppSettings(alarm: true)
         if given == nil {
             settings.gracePeriodSeconds = 60
             settings.requireGuidedAccess = false   // the countdown starts with Guided Access off
         }
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
-                                                          cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
-        entitlements.resolveForTesting(as: .trial)
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: EventStore(),
+                                                              cloud: CloudExfiltrator(), camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming))
+        engine.letTheStartsStepGoForTesting()
         return engine
     }
 
@@ -70,20 +68,18 @@ final class Item265ReArmNoticeTests: XCTestCase {
     func testTheNoticeIsSavedBeforeTheOwedReArmsMarkerRetires() {
         UserDefaults.standard.set(true, forKey: MonitoringEngine.pendingReArmKey)
         UserDefaults.standard.set(Date().timeIntervalSince1970 - 10, forKey: Self.lastReArmAttemptKey)
-        let entitlements = ProEntitlements.unresolvedForTesting()   // the re-arm waits for the Pro check: the hook first
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
-                                                          cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: EventStore(),
+                                                              cloud: CloudExfiltrator(), camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming))
         var savedAtTheRetirement: [Bool] = []
         engine.recoveryMarkerRetiredForTesting = { key in
             guard key == MonitoringEngine.pendingReArmKey else { return }
             savedAtTheRetirement.append(UserDefaults.standard.bool(forKey: MonitoringEngine.reArmSkippedNoticeKey))
         }
-        entitlements.resolveForTesting(as: .trial)
+        engine.letTheStartsStepGoForTesting()
         XCTAssertTrue(Item265Rig.pump(until: { engine.reArmSkipped }, timeout: 3), "skipped")
         XCTAssertEqual(savedAtTheRetirement, [true], "saved when the marker retired")
     }

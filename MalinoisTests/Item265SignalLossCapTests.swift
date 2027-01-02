@@ -76,7 +76,7 @@ final class Item265SignalLossCapTests: XCTestCase {
         XCTAssertEqual(cappedEntries(phone).count, 1, "once")
         try await Task.sleep(nanoseconds: 1_000_000_000)
         XCTAssertEqual(phone.camera.stills.count, frames, "no frame past the cap")
-        XCTAssertEqual(WatchAlertRelay.alerts(for: cappedEntries(phone), alertsOn: true, proActive: true), [],
+        XCTAssertEqual(WatchAlertRelay.alerts(for: cappedEntries(phone), alertsOn: true), [],
                        "the entry alerts no watch")
     }
 

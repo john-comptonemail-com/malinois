@@ -43,7 +43,7 @@
 	<key>NSFaceIDUsageDescription</key>
 	<string>Face ID can open your evidence log and run sensor tests. It also confirms it's you before re-setting a forgotten PIN, verifying iCloud access, turning off alerts to your other devices, or turning off iCloud backup. Settings and disarming always require your Malinois PIN.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Malinois listens for sudden sounds nearby as a tamper tripwire, and records sound in evidence clips if you turn that on.</string>
+	<string>Malinois listens for sudden sounds and lasting noise nearby as a tamper tripwire, and records sound in evidence clips if you turn that on.</string>
 	<!--
 	  An event's Share button hands its photo or clip to the iOS share sheet, which offers Save
 	  Image and Save Video; iOS ends an app that adds to the photo library without this key

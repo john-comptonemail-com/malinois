@@ -100,7 +100,6 @@ final class Item82FoldableTests: XCTestCase {
         XCTAssertTrue(pump(until: { rig.engine.state == .arming }, timeout: 5), "counting down")
         let countdown = ArmingView()
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
             .environmentObject(rig.settings)
         let short = try XCTUnwrap(try scrollers(of: countdown, in: CGSize(width: 375, height: 420)).first,
                                   "the countdown does not scroll on a screen too short for it")
@@ -181,7 +180,6 @@ final class Item82FoldableTests: XCTestCase {
         let store: EventStore
         let settings: AppSettings
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
     }
 
     private func makeHomeRig(_ configure: (AppSettings) -> Void = { _ in }) -> HomeRig {
@@ -195,12 +193,10 @@ final class Item82FoldableTests: XCTestCase {
         camera.micUnavailableForClips = true  // so the warm-up raises the microphone notice
         let store = EventStore()
         let cloud = CloudExfiltrator()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: entitlements,
+                                                          camera: camera,
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return HomeRig(engine: engine, camera: camera, store: store, settings: settings, cloud: cloud,
-                       entitlements: entitlements)
+        return HomeRig(engine: engine, camera: camera, store: store, settings: settings, cloud: cloud)
     }
 
     /// Two notices on Home, as on the walk, raised the app's own way: the microphone notice by the
@@ -224,7 +220,6 @@ final class Item82FoldableTests: XCTestCase {
             .environmentObject(rig.settings)
             .environmentObject(rig.cloud)
             .environmentObject(rig.store)
-            .environmentObject(rig.entitlements)
     }
 
     private func pinSetup() -> some View {

@@ -212,14 +212,8 @@ final class Item148DecoderFuzzTests: XCTestCase {
         let seed: UInt64 = 0x4A0B_0005
         var rng = SeededGenerator(seed: seed)
         var findings = Findings(seed: seed)
-        let written = ["armed", "disarmed", "gaLifted", "cameraError", "armingCancelled", "armingInterrupted",
-                       "thermalSerious", "thermalCritical", "soundUnavailable", "soundRestored", "unsyncedRemoved",
-                       Event.backupOffKind, Event.backupOnKind, "motionStalled", "reinstalled",
-                       "pinChanged", "guidedAccessEnded",   // item 153's MAL-03 and MAL-05
-                       Event.guidedAccessEndedWhileArmingKind, Event.stayedDisarmedKind,
-                       "reArmSkipped", "settingsReset",   // item 153's MAL-10; codex-10 on 1.8.2
-                       Event.sirenElsewhereKind(device: "Owner's AirPods Pro"), Event.sirenElsewhereKind(device: "")]   // step 26
-            + Event.protectionChangeKinds.sorted()
+        // Every kind of the table (`TableRecords`), but the one that never leaves its iPhone.
+        let written = (TableRecords.fixedKinds + TableRecords.families).compactMap(\.event.stateChange).filter { $0 != "storageLow" }
         // Numbers padded with zeros or signed with a plus read as the same number: dropped (1.8.2's step 32).
         let padded = ["clockChanged.060", "clockChanged.+60", "clockChanged.-060", "resumed.0252", "resumed.+252",
                       "clockChanged." + String(repeating: "0", count: 300) + "60", "settingSet.gracePeriod.015"]

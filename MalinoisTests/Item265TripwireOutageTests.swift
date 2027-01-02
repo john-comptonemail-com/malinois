@@ -30,7 +30,11 @@ final class Item265TripwireOutageTests: XCTestCase {
     }
 
     /// The uptime clock the test drives, for the monitors and the engine's outages alike.
-    private final class Clock { var now: TimeInterval = 0 }
+    @MainActor private final class Clock {
+        var now: TimeInterval = 0 { didSet { moved?() } }
+        /// Told each time it has moved.
+        var moved: (() -> Void)?
+    }
 
     override func setUp() {
         super.setUp()
@@ -38,14 +42,8 @@ final class Item265TripwireOutageTests: XCTestCase {
     }
 
     override func tearDown() {
-        let stores = storesForTeardown
-        MainActor.assumeIsolated {
-            TestIsolation.letQueuedWorkLand()
-            TestIsolation.disarmTrackedEngines()
-            stores.forEach { $0.drainIOForTesting() }
-        }
+        TestIsolation.tearDown(draining: storesForTeardown)
         storesForTeardown.removeAll()
-        TestIsolation.tearDown()
         super.tearDown()
     }
 
@@ -138,7 +136,7 @@ final class Item265TripwireOutageTests: XCTestCase {
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: camera,
                                                           timing: timing, thermalState: { .nominal }))
         engine.chargingForTesting = charging
         return Rig(engine: engine, camera: camera, store: store, before: Set(store.events.map(\.id)))
@@ -153,17 +151,19 @@ final class Item265TripwireOutageTests: XCTestCase {
         return condition()
     }
 
-    /// Arms and waits until the screen is covert, and what going live owed has come.
-    private func watching(_ rig: Rig, file: StaticString = #filePath, line: UInt = #line) {
+    /// Arms and waits until the screen is covert, and what going live owed has come. `asItWatches` runs before that: the camera's first picture, most often.
+    private func watching(_ rig: Rig, asItWatches: () -> Void = {}, file: StaticString = #filePath, line: UInt = #line) {
         rig.engine.beginArming()
         rig.engine.confirmGuidedAccessAndStartGrace()
         XCTAssertTrue(pump(until: { rig.engine.sessionPhase == .watching }, timeout: 5), "watching", file: file, line: line)
+        asItWatches()
         pump(until: { false }, timeout: 0.3)
     }
 
     /// The outage entries `rig` wrote, oldest first.
     private func outageKinds(_ rig: Rig) -> [String] {
-        let kinds = ["motionStalled", "motionNotBack", "visionStoodDown", "visionInterrupted", "visionNotStarted", "visionCaptureStuck"]
+        let kinds = ["motionStalled", "motionNotBack", "visionStoodDown", "visionInterrupted", "visionNotStarted", "visionCaptureStuck", "visionNoPictures",
+                     "visionUnavailableRepeatedly"]
         let ends = Event.OutageEnd.allCases.filter { $0 != .iCloud }.map { $0.rawValue + "." }
         return rig.store.events.filter { !rig.before.contains($0.id) }.sorted { $0.startDate < $1.startDate }
             .compactMap(\.stateChange)
@@ -478,13 +478,26 @@ final class Item265TripwireOutageTests: XCTestCase {
         for _ in 0..<count { rig.camera.onVisionFrame?(VisionFrame(luma: Self.scene.luma, takenAt: takenAt), nil) }
     }
 
-    /// The engine's Vision monitor and outages on the clock, armed.
+    /// The engine's Vision monitor and outages on the clock, armed. The camera gives its first picture, which Vision takes as its reference and doesn't judge, unless
+    /// `aPicture` says otherwise: since 1.18 a camera that runs and gives none is an outage (Item290VisionPicturesTests). And where a test moves the clock the camera has
+    /// gone on giving pictures meanwhile, unless something has stopped it: a night without any is that outage too.
     @discardableResult
-    private func armedVision(_ rig: Rig, clock: Clock) throws -> VisionMonitor {
+    private func armedVision(_ rig: Rig, clock: Clock, aPicture: Bool = true) throws -> VisionMonitor {
         let vision = try XCTUnwrap(rig.engine.monitorForTesting(.vision) as? VisionMonitor)
-        vision.uptimeForTesting = { clock.now }
+        var sinceTheCard: TimeInterval = 0
+        vision.uptimeForTesting = { clock.now + sinceTheCard }
         rig.engine.outageClockForTesting = { clock.now }
-        watching(rig)
+        clock.moved = { [weak engine = rig.engine] in
+            guard let engine, engine.outages.visionStop == nil, !engine.outages.appAway, var time = engine.outages.vision.wait?.since else { return }
+            while time < clock.now {
+                time = min(time + 4, clock.now)
+                engine.handleVisionPicture(takenAt: time)
+            }
+        }
+        watching(rig) {
+            sinceTheCard = VisionMonitor.waitAfterALight   // Vision waits as the Calibrated card's light goes off (the large review of 1.18, G1-2)
+            if aPicture { frame(rig) }
+        }
         return vision
     }
 
@@ -797,7 +810,7 @@ final class Item265TripwireOutageTests: XCTestCase {
         rig.engine.disarm()
         XCTAssertEqual(outageKinds(rig), ["visionStoodDown"], "the disarm ends nothing: its own record marks the end")
         rig.engine.chargingForTesting = true
-        watching(rig)
+        watching(rig) { frame(rig) }
         clock.now = 2_000
         for _ in 0..<5 {
             frame(rig)
@@ -807,7 +820,7 @@ final class Item265TripwireOutageTests: XCTestCase {
         unplug(rig)
         rig.engine.disarm()
         rig.engine.chargingForTesting = true
-        watching(rig)
+        watching(rig) { frame(rig) }
         pump(until: { false }, timeout: 0.8)
         XCTAssertEqual(outageKinds(rig), ["visionStoodDown"], "a stop the disarm cut short writes nothing, then or later")
         rig.engine.disarm()
@@ -833,7 +846,7 @@ final class Item265TripwireOutageTests: XCTestCase {
     /// Red: no entry; Vision was blind and the log said nothing.
     func testACameraThatDoesNotComeBackAfterATripIsVisionsOutage() throws {
         for start in Self.failedStarts {
-            let rig = makeRig(vision: true)
+            let rig = makeRig(vision: true, threshold: 1)   // the request comes only as the trip's answer ends, on a busy Mac well after the release
             let clock = Clock()
             try visionRunning(rig, clock: clock)
             let gate = Item265Gate()
@@ -842,7 +855,7 @@ final class Item265TripwireOutageTests: XCTestCase {
             start.fail(rig.camera)
             clock.now = 1_000
             releaseTheClip(rig, gate: gate)
-            XCTAssertTrue(pump(until: { self.outageKinds(rig) == ["visionNotStarted"] }, timeout: 2),
+            XCTAssertTrue(pump(until: { self.outageKinds(rig) == ["visionNotStarted"] }, timeout: 4),
                           "\(start.name): \(outageKinds(rig))")
             putRight(rig)
             unplug(rig)
@@ -876,6 +889,44 @@ final class Item265TripwireOutageTests: XCTestCase {
         plugIn(rig)
         frame(rig, 5)
         XCTAssertEqual(outageKinds(rig), ["visionStoodDown", "visionRestored.60"])
+        rig.engine.disarm()
+    }
+
+    /// The other way round: on battery as the countdown starts, on the charger before the sensors do, and the charger slips out before the first picture. The arm's entry
+    /// says nothing of Vision, since it was to watch, and it never does. Red: no entry, since only the countdown's start was asked.
+    func testAChargerThatCameInTheCountdownAndSlipsOutIsVisionsOutage() throws {
+        let rig = makeRig(charging: false, vision: true, calibration: 1)
+        rig.engine.beginArming()
+        rig.engine.confirmGuidedAccessAndStartGrace()
+        XCTAssertTrue(pump(until: { rig.engine.state == .calibrating }, timeout: 5), "a control: before the sensors start")
+        plugIn(rig)
+        XCTAssertTrue(pump(until: { rig.engine.sessionPhase == .watching }, timeout: 5), "watching")
+        XCTAssertNil(rig.store.events.first { $0.stateChange == "armed" }?.visionHadNoCamera, "the arm says that Vision watches - a control")
+        unplug(rig)
+        XCTAssertTrue(pump(until: { self.outageKinds(rig) == ["visionStoodDown"] }, timeout: 2), "\(outageKinds(rig))")
+        plugIn(rig)
+        pump(until: { false }, timeout: VisionMonitor.waitAfterALight)   // Vision's wait as the card's light goes off
+        frame(rig, 5)
+        XCTAssertEqual(outageKinds(rig).count, 2, "and its end: \(outageKinds(rig))")
+        rig.engine.disarm()
+    }
+
+    /// The charger slips out just as the arm's entry is written. That entry says nothing of Vision, so Vision was to watch: the outage is told. Red: the charger was asked
+    /// once more after the entry, and that answer counted.
+    func testAChargerThatSlipsOutAsTheArmIsWrittenIsVisionsOutage() throws {
+        let rig = makeRig(charging: false, vision: true, calibration: 1)
+        rig.store.journalSyncObserverForTesting = { [weak engine = rig.engine] in
+            MainActor.assumeIsolated { if engine?.liveArmedSession != nil { engine?.chargingForTesting = false } }
+        }
+        rig.engine.beginArming()
+        rig.engine.confirmGuidedAccessAndStartGrace()
+        XCTAssertTrue(pump(until: { rig.engine.state == .calibrating }, timeout: 5), "a control: before the sensors start")
+        rig.engine.chargingForTesting = true
+        rig.engine.handleBatteryStateChange(charging: true)
+        XCTAssertTrue(pump(until: { rig.engine.sessionPhase == .watching }, timeout: 5), "watching")
+        XCTAssertEqual(rig.engine.chargingForTesting, false, "it slipped out - a control")
+        XCTAssertNil(rig.store.events.first { $0.stateChange == "armed" }?.visionHadNoCamera, "the arm says that Vision watches - a control")
+        XCTAssertTrue(pump(until: { self.outageKinds(rig) == ["visionStoodDown"] }, timeout: 2), "\(outageKinds(rig))")
         rig.engine.disarm()
     }
 
@@ -1040,7 +1091,7 @@ final class Item265TripwireOutageTests: XCTestCase {
             rig.camera.holdNextWarmUp = false
             rig.camera.releaseHeldWarmUp()
             pump(until: { false }, timeout: 0.2)   // the late start's answer
-            clock.now = 1_040
+            clock.now = kinds.isEmpty ? 1_010 : 1_040
             frame(rig, 5)
             pump(until: { false }, timeout: 1.2)   // past the longer threshold
             XCTAssertEqual(outageKinds(rig), kinds, "a threshold of \(threshold) s")
@@ -1053,7 +1104,7 @@ final class Item265TripwireOutageTests: XCTestCase {
     func testAnInterruptedStartIsNamedAsIOSsInterruption() throws {
         let answered = makeRig(vision: true)
         answered.camera.interruptedAfterStart = [.front]
-        try armedVision(answered, clock: Clock())
+        try armedVision(answered, clock: Clock(), aPicture: false)
         pump(until: { false }, timeout: 0.8)
         XCTAssertEqual(outageKinds(answered), ["visionInterrupted"], "the start's own answer")
         answered.engine.disarm()
@@ -1084,7 +1135,7 @@ final class Item265TripwireOutageTests: XCTestCase {
         rig.camera.supportsMultiCam = true
         rig.camera.notRunningAfterStart = [.both]
         rig.camera.interruptedAfterStart = [.front]
-        try armedVision(rig, clock: Clock())
+        try armedVision(rig, clock: Clock(), aPicture: false)
         pump(until: { false }, timeout: 0.8)
         XCTAssertEqual(outageKinds(rig), ["visionInterrupted"])
         rig.engine.disarm()
@@ -1110,12 +1161,12 @@ final class Item265TripwireOutageTests: XCTestCase {
     /// battery, a start that failed after a clip, iOS's interruption, and a second failed start. Red: the failed start
     /// missing.
     func testTheThreeOutagesAreCountedOverEveryCause() throws {
-        let rig = makeRig(vision: true)
+        let rig = makeRig(vision: true, threshold: 1)
         let clock = Clock()
         try visionRunning(rig, clock: clock)
         clock.now = 1_000
         unplug(rig)
-        XCTAssertTrue(pump(until: { self.outageKinds(rig) == ["visionStoodDown"] }, timeout: 2), "\(outageKinds(rig))")
+        XCTAssertTrue(pump(until: { self.outageKinds(rig) == ["visionStoodDown"] }, timeout: 4), "\(outageKinds(rig))")
         clock.now = 1_100
         plugIn(rig)
         frame(rig, 5)
@@ -1125,7 +1176,7 @@ final class Item265TripwireOutageTests: XCTestCase {
             rig.camera.warmUpError = NSError(domain: "Item290", code: 1)
             clock.now = time
             releaseTheClip(rig, gate: gate)
-            pump(until: { false }, timeout: 0.6)
+            pump(until: { false }, timeout: 1.4)
             putRight(rig)
         }
         failAfterAClip(at: 2_000)
@@ -1137,7 +1188,7 @@ final class Item265TripwireOutageTests: XCTestCase {
         XCTAssertEqual(outageKinds(rig), two)
         clock.now = 3_000
         rig.camera.onSessionEvent?(.interrupted(.anotherApp))
-        pump(until: { false }, timeout: 0.6)
+        pump(until: { false }, timeout: 1.4)
         rig.camera.onSessionEvent?(.interruptionEnded)
         pump(until: { false }, timeout: 0.2)
         frame(rig, 5)
@@ -1325,6 +1376,24 @@ final class Item265TripwireOutageTests: XCTestCase {
         ran.engine.disarm()
     }
 
+    /// Armed on battery, so Vision was not to watch. The charger comes, the camera doesn't start, or iOS takes it at once, and the charger goes again before that is an
+    /// outage: nothing is told, then or later. Red where iOS had taken it: the log blamed iOS for a Vision that was not to watch, and had no end for it.
+    func testAChargerThatComesAndGoesOnAPhoneArmedOnBatterySaysNothing() throws {
+        for iOSTakesIt in [false, true] {
+            let rig = makeRig(charging: false, vision: true, threshold: 1.5)
+            if iOSTakesIt { rig.camera.interruptedAfterStart = [.front] } else { rig.camera.warmUpError = NSError(domain: "Item290", code: 1) }
+            try armedVision(rig, clock: Clock(), aPicture: false)
+            rig.engine.chargingForTesting = true
+            rig.engine.handleBatteryStateChange(charging: true)
+            XCTAssertTrue(pump(until: { rig.engine.outages.vision.wait?.cause == (iOSTakesIt ? .interrupted : .notStarted) }, timeout: 1), "it is asked for - a control")
+            unplug(rig)
+            XCTAssertEqual(rig.engine.outages.vision.state, .paused, "and no more, iOS has it: \(iOSTakesIt)")
+            pump(until: { false }, timeout: 2)
+            XCTAssertEqual(outageKinds(rig), [], "iOS has it: \(iOSTakesIt)")
+            rig.engine.disarm()
+        }
+    }
+
     /// Control: a trip's clip has the camera as a failed start's threshold ends: nothing is written, and the camera, asked
     /// for again at the clip's end, runs.
     func testControlAClipThatHoldsTheCameraAsTheThresholdEndsWritesNothing() throws {
@@ -1337,8 +1406,10 @@ final class Item265TripwireOutageTests: XCTestCase {
         pump(until: { false }, timeout: 1.5)
         XCTAssertEqual(outageKinds(rig), [], "the clip has the camera")
         releaseTheClip(rig, gate: gate)
+        XCTAssertTrue(pump(until: { rig.engine.outages.visionStop?.kind == .noPictures }, timeout: 0.8), "it runs afterwards")
+        frame(rig)
         pump(until: { false }, timeout: 1.5)
-        XCTAssertEqual(outageKinds(rig), [], "and it runs afterwards")
+        XCTAssertEqual(outageKinds(rig), [], "and gives its pictures")
         rig.engine.disarm()
     }
 
@@ -1357,6 +1428,119 @@ final class Item265TripwireOutageTests: XCTestCase {
         rig.engine.disarm()
     }
 
+    /// iOS takes the camera for `seconds`, and Vision sees again.
+    private func interrupted(_ rig: Rig, for seconds: TimeInterval, clock: Clock, during: () -> Void = {}) {
+        let warmed = rig.camera.warmUps.count
+        rig.camera.onSessionEvent?(.interrupted(.anotherApp))
+        during()
+        clock.now += seconds
+        rig.camera.onSessionEvent?(.interruptionEnded)
+        XCTAssertTrue(pump(until: { rig.camera.warmUps.count > warmed }, timeout: 2), "warmed again")
+        pump(until: { false }, timeout: 0.1)
+        frame(rig, 5)
+        XCTAssertNil(rig.engine.outages.visionStop, "Vision sees again - a control")
+        clock.now += 60
+    }
+
+    /// iOS takes the camera for 16 seconds, twice, or the cable slips out as long: each too short for an entry, and together more than 30 seconds in which Vision
+    /// saw nothing. Once in the armed session an entry says so, in the approved words. One alone doesn't. Red: nothing.
+    func testVisionsShortStopsAreToldOnceTheyAddUp() throws {
+        for byTheCable in [false, true] {
+            let rig = makeRig(vision: true, threshold: 60)
+            let clock = Clock()
+            try visionRunning(rig, clock: clock)
+            func stopped() {
+                guard byTheCable else { return interrupted(rig, for: 16, clock: clock) }
+                unplug(rig)
+                clock.now += 16
+                plugIn(rig)
+                frame(rig, 5)
+                clock.now += 60
+            }
+            stopped()
+            XCTAssertEqual(outageKinds(rig), [], "one, by the cable: \(byTheCable)")
+            stopped()
+            XCTAssertEqual(outageKinds(rig), ["visionUnavailableRepeatedly"], "two, by the cable: \(byTheCable)")
+            stopped()
+            XCTAssertEqual(outageKinds(rig), ["visionUnavailableRepeatedly"], "once, by the cable: \(byTheCable)")
+            XCTAssertEqual(rig.store.events.first { $0.stateChange == "visionUnavailableRepeatedly" }?.sensorSummary,
+                           "Vision tripwire unavailable more than once while armed, for 30 s or more in all")
+            rig.engine.disarm()
+        }
+    }
+
+    /// One night in which iOS takes the microphone for 16 seconds, then the camera, and so on in turn. The two are not added to each other: each has its entry once it was out
+    /// for thirty seconds by itself, once in the armed session, with no alarm. The next armed session counts anew. A guard (BACKLOG 289, what no test held).
+    func testSoundsAndVisionsShortStopsInOneNightAreCountedEachByItself() throws {
+        let rig = makeRig(vision: true, sound: true, threshold: 60)
+        let clock = Clock(), audio = try XCTUnwrap(rig.engine.monitorForTesting(.audio) as? AudioMonitor), mic = Microphone()
+        audio.currentLevelForTesting = { -50 }
+        audio.recordingForTesting = { mic.recording }
+        audio.uptimeForTesting = { clock.now }
+        audio.recorderStartForTesting = { (true, true) }
+        audio.deactivateAudioSessionForTesting = {}
+        for night in 1...2 {
+            let earlier = (sound: soundKinds(rig).count, vision: outageKinds(rig).count)
+            func told() -> [String] { Array(soundKinds(rig).dropFirst(earlier.sound) + outageKinds(rig).dropFirst(earlier.vision)) }
+            try visionRunning(rig, clock: clock)
+            let tick = audio.queuedMeterTickForTesting(calibration: false)
+            func soundIsOut() {
+                tick()
+                mic.recording = false
+                tick()
+                clock.now += 16
+                mic.recording = true
+                tick()
+                clock.now += 60
+            }
+            func visionIsOut() { interrupted(rig, for: 16, clock: clock) }
+            soundIsOut()
+            visionIsOut()
+            XCTAssertEqual(told(), [], "32 s of the two together, night \(night)")
+            soundIsOut()
+            XCTAssertEqual(told(), ["soundUnavailableRepeatedly"], "32 s of Sound, night \(night)")
+            visionIsOut()
+            XCTAssertEqual(told().sorted(), ["soundUnavailableRepeatedly", "visionUnavailableRepeatedly"], "and of Vision, night \(night)")
+            soundIsOut()
+            visionIsOut()
+            XCTAssertEqual(told().count, 2, "once each, night \(night)")
+            XCTAssertFalse(rig.engine.alertActive, "no alarm, night \(night)")
+            XCTAssertEqual(rig.engine.sessionPhase, .watching, "night \(night)")
+            rig.engine.disarm()
+            XCTAssertTrue(HomeAfterDisarm(of: rig.store, reArmNotice: false).lines.contains(.interrupted), "and Home says so, night \(night)")
+        }
+    }
+
+    /// The camera takes a second or two to start again after each photo and clip. That is Malinois's own, and a night with forty of them is not one in which Vision
+    /// was out. Nor does a stop count that has time off the screen in it, which has entries of its own. A guard.
+    func testTheCamerasOwnStartsAndTimeAwayAreNoShortStops() throws {
+        let rig = makeRig(vision: true, threshold: 60)
+        let clock = Clock()
+        try visionRunning(rig, clock: clock)
+        for _ in 0..<40 {
+            rig.engine.noteVisionAwaitsTheCamera()
+            XCTAssertNotNil(rig.engine.outages.visionStop, "a control")
+            clock.now += 1.5
+            frame(rig, 5)
+            XCTAssertNil(rig.engine.outages.visionStop, "a control")
+            clock.now += 10
+        }
+        XCTAssertEqual(outageKinds(rig), [], "forty starts, a minute in all")
+        interrupted(rig, for: 20, clock: clock) {
+            rig.engine.noteOutagesAppLeft()
+            clock.now += 15
+            rig.engine.noteOutagesAppReturned()
+        }
+        interrupted(rig, for: 16, clock: clock)
+        XCTAssertEqual(outageKinds(rig), [], "20 s on the screen with time away in them, and 16 s")
+        rig.engine.noteVisionAwaitsTheCamera()
+        clock.now += 1.5
+        frame(rig, 5)
+        interrupted(rig, for: 25, clock: clock)
+        XCTAssertEqual(outageKinds(rig), ["visionUnavailableRepeatedly"], "and 25 s: after all those the sum still counts")
+        rig.engine.disarm()
+    }
+
     /// Control: armed on battery (Vision never ran), then plugged in: nothing is written.
     func testControlArmedOnBatteryThenPluggedInWritesNothing() throws {
         let rig = makeRig(charging: false, vision: true)
@@ -1370,19 +1554,18 @@ final class Item265TripwireOutageTests: XCTestCase {
         rig.engine.disarm()
     }
 
-    /// A tap that came up and gave Vision no frame writes nothing for that (RULED 36 a). A stand-down after it is Vision's outage, from the
-    /// stand-down: Vision was to watch as the countdown began, and on battery it doesn't (the look at BACKLOG 290's second round,
-    /// finding 8). Red for the stand-down: nothing, since Vision never ran.
-    func testControlATapThatCameUpAndGaveNoFrameWritesNothing() throws {
+    /// A tap that came up and gave Vision no frame is an outage of its own (RULED 2026-12-27, in place of 36 a), and a stand-down after it is the same one. Until 1.18
+    /// the missing frames alone wrote nothing.
+    func testATapThatCameUpAndGaveNoFrameIsOneOutageWithTheStandDownAfterIt() throws {
         let rig = makeRig(vision: true)
         let clock = Clock()
-        try armedVision(rig, clock: clock)
+        try armedVision(rig, clock: clock, aPicture: false)
+        XCTAssertTrue(pump(until: { !self.outageKinds(rig).isEmpty }, timeout: 2))
+        XCTAssertEqual(outageKinds(rig), ["visionNoPictures"], "the missing frames alone")
         clock.now = 1_000
-        pump(until: { false }, timeout: 0.6)
-        XCTAssertEqual(outageKinds(rig), [], "the missing frames alone")
         unplug(rig)
         pump(until: { false }, timeout: 0.8)
-        XCTAssertEqual(outageKinds(rig), ["visionStoodDown"])
+        XCTAssertEqual(outageKinds(rig), ["visionNoPictures"])
         rig.engine.disarm()
     }
 
@@ -1399,10 +1582,9 @@ final class Item265TripwireOutageTests: XCTestCase {
         XCTAssertTrue(pump(until: { rig.engine.state == .calibrating }, timeout: 5), "calibrating")
         frame(rig, 3)
         XCTAssertTrue(pump(until: { rig.engine.sessionPhase == .watching }, timeout: 5), "watching")
-        pump(until: { false }, timeout: 0.3)
+        XCTAssertTrue(pump(until: { rig.engine.outages.visionStop?.kind == .noPictures }, timeout: 0.25), "the camera runs - a control")
         XCTAssertFalse(rig.engine.outages.visionRan, "calibration's frames alone")
-        clock.now = 1_000
-        unplug(rig)
+        unplug(rig)   // while the first picture is still expected
         pump(until: { false }, timeout: 0.8)
         XCTAssertEqual(outageKinds(rig), ["visionStoodDown"])
         rig.engine.disarm()

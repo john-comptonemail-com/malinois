@@ -2,17 +2,15 @@
 //  Item88RegressionTests.swift
 //  MalinoisTests
 //
-//  Regression tests for BACKLOG 88, found by the 2026-09-28 review of item 85 (shipped in 1.3.3).
-//  Since 1.3.2 the launch recovery can wait (for the unlock, and since 1.3.3 for the app becoming
-//  active). The two other activation-time paths that act on the same persisted flags, the
-//  entitlement hook's owed re-arm and the foreground pass, were written when the recovery always
-//  ran inside `init`, before either, and nothing orders them now:
-//   - the entitlement hook re-arms an owed session first; the recovery then reads that
-//     countdown's own marker as a killed countdown and records a false interruption;
-//   - the foreground pass clears the "lapse already logged" flag first; the recovery then records
-//     the same lapse a second time.
-//  The waiting launch recovery now runs at the start of the foreground pass, and the entitlement
-//  hook leaves an owed re-arm to it while it waits.
+//  The launch recovery can wait, for the unlock or for the app becoming active. Two other paths act on
+//  the same persisted flags, the re-arm owed at the start's own step and the foreground pass, and
+//  either can come before it:
+//   - were the step to re-arm an owed session first, the recovery would then read that
+//     countdown's own marker as a killed countdown and record a false interruption;
+//   - were the foreground pass to clear the "lapse already logged" flag first, the recovery would
+//     then record the same lapse a second time.
+//  So a waiting launch recovery runs at the start of the foreground pass, and the start's own step
+//  leaves an owed re-arm to it while it waits.
 //
 
 import XCTest
@@ -43,8 +41,8 @@ final class Item88RegressionTests: XCTestCase {
     }
 
     /// An engine built the way the app builds one at launch, reading the phone as locked (UIKit's
-    /// answer inside `MalinoisApp.init`), so its recovery waits. The entitlement is resolved at
-    /// construction, so its hook runs on the next turn of the run loop. A grace period keeps the
+    /// answer inside `MalinoisApp.init`), so its recovery waits. Its start's own step
+    /// runs on the next turn of the run loop. A grace period keeps the
     /// recovery's countdown open.
     private func makeRig() -> Rig {
         let settings = AppSettings(alarm: true)
@@ -53,7 +51,6 @@ final class Item88RegressionTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           protectedDataAvailable: { false }))
         return Rig(engine: engine, store: store)
@@ -79,15 +76,15 @@ final class Item88RegressionTests: XCTestCase {
         while Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
     }
 
-    // MARK: - The entitlement hook first
+    // MARK: - The start's own step first
 
-    /// A re-arm owed by an earlier launch, with the entitlement resolving before the app is
+    /// A re-arm owed by an earlier launch, with the start's own step coming before the app is
     /// active: the re-arm runs once, and no interruption is recorded, because none happened in
     /// this launch.
     func testAnOwedReArmIsNotRecordedAsAnInterruptionWhenTheEntitlementResolvesFirst() {
         UserDefaults.standard.set(true, forKey: Self.pendingReArmKey)
         let rig = makeRig()
-        settle(0.3)   // the entitlement hook's turn, before the app is active
+        settle(0.3)   // the start's own step, before the app is active
         NotificationCenter.default.post(name: UIApplication.didBecomeActiveNotification, object: nil)
         XCTAssertTrue(pump(until: { rig.engine.state == .arming }, timeout: 3), "the owed re-arm's countdown")
         settle(0.3)

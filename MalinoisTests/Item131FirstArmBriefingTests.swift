@@ -66,18 +66,15 @@ final class Item131FirstArmBriefingTests: XCTestCase {
         (UserDefaults.standard.bool(forKey: Self.disarmAckKey), UserDefaults.standard.bool(forKey: Self.guidedAccessAckKey))
     }
 
-    private func engine(gracePeriod: Int = 60) -> (engine: MonitoringEngine, camera: FakeCamera, settings: AppSettings,
-                                                    entitlements: ProEntitlements) {
+    private func engine(gracePeriod: Int = 60) -> (engine: MonitoringEngine, camera: FakeCamera, settings: AppSettings) {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = gracePeriod
         settings.requireGuidedAccess = false
         let camera = FakeCamera()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: camera,
-                                                          entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return (engine, camera, settings, entitlements)
+        return (engine, camera, settings)
     }
 
     // MARK: - The rule
@@ -169,14 +166,12 @@ final class Item131FirstArmBriefingTests: XCTestCase {
     func testTheAutomaticReArmNeverShowsTheScreen() {
         newInstall()
         UserDefaults.standard.set(true, forKey: Self.pendingReArmKey)
-        let entitlements = ProEntitlements.unresolvedForTesting()
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
-                                                          cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
-        entitlements.resolveForTesting(as: .free)
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: EventStore(),
+                                                              cloud: CloudExfiltrator(), camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming))
+        engine.letTheStartsStepGoForTesting()
         XCTAssertTrue(pump(until: { engine.state == .arming }, timeout: 3), "the owed re-arm starts its countdown")
         XCTAssertTrue(engine.armWasAutoRecovered)
         XCTAssertNil(engine.firstArmBriefing, "no screen in front of an automatic re-arm")
@@ -228,7 +223,6 @@ final class Item131FirstArmBriefingTests: XCTestCase {
         func arming() throws -> [String] {
             try shownOnScreen(ArmingView()
                 .environmentObject(rig.engine)
-                .environmentObject(rig.entitlements)
                 .environmentObject(rig.settings)).shown
         }
         XCTAssertFalse(try arming().contains(FirstArmBriefing.disarmText), "not before Start countdown")

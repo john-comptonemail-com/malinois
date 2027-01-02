@@ -117,13 +117,12 @@ final class Item152SettingsGuardTests: XCTestCase {
         try JSONDecoder().decode(AppSettings.self, from: XCTUnwrap(UserDefaults.standard.data(forKey: Self.settingsKey)))
     }
 
-    private func makeEngineAndStore(_ settings: AppSettings, pro: Bool = false) -> (MonitoringEngine, EventStore) {
+    private func makeEngineAndStore(_ settings: AppSettings) -> (MonitoringEngine, EventStore) {
         let store = EventStore()
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }   // no account: a lease fails at once, so nothing waits on CloudKit
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: pro ? .trial : .free),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return (engine, store)
     }
@@ -190,6 +189,7 @@ final class Item152SettingsGuardTests: XCTestCase {
             // Read again after the wait: the save holds the settings weakly, as the app's own keep themselves alive.
             XCTAssertTrue(saved, "\(what): stored by itself, at \(settings.gracePeriodSeconds)")
             UserDefaults.standard.removeObject(forKey: Self.settingsKey)   // the second time nothing is stored
+            try? FileManager.default.removeItem(at: canary)   // nor was it ever (ADR 0141)
         }
     }
 
@@ -197,7 +197,7 @@ final class Item152SettingsGuardTests: XCTestCase {
     /// test hands the launch its settings (the audit's 147).
     func testTheLaunchRunsOnTheStoredSettings() throws {
         let stored = try storeOwnersSettings()
-        let services = MalinoisApp.makeServices(entitlements: ProEntitlements(resolvedAs: .free), relaySend: { _ in })
+        let services = MalinoisApp.makeServices(relaySend: { _ in })
         TestIsolation.track(services.engine)
         try assertSameSettings(JSONEncoder().encode(services.settings), stored, "the launch's settings")
         XCTAssertTrue(services.engine.settings === services.settings, "and the engine runs on them")
@@ -208,6 +208,9 @@ final class Item152SettingsGuardTests: XCTestCase {
     /// Sealed, the launch's settings are the defaults, flagged, and nothing writes them over the owner's: not a save,
     /// not the autosave after an edit.
     func testASealedStoreLoadsUnresolvedDefaultsThatNeverSave() throws {
+        // The test before this one switches the alerts on, and settings save themselves 0.4 seconds after a change. Where its engine
+        // lives that long, the save would land here, over what this test compares: it is waited out first.
+        settle(0.5)
         let stored = try storeOwnersSettings()
         try seal()
         let settings = AppSettings.load()
@@ -282,7 +285,7 @@ final class Item152SettingsGuardTests: XCTestCase {
         try storeOwnersSettings()
         try seal()
         let sealed = AppSettings.load()
-        let services = MalinoisApp.makeServices(settings: sealed, entitlements: ProEntitlements(resolvedAs: .free),
+        let services = MalinoisApp.makeServices(settings: sealed,
                                                 relaySend: { _ in })   // no WatchConnectivity in a test
         TestIsolation.track(services.engine)
         for key in Self.onboardingKeys {
@@ -326,7 +329,7 @@ final class Item152SettingsGuardTests: XCTestCase {
         try storeOwnersSettings(retention: .months3)
         try seal()
         let sealed = AppSettings.load()
-        let (engine, _) = makeEngineAndStore(sealed, pro: true)
+        let (engine, _) = makeEngineAndStore(sealed)
         await engine.enforceCloudRetentionIfDue()
         XCTAssertNil(UserDefaults.standard.object(forKey: Self.retentionAttemptKey), "nothing stamped, nothing purged")
         unseal()
@@ -345,7 +348,7 @@ final class Item152SettingsGuardTests: XCTestCase {
         try storeOwnersSettings(backup: true)
         try seal()
         let sealed = AppSettings.load()
-        let (engine, store) = makeEngineAndStore(sealed, pro: true)
+        let (engine, store) = makeEngineAndStore(sealed)
         let event = engine.logStateChange("thermalSerious")
         XCTAssertFalse(engine.backupAllows(event), "unresolved: the upload waits")
         let earlier = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion], cloudSyncState: .pending)
@@ -420,7 +423,8 @@ final class Item152SettingsGuardTests: XCTestCase {
     /// its settings waiting with the defaults in memory; then it becomes active while the stored settings still cannot
     /// be read. The recovery re-arm must not start on the defaults (their 15-second grace period, not the owner's 42),
     /// and the watch relay must not send the interruption's alert on the default switch (alerts on, the owner's off).
-    /// Once the settings load, the re-arm runs on the owner's grace period, and the relay reads the owner's switch. Since
+    /// Since 1.18 the start tells nothing and takes nothing away before then (ADR 0139, ADR 0141).
+    /// Once the settings load, the stop is told, once, the re-arm runs on the owner's grace period, and the relay reads the owner's switch. Since
     /// item 252's round e the recovery reads the settings first when they can be read (`Item252RoundETests`), so the
     /// canary stays sealed, with UIKit saying locked, until the app is on screen: the one way they still wait then.
     func testRecoveryAndTheWatchRelayWaitForTheStoredSettings() throws {
@@ -433,62 +437,53 @@ final class Item152SettingsGuardTests: XCTestCase {
         let store = EventStore()
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }
-        let pro = ProEntitlements(resolvedAs: .trial)
         let sent = SentAlerts()
-        let relay = WatchAlertRelay(store: store, settings: settings, entitlements: pro,
+        let relay = WatchAlertRelay(store: store, settings: settings,
                                     send: { sent.messages.append($0) })
         relay.start()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: pro,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           protectedDataAvailable: { false }))
         defer { engine.disarm(); withExtendedLifetime(relay) {} }
         XCTAssertTrue(engine.launchRecoveryWaiting, "the recovery waits for the unlock")
         engine.handleScenePhase(true)   // the app becomes active while the stored settings still cannot be read
         XCTAssertTrue(settings.awaitingUnlock, "the settings still wait")
-        XCTAssertTrue(store.events.contains { $0.interrupted == true }, "the interruption is on the record")
+        XCTAssertFalse(store.events.contains { $0.interrupted == true }, "nothing is told yet")
+        XCTAssertNotNil(UserDefaults.standard.object(forKey: MonitoringEngine.armedMarkerKey), "and what it is told from is still there")
         XCTAssertTrue(sent.messages.isEmpty, "no alert sent on the default switch")
         XCTAssertEqual(engine.state, .disarmed, "no re-arm on the defaults")
         unseal()   // the keys arrive: the stored settings can load
         settings.useProtectedDataAnswerForTesting { true }
         settings.resolveIfReadable()   // the stored settings load
         XCTAssertFalse(settings.awaitingUnlock)
+        XCTAssertEqual(store.events.filter { $0.interrupted == true }.count, 1, "the interruption is on the record")
         XCTAssertEqual(engine.state, .arming, "the owed re-arm runs once they have")
         XCTAssertEqual(engine.graceRemaining, 42, "on the owner's grace period")
         XCTAssertTrue(sent.messages.isEmpty, "and the owner's switch is off")
     }
 
-    /// The same record with the owner's alerts on. An interruption noted before the first unlock waits for two answers, the stored
-    /// settings and the Pro check, and goes to the watch once both are in, whichever comes first. Such a record stays on this iPhone
-    /// (ADR 0097), so the watch's alert is the only one there is. With no release when the settings load it would wait for good; with one
-    /// that does not ask whether Pro has answered it would be thrown away (BACKLOG 290, the audit's 112 and 113).
-    func testAnInterruptionThatWaitsForTheSettingsAndTheProCheckGoesToTheWatchOnceBothAreIn() throws {
+    /// The same record with the owner's alerts on. An interruption noted before the first unlock waits for the stored settings and goes to
+    /// the watch once they load. Such a record stays on this iPhone (ADR 0097), so the watch's alert is the only one there is: with no
+    /// release when the settings load it would wait for good.
+    func testAnInterruptionThatWaitsForTheSettingsGoesToTheWatchOnceTheyLoad() throws {
+        try storeOwnersSettings(alerts: true)
+        try seal()
         let store = EventStore()
-        for proFirst in [true, false] {
-            let order = proFirst ? "Pro's answer first" : "the settings first"
-            try storeOwnersSettings(alerts: true)
-            try seal()
-            let settings = AppSettings.load()
-            XCTAssertTrue(settings.awaitingUnlock, "- a control: before the first unlock; \(order)")
-            settings.useProtectedDataAnswerForTesting { false }   // UIKit: locked
-            let pro = ProEntitlements.unresolvedForTesting()
-            let sent = SentAlerts()
-            let relay = WatchAlertRelay(store: store, settings: settings, entitlements: pro, send: { sent.messages.append($0) })
-            relay.start()
-            let interruption = Event(startDate: Date(), endDate: Date(), triggeredSensors: [], interrupted: true)
-            store.add(interruption)
-            if proFirst { pro.resolveForTesting(as: .earlyAccess) }
-            XCTAssertTrue(sent.messages.isEmpty, "- a control: not before the settings load; \(order)")
-            unseal()
-            NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
-            XCTAssertTrue(pump(until: { !settings.awaitingUnlock }, timeout: 3), "- a control: the settings load at the unlock; \(order)")
-            if !proFirst {
-                XCTAssertTrue(sent.messages.isEmpty, "- a control: not before the Pro check has answered")
-                pro.resolveForTesting(as: .earlyAccess)
-            }
-            XCTAssertEqual(sent.messages.map(\.eventID), [interruption.id], "sent once both are in; \(order)")
-            withExtendedLifetime(relay) {}
-        }
+        let settings = AppSettings.load()
+        XCTAssertTrue(settings.awaitingUnlock, "before the first unlock - a control")
+        settings.useProtectedDataAnswerForTesting { false }   // UIKit: locked
+        let sent = SentAlerts()
+        let relay = WatchAlertRelay(store: store, settings: settings, send: { sent.messages.append($0) })
+        relay.start()
+        let interruption = Event(startDate: Date(), endDate: Date(), triggeredSensors: [], interrupted: true)
+        store.add(interruption)
+        XCTAssertTrue(sent.messages.isEmpty, "not before the settings load - a control")
+        unseal()
+        NotificationCenter.default.post(name: UIApplication.protectedDataDidBecomeAvailableNotification, object: nil)
+        XCTAssertTrue(pump(until: { !settings.awaitingUnlock }, timeout: 3), "the settings load at the unlock - a control")
+        XCTAssertEqual(sent.messages.map(\.eventID), [interruption.id], "sent once they have")
+        withExtendedLifetime(relay) {}
     }
 
     // MARK: - Item 165's A3 residual: automatic alert subscriptions (codex-19 on 946b248, codex-21 on b00a120)
@@ -536,10 +531,9 @@ final class Item152SettingsGuardTests: XCTestCase {
     /// removed and every automatic setup counted; the lease, the arm, the reconnect, the switch's account-wide "off"
     /// and the choice of what to save run as shipped. A gate holds its wait while shut: the account lookup, the
     /// listing of the account's subscriptions, a save, or the device authentication an "off" asks for (which must
-    /// start open: the verification here asks it too). `pro` is the owner's Pro, a trial unless a test passes its own.
+    /// start open: the verification here asks it too).
     private func makeAlertsRig(_ settings: AppSettings, lookup: Gate? = nil, listing: Gate? = nil, save: Gate? = nil,
-                               authentication: Gate? = nil,
-                               pro: ProEntitlements? = nil) async throws -> (MonitoringEngine, CloudExfiltrator, CloudCalls) {
+                               authentication: Gate? = nil) async throws -> (MonitoringEngine, CloudExfiltrator, CloudCalls) {
         let file = try XCTUnwrap(EventStore.rootOverrideForTesting)
             .appendingPathComponent("grant-" + UUID().uuidString).appendingPathComponent("state.json")
         let calls = CloudCalls()
@@ -570,7 +564,7 @@ final class Item152SettingsGuardTests: XCTestCase {
         cloud.automaticSetupBeganForTesting = { calls.setupsBegun += 1 }
         cloud.automaticSetupFinishedForTesting = { calls.setupsFinished += 1 }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: pro ?? ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return (engine, cloud, calls)
     }
@@ -682,26 +676,6 @@ final class Item152SettingsGuardTests: XCTestCase {
         let finished = await eventually { calls.setupsFinished == 1 }
         XCTAssertTrue(finished, "the arm's warm-up finished")
         XCTAssertEqual(calls.saved, [], "no alert subscription set up after the owner's off")
-    }
-
-    /// codex-21, the Pro half of the live choice: cross-device alerts are Pro's, and the arm's warm-up asks for Pro as
-    /// it is after each wait, not as it was at the arm. The trial ends while a cancelled arm's warm-up waits on the
-    /// account lookup, the switch untouched: nothing is set up.
-    func testATrialThatEndsDuringTheArmsAccountLookupSetsNoAlertSubscriptionUp() async throws {
-        let settings = try alertsOnSettings()
-        let lookup = Gate()
-        let pro = ProEntitlements(resolvedAs: .trial)
-        let (engine, _, calls) = try await makeAlertsRig(settings, lookup: lookup, pro: pro)
-        engine.beginArming()
-        let held = await eventually { calls.setupsBegun == 1 }
-        XCTAssertTrue(held, "the arm's warm-up waits on the account lookup")
-        engine.cancelArming()
-        pro.resolveForTesting(as: .free)   // the trial ends
-        lookup.release()
-        let finished = await eventually { calls.setupsFinished == 1 }
-        XCTAssertTrue(finished, "the arm's warm-up finished")
-        XCTAssertTrue(settings.notifyOtherDevices, "the switch is still on")
-        XCTAssertEqual(calls.saved, [], "no alert subscription set up once Pro had ended")
     }
 
     /// codex-21: the same, the owner's off made while the warm-up's listing of the account's subscriptions waits.

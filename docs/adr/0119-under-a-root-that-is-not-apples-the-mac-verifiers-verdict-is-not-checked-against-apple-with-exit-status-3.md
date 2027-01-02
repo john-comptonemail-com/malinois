@@ -4,6 +4,8 @@
   the wording; BACKLOG item 284). It supersedes in part ADR 0070's section 6, "Then PASS (exit status 0) or
   the problems (1) … Status 2 when nothing was checked", for a bundle that checks out under a root given with `--root`
   that is not Apple's as built in.
+- **ADR 0130** (1.18) adds a fourth end, exit status 4, for a bundle that checks out against Apple's root with a development copy's
+  key or signature in it. Under another root this record's verdict stands.
 - **Date:** 2026-12-18
 
 ## Context

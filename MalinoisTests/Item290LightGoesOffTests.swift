@@ -110,6 +110,10 @@ final class Item290LightGoesOffTests: XCTestCase {
                 see(Self.dark, 6, phone, clock)
                 see(Self.darkSeenBetter, 2, phone, clock)   // 0.8 s after the light
                 XCTAssertEqual(incidents(phone).map(\.triggeredSensors), [[.motion]], "the light went off, \(what)")
+                if mode == .alert, position != .rear {   // the warning's light goes off after it, and has a second of its own (2026-12-29)
+                    XCTAssertTrue(pump(until: { !phone.engine.alertActive }, timeout: 3), "the warning's end - a control, \(what)")
+                    clock.now += 0.7
+                }
                 clock.now += 0.3
                 see(Self.darkSeenBetter, 5, phone, clock)   // the wait's end, then the settle frames
                 XCTAssertEqual(incidents(phone).count, 1, "the dark room is the new normal, \(what)")
@@ -270,18 +274,71 @@ final class Item290LightGoesOffTests: XCTestCase {
         }
     }
 
-    /// An ordinary warning's end is not told to Vision (a guard; the design's section 6): it would cost some seconds of Vision after every warning.
-    func testAnOrdinaryWarningsEndCostsNoWait() throws {
+    // MARK: - An ordinary warning, and the Calibrated card (the review of 2026-12-29, W6-8 and G1-2)
+
+    /// An ordinary warning ends in a dark room, in Alert and in Siren mode: its light goes off, which is no movement. Red: Vision took it for one, and its event
+    /// brought the next warning, with nobody there, every ten seconds until somebody came. A second later Vision takes the dark room as the new normal and watches:
+    /// somebody who moves then is an event.
+    ///
+    /// With the rear lens, which doesn't see the screen, Vision goes on watching: somebody who moves right after the warning is seen (a guard).
+    func testTheEndOfAWarningIsNoMovement() throws {
+        for (mode, position) in [(ResponseMode.alert, CameraChoice.front), (.siren, .front), (.alert, .rear)] {
+            let what = "\(mode), \(position)"
+            let clock = Clock()
+            let phone = try watching(mode, position, .photo, clock, light: .off)
+            defer { phone.engine.disarm() }
+            phone.settings.sirenRampUp = false
+            phone.engine.handleTrip(.motion)
+            XCTAssertTrue(pump(until: { phone.engine.alertActive && !phone.engine.tripResponder.isHandlingTrigger }, timeout: 3), "a warning - a control, \(what)")
+            clock.now += 4.1
+            see(position == .rear ? Self.dark : Self.lit, 5, phone, clock)
+            XCTAssertTrue(pump(until: { !phone.engine.alertActive }, timeout: 12), "its end, \(what)")
+            if position == .rear {
+                see(Self.somebody, 1, phone, clock)
+                XCTAssertTrue(pump(until: { self.visionTripped(phone) }, timeout: 3), "seen at once, \(what)")
+                continue
+            }
+            see(Self.dark, 6, phone, clock)
+            XCTAssertFalse(visionTripped(phone), "nobody moved, \(what)")
+            clock.now += 0.5
+            see(Self.dark, 5, phone, clock)   // the wait's end, then the settle frames
+            XCTAssertFalse(visionTripped(phone), "the dark room is the new normal, \(what)")
+            see(Self.somebody, 1, phone, clock)
+            XCTAssertTrue(pump(until: { self.visionTripped(phone) }, timeout: 3), "Vision watches again, \(what)")
+        }
+    }
+
+    /// Vision learns the room in the light of the arming screens, and the Calibrated card's end takes that light away: no movement either. Red: an event at the first
+    /// picture after the card, at every arm in a dim room.
+    func testTheEndOfTheCalibratedCardIsNoMovement() throws {
         let clock = Clock()
-        let phone = try watching(.alert, .front, .photo, clock, light: .off)
+        var timing = EngineCharacterizationTests.fastTiming
+        timing.calibrationReview = 1
+        let phone = Item265ArmingRig.phone(timing: timing) {
+            $0.enabledSensors = [.touch, .vision, .camera]
+            $0.cameraReadiness = .instant
+            $0.cameraPosition = .front
+            $0.captureMode = .photo
+            $0.illumination = .off
+            $0.responseMode = .stealth
+            $0.jammingResponse = false
+        }
+        let vision = try XCTUnwrap(phone.engine.monitorForTesting(.vision) as? VisionMonitor)
+        vision.uptimeForTesting = { clock.now }
+        earlier = Set(phone.store.events.map(\.id))
+        phone.engine.beginArming()
+        phone.engine.confirmGuidedAccessAndStartGrace()
         defer { phone.engine.disarm() }
-        phone.engine.handleTrip(.motion)
-        XCTAssertTrue(pump(until: { phone.engine.alertActive && !phone.engine.tripResponder.isHandlingTrigger }, timeout: 3), "a warning - a control")
-        clock.now += 4.1
-        see(Self.lit, 5, phone, clock)
-        XCTAssertTrue(pump(until: { !phone.engine.alertActive }, timeout: 12), "its end")
+        XCTAssertTrue(pump(until: { phone.engine.showingCalibrationReview && phone.camera.running }, timeout: 5), "the card - a control")
+        see(Self.lit, 6, phone, clock)
+        XCTAssertFalse(visionTripped(phone), "a control")
+        XCTAssertTrue(pump(until: { phone.engine.sessionPhase == .watching }, timeout: 3), "the screen is black - a control")
+        see(Self.dark, 6, phone, clock)
+        XCTAssertFalse(visionTripped(phone), "nobody moved")
+        clock.now += 0.5
+        see(Self.dark, 5, phone, clock)
         see(Self.somebody, 1, phone, clock)
-        XCTAssertTrue(pump(until: { self.visionTripped(phone) }, timeout: 3), "seen at once")
+        XCTAssertTrue(pump(until: { self.visionTripped(phone) }, timeout: 3), "Vision watches again")
     }
 
     private func clipRuns(_ phone: Item265ArmingPhone, _ position: CameraChoice) -> Bool {

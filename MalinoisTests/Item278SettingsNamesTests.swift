@@ -52,14 +52,13 @@ final class Item278SettingsNamesTests: XCTestCase {
         defer { OnboardingState.hasArmedOnce = armedOnce }
         let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = true
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.beginArming()
         defer { engine.cancelArming() }
         XCTAssertTrue(engine.armingBlockedByGuidedAccess, "a control: the requirement stands, Guided Access is off")
-        let arming = try shownOnScreen(ArmingView().environmentObject(engine).environmentObject(entitlements)
+        let arming = try shownOnScreen(ArmingView().environmentObject(engine)
             .environmentObject(settings), in: CGSize(width: 402, height: 6_000)).shown
         XCTAssertTrue(arming.contains("Malinois refuses to arm without it - it's the configuration the app is designed for. Follow "
             + "the steps below to turn it on, or lift the requirement for this arm if you're just testing. The setting stays on; "

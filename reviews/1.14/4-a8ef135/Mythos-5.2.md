@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Mythos review: attacks on a phone that Malinois 1.14 (92) is guarding
 
 - **Reviewer:** Mythos 5.2, in a Claude Code session, with five Mythos 5.2 forks, one per group of attacks (hands on the phone; restarts, power and time; the network and iCloud; the PIN and settings; backups and the evidence afterwards). I re-read the cited code for every numbered attack before writing it down, and ran two of the proofs again myself.

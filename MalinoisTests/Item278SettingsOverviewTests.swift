@@ -34,11 +34,11 @@ final class Item278SettingsOverviewTests: XCTestCase {
 
     /// The rows in their order, under Monitoring, Device and Malinois, each with its value. Red: one long form.
     func testTheOverviewsRowsAndTheirValues() async throws {
-        let phone = try await verifiedPhone { $0.gracePeriodSeconds = 15; $0.requireGuidedAccess = true }
+        let phone = try await verifiedPhone { $0.gracePeriodSeconds = 15; $0.requireGuidedAccess = true; $0.jammingResponse = false }
         let settings = try SettingsVisits(phone)
         defer { settings.end() }
         let open = try await settings.open(.overview)
-        let expected = ["Monitoring", row("Tripwires", "2 of 5 on"), row("Tripwire Response", "Silent alert"),
+        let expected = ["Monitoring", row("Tripwires", "1 of 4 on"), row("Tripwire Response", "Silent alert"),
                         row("Arming delay", "15 sec"), row("Capture", "Camera off"), "Device",
                         row("Security", "Guided Access required"), row("iCloud", "Access verified"), "Malinois",
                         row("Help & feedback", ""), row("Rate Malinois", "")]
@@ -136,7 +136,7 @@ final class Item278SettingsOverviewTests: XCTestCase {
     /// Red: a page has no Done.
     func testDoneOnAPageClosesSettingsAndHomeRecordsOnce() async throws {
         let pin = "4821"
-        try XCTSkipUnless(KeychainService.setPIN(pin), "Keychain unavailable in this build")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN(pin))
         defer { KeychainService.wipeStalePINData() }
         let phone = try await verifiedPhone()
         phone.engine.cloudFetchForTesting = { _ in ([], true) }   // Home's pulls read nothing
@@ -147,7 +147,7 @@ final class Item278SettingsOverviewTests: XCTestCase {
         window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
         let host = UIHostingController(rootView: HomeView()
             .environmentObject(phone.engine).environmentObject(phone.settings).environmentObject(phone.cloud)
-            .environmentObject(phone.store).environmentObject(phone.entitlements).environmentObject(CameraController())
+            .environmentObject(phone.store).environmentObject(CameraController())
             .environment(\.onScreenRecorder, home))
         window.rootViewController = host
         window.isHidden = false
@@ -201,7 +201,7 @@ final class Item278SettingsOverviewTests: XCTestCase {
     /// On a short screen, as a small phone's, the gaps between the groups give way and every row keeps its height, so the
     /// rows end higher. Red: no rows.
     func testOnAShortScreenTheGapsGiveWayNotTheRows() async throws {
-        let phone = try await verifiedPhone()
+        let phone = try await verifiedPhone { $0.jammingResponse = false }
         let settings = try SettingsVisits(phone)
         defer { settings.end() }
         let last = row("Help & feedback", ""), first = row("Tripwire Response", "Silent alert")

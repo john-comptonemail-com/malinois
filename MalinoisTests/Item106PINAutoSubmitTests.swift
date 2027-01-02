@@ -56,7 +56,7 @@ final class Item106PINAutoSubmitTests: XCTestCase {
     func testTheConfirmedLengthFollowsEachNewPIN() throws {
         KeychainService.wipeStalePINData()
         defer { KeychainService.wipeStalePINData() }
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable in this build — skipped")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         XCTAssertEqual(KeychainService.confirmedPINLength, 4)
         XCTAssertTrue(KeychainService.setPIN("135790"))
         XCTAssertEqual(KeychainService.confirmedPINLength, 6)
@@ -72,7 +72,7 @@ final class Item106PINAutoSubmitTests: XCTestCase {
             KeychainService.failWritesForTesting = false
             KeychainService.wipeStalePINData()
         }
-        try XCTSkipUnless(KeychainService.setPIN("135790"), "Keychain unavailable in this build — skipped")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("135790"))
         KeychainService.failWritesForTesting = true
         XCTAssertFalse(KeychainService.setPIN("4821"), "the PIN write is refused")
         KeychainService.failWritesForTesting = false
@@ -86,7 +86,7 @@ final class Item106PINAutoSubmitTests: XCTestCase {
     func testALegacyStoredLengthAloneDoesNotDriveAutoSubmit() throws {
         KeychainService.wipeStalePINData()
         defer { KeychainService.wipeStalePINData() }
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable in this build — skipped")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         KeychainService.removeConfirmedLengthForTesting()
         XCTAssertEqual(KeychainService.pinLength, 4, "the older stored length is still there")
         XCTAssertNil(KeychainService.confirmedPINLength)

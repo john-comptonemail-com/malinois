@@ -4,8 +4,8 @@
 //
 //  BACKLOG 281's fable-1, its marking half (Fable 5.2's review; the owner's "a", 2026-12-17): every unsynced file the
 //  size limit removes, a flood record's photo or opening clip included, is marked on its event, so SECURITY.md's "marked
-//  on its event" holds; the order in which the limit removes files is as it was. Written before the change, red at that
-//  commit.
+//  on its event" holds. Written before the change, red at that commit. The order in which the limit removes files was left as it was then; since 1.18 a flood's files go by
+//  their age, like any other.
 //
 
 import XCTest
@@ -23,16 +23,18 @@ final class Item281CapMarkTests: XCTestCase {
         super.tearDown()
     }
 
-    /// The limit's order, pure: flood files go first, oldest first, as before; of those it takes, the unsynced one is
+    /// The limit's order, pure: of the flood files it takes, the unsynced one is
     /// reported for its event's mark, and the synced one, which iCloud has, is not. Red: no flood file was reported.
     func testAnUnsyncedFloodFileTheLimitRemovesIsReported() {
-        let mb: Int64 = 1_000_000
-        let still = UUID(), syncedFlood = UUID(), old = UUID()
-        let order = EventStore.mediaEvictionOrder(sizes: [(still, true, false, 3 * mb), (syncedFlood, true, true, 2 * mb),
-                                                          (old, false, false, 1_999 * mb)],
-                                                  budget: 2_000 * mb)
-        XCTAssertEqual(order.evict, [still, syncedFlood], "flood files first, as before")
-        XCTAssertEqual(order.discardedBeforeUpload, [still], "the unsynced one, for its event's mark")
+        func flood(_ state: CloudSyncState) -> Event {
+            var event = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.motion], cloudSyncState: state)
+            event.sustainedCount = 1
+            return event
+        }
+        let still = flood(.pending), syncedFlood = flood(.synced), log = [syncedFlood, still]
+        let order = EventStore.mediaToRemove(from: EventStore.mediaRows(of: log, bytes: [still.id: 3, syncedFlood.id: 2]), budget: 0)
+        XCTAssertEqual(order.removed, [still.id, syncedFlood.id])
+        XCTAssertEqual(order.notInICloud, [still.id], "the unsynced one, for its event's mark")
     }
 
     /// The store: an unsynced flood record's photo over the limit is removed and its record marked as owed iCloud's check

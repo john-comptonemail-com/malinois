@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Independent Adversarial Review — Malinois 1.14 (92) (`a8ef135`)
 
 - **Reviewer:** Gemini 4 Carbon (`gemini-4-carbon`)

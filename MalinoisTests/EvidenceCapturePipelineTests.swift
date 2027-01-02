@@ -35,6 +35,7 @@ final class FakeCaptureHost: CapturePipelineHost {
     func captureLampWentOff() { lampsOff += 1 }
     func syncVisionTap() { visionSyncs += 1 }
     func report(cameraNotice: String?) { notices.append(cameraNotice) }
+    func captureTakesTheCamera() {}
     func captureCameraBecameAvailable() {}
     /// How many times a capture's two-camera warm-up failed and it fell back to the front camera (BACKLOG 265's group 2).
     private(set) var bothCameraFailures = 0
@@ -780,6 +781,45 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(try moments.between("the second visit", "the clip's end"), .milliseconds(150))
     }
 
+    /// The warning, the quiet time and the ceiling, each on the clock that no setting moves, which this test sets: with somebody at the phone all the time the host is
+    /// told once, at three seconds, and the clip ends at two minutes; without, five seconds after the last trip. Next to no real time passes. A guard, for each could
+    /// go by another clock (astra-118R-29).
+    func testUntilClearGoesByTheSteadyClockAlone() async throws {
+        var timing = Self.fastTiming
+        (timing.untilClearIdle, timing.untilClearMax, timing.untilClearWarningAfter, timing.untilClearPoll) = (5, 120, 3, 0.01)
+        for isBusy in [true, false] {
+            let rig = makeRig(timing: timing)
+            var lapse = ContinuousClock.now
+            rig.pipeline.lapseClockForTesting = { lapse }
+            let clip = Task { @MainActor in await rig.pipeline.capture(from: .rear, mode: .untilClear, illumination: .off) }
+            func passes(_ seconds: Double, trip: Bool) async {
+                if trip { rig.pipeline.noteActivity() }
+                lapse += .seconds(seconds)
+                try? await Task.sleep(for: .milliseconds(80))
+            }
+            let runs = await waitUntil { rig.pipeline.isCapturingUntilClear }
+            XCTAssertTrue(runs, "a control")
+            await passes(2.5, trip: true)
+            XCTAssertEqual(rig.host.untilClearWarnings, 0, "after 2.5 s")
+            await passes(1, trip: true)
+            XCTAssertEqual(rig.host.untilClearWarnings, 1, "after 3.5 s")
+            if isBusy {
+                for _ in 0..<29 { await passes(4, trip: true) }
+                XCTAssertTrue(rig.pipeline.isCapturingUntilClear, "after 119.5 s")
+                XCTAssertEqual(rig.host.untilClearWarnings, 1, "once")
+                await passes(1, trip: true)
+            } else {
+                await passes(4.5, trip: true)
+                XCTAssertTrue(rig.pipeline.isCapturingUntilClear, "4.5 s after the last trip")
+                await passes(1, trip: false)
+            }
+            let isOver = await waitUntil(timeout: 2) { !rig.pipeline.isCapturingUntilClear }
+            XCTAssertTrue(isOver, isBusy ? "after 120.5 s" : "5.5 s after the last trip")
+            lapse += .seconds(1_000)   // whatever is left, for a clip that didn't end
+            _ = await clip.value
+        }
+    }
+
     /// Item 152's hardening (c) (1.8.2's step 10): an until-clear recording tells its host once, after
     /// `untilClearWarningAfter`, so Alert mode can show its first warning while the clip still records; a clip that goes
     /// quiet sooner ends without it. Red at the step's red commit: the host was never told.
@@ -835,13 +875,9 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let movie = folder.appendingPathComponent("ended.mov")
         try await EventTests.playableClip(at: movie, frames: 4)   // a real movie, so its label is read, not "unverified"
-        let rig = makeRig { $0.finalizedClipForTesting = movie }
-        let feeder = Task { @MainActor in
-            for _ in 0..<40 {   // 2 s of activity, past the 1 s ceiling: only the recording's end can stop it
-                try? await Task.sleep(nanoseconds: 50_000_000)
-                rig.pipeline.noteActivity()
-            }
-        }
+        var timing = Self.fastTiming
+        (timing.untilClearIdle, timing.untilClearMax) = (30, 30)   // only the recording's end can stop it sooner, on a busy Mac too
+        let rig = makeRig(timing: timing) { $0.finalizedClipForTesting = movie }
         let ender = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 100_000_000)
             rig.camera.recordingEndedOnItsOwn = true
@@ -849,9 +885,8 @@ final class EvidenceCapturePipelineTests: XCTestCase {
         let started = Date()
         let captured = await rig.pipeline.capture(from: .rear, mode: .untilClear, illumination: .off)
         let capture = try XCTUnwrap(captured.capture)
-        feeder.cancel()
         ender.cancel()
-        XCTAssertLessThan(Date().timeIntervalSince(started), 0.5, "ended at the poll after the recording stopped")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 15, "ended with the recording, and not by its quiet time or its ceiling")
         XCTAssertEqual(capture.issue, .clipPartial, "marked partial: it does not cover the rest of the incident")
         XCTAssertEqual(rig.camera.clipEnds, 1, "the finished file is kept")
         XCTAssertFalse(rig.pipeline.isCapturingUntilClear, "later trips start their own captures")

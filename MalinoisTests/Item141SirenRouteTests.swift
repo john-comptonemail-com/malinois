@@ -23,7 +23,6 @@ final class Item141SirenRouteTests: XCTestCase {
     private struct Rig {
         let engine: MonitoringEngine
         let settings: AppSettings
-        let entitlements: ProEntitlements
     }
 
     override func setUp() {
@@ -303,13 +302,12 @@ final class Item141SirenRouteTests: XCTestCase {
         settings.gracePeriodSeconds = grace
         settings.requireGuidedAccess = false
         settings.responseMode = mode
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         var timing = EngineCharacterizationTests.fastTiming
         timing.alertDuration = 5   // the fast clock's alert would end before a test reads the siren
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements, timing: timing))
-        return Rig(engine: engine, settings: settings, entitlements: entitlements)
+                                                          timing: timing))
+        return Rig(engine: engine, settings: settings)
     }
 
     /// Arms through grace (0 s), calibration and the review, to `.armed`.
@@ -339,7 +337,6 @@ final class Item141SirenRouteTests: XCTestCase {
     private func arming(_ rig: Rig) throws -> [String] {
         try shownOnScreen(ArmingView()
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
             .environmentObject(rig.settings)).shown
     }
 

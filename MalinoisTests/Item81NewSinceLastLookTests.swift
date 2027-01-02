@@ -50,23 +50,21 @@ final class Item81NewSinceLastLookTests: XCTestCase {
                      sourceDevice: "iPhone Air")
     }
 
-    /// One launch of a Pro phone: the log as the last launch left it, the entitlement check
-    /// resolving, and the launch pull that follows it, answered by `records` when it reaches
+    /// One launch of a Pro phone: the log as the last launch left it, the start's own step,
+    /// and the launch pull in it, answered by `records` when it reaches
     /// iCloud (`reached`) and by nothing when it does not. Returns once the pull has merged what
     /// came back, with the store and how many records the pull asked for.
     private func launch(iCloud records: [Event], reached: Bool) async -> (store: EventStore, asked: Int?) {
         let store = EventStore()
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
-                                                          cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
+                                                              cloud: CloudExfiltrator(), camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming))
         var asked: Int?
         engine.cloudFetchForTesting = { limit in
             asked = limit
             return (reached ? records : [], reached)
         }
-        entitlements.resolveForTesting(as: .trial)
+        engine.letTheStartsStepGoForTesting()
         let deadline = Date().addingTimeInterval(5)
         while (asked == nil || engine.cloudRestoreInProgress) && Date() < deadline {
             try? await Task.sleep(nanoseconds: 10_000_000)
@@ -126,17 +124,19 @@ final class Item81NewSinceLastLookTests: XCTestCase {
         XCTAssertEqual(store.newRecordCount, 0, "looked again")
     }
 
-    /// The first launch with this feature: whatever the log already holds (an update from 1.3.x)
-    /// is history, not news.
-    func testWhatTheLogHeldBeforeTheFeatureCountsAsSeen() throws {
+    /// A log with entries and no mark of what was read: nobody can say, so nothing counts as read (ADR 0140). The mark could not be saved, as on a full
+    /// iPhone; or the log is one of 1.3.x, whose old events then read as new, once. Until 1.18 all of it counted as read, and hid whatever had happened.
+    func testWhereNothingSaysWhatWasReadNothingCountsAsRead() throws {
         let before = EventStore()
         for age in [300.0, 200, 100] { before.add(tamper(age)) }
         let folder = try XCTUnwrap(EventStore.rootOverrideForTesting)
         try? FileManager.default.removeItem(at: folder.appendingPathComponent(EventStore.seenFileName))   // a 1.3.x folder
         let updated = EventStore()
-        XCTAssertEqual(updated.newRecordCount, 0, "three old tampers, none new")
+        XCTAssertEqual(updated.newRecordCount, 3)
         updated.add(tamper())
-        XCTAssertEqual(updated.newRecordCount, 1, "the first one after the update is")
+        XCTAssertEqual(updated.newRecordCount, 4)
+        updated.markAllSeen()
+        XCTAssertEqual(EventStore().newRecordCount, 0, "and once it was read, it is")
     }
 
     /// Someone handles a new phone while its clock is set back, before the first full pull from iCloud: what that pull brings
@@ -175,13 +175,12 @@ final class Item81NewSinceLastLookTests: XCTestCase {
         store.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [], cloudSyncState: .localOnly,
                         stateChange: Event.unlockEnrollmentChangedKind))
         XCTAssertEqual(store.newRecordCount, 2, "a control: a tamper, and the one status entry of its kind that Home counts")
-        let entitlements = ProEntitlements(resolvedAs: .free)
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         func marks() throws -> Int {
             try shownOnScreen(NavigationStack { EventLogView() }.environmentObject(store).environmentObject(engine)
-                .environmentObject(engine.cloud).environmentObject(engine.settings).environmentObject(entitlements))
+                .environmentObject(engine.cloud).environmentObject(engine.settings))
                 .shown.filter { $0 == "New" }.count
         }
         var presented = false
@@ -191,6 +190,9 @@ final class Item81NewSinceLastLookTests: XCTestCase {
         XCTAssertEqual(try marks(), 2, "what was new as the log opened")
         store.mergeFromCloud([mirror(100)])
         XCTAssertEqual(try marks(), 3, "and what came during the visit")
+        store.markSeenByATouch()   // a finger on the list
+        XCTAssertEqual(try marks(), 3, "read, and still marked for this visit")
+        store.markSeenByATouch()   // and one on Back
         route.wrappedValue = false
         route.wrappedValue = true
         XCTAssertEqual(try marks(), 0, "the next visit")
@@ -216,7 +218,14 @@ final class Item81NewSinceLastLookTests: XCTestCase {
         store.mergeFromCloud([mirror(600)])  // a delayed arrival during the visit
         route.wrappedValue = false          // Back or backgrounding
         XCTAssertFalse(presented)
-        XCTAssertEqual(countsAtTransition, [0, 0], "Home must see zero on the first return")
+        XCTAssertEqual(countsAtTransition, [0, 1], "nobody touched the list after it came: Home still counts it")
+        XCTAssertEqual(store.newRecordCount, 1)
+        route.wrappedValue = true
+        store.mergeFromCloud([mirror(500)])
+        store.markSeenByATouch()            // a finger on the list
+        store.markSeenByATouch()            // and one on Back
+        route.wrappedValue = false
+        XCTAssertEqual(countsAtTransition.last, 0, "Home must see zero on the first return")
         XCTAssertEqual(store.newRecordCount, 0)
     }
 
@@ -345,7 +354,7 @@ final class Item81NewSinceLastLookTests: XCTestCase {
         other.drainIOForTesting()
         XCTAssertEqual(EventStore().newRecordCount, 1, "after a new start")
         other.markAllSeen(opening: true)
-        let words = try XCTUnwrap(EventLogHeader.Words(visit: other.openings.visit, events: other.events, seen: other.seenIDs))
+        let words = try XCTUnwrap(EventLogHeader.Words(visit: other.openings.visit, events: other.events, seen: other.seenIDs, iCloud: .finished))
         XCTAssertEqual(words.since?.value, "1 event", "the header")
         XCTAssertTrue(other.isNew(held), "New for this visit")
         other.markAllSeen()

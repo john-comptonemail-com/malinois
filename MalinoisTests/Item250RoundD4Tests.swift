@@ -177,7 +177,7 @@ final class Item250RoundD4Tests: XCTestCase {
         let held = motionEvent()
         enrollment.registerLocalEvent(held)                // before any verification: held, tied to no account
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         try plantLog([held])
         Self.seal(try file("events.json"))
         let phone = LockState()
@@ -213,7 +213,7 @@ final class Item250RoundD4Tests: XCTestCase {
         }
         let enrollment = CloudEnrollment(file: Self.rigEnrollmentFile(), authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         defaults.set(0.5, forKey: MonitoringEngine.armedMarkerKey)   // an armed session the process died out of
         let phone = LockState()
         let rig = makeRig(enrollment: enrollment, protectedDataAvailable: { phone.unlocked })
@@ -241,7 +241,7 @@ final class Item250RoundD4Tests: XCTestCase {
     func testALaunchWhileLockedMakesItsCopiesCheckOnceTheLogIsRead() async throws {
         let enrollment = CloudEnrollment(file: Self.rigEnrollmentFile(), authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         let uploaded = (1...5).map { incident(secondsAgo: Double($0) * 60) }
         for record in uploaded { enrollment.registerLocalEvent(record) }
         try plantLog(uploaded)
@@ -314,13 +314,11 @@ final class Item250RoundD4Tests: XCTestCase {
         if let protectedDataAvailable {
             engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming,
                                                           protectedDataAvailable: protectedDataAvailable))
         } else {
             engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming, thermalState: { .nominal }))
         }
         engine.simulateConnectivityForTesting(online: true)

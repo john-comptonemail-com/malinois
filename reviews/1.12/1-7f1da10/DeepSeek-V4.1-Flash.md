@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Independent adversarial review — Malinois 1.12 (87), `7f1da10`
 
 **Reviewer:** DeepSeek V4.1 Flash (DeepSeek-V4.1-Flash)  

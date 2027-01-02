@@ -47,7 +47,7 @@ final class Item290WordsAgainstTheTableTests: XCTestCase {
         let gone: [Cause] = [.theNetworkStaysGone, .aTripWithTheNetworkGone]
         return [
             Words(place: .settings, modes: [.alert], switchIsOn: nil, text: SettingsView.responseHint(for: .alert), claims: [
-                ("then a warning appears on screen", Says(causes: [.aTrip], modes: [.alert], warning: true, siren: Siren.none))]),
+                ("then a warning appears on the screen", Says(causes: [.aTrip], modes: [.alert], warning: true, siren: Siren.none))]),
             Words(place: .settings, modes: [.stealth], switchIsOn: nil, text: SettingsView.responseHint(for: .stealth), claims: [
                 ("no warning appears", Says(causes: [.aTrip], modes: [.stealth], warning: false, siren: Siren.none)),
                 ("no warning appears", Says(causes: [.aFlood], modes: [.stealth], switchIsOn: false, warning: false, siren: Siren.none))]),
@@ -75,13 +75,11 @@ final class Item290WordsAgainstTheTableTests: XCTestCase {
                 ("A sensor flood shows the on-screen warning", Says(causes: [.aFlood], modes: every, switchIsOn: true, warning: true)),
                 ("it sirens only if your response is Siren", Says(causes: [.aFlood], modes: quiet, switchIsOn: true, siren: Siren.none)),
                 ("it sirens only if your response is Siren", Says(causes: [.aFlood], modes: [.siren], switchIsOn: true, siren: .loudAtOnce))]),
-            Words(place: .theArmingList, modes: quiet, switchIsOn: true, text: ArmCheck.sirenInEveryModeLine, claims: [
-                ("when the network stays gone, or when a trip is handled with the network gone", Says(causes: gone, modes: quiet, switchIsOn: true, warning: true, siren: .loudAtOnce))]),
-            Words(place: .theArmingList, modes: [.siren], switchIsOn: true, text: ArmCheck.sirenModeLine, claims: [
-                ("losing the network can also sound the siren, with or without a trip", Says(causes: gone, modes: [.siren], switchIsOn: true, warning: true, siren: .loudAtOnce)),
-                ("That alarm starts at full volume", Says(causes: gone, modes: [.siren], switchIsOn: true, siren: .loudAtOnce))]),
-            Words(place: .theArmingList, modes: every, switchIsOn: true, text: ArmCheck.sirenOnAFailedSendSentence, claims: [
-                ("A network failure while sending a trip to iCloud can sound it too", Says(causes: [.aFailedSend], modes: every, switchIsOn: true, warning: true, siren: .loudAtOnce))])
+            Words(place: .theArmingList, modes: quiet, switchIsOn: true, text: Item276AlarmWordsTests.armingLineWithUploads, claims: [
+                ("a lost network or a failed upload can sound the siren", Says(causes: network, modes: quiet, switchIsOn: true, warning: true, siren: .loudAtOnce))]),
+            Words(place: .theArmingList, modes: [.siren], switchIsOn: true, text: Item276AlarmWordsTests.sirenModeLineWithUploads, claims: [
+                ("a lost network or a failed upload can also sound the siren, at full volume",
+                 Says(causes: network, modes: [.siren], switchIsOn: true, warning: true, siren: .loudAtOnce))])
         ]
     }
 
@@ -178,11 +176,13 @@ final class Item290WordsAgainstTheTableTests: XCTestCase {
         }
     }
 
-    /// How long the network's alarm lasts, what ends it and what starts it again, as four texts say it in one sentence each.
+    /// How long the network's alarm lasts, what ends it and what starts it again, as Settings' two captions say it in one sentence and the arming list's lines in a few words.
     func testTheTwoMinutesAreTheTables() {
         let sentence = "It stops after two minutes, at your PIN, or when a lost network returns; another trip can start it again."
-        for text in [ArmCheck.sirenInEveryModeLine, ArmCheck.sirenModeLine, SettingsView.alarmCaption, SettingsView.alarmCaptionWithoutICloud] {
-            XCTAssertTrue(text.contains(sentence), text)
+        for text in [SettingsView.alarmCaption, SettingsView.alarmCaptionWithoutICloud] { XCTAssertTrue(text.contains(sentence), text) }
+        typealias Note = Item276AlarmWordsTests
+        for text in [Note.armingLine, Note.armingLineWithUploads, Note.sirenModeLine, Note.sirenModeLineWithUploads] {
+            XCTAssertTrue(text.hasSuffix(", for up to two minutes each time."), text)
         }
         XCTAssertEqual(EngineTiming.production.networkAlarmDuration, 120)
         for mode in Self.every {

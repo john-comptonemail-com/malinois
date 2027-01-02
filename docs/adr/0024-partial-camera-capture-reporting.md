@@ -49,6 +49,9 @@ second slot counts by its file or its camera's name, which survives the media by
 eviction, so eviction cannot lower a revision already sent. The failure-metadata gap above is
 unchanged.
 
+**Amended 2026-12-28** (1.18, proposed): the first slot counts by its camera's name as well. A capture without a small picture whose file the cap had taken fell back by one, so what joined
+its event later counted as older than what iCloud had, and wasn't sent.
+
 There is no automatic retry of just one missing lens. Successful evidence remains usable and the
 owner sees what the original attempt could not obtain. A disarm during capture remains an intentional
 end, not a reason to raise a camera-fault notice. This decision extends capture reporting without

@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Malinois 1.13 (89) at 1aadc3c: adversarial review
 
 - **Reviewer:** Fable 5.2 (claude-fable-5-2), run as a subagent of a Claude Code session. I started from this folder alone: no ledger, no project notes, no other reviewer's report or notes. I read none of the other `_REVIEW_REPORT_` files; two folder-wide text searches passed over them, with their lines filtered out before any output reached me.

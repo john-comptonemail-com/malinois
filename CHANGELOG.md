@@ -2,6 +2,16 @@
 
 What each App Store release of Malinois changed, newest first. The current release is under What's new in the [README](README.md).
 
+**Shipped in 1.17**
+
+- Settings opens on a new first page: what is on, and a warning when something you turned on can't work.
+- The arming screen warns you in more cases, such as Device motion being off, or VoiceOver or, under Guided Access, AssistiveTouch being on.
+- The Event Log marks tripwire events you haven't seen yet as New, and says more often when a tripwire stopped working.
+- When the network is lost, the Event Log now normally says so. The siren for it (Alarm on suspected attack) stops after two minutes, and is off on new installs; an update keeps your setting.
+- After a disarm, Home says when the first event was recorded, or that monitoring was interrupted.
+- Home shows a warning when another armed device hasn't been heard from for 15 minutes.
+- Everything in Malinois is free for everybody, and the app no longer offers a purchase. Malinois Pro goes off sale no sooner than 31 days after this version's release. If you bought it, you lose nothing.
+
 **Shipped in 1.16.2**
 
 - The Proximity tripwire has been removed. Touch, Device motion and Power / Cable go on watching as before. If you keep Device motion off, turn it on so that Malinois notices the iPhone being picked up.

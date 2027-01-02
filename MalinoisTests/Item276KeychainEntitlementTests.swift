@@ -23,16 +23,35 @@ enum KeychainTestEntitlement {
     }
 
     /// Skips the calling test when the Keychain says this build has no entitlement for it; otherwise returns, the probe
-    /// item removed, and the test goes on, to fail on any Keychain failure of its own.
-    static func require() throws {
+    /// item removed, and the test goes on, to fail on any Keychain failure of its own. A probe that can't be removed fails the test: it would
+    /// lie in the Keychain for good, and say nothing. `add` and `remove`: iOS's own, but where the probe itself is tested.
+    static func require(add: (CFDictionary) -> OSStatus = { SecItemAdd($0, nil) },
+                        remove: (CFDictionary) -> OSStatus = { SecItemDelete($0) }) throws {
         let item: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                    kSecAttrService as String: probeService,
                                    kSecAttrAccount as String: UUID().uuidString]
         var adding = item
         adding[kSecValueData as String] = Data([1])
-        let status = SecItemAdd(adding as CFDictionary, nil)
-        if status == errSecSuccess { SecItemDelete(item as CFDictionary) }
+        let status = add(adding as CFDictionary)
         if skips(probeStatus: status) { throw XCTSkip("Keychain unavailable in this build") }
+        guard status == errSecSuccess else { return }
+        let removed = remove(item as CFDictionary)
+        guard removed == errSecSuccess else { throw Refused(what: "the probe can't be removed, status \(removed)") }
+    }
+
+    /// Goes on where the test's own write to the Keychain went through. Where it didn't, the test is skipped on a build that has no entitlement,
+    /// and fails on every other: until 1.18 some fifty checks, for 91 tests, skipped there too, so that a run with a broken write of
+    /// the PIN could pass for whoever reads only the failures (f6p2 and neon-4 of 1.16's reviews).
+    static func needs(_ written: Bool, orSkips probe: () throws -> Void = { try require() }) throws {
+        guard !written else { return }
+        try probe()
+        throw Refused(what: "the Keychain takes other items, and refused this test's own")
+    }
+
+    /// Why the test fails, in words that its failure's line has.
+    struct Refused: LocalizedError {
+        let what: String
+        var errorDescription: String? { what }
     }
 }
 
@@ -45,5 +64,37 @@ final class Item276KeychainEntitlementTests: XCTestCase {
                        errSecNotAvailable, errSecItemNotFound] {
             XCTAssertFalse(KeychainTestEntitlement.skips(probeStatus: status), "status \(status)")
         }
+    }
+
+    /// The probe is really written, is there, and is gone afterwards. One that can't be removed fails the test, one for which there is no
+    /// entitlement skips it, and any other refusal lets it go on (f6p4 and f6p5).
+    func testTheProbeIsWrittenAndGoesAgain() throws {
+        var probe: CFDictionary?
+        try KeychainTestEntitlement.require(remove: { item in
+            probe = item
+            XCTAssertEqual(SecItemCopyMatching(item, nil), errSecSuccess, "it is there")
+            return SecItemDelete(item)
+        })
+        XCTAssertEqual(SecItemCopyMatching(try XCTUnwrap(probe, "it was written"), nil), errSecItemNotFound, "it has gone")
+        let left = outcome { try KeychainTestEntitlement.require(add: { _ in errSecSuccess }, remove: { _ in errSecInteractionNotAllowed }) }
+        XCTAssertTrue(left is KeychainTestEntitlement.Refused, "\(String(describing: left))")
+        let without = outcome { try KeychainTestEntitlement.require(add: { _ in errSecMissingEntitlement }, remove: { _ in errSecSuccess }) }
+        XCTAssertTrue(without is XCTSkip, "\(String(describing: without))")
+        XCTAssertNil(outcome { try KeychainTestEntitlement.require(add: { _ in errSecIO }, remove: { _ in errSecItemNotFound }) })
+    }
+
+    /// A test whose own write was refused is skipped without the entitlement alone; with it, it fails (f6p2, neon-4).
+    func testARefusedWriteSkipsOnlyWithoutTheEntitlement() {
+        XCTAssertNil(outcome { try KeychainTestEntitlement.needs(true, orSkips: { XCTFail("written: nothing to ask") }) })
+        let broken = outcome { try KeychainTestEntitlement.needs(false, orSkips: {}) }
+        XCTAssertTrue(broken is KeychainTestEntitlement.Refused, "\(String(describing: broken))")
+        let without = outcome { try KeychainTestEntitlement.needs(false, orSkips: { throw XCTSkip("no entitlement") }) }
+        XCTAssertTrue(without is XCTSkip, "\(String(describing: without))")
+    }
+
+    /// What `step` threw, a skip too, which would otherwise be this test's own.
+    private func outcome(_ step: () throws -> Void) -> (any Error)? {
+        do { try step() } catch { return error }
+        return nil
     }
 }

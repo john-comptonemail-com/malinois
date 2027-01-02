@@ -75,7 +75,7 @@ private struct PINRecoveryPreviewView: View {
     }
 }
 
-/// Debug builds only (item 79's device legs): seeds the Event Log with arm/disarm records that
+/// Debug builds only: seeds the Event Log with arm/disarm records that
 /// never reached iCloud — the state a long stretch in Airplane Mode leaves — so the sync legs
 /// need no hours offline. When the log is full it makes room only by dropping the oldest
 /// mirrored copies (iCloud still holds them); an event only this device holds is never pushed
@@ -111,20 +111,20 @@ struct Item79SeedRow: View {
     }
 }
 
-/// Historical detailed-alert preview for development comparison. Current maintenance
-/// notifications stay generic and do not use AlertRewrite (ADR 0039). This helper never
-/// exercises the extension's delivery or cloud-fetch path.
+/// Sample alerts on this same iPhone, each with the sound that the real one has on another device (ADR 0143): the way to hear Malinois's
+/// own sound with one phone. The first has today's words. The rest are the detailed wordings of 1.4, kept for comparison: today's alerts
+/// stay generic and do not use AlertRewrite (ADR 0039). This helper never exercises the extension's delivery or cloud-fetch path.
 struct Item76AlertPreviewRow: View {
     @EnvironmentObject private var eventStore: EventStore
     @State private var note: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Button("Preview legacy detailed alerts") {
+            Button("Sample alerts, with their sounds") {
                 Task { note = await schedule() }
             }
-            Text("Historical wording, not current generic delivery. Alerts arrive in 5, 10 and 15 seconds "
-                 + "from now: lock the screen to see them arrive.")
+            Text("First a tamper alert as your other devices show it, with Malinois's own sound. Then the older, detailed "
+                 + "wordings, \"disarmed\" last. One every 5 seconds: lock the screen to see them arrive.")
                 .font(.caption).foregroundStyle(.secondary)
             if let note {
                 Text(note).font(.caption).foregroundStyle(.secondary)
@@ -132,21 +132,32 @@ struct Item76AlertPreviewRow: View {
         }
     }
 
-    private func schedule() async -> String {
-        let device = DeviceInfo.name
-        var alerts: [AlertRewrite] = []
-        if let newest = eventStore.events.first(where: { !$0.isStateChange }) {
-            alerts.append(.forTamper(newest, deviceName: device))
-        }
+    /// The samples, in the order they come. `newest`: the log's newest event, if it has one.
+    nonisolated static func samples(newest: Event?, device: String) -> [AlertRewrite] {
+        let body = CloudExfiltrator.makeTamperSubscription().notificationInfo?.alertBody ?? ""
+        var alerts = [AlertRewrite(title: "Malinois", body: body, playsSound: true, timeSensitive: true)]
+        if let newest { alerts.append(.forTamper(newest, deviceName: device)) }
         let vision = Event(startDate: Date(), endDate: Date(), triggeredSensors: [.vision], cloudSyncState: .synced)
         alerts.append(.forTamper(vision, deviceName: device))
         alerts.append(.forDisarm(deviceName: device))
+        return alerts
+    }
+
+    /// The sound of a sample: Malinois's own for a tamper alert, the standard one for "disarmed". The file's name is the alert
+    /// extension's (`TamperSound.fileName`), which the app doesn't compile; a test keeps the two equal.
+    nonisolated static func sound(for alert: AlertRewrite) -> UNNotificationSound? {
+        guard alert.playsSound else { return nil }
+        return alert.timeSensitive ? UNNotificationSound(named: UNNotificationSoundName("tamper-alert.wav")) : .default
+    }
+
+    private func schedule() async -> String {
+        let alerts = Self.samples(newest: eventStore.events.first { !$0.isStateChange }, device: DeviceInfo.name)
         var scheduled = 0
         for (index, alert) in alerts.enumerated() {
             let content = UNMutableNotificationContent()
             content.title = alert.title
             content.body = alert.body
-            content.sound = alert.playsSound ? .default : nil
+            content.sound = Self.sound(for: alert)
             content.interruptionLevel = alert.timeSensitive ? .timeSensitive : .active
             let trigger = UNTimeIntervalNotificationTrigger(timeInterval: TimeInterval(5 * (index + 1)), repeats: false)
             let request = UNNotificationRequest(identifier: "malinois.item76.preview.\(index)", content: content,

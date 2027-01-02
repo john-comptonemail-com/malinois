@@ -44,15 +44,14 @@ final class Item57WatchRelayTests: XCTestCase {
         let alerts = WatchAlertRelay.alerts(for: [trip, disarm, event(stateChange: "armed"),
                                                   event(stateChange: "thermalSerious"), event(from: "iPad mini"),
                                                   event(stateChange: "disarmed", from: "iPad mini")],
-                                            alertsOn: true, proActive: true)
+                                            alertsOn: true)
         XCTAssertEqual(alerts.map(\.kind), [.tamper, .disarm])
         XCTAssertEqual(alerts.map(\.eventID), [trip.id, disarm.id])
     }
 
-    /// Only on the iCloud alerts' terms: Cross-device alerts on, Pro active.
-    func testNothingIsSentWithCrossDeviceAlertsOffOrWithoutPro() {
-        XCTAssertTrue(WatchAlertRelay.alerts(for: [event()], alertsOn: false, proActive: true).isEmpty)
-        XCTAssertTrue(WatchAlertRelay.alerts(for: [event()], alertsOn: true, proActive: false).isEmpty)
+    /// Only on the iCloud alerts' terms: Cross-device alerts on.
+    func testNothingIsSentWithCrossDeviceAlertsOff() {
+        XCTAssertTrue(WatchAlertRelay.alerts(for: [event()], alertsOn: false).isEmpty)
     }
 
     /// The relay watches the log: what was there when it started is not news, a new incident is sent
@@ -63,8 +62,7 @@ final class Item57WatchRelayTests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.notifyOtherDevices = true
         var sent: [WatchAlertMessage] = []
-        let relay = WatchAlertRelay(store: store, settings: settings,
-                                    entitlements: ProEntitlements(resolvedAs: .trial), send: { sent.append($0) })
+        let relay = WatchAlertRelay(store: store, settings: settings, send: { sent.append($0) })
         relay.start()
         XCTAssertTrue(sent.isEmpty, "the log at start is not news")
         let trip = event()
@@ -76,79 +74,56 @@ final class Item57WatchRelayTests: XCTestCase {
         XCTAssertEqual(sent.map(\.kind), [.tamper, .disarm])
     }
 
-    // MARK: - Item 152's lead 19 (1.8.2's step 11): the launch window before the first Pro check
+    // MARK: - What waits for the stored settings
 
-    private func makeRelay(_ entitlements: ProEntitlements, store: EventStore,
-                           into sent: @escaping (WatchAlertMessage) -> Void) -> WatchAlertRelay {
-        let settings = AppSettings(alarm: true)
-        settings.notifyOtherDevices = true
-        let relay = WatchAlertRelay(store: store, settings: settings, entitlements: entitlements, send: sent)
+    /// What is logged before the owner's settings can be read waits for them, since only they say whether the alerts are on. At most 20
+    /// wait, as in the watch link's own outbox, the newest kept; they go out once the settings load, and later ones at once.
+    func testAtMostTwentyIncidentsWaitForTheSettings() throws {
+        Item265SealedStore.begin()
+        defer { Item265SealedStore.end() }
+        let settings = try Item265SealedStore.sealedSettings()   // the owner's have the alerts on
+        let store = EventStore()
+        var sent: [WatchAlertMessage] = []
+        let relay = WatchAlertRelay(store: store, settings: settings, send: { sent.append($0) })
         relay.start()
-        return relay
-    }
-
-    /// An incident logged before the first Pro check resolves (a cold launch's interruption record) is held, not
-    /// dropped, and sent once the check says Pro is on; later incidents go as before. Red at the step's red commit: it
-    /// was marked handled while Pro still read as off, and never sent.
-    func testAnIncidentLoggedBeforeTheProCheckIsSentOnceItResolves() {
-        let store = EventStore()
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        var sent: [WatchAlertMessage] = []
-        let relay = makeRelay(entitlements, store: store) { sent.append($0) }
-        let record = Event(startDate: Date(), endDate: Date(), triggeredSensors: [], interrupted: true)
-        store.add(record)
-        XCTAssertTrue(sent.isEmpty, "not before the check says whether Pro is on")
-        entitlements.resolveForTesting(as: .earlyAccess)
-        XCTAssertEqual(sent.map(\.eventID), [record.id], "sent once it resolves")
-        let trip = event()
-        store.add(trip)
-        XCTAssertEqual(sent.map(\.eventID), [record.id, trip.id], "and the relay goes on as before")
-        withExtendedLifetime(relay) {}
-    }
-
-    /// Malinois was closed while armed, and its next start puts the interruption on the record before the Pro check has answered: the
-    /// alert for the watch waits, and goes out once the app's own check says that Pro is on. The check has to know the answer before it
-    /// says that it has one; the other way round the alert would be thrown away as if this iPhone had no Pro. The tests above answer
-    /// the check themselves (BACKLOG 290, the audit's 108).
-    func testAnInterruptionHeldForTheAppsOwnProCheckIsSentWhenItSettles() async {
-        defer { KeychainService.clearEarlyAccessMemberForTesting() }
-        let store = EventStore()
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        entitlements.purchaseCheckForTesting = { false }   // StoreKit's walk finds no purchase: Early-Access alone
-        var sent: [WatchAlertMessage] = []
-        let relay = makeRelay(entitlements, store: store) { sent.append($0) }
-        let record = Event(startDate: Date(), endDate: Date(), triggeredSensors: [], interrupted: true)
-        store.add(record)
-        XCTAssertTrue(sent.isEmpty, "- a control: not before the check has answered")
-        await entitlements.refresh()
-        XCTAssertEqual(sent.map(\.eventID), [record.id], "sent once the app's own check has settled")
-        withExtendedLifetime(relay) {}
-    }
-
-    /// What waits for the first Pro check is bounded, as the watch link's own outbox is: at most 20, the newest kept
-    /// (Codex's note on step 11).
-    func testAtMostTwentyIncidentsWaitForTheProCheck() {
-        let store = EventStore()
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        var sent: [WatchAlertMessage] = []
-        let relay = makeRelay(entitlements, store: store) { sent.append($0) }
         let incidents = (0..<25).map { _ in event() }
         for incident in incidents { store.add(incident) }
-        entitlements.resolveForTesting(as: .earlyAccess)
-        XCTAssertEqual(sent.map(\.eventID), incidents.suffix(20).map(\.id))
+        XCTAssertTrue(sent.isEmpty, "not before the settings load")
+        Item265SealedStore.unseal(settings)
+        XCTAssertTrue(Item265Rig.pump(until: { !settings.awaitingUnlock }, timeout: 3), "the settings load - a control")
+        XCTAssertEqual(sent.map(\.eventID), incidents.suffix(20).map(\.id), "the newest 20")
+        let trip = event()
+        store.add(trip)
+        XCTAssertEqual(sent.last?.eventID, trip.id, "and a later one at once")
         withExtendedLifetime(relay) {}
     }
 
-    /// A check that resolves without Pro sends nothing for the held incident, as for any incident without Pro.
-    func testAnIncidentHeldForAProCheckThatFindsNoProIsNotSent() {
-        let store = EventStore()
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        var sent: [WatchAlertMessage] = []
-        let relay = makeRelay(entitlements, store: store) { sent.append($0) }
-        store.add(event())
-        entitlements.resolveForTesting(as: .free)
-        XCTAssertTrue(sent.isEmpty)
-        withExtendedLifetime(relay) {}
+    /// Only what can alert takes one of the twenty places: another device's copies, which a read of iCloud brings, and this phone's quiet
+    /// entries alert nobody, and push nothing out. The switch is still asked as the settings load, and an interruption still has the time it
+    /// is sent, or the watch would sum it up as an alert of long ago. Red: twenty of them, and the interruption's alert was gone.
+    func testWhatAlertsNobodyTakesNoPlaceWhileTheSettingsAreAwaited() throws {
+        for alertsOn in [true, false] {
+            Item265SealedStore.begin()
+            defer { Item265SealedStore.end() }
+            let settings = try Item265SealedStore.sealedSettings(alertsOn: alertsOn)
+            let store = EventStore()
+            var sent: [WatchAlertMessage] = []
+            let relay = WatchAlertRelay(store: store, settings: settings, send: { sent.append($0) })
+            relay.start()
+            let hourAgo = Date().addingTimeInterval(-3_600)
+            let stop = store.add(Event(startDate: hourAgo, endDate: hourAgo, triggeredSensors: [], interrupted: true))
+            store.mergeFromCloud((0..<WatchLinkOutbox.limit).map { _ in event(from: "iPad mini") })
+            for _ in 0..<WatchLinkOutbox.limit { store.add(event(stateChange: "thermalSerious")) }
+            XCTAssertTrue(sent.isEmpty, "not before the settings load")
+            Item265Rig.pump(until: { false }, timeout: 0.1)
+            let loading = Date()
+            Item265SealedStore.unseal(settings)
+            XCTAssertTrue(Item265Rig.pump(until: { !settings.awaitingUnlock }, timeout: 3), "the settings load - a control")
+            XCTAssertEqual(settings.notifyOtherDevices, alertsOn, "the owner's switch - a control")
+            XCTAssertEqual(sent.map(\.eventID), alertsOn ? [stop.id] : [], "the interruption's alone, where the alerts are on: \(alertsOn)")
+            if let message = sent.first { XCTAssertGreaterThanOrEqual(message.at, loading, "with the time it is sent") }
+            withExtendedLifetime(relay) {}
+        }
     }
 
     // MARK: - The message
@@ -178,7 +153,7 @@ final class Item57WatchRelayTests: XCTestCase {
     func testTheAppStartsTheRelayBeforeTheEngine() throws {
         UserDefaults.standard.set(0.5, forKey: "com.malinois.armedSession.brightness")   // armed, never disarmed
         var sent: [WatchAlertMessage] = []
-        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .trial),
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true),
                                                 relaySend: { sent.append($0) })
         TestIsolation.track(services.engine)
         let interruption = try XCTUnwrap(services.eventStore.events.first { $0.interrupted == true },
@@ -199,7 +174,7 @@ final class Item57WatchRelayTests: XCTestCase {
             activations.end()
         }
         UserDefaults.standard.set(0.5, forKey: "com.malinois.armedSession.brightness")   // armed, never disarmed
-        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .trial))
+        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true))
         TestIsolation.track(services.engine)
         XCTAssertEqual(activations.asks, 1, "the launch switches the link to the watch on")
         XCTAssertTrue(WCSession.default.delegate === WatchLink.shared, "and WatchConnectivity answers to that link")

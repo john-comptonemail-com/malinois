@@ -145,7 +145,10 @@ final class Item290ArmedSessionTests: XCTestCase {
         Item290ArmedRig.arm(phone)
         phone.engine.disarm()
         XCTAssertFalse(phone.engine.guidedAccessWalkthroughDue, "armed under Guided Access: nothing to teach - a control")
-        phone.engine.simulateGuidedAccessForTesting(on: false)
+        Item290ArmedRig.arm(phone)
+        phone.engine.simulateGuidedAccessForTesting(on: false)   // ended just before the PIN: that session did not run without it. Red: the screen said so.
+        phone.engine.disarm()
+        XCTAssertFalse(phone.engine.guidedAccessWalkthroughDue, "armed under Guided Access, which its owner ended first")
         phone.settings.gracePeriodSeconds = 60
         phone.engine.beginArming()
         phone.engine.confirmGuidedAccessAndStartGrace()
@@ -494,9 +497,11 @@ final class Item290ArmedSessionTests: XCTestCase {
         expect(covered: true, "the countdown", phone.engine.sessionPhase == .countdown)
         phone.engine.cancelArming()
         expect(covered: false, "cancelled", phone.engine.sessionPhase == .disarmed)
+        // The two phones of this test share what is saved: the first one's start is over before the next one's re-arm is owed, or it takes it.
+        XCTAssertTrue(pump(until: { phone.engine.startStepHasRun }, timeout: 3), "the first phone's start is over - a control")
         let owed = Item290Stop(after: "a launch that never came on screen", marks: [.reArmOwed: NSNumber(value: true)],
                                journal: nil, log: nil)
-        let (next, _) = try Item290ArmedRig.launch(after: owed, entitlements: ProEntitlements(resolvedAs: .trial))
+        let (next, _) = try Item290ArmedRig.launch(after: owed, held: false)
         expect(covered: true, "the re-arm's countdown", pump(until: { next.engine.sessionPhase == .countdown }, timeout: 3))
         next.engine.disarm()
         expect(covered: false, "the re-arm stopped with the PIN", next.engine.sessionPhase == .disarmed)
@@ -512,14 +517,14 @@ final class Item290ArmedSessionTests: XCTestCase {
 
     // MARK: - Test 2: the silent siren's entry in iCloud
 
-    /// An armed session on Pro whose siren could not sound, as `refuse` makes it, disarmed while its warning is up. `proEnds`: the
-    /// trial ran out meanwhile. Answers the names under which the siren's entry and "disarmed" go to iCloud, and what got there.
-    private func disarmedWithASilentSiren(pro: Bool = true, proEnds: Bool = true, backup: Bool = true, kind: String,
+    /// An armed session whose siren could not sound, as `refuse` makes it, disarmed while its warning is up. Answers the names under
+    /// which the siren's entry and "disarmed" go to iCloud, and what got there.
+    private func disarmedWithASilentSiren(backup: Bool = true, kind: String,
                                           _ refuse: (SirenPlayer) -> Void) async throws
         -> (phone: Item265Phone, siren: String, disarmed: String) {
         var timing = EngineCharacterizationTests.fastTiming
         timing.alertDuration = 30   // the warning is still up at the disarm
-        let phone = try await Item265Rig.phone(pro: pro, timing: timing, configure: {
+        let phone = try await Item265Rig.phone(timing: timing, configure: {
             $0.gracePeriodSeconds = 0
             $0.enabledSensors = [.touch, .motion]
             $0.triggerMode = .any
@@ -533,7 +538,6 @@ final class Item290ArmedSessionTests: XCTestCase {
         phone.engine.handleTrip(.motion)
         let asked = await Item265Rig.waitUntil(timeout: 3) { phone.engine.siren.soundRequestsForTesting >= 1 }
         XCTAssertTrue(asked, "the siren is asked to sound, and does not - a control")
-        if proEnds { phone.entitlements.resolveForTesting(as: .free) }
         phone.engine.disarm()
         let siren = try XCTUnwrap(phone.store.events.first { $0.stateChange == kind }, "the siren's entry in the log - a control")
         let disarmed = try XCTUnwrap(phone.store.events.first { $0.stateChange == "disarmed" }, "\"disarmed\" in the log - a control")
@@ -546,10 +550,9 @@ final class Item290ArmedSessionTests: XCTestCase {
         await Item265Rig.waitUntil(timeout: seconds) { phone.saves.landed.contains(record) }
     }
 
-    /// The trial runs out while the phone is armed, and its siren could not sound: a call had the audio, say. Whoever looks from
-    /// another device reads that the phone was disarmed, and must read that its siren was silent too. Red: the entry stayed on the
-    /// phone ("Local only"), since the disarm had let go of the session's Pro before it was written.
-    func testASirenThatACallKeptSilentIsToldInICloudThoughProEnded() async throws {
+    /// The siren could not sound: a call had the audio, say. Whoever looks from another device reads that the phone was disarmed, and
+    /// must read that its siren was silent too.
+    func testASirenThatACallKeptSilentIsToldInICloud() async throws {
         let found = try await disarmedWithASilentSiren(kind: Event.sirenNotSoundedKind) { $0.activationFailuresForTesting = 1_000 }
         let disarmed = await reaches(found.phone, found.disarmed)
         XCTAssertTrue(disarmed, "\"disarmed\" reaches iCloud - a control")
@@ -557,8 +560,8 @@ final class Item290ArmedSessionTests: XCTestCase {
         XCTAssertTrue(siren, "the silent siren's entry, on the terms of \"disarmed\"")
     }
 
-    /// The same for a siren that did not start and gave no reason. Red: the same.
-    func testASirenThatDidNotStartIsToldInICloudThoughProEnded() async throws {
+    /// The same for a siren that did not start and gave no reason.
+    func testASirenThatDidNotStartIsToldInICloud() async throws {
         let found = try await disarmedWithASilentSiren(kind: Event.sirenNotSoundedNoCauseKind) { $0.playFailuresForTesting = 1_000 }
         let disarmed = await reaches(found.phone, found.disarmed)
         XCTAssertTrue(disarmed, "\"disarmed\" reaches iCloud - a control")
@@ -579,15 +582,7 @@ final class Item290ArmedSessionTests: XCTestCase {
 
     /// The same terms the other way: with iCloud backup off neither goes (a guard).
     func testWithBackupOffNeitherEntryGoesToICloud() async throws {
-        let found = try await disarmedWithASilentSiren(proEnds: false, backup: false, kind: Event.sirenNotSoundedKind) {   // so a later try asks too
-            $0.activationFailuresForTesting = 1_000
-        }
-        await neitherWasTried(found)
-    }
-
-    /// And on a phone without Pro neither does (a guard).
-    func testWithoutProNeitherEntryGoesToICloud() async throws {
-        let found = try await disarmedWithASilentSiren(pro: false, proEnds: false, kind: Event.sirenNotSoundedKind) {
+        let found = try await disarmedWithASilentSiren(backup: false, kind: Event.sirenNotSoundedKind) {   // so a later try asks too
             $0.activationFailuresForTesting = 1_000
         }
         await neitherWasTried(found)

@@ -39,7 +39,7 @@ final class Item148ReinstallRecordTests: XCTestCase {
         super.tearDown()
     }
 
-    /// A free install whose iCloud verification would succeed for "account-A".
+    /// An install whose iCloud verification would succeed for "account-A".
     private func makeRig() -> Rig {
         let root = EventStore.rootOverrideForTesting ?? FileManager.default.temporaryDirectory
         let enrollment = CloudEnrollment(file: root.appendingPathComponent("enrollment-148/state.json"),
@@ -53,7 +53,6 @@ final class Item148ReinstallRecordTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .free),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         return Rig(engine: engine, store: store, cloud: cloud, enrollment: enrollment)
@@ -189,7 +188,7 @@ final class Item148ReinstallRecordTests: XCTestCase {
     /// No alert anywhere: iCloud sends no disarm alert for it, and the watch relay sends nothing.
     func testTheRecordRaisesNoAlertOnAnotherDeviceOrTheWatch() {
         XCTAssertFalse(CloudExfiltrator.disarmSignalWanted(kind: "reinstalled"), "no disarm alert through iCloud")
-        XCTAssertTrue(WatchAlertRelay.alerts(for: [stateEvent("reinstalled")], alertsOn: true, proActive: true).isEmpty,
+        XCTAssertTrue(WatchAlertRelay.alerts(for: [stateEvent("reinstalled")], alertsOn: true).isEmpty,
                       "nothing relayed to the watch")
     }
 
@@ -197,6 +196,7 @@ final class Item148ReinstallRecordTests: XCTestCase {
 
     /// RootView tells the engine which recovery finished, before it reads the next one.
     func testRootViewNotesTheFinishedRecovery() throws {
+        try skipWithoutTheRepository()
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let source = try String(contentsOf: root.appendingPathComponent("Malinois/Views/RootView.swift"), encoding: .utf8)
         guard let start = source.range(of: "private func finishRecovery() {"),

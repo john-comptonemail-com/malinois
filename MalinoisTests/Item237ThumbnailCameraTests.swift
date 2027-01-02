@@ -188,18 +188,15 @@ final class Item237ThumbnailCameraTests: XCTestCase {
     private struct Rig {
         let store: EventStore
         let engine: MonitoringEngine
-        let entitlements: ProEntitlements
     }
 
     private func makeRig() -> Rig {
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
                                                           timing: EngineCharacterizationTests.fastTiming))
         addTeardownBlock { @MainActor in store.drainIOForTesting() }
-        return Rig(store: store, engine: engine, entitlements: entitlements)
+        return Rig(store: store, engine: engine)
     }
 
     /// Another device's record from before 1.2 (31), held here without its photos: no camera named.
@@ -248,7 +245,7 @@ final class Item237ThumbnailCameraTests: XCTestCase {
 
     private func screen(_ rig: Rig, _ event: Event) -> some View {
         NavigationStack { EventDetailView(event: event) }
-            .environmentObject(rig.store).environmentObject(rig.engine).environmentObject(rig.entitlements)
+            .environmentObject(rig.store).environmentObject(rig.engine)
     }
 
     /// A real JPEG of one colour.

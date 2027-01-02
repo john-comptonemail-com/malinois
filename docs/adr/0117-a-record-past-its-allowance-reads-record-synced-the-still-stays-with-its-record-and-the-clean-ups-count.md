@@ -16,6 +16,10 @@
   another device, with or without a capture, and this iPhone's record whose photo or clip the size limit removed before it
   was known to be in iCloud, checked with iCloud or not. Both read "iCloud synced" in green before. One property of the
   record decides it for the row and the event's screen (`Event.onlyItsRecordIsKnownSynced`).
+- **Amended 2026-12-27 by ADR 0129** (1.18): what decisions 2, 3 and 6 say of Pro holds on every iPhone.
+- **Amended 2026-12-27 by ADR 0133** (1.18): decision 1 holds for the copies beyond the 100 that have places of their own, and no record goes before them for
+  the right PIN's mark. A record past its allowance goes by age with those that iCloud has once it has been read.
+- **The first consequence replaced by ADR 0146, 2026-12-28** (1.18; accepted by the developer, 2026-12-28): the size limit's order, and of two cameras' files the mark for the one that iCloud doesn't have.
 - **Date:** 2026-12-14
 
 ## Context

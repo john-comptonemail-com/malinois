@@ -151,6 +151,7 @@ final class Item242RoundQTests: XCTestCase {
     /// Both sessions, one camera's and both cameras', turn the still by that rule (read from the source: a test has no
     /// camera to build a connection from).
     func testBothSessionsTurnTheStillByTheRule() throws {
+        try skipWithoutTheRepository()
         // Spaces and line breaks collapsed, so the calls are found however they are wrapped.
         let camera = try source("Malinois/Services/CameraController.swift")
             .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)

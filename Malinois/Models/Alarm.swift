@@ -2,7 +2,7 @@
 //  Alarm.swift
 //  Malinois
 //
-//  The alarm as one value, and the network's loss as another (BACKLOG 290; docs/design/1.17/response-table.md, step 4; ADR 0126). What is up
+//  The alarm as one value, and the network's loss as another (ADR 0126). What is up
 //  and what waits for the typing are two parts, since the one can end while the other still comes. They hold what is; what starts or ends it
 //  is `ResponseTable`'s to say.
 //
@@ -18,7 +18,7 @@ struct Alarm: Equatable, Sendable {
         /// When it is over, whatever comes meanwhile: the network's alarm alone has such an end. On the clock that no setting moves, and that goes on while
         /// the phone sleeps.
         var end: ContinuousClock.Instant?
-        /// What the photos and clips of the records it stands for came to (BACKLOG 276's f5v4).
+        /// What the photos and clips of the records it stands for came to.
         fileprivate(set) var captures = AlertCaptures()
 
         func isOver(at now: ContinuousClock.Instant) -> Bool { end.map { now >= $0 } ?? false }
@@ -41,7 +41,7 @@ struct Alarm: Equatable, Sendable {
     func current(at now: ContinuousClock.Instant) -> Current? { up?.isOver(at: now) == true ? nil : up }
 
     /// How many alarms have come to their own end. A trip takes this number along: if it is another by the time the trip could start the network's
-    /// alarm, that alarm has run out its time since, and the trip came before (the response page's change 3). A count, so that no clock's change matters.
+    /// alarm, that alarm has run out its time since, and the trip came before. A count, so that no clock's change matters.
     func haveRunOut(at now: ContinuousClock.Instant) -> Int { ranOut + (up?.isOver(at: now) == true ? 1 : 0) }
 
     /// What a photo or clip came to, for what is up.
@@ -77,16 +77,15 @@ struct Alarm: Equatable, Sendable {
     func looksTheSame(as other: Alarm) -> Bool { up?.kind == other.up?.kind }
 }
 
-/// The network's loss that is on now: none since `since`. It ends with the network's return, and what it holds goes with it. A failed send
+/// The network's loss that is on now: none since it `began`. It ends with the network's return, and what it holds goes with it. A failed send
 /// makes none.
 struct NetworkLoss: Equatable, Sendable {
     /// What the log says of it: nothing; that the network is gone, by a quiet entry or by "Signal loss", so that its return is written too; or that it
     /// is gone with its return not recorded, which stays so whatever is written of it later.
     enum Said: Equatable, Sendable { case nothing, gone, goneWithNoReturn }
 
-    let since: Date
-    /// The same moment on the clock that no setting moves, and that goes on while the phone sleeps: how long it lasts is told by it.
-    var began = ContinuousClock.now
+    /// When it went, on the clock that no setting moves, and that goes on while the phone sleeps: how long it lasts is told by it.
+    let began: ContinuousClock.Instant
     /// The network's alarm has started for it.
     var hasHadItsAlarm = false
     /// It had lasted long enough for one while the alarm of a failed send sounded: that one stands for both, and the loss starts none by itself.
@@ -108,5 +107,5 @@ struct NetworkLoss: Equatable, Sendable {
         said = .nothing
     }
 
-    func hasLasted(_ seconds: TimeInterval, at now: Date = Date()) -> Bool { now.timeIntervalSince(since) >= seconds }
+    func hasLasted(_ seconds: TimeInterval, at now: ContinuousClock.Instant) -> Bool { now - began >= .seconds(seconds) }
 }

@@ -10,6 +10,14 @@
 - **Amended 2026-11-20 by ADR 0100** (1.14): the five-minute check while armed asks too, with a connection, by
   decision 2's condition (`sweepIfSomethingWaits`); decision 3's list is otherwise as it stands (found by the
   documents sweep at 1.14's candidate).
+- **Amended 2026-12-27 by ADR 0129** (1.18): decision 3's launch asks in the start's own step, a moment after Malinois is built; it
+  waits for no answer.
+- **Amended 2026-12-27** (1.18, BACKLOG 290): four more ask, by decision 2's condition or for a disarm alone: an account note that could be saved at last (ADR 0076),
+  iOS's notice about the account once it is answered and the account is the verified one, a sign of life that gets through again (ADR 0137), and a disarm or a
+  cancelled countdown whose own sending failed. That one asks at once, and then every five minutes while it waits and no armed session is live; it also asks when
+  another device's alert wakes Malinois. Woken by another device's alert, Malinois waits ten seconds at most for a waiting disarm before it tells iOS that it is
+  done. It isn't sent from an iPhone that is locked or on which Malinois was closed. Tests: `Item290DisarmAgainTests`,
+  `Item290AccountNoticeTests`.
 - **Date:** 2026-11-17
 
 ## Context

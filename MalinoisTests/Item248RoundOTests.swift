@@ -42,7 +42,7 @@ final class Item248RoundOTests: XCTestCase {
     /// Home pulls when it appears: another device's arm record is silent, and before, records came in only at a launch,
     /// at Verify iCloud access, at an alert's push or when the Event Log opened. Red: Home pulled nothing.
     func testHomePullsWhenItAppears() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         var pulls = 0
         rig.engine.cloudFetchForTesting = { limit in
@@ -61,7 +61,7 @@ final class Item248RoundOTests: XCTestCase {
     /// pull brings its arm record; a glance at Control Center or a notification is not coming forward and pulls
     /// nothing (that check added with the change). Red: coming forward pulled nothing, and the device was not listed.
     func testADeviceArmedMeanwhileIsListedWhenTheAppComesForward() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         let arm = mirrored("armed", from: "Office iPad", at: 100)
         var inICloud: [Event] = []
@@ -96,7 +96,7 @@ final class Item248RoundOTests: XCTestCase {
 
     /// One Home pull at a time: coming forward again while one runs starts no second. Red: Home pulled nothing at all.
     func testHomeStartsNoSecondPullWhileOneRuns() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         let hold = Hold()
         defer { hold.open = true }
@@ -125,7 +125,7 @@ final class Item248RoundOTests: XCTestCase {
     /// Guard, written with the change: while the device is offline Home starts no pull, which could only fail and leave
     /// Home saying the event log could not be read; online again, coming forward pulls.
     func testHomePullsNothingWhileTheDeviceIsOffline() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         await settle(rig)
         rig.engine.connectivity.simulateForTesting(online: false)
         var pulls = 0
@@ -219,11 +219,11 @@ final class Item248RoundOTests: XCTestCase {
         let ownersLease = try XCTUnwrap(enrollment.authorize(account: "owner"), "the first account's lease")
         XCTAssertTrue(enrollment.registerRemoteEvents([before], lease: ownersLease), "the fetch notes whose copy it is")
         let switched = await enrollment.enroll(account: "other", resolve: { "other" })
-        try XCTSkipUnless(switched, "the second account could not be verified")
+        XCTAssertTrue(switched, "the second account could not be verified")
         let now = mirrored("armed", from: "Hall iPhone", at: 200)
         let othersLease = try XCTUnwrap(enrollment.authorize(account: "other"), "the verified account's lease")
         XCTAssertTrue(enrollment.registerRemoteEvents([now], lease: othersLease))
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         rig.store.merge([before, now])
         rig.engine.latestBeatFetchForTesting = { _ in .at(Date()) }
         let shown = try await shownOnScreen(home(rig), until: { $0.contains("Hall iPhone") }).shown
@@ -235,6 +235,7 @@ final class Item248RoundOTests: XCTestCase {
     /// Closing Settings reads this device's name again, so a label just given reaches Home's comparison, not only at
     /// the next relaunch or arm. Red: Settings' close did not read it.
     func testClosingSettingsReadsThisDevicesNameAgain() throws {
+        try skipWithoutTheRepository()
         let home = try source("Malinois/Views/HomeView.swift")
         let sheet = try XCTUnwrap(home.range(of: ".sheet(isPresented: $showSettings"), "Home's Settings sheet")
         XCTAssertTrue(home[sheet.upperBound...].prefix(320).contains("engine.refreshDeviceName()"),
@@ -244,7 +245,7 @@ final class Item248RoundOTests: XCTestCase {
     /// A new name tells the screens that read it, so Home draws its list again with it. Red: the name changed and
     /// nothing was told.
     func testANewNameForThisDeviceTellsTheScreensThatReadIt() {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         let saved = DeviceInfo.name
         defer { DeviceInfo.name = saved }
         rig.settings.deviceLabel = "Hall iPad"
@@ -291,7 +292,7 @@ final class Item248RoundOTests: XCTestCase {
     /// went on at each interval.
     func testTheSectionReadsNothingInTheBackground() async throws {
         Heartbeat.otherDevicesReadIntervalForTesting = 0.1
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         rig.store.merge([mirrored("armed", from: "Office iPad", at: 100)])
         var asked = 0
         rig.engine.latestBeatFetchForTesting = { _ in asked += 1; return .at(Date()) }
@@ -317,18 +318,16 @@ final class Item248RoundOTests: XCTestCase {
         let store: EventStore
         let settings: AppSettings
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
     }
 
-    private func makeRig(_ status: ProEntitlements.Status) -> Rig {
+    private func makeRig() -> Rig {
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements(resolvedAs: status)
         let cloud = CloudExfiltrator()
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return Rig(engine: engine, store: store, settings: settings, cloud: cloud, entitlements: entitlements)
+        return Rig(engine: engine, store: store, settings: settings, cloud: cloud)
     }
 
     /// Gives the engine's own launch work, its launch pull among it, 300 ms to end before a test counts Home's pulls.
@@ -342,7 +341,7 @@ final class Item248RoundOTests: XCTestCase {
     private func home(_ rig: Rig) -> some View {
         HomeView()
             .environmentObject(rig.engine).environmentObject(rig.settings).environmentObject(rig.cloud)
-            .environmentObject(rig.store).environmentObject(rig.entitlements)
+            .environmentObject(rig.store)
     }
 
     /// A record mirrored from another device, `seconds` into a fixed day.
@@ -366,7 +365,7 @@ final class Item248RoundOTests: XCTestCase {
             .appendingPathComponent(UUID().uuidString).appendingPathComponent("state.json")
         let enrollment = CloudEnrollment(file: file, authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return enrollment
     }
 
@@ -381,7 +380,7 @@ final class Item248RoundOTests: XCTestCase {
 
     /// The app's scene phase, set by the test.
     private final class Phase: ObservableObject {
-        @Published var value: ScenePhase = .active
+        @Published var value: ScenePhase = .active { didSet { IOSNotices.send(value, after: oldValue) } }
     }
 
     private struct PhaseHost<Content: View>: View {

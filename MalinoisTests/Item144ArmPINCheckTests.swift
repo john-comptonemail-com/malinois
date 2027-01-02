@@ -40,7 +40,7 @@ final class Item144ArmPINCheckTests: XCTestCase {
 
     private func makeEngine(camera: FakeCamera = FakeCamera(), settings: AppSettings = AppSettings(alarm: true)) -> MonitoringEngine {
         TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
-                                             camera: camera, entitlements: ProEntitlements(resolvedAs: .trial),
+                                             camera: camera,
                                              timing: EngineCharacterizationTests.fastTiming))
     }
 
@@ -70,7 +70,7 @@ final class Item144ArmPINCheckTests: XCTestCase {
 
     /// Setting the PIN and a correct entry write the time; a wrong entry leaves it alone.
     func testANewPINAndACorrectEntryWriteTheTimeAndAWrongOneDoesNot() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         let set = try XCTUnwrap(KeychainService.lastCorrectEntry, "setting the PIN writes the time")
         XCTAssertLessThan(abs(set.timeIntervalSinceNow), 5)
         let old = Date().addingTimeInterval(-20 * day)
@@ -86,7 +86,7 @@ final class Item144ArmPINCheckTests: XCTestCase {
     /// The engine's answer from the real Keychain: not due with a fresh time; due with a stale, missing, unreadable,
     /// non-finite or future one.
     func testTheEngineAsksWhenTheTimeIsStaleMissingDamagedOrAheadAndNotWhenFresh() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         let engine = makeEngine()
         XCTAssertFalse(engine.armPINCheckIsDue, "the PIN was just set")
         plant(Date().addingTimeInterval(-15 * day))
@@ -150,7 +150,7 @@ final class Item144ArmPINCheckTests: XCTestCase {
 
     /// The check not due: the tap begins the arming at once.
     func testTheARMTapArmsAtOnceWhenTheCheckIsNotDue() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")   // just set: not due
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))   // just set: not due
         let engine = makeEngine()
         XCTAssertEqual(engine.armTapped(), .arming)
         XCTAssertTrue(waitUntil({ engine.state != .disarmed }), "the arming begins")
@@ -169,7 +169,7 @@ final class Item144ArmPINCheckTests: XCTestCase {
 
     /// The first ARM tap that needs the camera asks for it while still on Home (item 69), then arms.
     func testTheFirstARMTapAsksForTheCameraBeforeTheArming() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         let camera = FakeCamera()
         camera.videoPermission = .notDetermined
         let engine = makeEngine(camera: camera)
@@ -183,7 +183,7 @@ final class Item144ArmPINCheckTests: XCTestCase {
 
     /// A refused camera still arms, with the existing "Camera access is denied" notice.
     func testARefusedCameraStillArms() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         let camera = FakeCamera()
         camera.videoPermission = .notDetermined
         camera.videoAccessAnswer = .denied
@@ -195,7 +195,7 @@ final class Item144ArmPINCheckTests: XCTestCase {
 
     /// No camera question under Guided Access, where iOS would record it as a refusal; the tap arms.
     func testNoCameraQuestionUnderGuidedAccess() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         let camera = FakeCamera()
         camera.videoPermission = .notDetermined
         let engine = makeEngine(camera: camera)
@@ -207,7 +207,7 @@ final class Item144ArmPINCheckTests: XCTestCase {
 
     /// No camera question with capture and Vision both off: nothing needs the camera; the tap arms.
     func testNoCameraQuestionWithoutACameraUse() throws {
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         let camera = FakeCamera()
         camera.videoPermission = .notDetermined
         let settings = AppSettings(alarm: true)
@@ -225,14 +225,12 @@ final class Item144ArmPINCheckTests: XCTestCase {
     func testTheAutomaticReArmNeverMeetsTheCheck() {
         KeychainService.removeLastEntryForTesting()
         UserDefaults.standard.set(true, forKey: "com.malinois.recovery.pendingReArm")
-        let entitlements = ProEntitlements.unresolvedForTesting()
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
-                                                          cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
-        entitlements.resolveForTesting(as: .free)
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: EventStore(),
+                                                              cloud: CloudExfiltrator(), camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming))
+        engine.letTheStartsStepGoForTesting()
         let deadline = Date().addingTimeInterval(3)
         while engine.state != .arming && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
         XCTAssertEqual(engine.state, .arming, "the owed re-arm starts its countdown without a PIN")

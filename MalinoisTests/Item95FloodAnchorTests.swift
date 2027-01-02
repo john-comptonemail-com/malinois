@@ -50,7 +50,6 @@ final class Item95FloodAnchorTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: camera,
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: timing))
         return Rig(engine: engine, camera: camera, store: store)
     }

@@ -105,7 +105,7 @@ final class Item107DisarmTipTests: XCTestCase {
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: timing))
         engine.beginArming()
         engine.confirmGuidedAccessAndStartGrace()
@@ -129,7 +129,7 @@ final class Item107DisarmTipTests: XCTestCase {
     /// going live does not count. The launch writes the starting value first. Run, where this read
     /// the screen's and the app's source before (the test-suite audit's P4).
     @MainActor
-    func testTheFirstDisarmIsRecordedWhenALiveWatchIsDisarmed() throws {
+    func testTheFirstDisarmIsRecordedWhenALiveWatchIsDisarmed() async throws {
         TestIsolation.setUp(folderPrefix: "Item107DisarmTipTests-first")
         let firstDisarm = OnboardingState.hasDisarmedOnce
         defer {
@@ -140,7 +140,7 @@ final class Item107DisarmTipTests: XCTestCase {
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         OnboardingState.hasDisarmedOnce = false
         engine.beginArming()
@@ -152,15 +152,13 @@ final class Item107DisarmTipTests: XCTestCase {
         engine.beginArming()
         engine.confirmGuidedAccessAndStartGrace()
         let deadline = Date().addingTimeInterval(5)
-        while engine.state != .armed && Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+        while engine.state != .armed && Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(engine.state, .armed)
         engine.disarm()   // what the armed screen's pad does after a correct PIN
         XCTAssertTrue(OnboardingState.hasDisarmedOnce, "the first disarm is recorded")
 
         UserDefaults.standard.removeObject(forKey: "com.malinois.onboarding.hasDisarmedOnce")
-        let services = MalinoisApp.makeServices(settings: AppSettings(alarm: true), entitlements: ProEntitlements(resolvedAs: .free),
-                                                relaySend: { _ in })   // no WatchConnectivity in a test
-        TestIsolation.track(services.engine)
+        try await TestIsolation.launchAndLetItsSweepEnd()
         XCTAssertNotNil(UserDefaults.standard.object(forKey: "com.malinois.onboarding.hasDisarmedOnce"),
                         "the launch writes the starting value")
     }
@@ -175,12 +173,11 @@ final class Item107DisarmTipTests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.beginArming()
-        let screen = ArmingView().environmentObject(engine).environmentObject(entitlements).environmentObject(settings)
+        let screen = ArmingView().environmentObject(engine).environmentObject(settings)
         let step = try shownOnScreen(screen)
         let hold = try XCTUnwrap(step.frames[DisarmTip.holdHeadline], "the card's headline is the hold")
         let start = try XCTUnwrap(step.frames["Start countdown"], "the Guided Access step's Start countdown")
@@ -198,6 +195,7 @@ final class Item107DisarmTipTests: XCTestCase {
     /// reminder is red so that it stands out, above all under Guided Access, where the hold and
     /// the PIN are the only way back in.
     func testTheHoldNamesTheScreenAndTheCountdownShowsItInRed() throws {
+        try skipWithoutTheRepository()
         for copy in [DisarmTip.holdHeadline, DisarmTip.countdownReminder] {
             XCTAssertFalse(copy.contains("black"), copy)
         }

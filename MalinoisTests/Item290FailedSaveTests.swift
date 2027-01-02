@@ -39,10 +39,10 @@ final class Item290FailedSaveTests: XCTestCase {
 
     // MARK: - Tried again, and what it saves
 
-    /// Armed, with no network and on the free tier: what a failed save left out is saved at the five-minute check, and Home's
+    /// Armed, with no network: what a failed save left out is saved at the five-minute check, and Home's
     /// red line goes. A launch after Malinois was stopped then has it: the journal has a record's birth, never a later change.
     /// Red: nothing tries.
-    func testAFailedSaveIsTriedAgainAtTheFiveMinuteCheckWithNoNetworkAndNoPro() throws {
+    func testAFailedSaveIsTriedAgainAtTheFiveMinuteCheckWithNoNetwork() throws {
         let phone = phone()
         Rig.arm(phone)
         defer { phone.engine.disarm() }
@@ -56,9 +56,9 @@ final class Item290FailedSaveTests: XCTestCase {
         relaunched.drainIOForTesting()
     }
 
-    /// The same with Pro and a network. Red: nothing tries.
-    func testAFailedSaveIsTriedAgainAtTheFiveMinuteCheckWithProAndANetwork() throws {
-        let phone = phone(pro: true, online: true)
+    /// The same with a network. Red: nothing tries.
+    func testAFailedSaveIsTriedAgainAtTheFiveMinuteCheckWithANetwork() throws {
+        let phone = phone(online: true)
         Rig.arm(phone)
         defer { phone.engine.disarm() }
         let trip = try tripMarkedWhileSavesFail(phone)
@@ -253,7 +253,7 @@ final class Item290FailedSaveTests: XCTestCase {
         settings.requireGuidedAccess = false
         settings.cloudBackup = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         XCTAssertTrue(store.isWaitingForUnlock, "the log waits for the unlock")
         let meanwhile = store.add(Self.trip())
@@ -290,22 +290,34 @@ final class Item290FailedSaveTests: XCTestCase {
         store.drainIOForTesting()
     }
 
-    /// A log that could not be read at the launch was set aside, and a fresh one begun. The second try saves the fresh one; the one set
-    /// aside keeps every byte, and a photo that it names stays, though the size limit dropped it from the fresh log while no save
-    /// worked. (After the change; without it nothing tries.)
+    /// A log with a damaged entry was set aside at the launch, and the others went into a fresh one, which has no place left: the next event pushes out the
+    /// oldest, while no save works. The second try saves the fresh one without it; the one set aside keeps every byte, and the photo that it names stays.
+    /// (After the change; without it nothing tries.)
     func testASecondTryLeavesALogSetAsideAndItsPhotosAsTheyAre() throws {
+        var photo = Self.trip()
         let name = UUID().uuidString + ".jpg"
-        let damaged = Data(#"[{"mediaFilename":"\#(name)","startDate":"#.utf8)
+        photo.mediaFilename = name
+        photo.primaryCamera = "front"
+        let damaged = try Item290Damage.log((0..<EventStore.maxIncidentEvents).map { _ in Self.trip() } + [photo], at: [0])
         let root = try plantedLog(damaged)
+        let file = root.appendingPathComponent("Media/" + name)
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(count: 100).write(to: file)
         let phone = phone()
         XCTAssertTrue(phone.store.logWasQuarantined, "a control: set aside")
         let aside = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
             .first { $0.lastPathComponent.hasPrefix("events.corrupt-") })
-        let (photo, file) = try photoDroppedWhileSavesFail(phone, named: name)
+        quiet(phone)
+        XCTAssertEqual(saved(phone)?.last?.id, photo.id, "a control: the fresh log has it, the oldest")
+        phone.store.switchesForTesting.logSaveFails = true
+        phone.store.add(Self.trip())
+        quiet(phone)
+        XCTAssertFalse(phone.store.events.contains { $0.id == photo.id }, "dropped in memory")
+        XCTAssertTrue(phone.store.persistDegraded, "and not saved")
+
         phone.store.switchesForTesting.logSaveFails = false
         phone.engine.handleScenePhase(true)
-        XCTAssertTrue(Rig.pump(until: { self.saved(phone)?.contains { $0.id == photo.id && $0.mediaFilename == nil } == true }, timeout: 3),
-                      "the fresh log is saved, without the photo")
+        XCTAssertTrue(Rig.pump(until: { self.saved(phone)?.contains { $0.id == photo.id } == false }, timeout: 3), "the fresh log is saved, without it")
         quiet(phone)
         XCTAssertEqual(try Data(contentsOf: aside), damaged, "the log set aside is as it was")
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "and the photo it names stays")
@@ -351,10 +363,10 @@ final class Item290FailedSaveTests: XCTestCase {
         return root
     }
 
-    /// A phone whose saves of the log are counted: the free tier, no network and backup off unless said otherwise, so that no upload
+    /// A phone whose saves of the log are counted: backup off, and no network unless said otherwise, so that no upload
     /// and no clean-up saves the log by itself. Its volume and its battery are in order.
-    private func phone(pro: Bool = false, online: Bool = false, volume: Float = 1) -> Item265ArmingPhone {
-        let phone = Rig.phone(pro: pro) {
+    private func phone(online: Bool = false, volume: Float = 1) -> Item265ArmingPhone {
+        let phone = Rig.phone {
             $0.responseMode = .siren
             $0.enabledSensors = [.touch, .motion]
             $0.cloudBackup = false
@@ -385,7 +397,8 @@ final class Item290FailedSaveTests: XCTestCase {
     }
 
     /// A record with a photo, on disk and in the log, whose photo the size limit then dropped while no save worked.
-    private func photoDroppedWhileSavesFail(_ phone: Item265ArmingPhone, named name: String = UUID().uuidString + ".jpg") throws -> (Event, URL) {
+    private func photoDroppedWhileSavesFail(_ phone: Item265ArmingPhone) throws -> (Event, URL) {
+        let name = UUID().uuidString + ".jpg"
         var photo = Self.trip()
         photo.mediaFilename = name
         photo.primaryCamera = "front"

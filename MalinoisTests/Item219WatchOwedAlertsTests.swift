@@ -46,6 +46,7 @@ final class Item219WatchOwedAlertsTests: XCTestCase {
 
     /// The watch app writes each alert down before the hand-over returns, ahead of handing it to the inbox.
     func testTheWatchAppWritesEachAlertDownBeforeTheHandOverReturns() throws {
+        try skipWithoutTheRepository()
         let body = try Self.watchAppFunction("func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any])")
         let note = try XCTUnwrap(body.range(of: "WatchRelayOwed.note(message)"), "written down: \(body)")
         let task = try XCTUnwrap(body.range(of: "Task { @MainActor in"), "handed to the inbox in a task: \(body)")
@@ -308,6 +309,7 @@ final class Item219WatchOwedAlertsTests: XCTestCase {
     /// At launch, before the link can hand new ones over, and at each wake for the link; each counted in flight, so a
     /// wake is held for them as for new ones.
     func testTheWatchAppHandsTheOwedAlertsInAtLaunchAndAtEachWake() throws {
+        try skipWithoutTheRepository()
         let launch = try Self.watchAppFunction("func applicationDidFinishLaunching()")
         let handOwed = try XCTUnwrap(launch.range(of: "handOwedAlerts()"), "at launch: \(launch)")
         let activate = try XCTUnwrap(launch.range(of: "activateLink()"), "the link: \(launch)")

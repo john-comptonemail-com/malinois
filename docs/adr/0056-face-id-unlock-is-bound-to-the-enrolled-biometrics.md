@@ -2,6 +2,7 @@
 
 - **Status:** accepted (the developer's ruling on BACKLOG 152, 2026-10-22: 1.8.1 takes the audit's recommended fixes;
   lead 4). In 1.8.1 (78), BACKLOG 145 step 13.
+  Since 1.18 (2026-12-27; the developer, 2026-12-28) a face or finger that iOS refuses at a pad normally leaves a status entry: ADR 0109's amendment of that day.
 - **Date:** 2026-10-22
 
 ## Context

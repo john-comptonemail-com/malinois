@@ -2,7 +2,7 @@
 //  VisionMonitor.swift
 //  Malinois
 //
-//  The vision tripwire (BACKLOG 16, Pro): the camera watches its own field of view for
+//  The vision tripwire: the camera watches its own field of view for
 //  movement while the session is warm — which, by the readiness policy, means plugged in
 //  (Auto) or Instant mode. That coupling is the point: the feature exists only in the mode
 //  where the RECORDING indicator already shows and power is external, so it costs no
@@ -11,14 +11,14 @@
 //
 //  Frames arrive from CameraController's video tap (~2 fps, 32×24 luminance). Nothing is
 //  stored during monitoring — the detector keeps two tiny baselines in memory, and, since
-//  1.13, a small colour still of the view taken when it set its reference (item 239); recording
+//  1.13, a small colour still of the view taken when it set its reference; recording
 //  only begins when a trip fires the normal capture path, and only a slow trip's event saves
 //  that still with it.
 //
 
 import Foundation
 
-/// A colour JPEG of the camera's view, made from the frame after Vision set its reference (item 239, ADR 0081), for the
+/// A colour JPEG of the camera's view, made from the frame after Vision set its reference (ADR 0081), for the
 /// reference of `generation`: the number the monitor asked the camera for it by.
 struct VisionStill: Equatable, Sendable {
     let generation: Int
@@ -34,66 +34,64 @@ final class VisionMonitor: SensorMonitor {
     var sensitivity: Sensitivity = .medium
     var onTrip: ((SensorType) -> Void)?
     var requiresCalibration: Bool { true }
-    /// Asks the camera for a still of its next frame, for the reference of the number given (item 239).
+    /// Asks the camera for a still of its next frame, for the reference of the number given.
     var onReferenceStillWanted: ((Int) -> Void)?
-    /// The still of the current reference, once the camera has delivered it (item 239): in memory only, replaced at
+    /// The still of the current reference, once the camera has delivered it: in memory only, replaced at
     /// each new reference, dropped at the disarm and at the start of a calibration.
     private(set) var referenceStill: VisionStill?
     /// The number the current reference's still is asked for by: raised at each new reference, at the disarm and at a
-    /// calibration, so that a still delivered late, of an earlier reference, is never kept (item 239).
+    /// calibration, so that a still delivered late, of an earlier reference, is never kept.
     private var stillNumber = 0
     /// The detector's reference that number stands for (`VisionDetector.referenceGeneration`).
     private var stillReference = 0
     /// The still of the reference the last trip compared against, when that trip was a slow one, until its event takes
-    /// it (item 239).
+    /// it.
     private var tripStill: VisionStill?
 
     private var detector = VisionDetector()
     private var calibrating = false
     private var watching = false
     private var hasTripped = false
-    /// When the pause around a capture ends, and when the last frame was read, on `steadyNow()` (item 190's A7: on
+    /// When the pause around a capture ends, and when the last frame was read, on `steadyNow()` (on
     /// the calendar clock, a clock set back during a pause kept frames unjudged until that time came round).
     private var suppressedUntil: TimeInterval?
     private var lastFrameAt: TimeInterval?
     private var settleFramesRemaining = 0
-    private var lastChanged: Double = 0
+    private var lastChanged: Double?
     /// Whether the engine stood the camera down (Auto unplugged, a watch going live or a capture ending on a cold camera,
     /// Test Sensors closing, a disarm) and the camera has read no frame since the engine had it up again: the row then
     /// says no frames come, not the last reading, which no camera is making now, and a frame that comes before the camera
-    /// is up again counts for nothing, whatever frame was already on its way and whatever a warm-up still running brings
-    /// (item 190's codex-5 on 29d6501, codex-3 on b7702f5 and on 424d8ce, codex-2 on 63e77b0, deepseek-1 on 1c083ab, the
-    /// owner's "a").
+    /// is up again counts for nothing, whatever frame was already on its way and whatever a warm-up still running brings.
     private var stoodDown = false
     /// Whether the engine has asked for the camera warm since it stood it down.
     private var warming = false
     /// Whether the engine has had the camera up since it stood it down: the warm-up it asked for has finished, or a
     /// capture has started. Only then is a frame judged, and only then does a frame read end `stoodDown`, so a frame from
-    /// the camera standing down, read late, never does (codex-2 on 63e77b0, deepseek-1 on 1c083ab).
+    /// the camera standing down, read late, never does.
     private var warmedUp = false
-    /// Whether the engine is putting the camera on another lens and that warm-up has not finished under the current count
-    /// (item 252's mythos-B2): frames carry no lens, so none counts, not even its time, until the warm-up's own completion
+    /// Whether the engine is putting the camera on another lens and that warm-up has not finished under the current count:
+    /// frames carry no lens, so none counts, not even its time, until the warm-up's own completion
     /// ends the pause (`endLensPause`). A stand-down leaves it; the disarm ends it.
-    private var lensPaused = false
+    private(set) var lensPaused = false
 
     /// Whether the camera's frame tap came up, set by the engine after a warm-up from the tap's connection as the camera's
-    /// setup commits, before any frame flows: a tap that came up may still give Vision no frame, which nothing here sees
-    /// (BACKLOG 265's group 3, RULED 36 a). `nil` = the camera is cold (nothing was attached), `false` = a tap was asked
-    /// for and did not come up — either the multi-cam session (camera position Both), or an
-    /// inactive connection. The distinction matters: "no frames" with the camera cold is
+    /// setup commits, before any frame flows: a tap that came up may still give Vision no frame, which nothing here sees.
+    /// `nil` = the camera is cold (nothing was attached), `false` = a tap was asked
+    /// for and did not come up: the camera's setup refused it or had no room for it, or its connection is inactive. With
+    /// the camera position Both the front camera carries it. The distinction matters: "no frames" with the camera cold is
     /// expected and explained on the arming screen, while "no frames" with the camera warm is
     /// a tripwire the owner enabled and is not getting.
     var tapActive: Bool?
-    /// Called on the main actor for each frame evaluated, as it reaches `noteReading` (BACKLOG 265's group 3, part 4): what
-    /// says Vision runs, and what ends its outage. With the time the camera handed the frame over (full-191).
+    /// Called on the main actor for each frame evaluated, as it reaches `noteReading`: what
+    /// says Vision runs, and what ends its outage. With the time the camera handed the frame over.
     var onEvaluatedFrame: ((TimeInterval?) -> Void)?
 
     #if DEBUG
-    /// The steady clock a test drives in place of `steadyNow()` (item 190's A7).
+    /// The steady clock a test drives in place of `steadyNow()`.
     var uptimeForTesting: (() -> TimeInterval)?
     #endif
 
-    /// The clock the pause around a capture and the gap between frames are timed on, in seconds (item 190's A7):
+    /// The clock the pause around a capture and the gap between frames are timed on, in seconds:
     /// `ContinuousClock`, which no setting moves and which, like the calendar clock they were timed on before, keeps
     /// running while the phone sleeps, so a lock's whole length is still a gap between frames. (The motion and Sound
     /// tripwires' `systemUptime` stops while the phone sleeps.)
@@ -109,7 +107,7 @@ final class VisionMonitor: SensorMonitor {
 
     /// A gap this long between frames means the camera was cold and just came back (Auto
     /// flipped to charging); the scene may have changed meanwhile, so re-anchor quietly.
-    static let frameGapForResettle: TimeInterval = 5
+    nonisolated static let frameGapForResettle: TimeInterval = 5
     /// Frames to absorb after a resume/suppression before judging again.
     static let settleFrames = 3
 
@@ -117,12 +115,13 @@ final class VisionMonitor: SensorMonitor {
 
     /// Entry point for every frame from the camera tap (main actor). A frame while the camera stands down, before the
     /// engine has it up again, counts for nothing: no reading, no trip, not even its time, so the first frame once the
-    /// camera is up after a long cold spell still re-anchors (item 190's deepseek-1 on 1c083ab, the owner's "a").
-    /// `still`, the camera's still of this frame when one was asked for, is kept when it is of the current reference
-    /// (item 239), whatever the frame counts for: it was taken after that reference was set.
+    /// camera is up after a long cold spell still re-anchors.
+    /// `still`, the camera's still of this frame when one was asked for, is kept when it is of the current reference,
+    /// whatever the frame counts for: it was taken after that reference was set.
     func ingest(_ frame: VisionFrame, still: VisionStill? = nil) {
         if let still, still.generation == stillNumber { referenceStill = still }
         defer { noteReference() }
+        lastChanged = nil   // until this frame is compared: one that is not has no result, and the last one is of another view or another moment
         if stoodDown && !warmedUp { return }
         if lensPaused { return }
         let now = steadyNow()
@@ -161,14 +160,14 @@ final class VisionMonitor: SensorMonitor {
             guard !hasTripped else { return }
             hasTripped = true
             // A slow trip, the quick check under its limit, keeps the still of the reference it compared against for its
-            // event; a quick trip keeps none, its photo or clip showing the change (item 239, ADR 0081's decision 2).
+            // event; a quick trip keeps none, its photo or clip showing the change (ADR 0081's decision 2).
             tripStill = changed <= tripFraction ? referenceStill : nil
             onTrip?(.vision)
         }
     }
 
     /// After anything that may have set the detector's reference: a new reference drops the still of the one before
-    /// and asks the camera for its own (item 239).
+    /// and asks the camera for its own.
     private func noteReference() {
         guard detector.referenceGeneration != stillReference else { return }
         stillReference = detector.referenceGeneration
@@ -195,7 +194,7 @@ final class VisionMonitor: SensorMonitor {
         hasTripped = false
         suppressedUntil = nil
         lensPaused = false
-        // The disarm drops the still, and one the camera delivers late is not kept (item 239).
+        // The disarm drops the still, and one the camera delivers late is not kept.
         stillNumber &+= 1
         referenceStill = nil
         tripStill = nil
@@ -204,28 +203,26 @@ final class VisionMonitor: SensorMonitor {
     func rearm() { hasTripped = false }
 
     /// The camera stood down: no frames come, and any that do count for nothing, until the engine has it up again and a
-    /// frame is read (item 190's codex-5 on 29d6501, codex-3 on 424d8ce, codex-2 on 63e77b0, deepseek-1 on 1c083ab). The
+    /// frame is read. The
     /// last frame's time stays, so a frame after a long cold spell still re-anchors (`frameGapForResettle`); the tap's
     /// state goes back to cold (`nil`), so a verdict on the tap from before the stand-down never speaks for a camera now
     /// cold.
     func cameraStoodDown() { stoodDown = true; warming = false; warmedUp = false; tapActive = nil }
 
-    /// The camera is asked to warm again: the row says none come until that warm-up has finished and a frame is read
-    /// (codex-3 on b7702f5 and on 424d8ce, codex-2 on 63e77b0).
+    /// The camera is asked to warm again: the row says none come until that warm-up has finished and a frame is read.
     func cameraWarming() { warming = true }
 
     /// The warm-up the engine asked for has finished: the next frame read ends "No frames"; one finishing after a
-    /// stand-down, which cancelled its request, changes nothing (codex-2 on 63e77b0, the owner's "a").
+    /// stand-down, which cancelled its request, changes nothing.
     func cameraWarmed() { if warming { warmedUp = true } }
 
     /// The engine is about to put the camera on another lens (after a capture on the other lens, the armed lens again):
-    /// no frame counts until that warm-up's own completion ends the pause, whatever a capture's pause does meanwhile
-    /// (item 252's mythos-B2; the design docs/design/camera-capture.md, section 3).
+    /// no frame counts until that warm-up's own completion ends the pause, whatever a capture's pause does meanwhile.
     func pauseForLensChange() { lensPaused = true }
 
     /// The warm-up that put the camera back on the armed lens has finished under the current count: frames count again,
-    /// after a few that only re-anchor; a capture's longer pause still runs to its end (item 252's mythos-B2). During a
-    /// calibration, Test Sensors' (Auto's lens chosen again, full-8), it starts over, with the new lens's view alone.
+    /// after a few that only re-anchor; a capture's longer pause still runs to its end. During a
+    /// calibration, Test Sensors' (Auto's lens chosen again), it starts over, with the new lens's view alone.
     func endLensPause() {
         guard lensPaused else { return }
         lensPaused = false
@@ -234,8 +231,7 @@ final class VisionMonitor: SensorMonitor {
     }
 
     /// A frame read: the row's reading, the first once the warm-up the engine asked for has finished ending "No frames"; a
-    /// frame that only re-anchors (around a capture, or after a long cold spell) reads nothing (codex-3 on 424d8ce,
-    /// codex-2 on 63e77b0).
+    /// frame that only re-anchors (around a capture, or after a long cold spell) reads nothing.
     private func noteReading(_ changed: Double, takenAt: TimeInterval?) {
         lastChanged = changed
         if warmedUp { stoodDown = false }
@@ -253,8 +249,7 @@ final class VisionMonitor: SensorMonitor {
 
     /// Ignore frames for a while — around a capture (the scene being recorded, the screen
     /// flash, a camera reconfigure) — then re-anchor on resume. A capture has the camera up at
-    /// the engine's request, so once it resumes its frames are judged, after a stand-down too
-    /// (item 190's deepseek-1 on 1c083ab).
+    /// the engine's request, so once it resumes its frames are judged, after a stand-down too.
     func suppress(for interval: TimeInterval) {
         suppressedUntil = steadyNow() + interval
         warmedUp = true
@@ -263,7 +258,7 @@ final class VisionMonitor: SensorMonitor {
     /// How long Vision waits once a light of Malinois's own has gone off, before it takes what it sees as the new normal.
     static let waitAfterALight: TimeInterval = 1
 
-    /// A light of Malinois's own went off, the screen's or the lamp's (BACKLOG 290's full-66), or the network's alarm with its bright screen ended:
+    /// A light of Malinois's own went off, the screen's or the lamp's, or a warning's, an alarm's or the Calibrated card's:
     /// the room it lit is dark again, which is no movement. Frames are ignored for a moment and then re-anchor, as after a capture's start. A pause that ends later stands.
     func lightWentOff() {
         suppressedUntil = max(suppressedUntil ?? 0, steadyNow() + Self.waitAfterALight)
@@ -271,18 +266,17 @@ final class VisionMonitor: SensorMonitor {
 
     func recentTrace() -> [Double] { detector.trace }
 
-    /// Its readings emptied (BACKLOG 276's astra-2): a calibration, a start and a stop leave them.
+    /// Its readings emptied: a calibration, a start and a stop leave them.
     func clearReadings() { detector.clearReadings() }
 
-    /// The still of the reference the last trip compared against, when that trip was a slow one, handed over once
-    /// (item 239).
+    /// The still of the reference the last trip compared against, when that trip was a slow one, handed over once.
     func takeTripStill() -> VisionStill? {
         defer { tripStill = nil }
         return tripStill
     }
 
     func liveReading() -> SensorReading? {
-        guard lastFrameAt != nil, !stoodDown else {
+        guard let lastFrameAt, !stoodDown else {
             if tapActive == false {
                 // Never claim a cause that hasn't been established: with the camera warm and
                 // the tap not delivering, "needs the camera warm" would be a wrong answer to
@@ -295,6 +289,8 @@ final class VisionMonitor: SensorMonitor {
                                  detail: "needs the camera warm - plugged in (Auto) or Instant mode",
                                  level: 0, hot: false)
         }
+        guard steadyNow() - lastFrameAt <= Self.frameGapForResettle else { return nil }   // no frame for a while
+        guard let lastChanged else { return SensorReading(value: "-", detail: "…", level: 0, hot: false) }   // they come, and this one was not compared
         return SensorReading(
             value: String(format: "%.0f%% of view changed", lastChanged * 100),
             detail: String(format: "trips above %.0f%%", tripFraction * 100),

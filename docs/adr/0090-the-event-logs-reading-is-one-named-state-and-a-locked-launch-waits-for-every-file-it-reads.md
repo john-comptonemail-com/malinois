@@ -20,6 +20,8 @@
   amended once
   and corrected twice here, it changes again (the append and the checkpoint no longer follow a link; a look at the
   journal's last byte that fails), and by the rule for decision records its current form is a record of its own.
+- **Added to by ADR 0147, 2026-12-28** (1.18; accepted by the developer, 2026-12-28): a file that can't be read is read once more before it is called broken; and a log that is damaged, too, waits in its place while
+  another file that the launch reads is sealed.
 - **Date:** 2026-11-16
 
 ## Context

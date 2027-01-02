@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Independent Adversarial Review of Malinois 1.15 (94)
 
 - **Reviewer:** Gemini 4 Neon (independent cold-start review)

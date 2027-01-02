@@ -25,6 +25,8 @@
 - **Corrected** (round j4; the developer, 2026-11-19; gpt6.2-astra-j.13, BACKLOG item 252): decisions 1
   and 3 say that since round j a removal reported at a later launch names the armed session its report owed saved (ADR
   0099's decision 2). Before, they said it names none.
+- **Decision 4 changed by ADR 0139** (1.18, BACKLOG 290): a stop between the disarm's entry and the removal of the armed marker leaves no session to recover any
+  more, since the log says "disarmed". The limit's entry is the one that can still come after.
 - **Date:** 2026-11-17
 
 ## Context

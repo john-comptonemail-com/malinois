@@ -51,7 +51,7 @@ final class Item248RoundKTests: XCTestCase {
     }
 
     /// `online`: what the connection reports before the arm; nil leaves it unreported.
-    private func makeRig(pro: Bool = true, timing: EngineTiming = Item248RoundKTests.checkTiming,
+    private func makeRig(timing: EngineTiming = Item248RoundKTests.checkTiming,
                          cloud: CloudExfiltrator = CloudExfiltrator(), online: Bool? = true,
                          configure: (AppSettings) -> Void = { _ in }) -> Rig {
         let settings = AppSettings(alarm: true)
@@ -62,7 +62,6 @@ final class Item248RoundKTests: XCTestCase {
         configure(settings)
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud, camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: pro ? .trial : .free),
                                                           timing: timing, thermalState: { .nominal }))
         if let online { engine.simulateConnectivityForTesting(online: online) }
         return Rig(engine: engine, store: store)
@@ -114,10 +113,10 @@ final class Item248RoundKTests: XCTestCase {
 
     // MARK: - Decision 1: one check on every tier, and decision 5's saved time
 
-    /// The check runs on the free tier too: after go-live, a check saves when monitoring last ran on the phone, beside the
+    /// After go-live, a check saves when monitoring last ran on the phone, beside the
     /// armed marker, and the disarm clears it with the marker (ADR 0100's decisions 1 and 5). Red: nothing saves it.
-    func testOnTheFreeTierTheCheckSavesWhenMonitoringLastRan() {
-        let rig = makeRig(pro: false)
+    func testTheCheckSavesWhenMonitoringLastRan() {
+        let rig = makeRig()
         arm(rig)
         let afterGoLive = Date().timeIntervalSince1970
         let saved = pump(until: {
@@ -353,8 +352,8 @@ final class Item248RoundKTests: XCTestCase {
         defaults.set(armedStamp.takenAt, forKey: MonitoringEngine.armedBootStampAtKey)
         if let lastRan { defaults.set(lastRan.timeIntervalSince1970, forKey: Self.lastRanKey) }
         let store = EventStore()
-        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements.unresolvedForTesting()))
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
+                                                              camera: FakeCamera()))
         XCTAssertEqual(engine.state, .disarmed, "the owed re-arm waits for the entitlement", file: file, line: line)
         let record = try XCTUnwrap(store.events.first { $0.interrupted == true }, "the launch wrote its record",
                                    file: file, line: line)
@@ -560,7 +559,7 @@ final class Item248RoundKTests: XCTestCase {
         let now = Date()
         let stop = Event(startDate: now.addingTimeInterval(-7_200), endDate: now, triggeredSensors: [], cloudSyncState: .pending,
                          interrupted: true, interruptionCause: InterruptionCause.rebooted.rawValue)
-        let message = try XCTUnwrap(WatchAlertRelay.alerts(for: [stop], alertsOn: true, proActive: true, now: now).first)
+        let message = try XCTUnwrap(WatchAlertRelay.alerts(for: [stop], alertsOn: true, now: now).first)
         XCTAssertEqual(message.at, now)
         XCTAssertFalse(message.isSummarized(handledAt: now.addingTimeInterval(5)), "shown on its own")
     }
@@ -570,7 +569,7 @@ final class Item248RoundKTests: XCTestCase {
         let start = Date().addingTimeInterval(-30)
         let trip = Event(startDate: start, endDate: start.addingTimeInterval(2), triggeredSensors: [.motion],
                          cloudSyncState: .pending)
-        let message = try XCTUnwrap(WatchAlertRelay.alerts(for: [trip], alertsOn: true, proActive: true, now: Date()).first)
+        let message = try XCTUnwrap(WatchAlertRelay.alerts(for: [trip], alertsOn: true, now: Date()).first)
         XCTAssertEqual(message.at, start)
     }
 

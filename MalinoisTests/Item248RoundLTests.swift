@@ -57,12 +57,11 @@ final class Item248RoundLTests: XCTestCase {
         let engine: MonitoringEngine
         let store: EventStore
         let settings: AppSettings
-        let entitlements: ProEntitlements
     }
 
     /// An engine with no camera or microphone tripwire (no permission notices on the Simulator), its volume and passcode
     /// stood in so the Simulator's own leave no line, a minute's countdown, and the connection as the test says.
-    private func makeRig(pro: Bool = true, cloud: CloudExfiltrator = CloudExfiltrator(), online: Bool = true,
+    private func makeRig(cloud: CloudExfiltrator = CloudExfiltrator(), online: Bool = true,
                          configure: (AppSettings) -> Void = { _ in }) -> Rig {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
@@ -72,16 +71,15 @@ final class Item248RoundLTests: XCTestCase {
         settings.enabledSensors = [.touch, .motion]
         configure(settings)
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: pro ? .trial : .free)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         engine.simulateConnectivityForTesting(online: online)
         engine.outputVolumeForTesting = { 1.0 }
         engine.devicePasscodeMissingForTesting = false
         engine.settingsWereResetForTesting = false
-        return Rig(engine: engine, store: store, settings: settings, entitlements: entitlements)
+        return Rig(engine: engine, store: store, settings: settings)
     }
 
     /// The alert setup's calls, as round k's tests stand them in.
@@ -159,14 +157,14 @@ final class Item248RoundLTests: XCTestCase {
     }
 
     /// The alarm's whole line, last and grey, as the approved display rule gives it for `input`: its mode's words, and the
-    /// failed send's sentence on Pro with backup on where iCloud exists; nil with the switch off. The tests that read the
+    /// failed send's sentence with backup on where iCloud exists; nil with the switch off. The tests that read the
     /// other lines check it beside them too (gpt6.3-astra-f4x6).
     private func alarmRow(_ input: ArmCheck.Input) -> ArmCheck.Line? {
         guard input.alarmOn else { return nil }
-        let own = input.mode == .siren ? Item276AlarmWordsTests.sirenModeLine : Item276AlarmWordsTests.armingLine
-        let upload = input.pro && input.backupOn && !input.cloudUnavailable
-        return ArmCheck.Line(.grey, upload ? own + " " + Item276AlarmWordsTests.failedSendSentence : own,
-                             systemImage: "speaker.wave.2")
+        typealias Words = Item276AlarmWordsTests
+        let upload = input.backupOn && !input.cloudUnavailable
+        let siren = upload ? Words.sirenModeLineWithUploads : Words.sirenModeLine, quiet = upload ? Words.armingLineWithUploads : Words.armingLine
+        return ArmCheck.Line(.grey, input.mode == .siren ? siren : quiet, systemImage: "speaker.wave.2")
     }
 
     /// Checks the list's last line is the alarm's whole line for `input` (or, with the switch off, no alarm line at all).
@@ -192,10 +190,10 @@ final class Item248RoundLTests: XCTestCase {
     /// end look's round: the words before the round.
     func testWithNothingWrongTheListSaysNothingToFix() {
         let lines = ArmCheck.lines(ArmCheck.Input())
-        let siren = Item276AlarmWordsTests.sirenModeLine + " " + Item276AlarmWordsTests.failedSendSentence
+        let siren = Item276AlarmWordsTests.sirenModeLineWithUploads
         XCTAssertEqual(lines, [ArmCheck.Line(.grey, siren, systemImage: "speaker.wave.2")])
         XCTAssertTrue(ArmCheck.showsNothingToFix(lines))
-        XCTAssertFalse(ArmCheck.asksArmAnyway(ArmCheck.Input()), "nothing asks again")
+        XCTAssertTrue(ArmCheck.Risks().isEmpty, "nothing asks again")
     }
 
     /// An event log that can be neither read nor set aside is the first line, in red, in Home's words, and asks again.
@@ -206,7 +204,7 @@ final class Item248RoundLTests: XCTestCase {
         XCTAssertEqual(lines.first, ArmCheck.Line(.red, HomeView.logUnreadableNotice,
                                                   systemImage: "externaldrive.badge.exclamationmark"))
         XCTAssertFalse(ArmCheck.showsNothingToFix(lines))
-        XCTAssertTrue(ArmCheck.asksArmAnyway(unreadable), "Start countdown asks again")
+        XCTAssertFalse(ArmCheck.Risks(logUnreadable: true).isEmpty, "Start countdown asks again")
     }
 
     /// An event log whose writes fail is in red, in Home's words, and asks again. Red: no list, and nothing asks.
@@ -214,7 +212,7 @@ final class Item248RoundLTests: XCTestCase {
         let failing = input { $0.logNotSaving = true }
         XCTAssertEqual(otherLines(failing).map(\.level), [.red])
         XCTAssertEqual(texts(failing), [HomeView.logNotice])
-        XCTAssertTrue(ArmCheck.asksArmAnyway(failing))
+        XCTAssertFalse(ArmCheck.Risks(logNotSaving: true).isEmpty)
     }
 
     /// Under 1 GB of free storage is warned in the owner's words (choice 2 (a)); 1 GB is not, and a look that failed or
@@ -262,14 +260,21 @@ final class Item248RoundLTests: XCTestCase {
         XCTAssertFalse(ArmCheck.accountUnavailable(.available))
     }
 
-    /// The free tier has its countdown line, now on the list, and no iCloud line: nothing uploads on it.
-    /// Red: no list.
-    func testTheFreeTierHasItsOwnLineAndNoICloudLines() {
-        let free = input {
-            $0.pro = false; $0.verified = false; $0.newEventsBound = false; $0.uploadRefused = true
-            $0.alertsOn = false; $0.alertSetupOwed = true; $0.accountUnavailable = true
+    /// With backup off the list has the backup line and no other iCloud line, whatever is wrong with iCloud: nothing uploads.
+    func testWithBackupOffTheListHasItsLineAndNoOtherICloudLine() {
+        let off = input {
+            $0.backupOn = false; $0.verified = false; $0.newEventsBound = false; $0.uploadRefused = true
+            $0.alertsOn = false; $0.alertSetupOwed = true; $0.accountUnavailable = true; $0.iCloudChecking = true
         }
-        XCTAssertEqual(texts(free), [ArmingView.freeTierNotice])
+        XCTAssertEqual(texts(off), [MonitoringEngine.backupOffNotice])
+        XCTAssertFalse(ArmCheck.showsICloudChecking(off))
+    }
+
+    /// A log that could not be read is frozen: beside "new events aren't being saved" nothing says that the log "is saving normally", though the journal's failing alone is
+    /// known. Home asks the same rule. Red: both stood there.
+    func testAFrozenLogIsNotSaidToBeSavingNormally() {
+        XCTAssertEqual(texts(input { $0.journalFailing = true }), [HomeView.journalNotice], "a control")
+        XCTAssertEqual(texts(input { $0.journalFailing = true; $0.logUnreadable = true }), [HomeView.logUnreadableNotice])
     }
 
     /// Backup off says so in its words and, with Cross-device alerts on, that the other devices are not alerted (N5, a
@@ -291,6 +296,8 @@ final class Item248RoundLTests: XCTestCase {
     /// Cross-device alerts off is on the list (N8). Red: no list.
     func testCrossDeviceAlertsOffIsOnTheList() {
         XCTAssertEqual(texts(input { $0.alertsOn = false }), [ArmCheck.alertsOffLine])
+        // The switch is this iPhone's, and the alerts are the account's: another device can have set them up again.
+        XCTAssertEqual(ArmCheck.alertsOffLine, "Cross-device alerts are off on this iPhone, so your other devices may not be told of a tamper.")
     }
 
     /// An alert setup that did not finish is on the list (N9; item 253's N2), unless another line already says why the
@@ -315,19 +322,19 @@ final class Item248RoundLTests: XCTestCase {
                        "a build with no iCloud says it too: its setup never finishes")
     }
 
-    /// With no network, uploads and alerts wait (N10, its first sentence, on Pro with backup on), and so does the alarm
-    /// on signal loss (its second, whatever the tier, with the alarm on: ADR 0100's decision 4; item 255's M8).
+    /// With no network, uploads and alerts wait (N10, its first sentence, with backup on), and so does the alarm
+    /// on signal loss (its second, backup on or off, with the alarm on: ADR 0100's decision 4; item 255's M8).
     /// Red: no list.
     func testWithNoNetworkUploadsAndTheSignalLossAlarmWait() {
         let cases: [(inout ArmCheck.Input) -> Void] = [
-            { $0.online = false }, { $0.online = false; $0.alarmOn = false }, { $0.online = false; $0.pro = false }
+            { $0.online = false }, { $0.online = false; $0.alarmOn = false }, { $0.online = false; $0.backupOn = false }
         ]
         for change in cases { assertTheAlarmsRowLast(input(change)) }   // beside each, the alarm's whole line (f4x6)
         XCTAssertEqual(texts(input { $0.online = false }), [ArmCheck.noNetworkUploadsLine, ArmCheck.noNetworkAlarmLine])
         XCTAssertEqual(texts(input { $0.online = false; $0.alarmOn = false }),
                        [ArmCheck.noNetworkUploadsLine])
-        XCTAssertEqual(texts(input { $0.online = false; $0.pro = false }),
-                       [ArmingView.freeTierNotice, ArmCheck.noNetworkAlarmLine])
+        XCTAssertEqual(texts(input { $0.online = false; $0.backupOn = false }),
+                       [MonitoringEngine.backupOffNotice, ArmCheck.backupOffNoAlertsLine, ArmCheck.noNetworkAlarmLine])
     }
 
     /// Alarm on suspected attack off is not on the list since 1.17, where a new install starts with it off: a new owner would be warned at every arm (BACKLOG
@@ -338,19 +345,18 @@ final class Item248RoundLTests: XCTestCase {
 
     /// In Alert and Stealth with the alarm on, the siren on signal loss is the last line, in grey (N12), and the list
     /// still says "Nothing to fix."; with the alarm off, no such line. Red: no list. Since 1.16 (BACKLOG 276's mythos-8),
-    /// on Pro with backup on, the line names a failed send too, and Siren mode has a line of its own; red at feature 4's
+    /// with backup on, the line names a failed send too, and Siren mode has a line of its own; red at feature 4's
     /// task 2 and at its end look's round.
     func testInAlertAndStealthTheSirenOnSignalLossIsTheLastLineInGrey() {
-        let failedSend = " " + Item276AlarmWordsTests.failedSendSentence
-        let full = Item276AlarmWordsTests.armingLine + failedSend
+        let full = Item276AlarmWordsTests.armingLineWithUploads
         for mode in [ResponseMode.alert, .stealth] {
             let lines = ArmCheck.lines(input { $0.mode = mode })
             XCTAssertEqual(lines, [ArmCheck.Line(.grey, full, systemImage: "speaker.wave.2")], "\(mode), on Pro with backup on")
             XCTAssertTrue(ArmCheck.showsNothingToFix(lines), "a grey line is no problem")
         }
         XCTAssertEqual(ArmCheck.lines(input { $0.mode = .siren }),
-                       [ArmCheck.Line(.grey, Item276AlarmWordsTests.sirenModeLine + failedSend, systemImage: "speaker.wave.2")],
-                       "Siren mode on Pro with backup on: its own line, then a failed send's sentence (BACKLOG 276's mythos-8)")
+                       [ArmCheck.Line(.grey, Item276AlarmWordsTests.sirenModeLineWithUploads, systemImage: "speaker.wave.2")],
+                       "Siren mode on Pro with backup on: its own line, a failed upload in it (BACKLOG 276's mythos-8)")
         XCTAssertEqual(texts(input { $0.mode = .alert; $0.alarmOn = false }), [])
     }
 
@@ -358,10 +364,11 @@ final class Item248RoundLTests: XCTestCase {
     /// camera permission under Guided Access (with its title, in place of the camera notice), Guided Access off for
     /// this arm and no device passcode. Red: no list.
     func testTheArmingScreensNoticesKeepTheirWordsInTheList() {
-        XCTAssertEqual(texts(input { $0.volumeLow = true }), [ArmCheck.lowVolumeLine])
+        XCTAssertEqual(texts(input { $0.volumeLow = true }), [ArmCheck.lowVolumeLockedLine], "under Guided Access (1.18)")
+        XCTAssertEqual(texts(input { ($0.volumeLow, $0.guidedAccessOn) = (true, false) }), [ArmCheck.lowVolumeLine], "and without it")
         XCTAssertEqual(texts(input { $0.cameraNotice = "the camera's notice" }), ["the camera's notice"])
         let blocked = otherLines(input { $0.cameraAskBlocked = true; $0.cameraNotice = "the camera's notice" })
-        XCTAssertEqual(blocked, [ArmCheck.Line(.orange, ArmCheck.cameraAskLine, systemImage: "camera.badge.ellipsis",
+        XCTAssertEqual(blocked, [ArmCheck.Line(.orange, ArmCheck.cameraAskLine(), systemImage: "camera.badge.ellipsis",
                                                title: ArmCheck.cameraAskTitle)])
         XCTAssertEqual(texts(input { $0.audioNotice = "the microphone's notice" }), ["the microphone's notice"])
         XCTAssertEqual(texts(input { $0.unconfined = true }), [ArmingView.unconfinedWarning])
@@ -381,7 +388,7 @@ final class Item248RoundLTests: XCTestCase {
         // (ADR 0101's decision 2; round m2, item 252's gpt-6.2-astra look).
         XCTAssertEqual(texts(everything), [
             HomeView.logUnreadableNotice, HomeView.logNotice, ArmCheck.lowStorageLine, HomeView.settingsResetNotice,
-            ArmCheck.iCloudFullLine, ArmCheck.lowVolumeLine, "camera", "microphone",
+            ArmCheck.iCloudFullLine, ArmCheck.lowVolumeLockedLine, "camera", "microphone",
             ArmingView.unconfinedWarning, "passcode"
         ])
         let levels = ArmCheck.lines(everything).map(\.level)
@@ -396,7 +403,7 @@ final class Item248RoundLTests: XCTestCase {
     /// group 4.
     func testTheSetupLineTakesItsPlaceAmongTheOrangeLines() {
         let owed = input { $0.settingsWereReset = true; $0.alertSetupOwed = true; $0.volumeLow = true; $0.mode = .stealth }
-        XCTAssertEqual(texts(owed), [HomeView.settingsResetNotice, ArmCheck.alertSetupOwedLine, ArmCheck.lowVolumeLine])
+        XCTAssertEqual(texts(owed), [HomeView.settingsResetNotice, ArmCheck.alertSetupOwedLine, ArmCheck.lowVolumeLockedLine])
         let levels = ArmCheck.lines(owed).map(\.level)
         XCTAssertEqual(levels, levels.sorted(), "orange, then grey")
     }
@@ -541,12 +548,11 @@ final class Item248RoundLTests: XCTestCase {
         settings.enabledSensors = [.touch, .motion]
         let store = EventStore()
         try await makeTheLogFail(store)
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming,
-                                                          thermalState: { .nominal }))
-        entitlements.resolveForTesting(as: .trial)
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
+                                                              camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming,
+                                                              thermalState: { .nominal }))
+        engine.letTheStartsStepGoForTesting()
         let counting = await waitUntil(timeout: 5) { engine.state == .arming }
         XCTAssertTrue(counting, "the owed re-arm counts down")
         XCTAssertTrue(engine.armWasAutoRecovered)
@@ -610,13 +616,12 @@ final class Item248RoundLTests: XCTestCase {
         XCTAssertEqual(HomeView.uploadRefusedLine(quota: false), HomeView.uploadRefusedNotice)
     }
 
-    /// Home shows the refusal only while an upload can still go through: on Pro with backup on. With backup off or on the
-    /// free tier nothing retries it, and since it outlasts the arm it would stay for good. Red: whenever it is set.
+    /// Home shows the refusal only while an upload can still go through: with backup on. With backup off
+    /// nothing retries it, and since it outlasts the arm it would stay for good. Red: whenever it is set.
     func testHomeShowsARefusalOnlyWhileAnUploadCanStillGoThrough() {
-        XCTAssertTrue(HomeView.showsUploadRefused(refused: true, pro: true, backupOn: true))
-        XCTAssertFalse(HomeView.showsUploadRefused(refused: true, pro: true, backupOn: false))
-        XCTAssertFalse(HomeView.showsUploadRefused(refused: true, pro: false, backupOn: true))
-        XCTAssertFalse(HomeView.showsUploadRefused(refused: false, pro: true, backupOn: true))
+        XCTAssertTrue(HomeView.showsUploadRefused(refused: true, backupOn: true))
+        XCTAssertFalse(HomeView.showsUploadRefused(refused: true, backupOn: false))
+        XCTAssertFalse(HomeView.showsUploadRefused(refused: false, backupOn: true))
     }
 
     /// Home, as laid out, names a full iCloud plainly while an upload can still go through, and leaves the refusal out
@@ -630,7 +635,7 @@ final class Item248RoundLTests: XCTestCase {
         await rig.engine.exfiltrate(event)
         let home = try layOut(HomeView()
             .environmentObject(rig.engine).environmentObject(rig.settings).environmentObject(cloud)
-            .environmentObject(rig.store).environmentObject(rig.entitlements))
+            .environmentObject(rig.store))
         defer { home.close() }
         let named = await waitUntil(timeout: 5) { home.recorder.shown.contains(ArmCheck.iCloudFullLine) }
         XCTAssertTrue(named, "Home names a full iCloud: \(home.recorder.shown)")
@@ -657,13 +662,12 @@ final class Item248RoundLTests: XCTestCase {
     // MARK: - Home's notification line (item 253's N3; choice 3 (a))
 
     /// On a device that receives alerts, Home says when Time Sensitive is off, when Malinois's notifications go to the
-    /// Scheduled Summary, and when their sounds are off (N13), in that order; nothing on the free tier or with the
-    /// alerts switch off. Red: none of the three is read.
+    /// Scheduled Summary, and when their sounds are off (N13), in that order; nothing with the alerts switch off. Red:
+    /// none of the three is read.
     func testHomeSaysWhatKeepsAReceivedAlertBack() {
-        func notice(ts: Bool = false, summary: Bool = false, sounds: Bool = false, alerts: Bool = true,
-                    pro: Bool = true) -> String? {
+        func notice(ts: Bool = false, summary: Bool = false, sounds: Bool = false, alerts: Bool = true) -> String? {
             MonitoringEngine.notificationNotice(authDenied: false, registrationFailed: false, notifyOtherDevices: alerts,
-                                                pro: pro, timeSensitiveOff: ts, scheduledSummary: summary, soundsOff: sounds)
+                                                timeSensitiveOff: ts, scheduledSummary: summary, soundsOff: sounds)
         }
         XCTAssertEqual(notice(ts: true), MonitoringEngine.timeSensitiveOffLine)
         XCTAssertEqual(notice(summary: true), MonitoringEngine.scheduledSummaryLine)
@@ -673,16 +677,15 @@ final class Item248RoundLTests: XCTestCase {
                         MonitoringEngine.soundsOffLine].joined(separator: " "))
         XCTAssertNil(notice())
         XCTAssertNil(notice(ts: true, alerts: false))
-        XCTAssertNil(notice(ts: true, pro: false))
     }
 
     /// Notifications refused, or the push registration failed, are said alone. Red for the second: the developer's words.
     func testARefusalOrAFailedRegistrationIsSaidAlone() {
         let denied = MonitoringEngine.notificationNotice(authDenied: true, registrationFailed: false, notifyOtherDevices: true,
-                                                         pro: true, timeSensitiveOff: true, scheduledSummary: true)
+                                                         timeSensitiveOff: true, scheduledSummary: true)
         XCTAssertEqual(denied, "Notifications are off for Malinois - tamper alerts from your other devices won't be shown on this device. Allow Notifications in iOS Settings.")
         let unregistered = MonitoringEngine.notificationNotice(authDenied: false, registrationFailed: true,
-                                                               notifyOtherDevices: true, pro: true, soundsOff: true)
+                                                               notifyOtherDevices: true, soundsOff: true)
         XCTAssertEqual(unregistered, "This device can't receive alerts from your other devices right now. Close Malinois and open it "
                        + "again to retry.")   // in the owner's words of 2026-12-22 (A11)
     }
@@ -692,7 +695,6 @@ final class Item248RoundLTests: XCTestCase {
     private func arming(_ rig: Rig) -> some View {
         ArmingView()
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
             .environmentObject(rig.settings)
     }
 
@@ -725,13 +727,13 @@ final class Item248RoundLTests: XCTestCase {
     /// The first arming screen shows the list between "How to disarm" and Start countdown, with every line the engine
     /// reads. Red: no list.
     func testTheFirstArmingScreenShowsTheListBetweenHowToDisarmAndStartCountdown() async throws {
-        // The free tier with the alarm and Camera off: two lines whatever the Simulator's iCloud says, and no alert setup at the arm.
-        let rig = makeRig(pro: false) { $0.jammingResponse = false; $0.enabledSensors.remove(.camera) }
+        // Backup, the alarm and Camera off: the same lines whatever the Simulator's iCloud says.
+        let rig = makeRig { $0.cloudBackup = false; $0.jammingResponse = false; $0.enabledSensors.remove(.camera) }
         let screen = try layOut(arming(rig))
         defer { screen.close() }
         rig.engine.beginArming()
         let laidOut = await waitUntil(timeout: 5) {
-            [ArmCheck.heading, ArmCheck.cameraOffLine, ArmingView.freeTierNotice, DisarmTip.holdHeadline, "Start countdown"]
+            [ArmCheck.heading, ArmCheck.cameraOffLine, MonitoringEngine.backupOffNotice, DisarmTip.holdHeadline, "Start countdown"]
                 .allSatisfy { screen.recorder.frames[$0] != nil }
         }
         XCTAssertTrue(laidOut, "the list is on the first arming screen: \(screen.recorder.shown)")
@@ -793,7 +795,7 @@ final class Item248RoundLTests: XCTestCase {
 
     /// The countdown repeats the list's lines, without its heading. Red: no list.
     func testTheCountdownRepeatsTheList() async throws {
-        let rig = makeRig(pro: false) { $0.jammingResponse = false; $0.enabledSensors.remove(.camera) }
+        let rig = makeRig { $0.cloudBackup = false; $0.jammingResponse = false; $0.enabledSensors.remove(.camera) }
         let screen = try layOut(arming(rig))
         defer { screen.close() }
         rig.engine.beginArming()

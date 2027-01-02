@@ -95,13 +95,6 @@ final class Item248RoundMTests: XCTestCase {
 
     // MARK: - The button
 
-    /// Guard: on the free tier there is no button (alerts are Pro).
-    func testTheButtonIsHiddenOnTheFreeTier() {
-        var input = ArmCheck.Input()
-        input.pro = false
-        XCTAssertEqual(TestAlert.availability(input, watchReady: true, sending: false, tooSoon: false), .hidden)
-    }
-
     /// With Cross-device alerts off the button is greyed, with the arm check's N8 under it. Red: hidden.
     func testWithAlertsOffTheButtonIsGreyedWithTheArmChecksLine() {
         var input = ArmCheck.Input()
@@ -562,7 +555,7 @@ final class Item248RoundMTests: XCTestCase {
 
     // MARK: - The screens
 
-    /// Settings shows the button and its caption under Cross-device alerts, on Pro; not on the free tier. Red: no button.
+    /// Settings shows the button and its caption under Cross-device alerts. Red: no button.
     func testSettingsHasTheButtonUnderCrossDeviceAlerts() async throws {
         let (rig, cloud, _) = try await makeTestRig(watch: true)
         let screen = try layOut(settings(rig, cloud))
@@ -572,8 +565,6 @@ final class Item248RoundMTests: XCTestCase {
             screen.recorder.actions[TestAlert.buttonTitle] != nil && screen.recorder.shown.contains(TestAlert.captionText)
         }
         XCTAssertTrue(laidOut, "the button and its caption: \(screen.recorder.shown)")
-        let free = try settingsShownOnScreen(.iCloud, status: .free) { $0.notifyOtherDevices = true }
-        XCTAssertFalse(free.contains(TestAlert.captionText), "not on the free tier")
     }
 
     /// The first arming screen has the button at the foot of its list; the countdown does not. Red: no button.
@@ -613,7 +604,6 @@ final class Item248RoundMTests: XCTestCase {
         let engine: MonitoringEngine
         let store: EventStore
         let settings: AppSettings
-        let entitlements: ProEntitlements
         let enrollment: CloudEnrollment
     }
 
@@ -689,9 +679,8 @@ final class Item248RoundMTests: XCTestCase {
         settings.cloudBackup = true
         configure(settings)
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         engine.simulateConnectivityForTesting(online: true)
@@ -703,7 +692,7 @@ final class Item248RoundMTests: XCTestCase {
             calls.order.append("watch")
             calls.watchSent.append(message)
         }
-        let rig = Rig(engine: engine, store: store, settings: settings, entitlements: entitlements, enrollment: enrollment)
+        let rig = Rig(engine: engine, store: store, settings: settings, enrollment: enrollment)
         return (rig, cloud, calls)
     }
 
@@ -765,14 +754,13 @@ final class Item248RoundMTests: XCTestCase {
     private func settings(_ rig: Rig, _ cloud: CloudExfiltrator) -> some View {
         SettingsView()
             .environmentObject(rig.settings).environmentObject(cloud)
-            .environmentObject(rig.entitlements).environmentObject(rig.engine)
+            .environmentObject(rig.engine)
             .environmentObject(rig.store).environmentObject(CameraController())
     }
 
     private func arming(_ rig: Rig) -> some View {
         ArmingView()
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
             .environmentObject(rig.settings)
     }
 

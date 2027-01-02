@@ -15,7 +15,7 @@ import XCTest
 final class Item290HomeLinesTests: XCTestCase {
     private static let read = "Read every entry in the Event Log."
     private static let interrupted = "Monitoring was interrupted while armed. Read every entry in the Event Log."
-    private static let advice = "To prevent this, arm under Guided Access with Side Button off in its Options."
+    private static let advice = "To prevent this, arm under Guided Access with Side Button off in its \(EndingGuidedAccess.settingsButton())."
 
     override func setUp() {
         super.setUp()
@@ -35,7 +35,7 @@ final class Item290HomeLinesTests: XCTestCase {
 
     private func home(_ phone: Item290ArmedPhone) -> some View {
         HomeView().environmentObject(phone.engine).environmentObject(phone.settings).environmentObject(phone.engine.cloud)
-            .environmentObject(phone.store).environmentObject(phone.entitlements).environmentObject(CameraController())
+            .environmentObject(phone.store).environmentObject(CameraController())
     }
 
     /// Home's texts, with iOS's narrow space before "AM" as a plain one.
@@ -104,6 +104,21 @@ final class Item290HomeLinesTests: XCTestCase {
         XCTAssertFalse(words.contains { $0.hasPrefix("No events recorded") }, "\(words)")
         openTheLog(phone)
         XCTAssertFalse(try shown(phone).contains { $0.hasPrefix("First event at") })
+    }
+
+    /// Two armed sessions and nobody has opened the log: Home says that the phone was disarmed twice, in one notice with why it asks for the log, until the log is
+    /// opened. After the first alone it says nothing of that. Red: the number stood nowhere.
+    func testHomeSaysHowOftenThePhoneWasDisarmed() throws {
+        let phone = phone()
+        Item290ArmedRig.arm(phone)
+        phone.engine.disarm()
+        XCTAssertFalse(try shown(phone).contains { $0.contains("Disarmed") }, "one - a control")
+        Item290ArmedRig.arm(phone)
+        phone.engine.disarm()
+        let words = try shown(phone)
+        XCTAssertTrue(words.contains("Disarmed twice since the Event Log was last opened. " + Self.read), "\(words)")
+        openTheLog(phone)
+        XCTAssertFalse(try shown(phone).contains { $0.contains("Disarmed") }, "the log was opened")
     }
 
     /// The phone's clock was set back past the arm: the disarm is dated before it. Home then has no first line, on this run as after a new start, and never a
@@ -349,8 +364,8 @@ final class Item290HomeLinesTests: XCTestCase {
         }
     }
 
-    /// An automatic re-arm left the screen, and Malinois was closed while it waited. The next start waits for Pro's answer, with Home on the screen: it says
-    /// that monitoring was interrupted, and not that an arm its owner started left the screen. Red: it said both.
+    /// An automatic re-arm left the screen, and Malinois was closed while it waited. The next start has not come to its own step yet, with Home on the
+    /// screen: it says that monitoring was interrupted, and not that an arm its owner started left the screen.
     func testAReArmThatStillWaitsIsNotToldAsTheOwnersArm() throws {
         let phone = phone()
         Item290ArmedRig.arm(phone)
@@ -358,7 +373,7 @@ final class Item290HomeLinesTests: XCTestCase {
         XCTAssertTrue(Item290ArmedRig.pump(until: { again.engine.sessionPhase == .countdown }, timeout: 3), "a control: it re-arms by itself")
         XCTAssertTrue(again.engine.armWasAutoRecovered, "a control")
         again.engine.handleEnteredBackground()
-        let waiting = Item290ArmedRig.phone(entitlements: .unresolvedForTesting(), store: EventStore()) { $0.gracePeriodSeconds = 60 }
+        let waiting = TestIsolation.holdingTheStart(Item290ArmedRig.phone(store: EventStore()) { $0.gracePeriodSeconds = 60 })
         XCTAssertEqual(waiting.engine.sessionPhase, .disarmed, "a control: it waits")
         XCTAssertNotNil(Item290Mark.saved()[.reArmOwed], "a control: for a re-arm that is owed")
         XCTAssertTrue(waiting.store.events.contains { $0.interruptionCause == InterruptionCause.backgroundedDuringCountdown.rawValue }, "a control")
@@ -403,6 +418,24 @@ final class Item290HomeLinesTests: XCTestCase {
         XCTAssertTrue(words.contains { $0.hasPrefix("Countdown cancelled at ") && $0.hasSuffix(" Nothing has been monitored since.") }, "\(words)")
         cancel()
         XCTAssertEqual(entries("armingCancelled"), 6, "the next is counted on it")
+    }
+
+    /// Malinois was stopped, or its iPhone was full, right as the sixth departure of a run was counted: the entry that stands for it and the later ones is not in the
+    /// log. The next departure has it, and Home says it; the one after has none of its own. Red: neither had one, and Home said nothing of a phone that stayed disarmed.
+    func testTheEntryForManyDeparturesIsWrittenWhereItIsMissing() throws {
+        let phone = phone(grace: 1)
+        UserDefaults.standard.set(["count": 6, "last": Date().timeIntervalSince1970 - 60] as [String: Any], forKey: MonitoringEngine.countdownLapseRunKey)
+        openTheLog(phone)
+        XCTAssertFalse(try shown(phone).contains(Self.read), "a control: all is read")
+        for _ in 0..<2 {
+            phone.engine.beginArming()
+            phone.engine.confirmGuidedAccessAndStartGrace()
+            phone.engine.handleEnteredBackground()
+            Item290ArmedRig.pump(until: { false }, timeout: 1.3)
+            phone.engine.handleScenePhase(true)
+            XCTAssertEqual(phone.store.events.filter { $0.stateChange == Event.countdownLapsesCappedKind }.count, 1)
+            XCTAssertTrue(try shown(phone).contains(Self.read))
+        }
     }
 
     /// The owner mistypes the PIN on the way into the log: Home asks for the log to be read, and the right one, which opens it, takes that away at once. After a
@@ -464,23 +497,23 @@ final class Item290HomeLinesTests: XCTestCase {
         XCTAssertEqual(aside.stateForHome, .lacksSome)
     }
 
-    /// Whoever writes an entry of a new kind has to say where Home puts it: a Debug build tells of one with no place. Red: it does not.
-    func testAKindThatNobodyPlacedIsToldOf() {
-        var told: [String] = []
-        let before = MonitoringEngine.kindWithoutAPlaceInTesting
-        defer { MonitoringEngine.kindWithoutAPlaceInTesting = before }
-        MonitoringEngine.kindWithoutAPlaceInTesting = { told.append($0) }
+    /// Whoever writes an entry has to name a kind of the one list, which gives each a place on Home: the writer takes nothing else. It saves the
+    /// kind as the text that the log, iCloud and the signatures have always had.
+    func testTheWriterSavesEachKindOfTheListAsItsText() throws {
         let phone = phone()
-        phone.engine.logStateChange("thermalSerious")
-        XCTAssertEqual(told, [])
-        phone.engine.logStateChange("aKindOfALaterVersion")
-        XCTAssertEqual(told, ["aKindOfALaterVersion"])
+        for text in (TableRecords.fixedKinds + TableRecords.families).compactMap(\.event.stateChange) {
+            let kind = try XCTUnwrap(StatusKind(text), text)
+            let id = phone.engine.logStateChange(kind).id
+            XCTAssertEqual(phone.store.events.first { $0.id == id }?.stateChange, text)
+            XCTAssertNotNil(HomeAfterDisarm.place(ofKind: text), text)
+        }
+        XCTAssertNil(HomeAfterDisarm.place(ofKind: "aKindOfALaterVersion"), "a control")
     }
 
     /// Every line there can be at once, on the smallest iPhone and an ordinary one, at the ordinary text size and larger: ARM stands whole on the screen
     /// without scrolling, smaller where the lines leave it less room, and above them where that is not enough. The lines are whole, and
     /// nothing lies over them. At the very largest size the rows above ARM fill the screen with no line at all: there the lines stand under it. Red: ARM was below the
-    /// screen's edge.
+    /// screen's edge. Since "More below" ARM leaves that its room too, where something stands under it.
     func testARMStaysOnTheScreenUnderEveryLineAtOnce() throws {
         let phone = phone(grace: 1)
         phone.store.add(Event(startDate: Date().addingTimeInterval(-7_200), endDate: Date(), triggeredSensors: [.touch], cloudSyncState: .localOnly))
@@ -509,11 +542,11 @@ final class Item290HomeLinesTests: XCTestCase {
             let arm = try XCTUnwrap(screen.frames[HomeView.armFrame], "\(size), \(text): ARM")
             let lines = try XCTUnwrap(screen.frames[HomeAfterDisarmLines.frame], "\(size), \(text): the lines")
             XCTAssertFalse(arm.intersects(lines), "\(size), \(text): \(arm) over \(lines)")
-            XCTAssertGreaterThan(arm.height, 149.5, "\(size), \(text): large enough to hit")
+            XCTAssertGreaterThan(arm.height, 105.5, "\(size), \(text): large enough to hit")
             XCTAssertEqual(arm.width, arm.height, accuracy: 0.5, "\(size), \(text): round")
-            if text == .accessibility5 {   // no room for ARM there with no line either: the lines take none of it, and it is as large as ever
+            if text == .accessibility5 {   // no room for ARM there with no line either: the lines take none of it, and it gives up no more than the room of "More below"
                 XCTAssertGreaterThan(lines.minY, arm.maxY, "\(size), \(text): the lines under it")
-                XCTAssertEqual(arm.width, 220, accuracy: 0.5, "\(size), \(text)")
+                XCTAssertGreaterThanOrEqual(arm.width, HomeMiddleLayout.arm - HomeMoreBelow.height - 0.5, "\(size), \(text)")
                 continue
             }
             if size == ordinary, text == .large {   // there is room for both
@@ -524,15 +557,16 @@ final class Item290HomeLinesTests: XCTestCase {
         }
     }
 
-    /// The layout by itself, with parts of a known height: ARM takes what the lines leave it, never less than 150 points; where that is not enough, and only
-    /// there, the lines stand under it, and it takes no less for them. Red: ARM kept its size and went over the screen's edge.
+    /// The layout by itself, with parts of a known height: ARM takes what the lines leave it, less 44 points for "More below" where a notice stands under it or the lines
+    /// do. Where they leave less than 150, and only there, they stand under it, and it takes no less for them. Red: the notices stood above ARM and took its room.
     func testARMTakesWhatTheLinesLeaveIt() throws {
-        for (room, side, linesFirst) in [(CGFloat(600), CGFloat(220), true), (500, 190, true), (460, 150, true), (459, 220, false), (230, 220, false)] {
+        for (room, notices, side, linesFirst) in [(CGFloat(600), CGFloat(40), CGFloat(220), true), (500, 40, 192, true), (460, 40, 152, true), (414, 40, 106, true),
+                                                  (413, 40, 220, false), (230, 40, 128, false), (460, 0, 196, true), (414, 0, 150, true), (413, 0, 220, false)] {
             let screen = try shownOnScreen(HomeMiddleLayout(room: room, hasLines: true) {
                 Color.clear.frame(height: 40)
                 Color.clear.frame(height: 200).reportedFrame("lines")
-                Color.clear.frame(height: 40)
                 Color.clear.reportedFrame("ARM")
+                Color.clear.frame(height: notices)
                 Color.clear.frame(height: 40)
             })
             let arm = try XCTUnwrap(screen.frames["ARM"]), lines = try XCTUnwrap(screen.frames["lines"])
@@ -540,6 +574,25 @@ final class Item290HomeLinesTests: XCTestCase {
             XCTAssertEqual(arm.height, side, accuracy: 0.5, "in \(room) points")
             XCTAssertEqual(lines.maxY < arm.minY, linesFirst, "in \(room) points: \(lines), \(arm)")
             XCTAssertFalse(arm.intersects(lines), "in \(room) points")
+        }
+    }
+
+    /// The layout by itself with no line to tell: where a notice would end below the edge, ARM leaves "More below" its room too, else that lies over it (found in
+    /// 1.18's second look at the join). Where everything fits, with no notice, and where ARM has less than 150 points it is as large as ever. Red: 220 points,
+    /// whatever the room.
+    func testWithNoLineARMLeavesMoreBelowItsRoomToo() throws {
+        for (room, notices, side) in [(CGFloat(290), CGFloat(40), CGFloat(188)), (208, 40, 106), (207, 40, 220), (400, 200, 220), (310, 10, 220), (290, 0, 220),
+                                      (250, 0, 220)] {
+            let screen = try shownOnScreen(HomeMiddleLayout(room: room, hasLines: false) {
+                Color.clear.frame(height: 40)
+                Color.clear.frame(height: 0)
+                Color.clear.reportedFrame("ARM")
+                Color.clear.frame(height: notices)
+                Color.clear.frame(height: 40)
+            })
+            let arm = try XCTUnwrap(screen.frames["ARM"])
+            XCTAssertEqual(arm.width, side, accuracy: 0.5, "in \(room) points, a notice of \(notices)")
+            XCTAssertEqual(arm.height, side, accuracy: 0.5, "in \(room) points, a notice of \(notices)")
         }
     }
 

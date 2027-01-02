@@ -2,7 +2,7 @@
 //  EvidenceCapturePipeline.swift
 //  Malinois
 //
-//  The capture mechanism, extracted from MonitoringEngine (1.3 consolidation, step 5):
+//  The capture mechanism, extracted from MonitoringEngine:
 //  warm the requested camera under a deadline, settle, decide illumination, shoot a still
 //  or hold a clip — for a fixed length or until the scene goes quiet — for one camera or
 //  both. The trip responder coordinates what to record, when to shoot and the stored result;
@@ -14,7 +14,7 @@
 import Foundation
 @preconcurrency import AVFoundation
 
-/// What a capture needs from the session it runs inside (1.3 step 5). Kept small on
+/// What a capture needs from the session it runs inside. Kept small on
 /// purpose: everything else travels in as a parameter of the capture call.
 @MainActor
 protocol CapturePipelineHost: AnyObject {
@@ -25,10 +25,10 @@ protocol CapturePipelineHost: AnyObject {
     /// Raise or drop the screen flash (the host folds it into its brightness priority).
     func setCaptureFlash(_ on: Bool)
     /// Re-arm the enabled tripwires, each measuring from where things are now, so continued tampering keeps registering
-    /// during an until-clear recording and a phone left in a new pose does not (item 204).
+    /// during an until-clear recording and a phone left in a new pose does not.
     func rearmTripwiresDuringCapture()
     /// An until-clear recording has run for `EngineTiming.untilClearWarningAfter`: the host may show the first warning
-    /// now rather than when the clip ends (item 152's hardening (c)). Called once per clip.
+    /// now rather than when the clip ends. Called once per clip.
     func untilClearClipReachedWarningTime()
     /// Pause Sound for a clip; true means its recorder yielded microphone ownership. Resume afterwards.
     @discardableResult func pauseAudioForCapture() -> Bool
@@ -36,7 +36,7 @@ protocol CapturePipelineHost: AnyObject {
     /// The vision tripwire must not judge the scene being recorded, the screen flash, or a
     /// camera reconfigure; it re-anchors when the window lapses.
     func suppressVision(for seconds: TimeInterval)
-    /// The rear camera's lamp, lit for a photo or clip, has gone off: no movement for Vision (BACKLOG 290's full-66). The screen's
+    /// The rear camera's lamp, lit for a photo or clip, has gone off: no movement for Vision. The screen's
     /// light tells the host by `setCaptureFlash`.
     func captureLampWentOff()
     func syncVisionTap()
@@ -44,29 +44,30 @@ protocol CapturePipelineHost: AnyObject {
     func report(cameraNotice: String?)
     /// Clear only the notice owned by this capture; preserve unrelated camera warnings.
     func clearCaptureNotice(matching notice: String)
+    /// A capture is about to take the camera, which Vision had until now.
+    func captureTakesTheCamera()
     /// The prior operation and its required shutdown have drained; deferred work may retry.
     func captureCameraBecameAvailable()
-    /// A capture's two-camera warm-up failed and it fell back to the front camera (BACKLOG 265's group 2, B's rule 5):
+    /// A capture's two-camera warm-up failed and it fell back to the front camera:
     /// the host warms the front camera alone until the next arm.
     func noteBothCamerasFailed()
     /// A capture's deadline (its attempt's or its warm-up's) quarantined the camera, which shuts it down: a stand-down
-    /// for the host, from the timeout on, though the stalled worker holds the camera until it drains (item 190's
-    /// codex-1 and deepseek-1 on f476178).
+    /// for the host, from the timeout on, though the stalled worker holds the camera until it drains.
     func captureCameraQuarantined()
     /// Camera evidence finished after the capture deadline was stored on its event, and the
-    /// event reopened for upload (item 108, CE-01): the response's own upload ran before the
+    /// event reopened for upload: the response's own upload ran before the
     /// evidence existed, so the host starts another.
     func captureEvidenceStoredLate()
 }
 
 /// Why the system interrupted a capture session — `AVCaptureSession.InterruptionReason` as
-/// this app names it (item 54). Folded into `CaptureFailureReason` when a capture fails.
+/// this app names it. Folded into `CaptureFailureReason` when a capture fails.
 enum CaptureInterruptionReason: String, Sendable, CaseIterable {
     /// The app left the foreground: a lock, the power slider, a swipe home.
     case background
     /// Another app holds the camera.
     case anotherApp
-    /// iPadOS made the camera unavailable while other apps share the screen (BACKLOG 265's group 6, part 9).
+    /// iPadOS made the camera unavailable while other apps share the screen.
     case sharedScreen
     /// Another app holds the audio device — the microphone a clip needs.
     case audioClient
@@ -76,7 +77,7 @@ enum CaptureInterruptionReason: String, Sendable, CaseIterable {
     case unknown
 }
 
-/// What the capture session told the engine while it lived (item 54): an interruption with
+/// What the capture session told the engine while it lived: an interruption with
 /// the system's reason, its end, and a runtime error.
 enum CameraSessionEvent: Sendable {
     case interrupted(CaptureInterruptionReason)
@@ -123,7 +124,7 @@ final class EvidenceCapturePipeline {
         var issue: CaptureFailureReason?
     }
 
-    /// What one capture produced — the evidence, or the reason there is none (item 54).
+    /// What one capture produced — the evidence, or the reason there is none.
     enum Outcome {
         case captured(Capture)
         /// `noRoomForAClip`: it was to be a photo in place of a clip, and there is none either.
@@ -140,7 +141,7 @@ final class EvidenceCapturePipeline {
         let rear: Capture?
         let failure: CaptureFailureReason?
         var failuresByCamera: [String: CaptureFailureReason] = [:]
-        /// A clip was asked for and there was no room for one, so photos were to be taken: said also where none came of it (BACKLOG 290).
+        /// A clip was asked for and there was no room for one, so photos were to be taken: said also where none came of it.
         var hadNoRoomForAClip = false
     }
 
@@ -155,7 +156,7 @@ final class EvidenceCapturePipeline {
     /// its standby and cadence-capture gates read it.
     private(set) var isCapturingUntilClear = false
     /// The last trip seen during an until-clear recording — decides when the clip ends.
-    private var lastActivity: Date?
+    private var lastActivity: ContinuousClock.Instant?
 
     init(camera: any EvidenceCamera, timing: EngineTiming) {
         self.camera = camera
@@ -177,7 +178,7 @@ final class EvidenceCapturePipeline {
         var quarantined = false
         var warming = true
         var recordingInterrupted = false
-        /// iOS ended an until-clear recording itself before the scene went quiet (BACKLOG 180's A1): the clip is partial.
+        /// iOS ended an until-clear recording itself before the scene went quiet: the clip is partial.
         var recordingEndedEarly = false
         var audioBorrowed = false
         var flashed = false
@@ -191,24 +192,35 @@ final class EvidenceCapturePipeline {
         var both = false
         var finalized: [String: Capture] = [:]
         /// Each finished movie's measured length (nil: unreadable), once per file; the capture is classified from it
-        /// when it is formed (BACKLOG 180's codex-2).
+        /// when it is formed.
         var measurements: [URL: Task<Double?, Never>] = [:]
         var lateHandled: Set<String> = []
     }
     private var attempt: Attempt?
     #if DEBUG
     var beforeAttemptWorkForTesting: (@MainActor () async -> Void)?
-    /// Told each time a finished movie is classified (BACKLOG 180's review, codex-2 on 91acaed): a test orders its next
+    /// Told each time a finished movie is classified: a test orders its next
     /// step after the first classification, where a fixed wait could fall short of a slow measurement.
     var clipClassifiedForTesting: (@MainActor (URL) -> Void)?
     #endif
     var isBusy: Bool { attempt != nil }
-    /// Whether the camera is still held by a capture whose time ran out, its work not yet returned (BACKLOG 265's group 2,
-    /// part 2): until it returns, every capture fails at once, and the arm says so.
+    /// Whether the camera is still held by a capture whose time ran out, its work not yet returned:
+    /// until it returns, every capture fails at once, and the arm says so.
     var holdsExpiredCapture: Bool { attempt?.expired == true }
 
     /// A trip during an until-clear recording refreshes the activity clock.
-    func noteActivity() { lastActivity = Date() }
+    func noteActivity() { lastActivity = lapseNow }
+
+    /// The clock that no setting moves, and that goes on while the phone sleeps.
+    private var lapseNow: ContinuousClock.Instant {
+        #if DEBUG
+        if let lapseClockForTesting { return lapseClockForTesting() }
+        #endif
+        return .now
+    }
+    #if DEBUG
+    var lapseClockForTesting: (() -> ContinuousClock.Instant)?
+    #endif
 
     /// Invalidates this capture's session identity immediately, even if the host re-arms
     /// before a queued operation answers. The worker may finish existing media only.
@@ -240,12 +252,13 @@ final class EvidenceCapturePipeline {
     private func run(mode: CaptureMode, preservation: Preservation?, both: Bool = false,
                      work: @escaping @MainActor () async -> BothOutcome) async -> BothOutcome {
         guard attempt == nil else { return BothOutcome(front: nil, rear: nil, failure: .cameraBusy) }
+        host?.captureTakesTheCamera()
         let token = Attempt()
         token.preservation = preservation
         token.both = both
         attempt = token
         // The capture takes the camera: an engine warm-up decided before this, not yet on the camera's queue, is dropped
-        // there (BACKLOG 265's group 2, B's rule 2).
+        // there.
         _ = camera.moveAdmissionCount()
         if mode.isClip {
             camera.setFinalizedClipHandler { [self] url, lens in
@@ -322,8 +335,8 @@ final class EvidenceCapturePipeline {
         token.expired = true
         token.quarantined = true
         token.stopped = true
-        // The engine counts it a stand-down, Vision with it (item 190's codex-1), before the stop reaches the camera: the
-        // count moves first, as at every stop (the end look's -8).
+        // The engine counts it a stand-down, Vision with it, before the stop reaches the camera: the
+        // count moves first, as at every stop.
         host?.captureCameraQuarantined()
         camera.quarantineCapture()
         cleanUp(token)
@@ -342,7 +355,7 @@ final class EvidenceCapturePipeline {
     private func preserveLate(_ value: BothOutcome, for token: Attempt) async {
         guard let destination = token.preservation else { return }
         var storedAny = false
-        defer { if storedAny { host?.captureEvidenceStoredLate() } }   // item 108, CE-01
+        defer { if storedAny { host?.captureEvidenceStoredLate() } }
         for (capture, secondary) in [(value.front, false), (value.rear, true)] {
             guard let capture, token.lateHandled.insert(capture.camera.rawValue).inserted else { continue }
             guard let stored = await destination.store.store(capture.source, ext: capture.ext,
@@ -353,7 +366,7 @@ final class EvidenceCapturePipeline {
             if secondary {
                 current.secondaryMediaFilename = stored.filename
                 current.secondaryCamera = capture.camera.rawValue
-                current.secondaryDuration = capture.ext == "mov" ? capture.duration : nil   // a still has none (item 152's lead 21)
+                current.secondaryDuration = capture.ext == "mov" ? capture.duration : nil   // a still has none
             } else {
                 current.mediaFilename = stored.filename
                 current.primaryCamera = capture.camera.rawValue
@@ -363,12 +376,12 @@ final class EvidenceCapturePipeline {
             var issues = current.captureFailuresByCamera ?? [:]
             issues[capture.camera.rawValue] = (capture.issue ?? (token.sessionCancelled ? .disarmed : .captureTimedOut)).rawValue
             current.captureFailuresByCamera = issues
-            destination.store.updateAndReopenForReupload(current)   // one write (item 155's S1)
+            destination.store.updateAndReopenForReupload(current)   // one write
             storedAny = true
         }
     }
 
-    // MARK: - Bounded camera warm-up (34's warmUp hardening)
+    // MARK: - Bounded camera warm-up
 
     /// First-resume-wins latch for racing an un-cancellable operation against its deadline
     /// (the `PerRecordResults` pattern: a class because two unstructured tasks share it).
@@ -412,15 +425,15 @@ final class EvidenceCapturePipeline {
     /// Captures one still or clip from a concrete camera (`.front` or `.rear`), handling
     /// illumination — screen flash for front, LED flash/torch for rear. `mode` is the mode
     /// for THIS capture: the engine collapses clips to stills under a siren, and cadence
-    /// captures are stills by construction (ADR 0003). A failure carries its reason (item
-    /// 54) — the notice goes to the host, and the event stands with its metadata, traces,
+    /// captures are stills by construction (ADR 0003). A failure carries its reason
+    /// — the notice goes to the host, and the event stands with its metadata, traces,
     /// fact push, and now the reason, like any capture failure.
     /// A capture that fails after the owner has disarmed is not a fault: the disarm stopped
-    /// the camera (item 63 leg 6). The record says so and Home gets no notice.
+    /// the camera. The record says so and Home gets no notice.
     private var endedByDisarm: Bool { sessionIsOver }
     private var mayAffectSession: Bool { attempt?.cleaned != true }
 
-    /// Home's notice while the store that holds clips until the log takes them is full (item 112; its words approved 2026-12-21).
+    /// Home's notice while the store that holds clips until the log takes them is full.
     static let clipStorageFullNotice = "Clip storage is full - photos are taken instead of clips. See the event for details."
     /// Home's notice when Both fell back to the front camera and that one took its photo or clip.
     static let rearUnavailableNotice = "Rear camera unavailable - see the event for capture details."
@@ -435,8 +448,8 @@ final class EvidenceCapturePipeline {
     }
 
     /// The mode this attempt records in: a photo where a clip was asked for and there is no room for `outputs` of them in the store that holds clips
-    /// until the log takes them (item 112; since BACKLOG 290 a photo in place of nothing). Nil once the disarm has come: the count is awaited, and an attempt
-    /// that has ended touches no notice, no Sound and no camera; an armed session started since owns them (GPT-6-d.4). Asked before the camera starts:
+    /// until the log takes them (since 1.17 a photo in place of nothing). Nil once the disarm has come: the count is awaited, and an attempt
+    /// that has ended touches no notice, no Sound and no camera; an armed session started since owns them. Asked before the camera starts:
     /// refused later, the clip lit the screen flash, took the microphone from Sound and waited out its whole length recording nothing.
     private func modeWithRoom(for mode: CaptureMode, outputs: Int) async -> CaptureMode? {
         guard mode.isClip else { return mode }
@@ -455,11 +468,11 @@ final class EvidenceCapturePipeline {
                                illumination: IlluminationMode) async -> Outcome {
         host?.syncVisionTap()
         host?.suppressVision(for: 4)
-        camera.beginCaptureAttempt()   // this attempt's failure is classified by THIS attempt (item 65, finding 5)
-        // Review 3, R3.1: a disarm that lands anywhere in this attempt leaves the camera to the
-        // pipeline. Every stand-down in the engine needs an armed state or a cold policy, so a
-        // session the warm-up below restarted would otherwise stay up on a disarmed phone —
-        // green dot on, no badge on Home — until the next arm.
+        camera.beginCaptureAttempt()   // this attempt's failure is classified by THIS attempt
+        // A disarm stops the camera itself, and its quarantine of this attempt stops it again once
+        // the work has returned. This stop is for a
+        // session found over without that: one the warm-up below restarted would otherwise stay up on
+        // a disarmed phone until the next arm.
         defer { if endedByDisarm && mayAffectSession { camera.shutDown() } }
 
         guard let mode = await modeWithRoom(for: asked, outputs: 1) else { return .failed(.disarmed) }
@@ -490,14 +503,14 @@ final class EvidenceCapturePipeline {
                 return .failed(.disarmed)
             }
             Log.engine.error("Camera warm-up failed (\(position.rawValue, privacy: .public)): \(Log.ref(error), privacy: .public) \(error, privacy: .private)")
-            // F7: the cold-start path (Auto-on-battery / Battery saver) was the one place a
+            // The cold-start path (Auto-on-battery / Battery saver) was the one place a
             // dead camera stayed invisible — surfaced only in the log, never to the owner.
             host?.report(cameraNotice: "Camera unavailable - an evidence capture failed. Check camera permission in iOS Settings.")
             return .failed(CaptureFailureReason.forWarmUpFailure(error))
         }
         // The warm-up answered — but did the watch end meanwhile? Its success path never
         // asked, so a disarm whose shutdown queued BEFORE the warm-up's start had the session
-        // restarted under it and a capture taken on a disarmed engine (review 3, R3.1).
+        // restarted under it and a capture taken on a disarmed engine.
         if endedByDisarm {
             Log.engine.info("Warm-up outlived the disarm — not capturing")
             return .failed(.disarmed)
@@ -524,8 +537,8 @@ final class EvidenceCapturePipeline {
         if endedByDisarm { return .failed(.disarmed) }   // the settle and the light check took time: ask once more before the lens
 
         if mode.isClip {
-            // The start answers the lens of the clip's file, or nil when no start was made (BACKLOG 265's group 2, finding
-            // 3): the capture then fails at once, instead of waiting out the clip's length.
+            // The start answers the lens of the clip's file, or nil when no start was made:
+            // the capture then fails at once, instead of waiting out the clip's length.
             guard let startedLens = await camera.beginClip(torch: useHardwareLight) else {
                 if endedByDisarm { return .failed(.disarmed) }
                 Log.engine.error("Clip did not start (\(position.rawValue, privacy: .public))")
@@ -546,7 +559,7 @@ final class EvidenceCapturePipeline {
                 }
                 Log.engine.error("Clip capture failed (\(position.rawValue, privacy: .public)): \(Log.ref(error), privacy: .public) \(error, privacy: .private)")
                 // A capture that fails on a session that warmed up fine used to be console-only
-                // (42.H1) — the owner learned about missing evidence from the event row, if ever.
+                // — the owner learned about missing evidence from the event row, if ever.
                 host?.report(cameraNotice: "A camera capture failed - an event may be missing its photo or clip.")
                 return .failed(CaptureFailureReason.forCaptureFailure(interruption: await camera.interruptionReason()))
             }
@@ -555,7 +568,7 @@ final class EvidenceCapturePipeline {
             // A late delegate retains its original destination while the camera is quarantined.
             do {
                 let shot = try await camera.captureStill(hardwareFlash: useHardwareLight)
-                // The lens the photo was taken on, as the camera bound it to the request (BACKLOG 265's group 2, finding 4).
+                // The lens the photo was taken on, as the camera bound it to the request.
                 return .captured(Capture(source: .still(shot.data), ext: "jpg", duration: 0, camera: shot.lens,   // no clip length
                                          issue: attempt?.hasNoRoomForAClip == true ? .storageFull : nil))
             } catch {
@@ -584,46 +597,46 @@ final class EvidenceCapturePipeline {
 
     private func captureBothOwned(mode asked: CaptureMode, illumination: IlluminationMode) async -> BothOutcome {
         host?.suppressVision(for: 4)
-        camera.beginCaptureAttempt()   // item 65, finding 5
-        defer { if endedByDisarm && mayAffectSession { camera.shutDown() } }   // review 3, R3.1 — see capture(from:)
+        camera.beginCaptureAttempt()
+        defer { if endedByDisarm && mayAffectSession { camera.shutDown() } }   // See captureSingle(from:)
         // Two clips' room, or two photos. The fallback to the front camera below keeps the answer, whatever room one clip has.
         guard let mode = await modeWithRoom(for: asked, outputs: 2) else { return BothOutcome(front: nil, rear: nil, failure: .disarmed) }
         do {
             let warmed = try await camera.warmUpMultiCam(forClips: mode.isClip)
-            // A start Apple left stopped is a failed start (BACKLOG 265's group 2, B's rule 5): Apple reports it with a
+            // A start Apple left stopped is a failed start: Apple reports it with a
             // runtime-error notification, not a throw. The front fallback below takes it, under the attempt's one warm-up
-            // clock, which stops only once a setup that can be used has answered (the end look's -2).
+            // clock, which stops only once a setup that can be used has answered.
             if warmed.state == .notRunning { throw CameraController.CameraError.sessionNotRunning }
             if endedByDisarm { return BothOutcome(front: nil, rear: nil, failure: .disarmed) }
             // A start iOS has interrupted (another app, a call, the system) takes no photos and tries no front fallback,
             // since an interruption holds the front camera too: the capture fails with the interruption's reason for both
-            // lenses, and the response's retry takes the photo when the interruption ends (the end look's -3).
+            // lenses, and the response's retry takes the photo when the interruption ends.
             if warmed.state == .interrupted { return await bothOutcome(nil, nil, interrupted: true) }
             attempt?.warming = false
             let coldStarted = warmed.settle
             // Both cameras work: the lines that say that the rear one is unavailable go, and no other. An earlier capture's that was lost, or that clips
-            // have no room, is as true as before (BACKLOG 290; mythos-36 of 1.16's review).
+            // have no room, is as true as before.
             for line in [Self.rearUnavailableNotice, MonitoringEngine.bothFallbackNotice] { host?.clearCaptureNotice(matching: line) }
             // Cold start (battery saver / Auto on battery): let exposure ramp before capture.
             if coldStarted { try? await Task.sleep(nanoseconds: UInt64(timing.reconfigureSettle * 1_000_000_000)) }
         } catch {
             if endedByDisarm { return BothOutcome(front: nil, rear: nil, failure: .disarmed) }
-            host?.noteBothCamerasFailed()   // the engine asks for the front alone until the next arm (B's rule 5)
-            // Home hears what the front camera did once it has done it, never ahead of it (BACKLOG 276's f3e3).
+            host?.noteBothCamerasFailed()   // the engine asks for the front alone until the next arm
+            // Home hears what the front camera did once it has done it, never ahead of it.
             Log.engine.error("Multi-cam warm-up failed, falling back to front only: \(Log.ref(error), privacy: .public) \(error, privacy: .private)")
             let rearFailure = CaptureFailureReason.forWarmUpFailure(error)
             let fallback = await captureSingle(from: .front, mode: mode, illumination: illumination)
             var failures = ["rear": rearFailure]
             if let reason = fallback.failure { failures["front"] = reason }
             // Only when the front's capture gave something: one that gave nothing leaves the front camera's own notice,
-            // which says what failed (BACKLOG 276's neon-8).
+            // which says what failed.
             if !endedByDisarm, fallback.capture != nil {
                 host?.report(cameraNotice: Self.rearUnavailableNotice)
             }
             return BothOutcome(front: fallback.capture, rear: nil, failure: fallback.failure,
                                failuresByCamera: failures)
         }
-        if endedByDisarm { return BothOutcome(front: nil, rear: nil, failure: .disarmed) }   // R3.1, as in capture(from:)
+        if endedByDisarm { return BothOutcome(front: nil, rear: nil, failure: .disarmed) }   // as in captureSingle(from:)
 
         // Decide illumination per camera (Auto reads each lens' light level).
         let screenFlash: Bool
@@ -647,9 +660,9 @@ final class EvidenceCapturePipeline {
 
         if mode.isClip {
             // The multi-cam session has no microphone input: a Both clip records no audio, so the
-            // Sound tripwire keeps listening through it (item 108, F14). It used to be paused
+            // Sound tripwire keeps listening through it. It used to be paused
             // for nothing, deaf for the length of every Both clip.
-            // Only the outputs that started record (BACKLOG 265's group 2, finding 3): none, and the capture fails at once;
+            // Only the outputs that started record: none, and the capture fails at once;
             // one of Both, and its clip is saved with the missing lens on the record.
             guard !(await camera.beginBothClips(rearTorch: rearLight)).isEmpty else { return await bothOutcome(nil, nil) }
             await recordClipDuration(mode)
@@ -686,7 +699,7 @@ final class EvidenceCapturePipeline {
         }
         let measured = await measurement.value
         // Classified now, from the attempt as it stands: the delegate can hand a finished file over before the loop's
-        // poll notes that iOS ended the recording, and an answer kept from then would miss it (BACKLOG 180's codex-2).
+        // poll notes that iOS ended the recording, and an answer kept from then would miss it.
         let capture = classifiedClip(url, measured: measured, camera: lens, mode: mode)
         #if DEBUG
         clipClassifiedForTesting?(url)
@@ -700,8 +713,7 @@ final class EvidenceCapturePipeline {
 
     /// Records missing coverage without discarding a surviving capture or classifying it as a retry. `interrupted`: the
     /// setup's start found iOS had interrupted it, so the reason is an interruption's even before iOS has said why (the
-    /// reason reaches the camera's queue with the interruption's notification, which can come after the start's answer;
-    /// the end look's -3).
+    /// reason reaches the camera's queue with the interruption's notification, which can come after the start's answer).
     private func bothOutcome(_ front: Capture?, _ rear: Capture?, interrupted: Bool = false) async -> BothOutcome {
         guard front == nil || rear == nil else { return BothOutcome(front: front, rear: rear, failure: nil) }
         let reason: CaptureFailureReason
@@ -731,7 +743,7 @@ final class EvidenceCapturePipeline {
             let end = ContinuousClock.now.advanced(by: .seconds(fixed))
             while !sessionIsOver, ContinuousClock.now < end {
                 try? await Task.sleep(for: .seconds(min(timing.untilClearPoll, 0.1)))
-                // iOS interrupted the camera (Malinois left the screen): keep what there is now, as below (BACKLOG 290's 34).
+                // iOS interrupted the camera (Malinois left the screen): keep what there is now, as below.
                 if await camera.clipWasInterrupted() {
                     attempt?.recordingInterrupted = true
                     break
@@ -741,11 +753,11 @@ final class EvidenceCapturePipeline {
         }
         // Until-clear: sensor trips during recording refresh the activity clock.
         isCapturingUntilClear = true
-        lastActivity = Date()
-        let start = Date()
+        let start = lapseNow
+        lastActivity = start
         let idleThreshold = timing.untilClearIdle
         let maxDuration = timing.untilClearMax
-        var warningDue = true   // the host hears once per clip (item 152's hardening (c))
+        var warningDue = true   // the host hears once per clip
         while !sessionIsOver {
             try? await Task.sleep(nanoseconds: UInt64(timing.untilClearPoll * 1_000_000_000))
             // If the app was backgrounded, the capture session is interrupted and the
@@ -757,7 +769,7 @@ final class EvidenceCapturePipeline {
             }
             // A recording iOS ended itself (the clip's size limit, a full disk, a session error) records nothing more:
             // finalize now, marked partial, so the response ends and later trips get captures of their own instead of
-            // folding into a clip that has stopped (BACKLOG 180's A1).
+            // folding into a clip that has stopped.
             if await camera.clipRecordingEndedOnItsOwn() {
                 attempt?.recordingEndedEarly = true
                 break
@@ -765,13 +777,13 @@ final class EvidenceCapturePipeline {
             if sessionIsOver { break }
             // Re-arm the tripwires, from where things are now: continued tampering keeps registering, a phone left does not.
             host?.rearmTripwiresDuringCapture()
-            // Alert mode's first warning need not wait for the clip to end (item 152's hardening (c)).
-            if warningDue, Date().timeIntervalSince(start) >= timing.untilClearWarningAfter {
+            // Alert mode's first warning need not wait for the clip to end.
+            if warningDue, lapseNow - start >= .seconds(timing.untilClearWarningAfter) {
                 warningDue = false
                 host?.untilClearClipReachedWarningTime()
             }
-            let idle = Date().timeIntervalSince(lastActivity ?? start)
-            if idle >= idleThreshold || Date().timeIntervalSince(start) >= maxDuration { break }
+            let now = lapseNow
+            if now - (lastActivity ?? start) >= .seconds(idleThreshold) || now - start >= .seconds(maxDuration) { break }
         }
         isCapturingUntilClear = false
     }

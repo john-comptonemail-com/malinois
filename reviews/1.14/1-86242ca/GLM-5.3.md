@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Review of Malinois 1.14 (92) at `86242ca` — GLM-5.3 (Z.ai), open review
 
 Date: 2026-11-17. This is the open review (no checklist); I chose my own targets. Everything below

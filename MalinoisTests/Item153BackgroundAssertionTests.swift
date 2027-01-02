@@ -84,7 +84,7 @@ final class Item153BackgroundAssertionTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: policy)
         cloud.accountIdentityForTesting = { "account-A" }
         let enrolled = await cloud.enrollCloudAccess().granted
-        try XCTSkipUnless(enrolled, "the enrollment could not be written")
+        XCTAssertTrue(enrolled, "the enrollment could not be written")
         cloud.saveAttemptForTesting = { _ in timeline.note("save") }
         cloud.accountIdentityForTesting = { timeline.note("lookup"); return "account-A" }
         BackgroundAssertion.providerForTesting = timeline.provider
@@ -210,7 +210,6 @@ final class Item153BackgroundAssertionTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: { .nominal }))
         let enrolled = await cloud.enrollCloudAccess().granted

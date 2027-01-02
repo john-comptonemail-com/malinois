@@ -12,8 +12,8 @@ import Foundation
 import LocalAuthentication
 
 extension MonitoringEngine {
-    /// How long the PIN may go without a correct entry before the ARM tap asks for it (ADR 0054; the owner's ruling,
-    /// 2026-10-22: 14 days).
+    /// How long the PIN may go without a correct entry before the ARM tap asks for it (ADR 0054;
+    /// 14 days).
     nonisolated static let armPINCheckInterval: TimeInterval = 14 * 86_400
 
     /// Whether Home's ARM tap asks for the PIN first now, from the time `KeychainService` keeps beside the PIN. Only the
@@ -22,7 +22,7 @@ extension MonitoringEngine {
         armingFlow.armPINCheckIsDue
     }
 
-    // MARK: - A phone without a passcode (1.8.2's step 34, item 155's F3)
+    // MARK: - A phone without a passcode
 
     /// Same-file bridge to the root-owned LA query and its DEBUG override.
     var armingDevicePasscodeMissingNow: Bool { devicePasscodeMissingNow }

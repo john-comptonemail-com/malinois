@@ -76,9 +76,9 @@ final class Item250RoundDTests: XCTestCase {
         let cloud = CloudExfiltrator(enrollment: policy)
         cloud.accountIdentityForTesting = { "account-A" }
         let enrolled = await cloud.enrollCloudAccess().granted
-        try XCTSkipUnless(enrolled, "the enrollment could not be written")
+        XCTAssertTrue(enrolled, "the enrollment could not be written")
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(switchesForTesting: switches), cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.requiresCloudLeaseForTesting = true
         engine.cloudUnreadableForTesting = 3
@@ -241,7 +241,7 @@ final class Item250RoundDTests: XCTestCase {
     func testTheResetsNoticeCountsWhatTheStoreRequeuedOnceItReadTheLog() {
         let store = EventStore(switchesForTesting: switches)
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         store.onRequeuedAfterTheReading?(2)
         XCTAssertEqual(engine.cloudResetNotice, MonitoringCloudCoordinator.resetNotice(2))

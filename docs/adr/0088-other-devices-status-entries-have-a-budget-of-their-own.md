@@ -7,6 +7,9 @@
 - **Corrected 2026-11-23** (1.14's round r; gpt6.2-astra's GPT-6-q.1; the developer's ruling): the consequence on what a pull
   asks for said "up to 600 records of each type"; Home's pulls and a push's ask for a hundred, and every pull counts
   only the records it can read. The decisions are unchanged.
+- **Amended by ADR 0133** (1.18): other devices' incidents have 100 places of their own too (decision 3, and the consequence that they still go
+  first). Copies of this phone's own entries that come back from iCloud count with its own, and may use only what the other devices leave free
+  of their hundred (decisions 1 and 2).
 - **Date:** 2026-11-14
 
 ## Context

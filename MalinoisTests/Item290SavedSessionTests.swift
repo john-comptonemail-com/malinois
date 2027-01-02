@@ -24,12 +24,14 @@ final class Item290SavedSessionTests: XCTestCase {
         super.tearDown()
     }
 
-    /// Each of the ten with a value of its own, none that a step saves.
+    private static let another = UUID().uuidString   // whose time off the screen is saved
+    /// Each of them with a value of its own, none that a step saves.
     private static let all: [Item290Mark: NSObject] = {
         var marks: [Item290Mark: NSObject] = [.armed: NSNumber(value: 0.61), .session: NSString(string: "an earlier one"),
                                               .startUp: NSNumber(value: 1_000.0), .startUpRead: NSNumber(value: 1_600.0),
                                               .lastRan: NSNumber(value: 1_500.0), .lastReArm: NSNumber(value: 900.0),
-                                              .stopsToRecord: NSData(data: Data("[]".utf8))]
+                                              .stopsToRecord: NSData(data: Data("[]".utf8)),
+                                              .timeOffScreen: NSData(data: Data(#"{"session":"\#(another)","times":7,"seconds":90}"#.utf8))]
         for mark in [Item290Mark.countdown, .reArming, .reArmOwed, .leftScreen] { marks[mark] = NSNumber(value: true) }
         return marks
     }()
@@ -86,9 +88,10 @@ final class Item290SavedSessionTests: XCTestCase {
         let id = UUID()
         XCTAssertEqual(change(from: [:]) { $0.countdownBegan() }, Change(saved: [.countdown]), "a countdown begins")
         XCTAssertEqual(change { $0.wentLive(brightness: 0.8, startUp: stamp) },
-                       Change(saved: [.armed, .startUp, .startUpRead], removed: [.leftScreen, .reArming, .countdown]), "going live")
+                       Change(saved: [.armed, .startUp, .startUpRead], removed: [.session, .leftScreen, .reArming, .countdown]),
+                       "going live, and no earlier session's name stays beside the mark")
         XCTAssertEqual(change { $0.wentLive(brightness: 0.8, startUp: nil) },
-                       Change(saved: [.armed], removed: [.leftScreen, .reArming, .countdown, .startUp, .startUpRead]),
+                       Change(saved: [.armed], removed: [.session, .leftScreen, .reArming, .countdown, .startUp, .startUpRead]),
                        "going live, the start-up not known: no stamp of an earlier time is left beside it")
         XCTAssertEqual(change { $0.named(id) }, Change(saved: [.session]), "the session's name")
         XCTAssertEqual(Item290Mark.saved()[.session], NSString(string: id.uuidString))
@@ -105,6 +108,10 @@ final class Item290SavedSessionTests: XCTestCase {
         XCTAssertEqual(change(from: [.reArmOwed: NSNumber(value: true), .startUp: NSNumber(value: 1), .startUpRead: NSNumber(value: 2)]) { $0.reArmBegan(startUp: nil) },
                        Change(saved: [.reArming], removed: [.reArmOwed, .startUp, .startUpRead]), "a re-arm begins, the start-up not known")
         XCTAssertEqual(change { $0.retire([.countdown, .reArming]) }, Change(removed: [.countdown, .reArming]), "a start takes away what it is told to")
+        let over: Set<Item290Mark> = [.session, .startUp, .startUpRead, .lastRan]
+        XCTAssertEqual(change { $0.startHasRead(SavedSession.Outcome()) }, Change(removed: over), "and at its end a name and the times, whatever it found")
+        XCTAssertEqual(change { $0.startHasRead(SavedSession.Outcome(leftScreenGoes: true, goes: [.armed, .countdown])) },
+                       Change(removed: over.union([.armed, .countdown, .leftScreen])), "with what its table names")
     }
 
     /// A try gives the time of the one before, none being zero, and notes its own.
@@ -160,8 +167,8 @@ final class Item290SavedSessionTests: XCTestCase {
 
     // MARK: - What a start reads
 
-    /// A start reads the ten as they were left. The start-up time and the time monitoring last ran are read once, and go at once: beside
-    /// another session's mark they would speak of the wrong stop. The rest stays until the record is written.
+    /// A start reads the settings as they were left, and takes none of them away: a second stop there finds the same. Red: the start-up time and the time
+    /// monitoring last ran went at once, and a second stop lost the cause.
     func testAStartReadsWhatWasLeft() {
         let id = UUID()
         var marks = Self.all
@@ -173,10 +180,30 @@ final class Item290SavedSessionTests: XCTestCase {
         XCTAssertEqual([found.reArming, found.reArmOwed, found.countdown, found.leftScreen], [true, true, true, true])
         XCTAssertEqual(found.cause, .terminated, "the iPhone has run since")
         XCTAssertEqual(found.lastRan, Date(timeIntervalSince1970: 1_500))
-        let gone = Set(Item290Mark.allCases.filter { Item290Mark.saved()[$0] == nil })
-        XCTAssertEqual(gone, [.startUp, .startUpRead, .lastRan])
+        XCTAssertEqual(found.timeOffScreen, SavedSession.TimeOffScreen(session: Self.another, times: 7, seconds: 90))
+        XCTAssertEqual(Item290Mark.saved(), marks)
         Item290Mark.put(marks)
         XCTAssertEqual(SavedSession().readAtAStart(startUp: BootStamp(bootTime: 8_000, takenAt: 9_000)).cause, .rebooted, "started up again since")
+    }
+
+    /// Settings that iOS doesn't have for a while: none can be read, and what is taken away has to go all the same.
+    private final class Unanswering: UserDefaults {
+        var removed: Set<String> = []
+        override func object(forKey name: String) -> Any? { nil }
+        override func string(forKey name: String) -> String? { nil }
+        override func bool(forKey name: String) -> Bool { false }
+        override func double(forKey name: String) -> Double { 0 }
+        override func removeObject(forKey name: String) { removed.insert(name) }
+    }
+
+    /// The file has told of the session while iOS had none of the settings. The marks go together, read or not. Red: the name went without a question and the armed mark
+    /// stayed, as it could not be read; once iOS had them again, a stop of no session was told.
+    func testAStartTakesAwayMarksThatItCannotRead() throws {
+        let settings = try XCTUnwrap(Unanswering(suiteName: "MalinoisItem290Unanswering"))
+        SavedSession(defaults: settings).startHasRead(SavedSession.Found(armed: 0.8).outcome)
+        for mark in [Item290Mark.armed, .session, .reArming, .countdown, .startUp, .startUpRead, .lastRan, .leftScreen] {
+            XCTAssertTrue(settings.removed.contains(mark.rawValue), "\(mark)")
+        }
     }
 
     /// A setting that is missing, half there or damaged is taken for what it still says, and never for more.

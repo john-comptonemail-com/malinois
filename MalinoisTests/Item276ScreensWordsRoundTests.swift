@@ -480,7 +480,6 @@ final class Item276ScreensWordsRoundTests: XCTestCase {
     private func arming(_ phone: Item265Phone) -> some View {
         ArmingView()
             .environmentObject(phone.engine)
-            .environmentObject(phone.entitlements)
             .environmentObject(phone.settings)
     }
 
@@ -711,27 +710,24 @@ final class Item276ScreensWordsRoundTests: XCTestCase {
         UserDefaults.standard.set(Date().timeIntervalSince1970 - 600, forKey: "com.malinois.recovery.lastAt")
     }
 
-    /// An engine launched on fresh settings and `store`, the Pro check not yet answered (an owed re-arm waits for it).
-    private func launch(store: EventStore = EventStore()) -> (MonitoringEngine, ProEntitlements) {
+    /// An engine launched on fresh settings and `store`, its start's own step held (an owed re-arm waits for it).
+    private func launch(store: EventStore = EventStore()) -> MonitoringEngine {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         settings.enabledSensors = [.touch, .motion]
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
-                                                          cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
-        return (engine, entitlements)
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: store,
+                                                              cloud: CloudExfiltrator(), camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming))
+        return engine
     }
 
-    private func home(_ engine: MonitoringEngine, _ entitlements: ProEntitlements) -> some View {
+    private func home(_ engine: MonitoringEngine) -> some View {
         HomeView()
             .environmentObject(engine)
             .environmentObject(engine.settings)
             .environmentObject(engine.cloud)
             .environmentObject(engine.eventStore)
-            .environmentObject(entitlements)
             .environment(\.scenePhase, .active)
     }
 
@@ -742,16 +738,16 @@ final class Item276ScreensWordsRoundTests: XCTestCase {
     /// sentence stays.
     func testHomesLineNamesTheRecordOnlyWhileTheLogHasIt() async throws {
         plantAKilledArmedSession()
-        let (engine, entitlements) = launch()
+        let engine = launch()
         let recorded = await Item265Rig.waitUntil(timeout: 3) { !self.interruptions(engine.eventStore).isEmpty }
         XCTAssertTrue(recorded, "the recovery's record")
-        let with = try await shownOnScreen(home(engine, entitlements), until: { $0.contains(Self.interrupted) }).shown
+        let with = try await shownOnScreen(home(engine), until: { $0.contains(Self.interrupted) }).shown
         XCTAssertFalse(with.contains(Self.interruptedShort), "\(with)")
         for _ in 0...EventStore.maxAuditEvents {   // newer status entries: the limit removes the oldest, the record
             engine.eventStore.add(Event(startDate: Date(), endDate: Date(), triggeredSensors: [], stateChange: "pinChanged"))
         }
         XCTAssertTrue(interruptions(engine.eventStore).isEmpty, "the limit removed the record")
-        let without = try await shownOnScreen(home(engine, entitlements),
+        let without = try await shownOnScreen(home(engine),
                                               until: { $0.contains(Self.interruptedShort) }).shown
         XCTAssertFalse(without.contains(Self.interrupted), "\(without)")
     }
@@ -761,7 +757,7 @@ final class Item276ScreensWordsRoundTests: XCTestCase {
     /// (f5v15: any interruption taken for the named one).
     func testHomesLineGoesShortWhenItsRecordGoesThoughAnotherInterruptionStays() async throws {
         plantAKilledArmedSession()
-        let (engine, entitlements) = launch()
+        let engine = launch()
         let noted = await Item265Rig.waitUntil(timeout: 3) {
             engine.interruptedSessionRecord != nil && !self.interruptions(engine.eventStore).isEmpty
         }
@@ -776,14 +772,14 @@ final class Item276ScreensWordsRoundTests: XCTestCase {
         }
         XCTAssertFalse(engine.eventStore.events.contains { $0.id == named }, "the limit removed the named record")
         XCTAssertFalse(interruptions(engine.eventStore).isEmpty, "another interruption's record stays")
-        let shown = try await shownOnScreen(home(engine, entitlements),
+        let shown = try await shownOnScreen(home(engine),
                                             until: { $0.contains(Self.interruptedShort) }).shown
         XCTAssertFalse(shown.contains(Self.interrupted), "\(shown)")
     }
 
-    /// The recovery's record lost with the log's writes (neither the log nor the journal could take it), then a relaunch:
-    /// Home's line without its last sentence (f5w6). Red: the sentence, with no record in the log.
-    func testARecordTheLogCouldNotSaveIsNotPromisedAfterARelaunch() async throws {
+    /// The recovery's record lost with the log's writes (neither the log nor the journal could take it), then a relaunch: since 1.18 the stop has waited, and that launch
+    /// writes it (ADR 0139), so Home's line names a record that the log has. Until then the line had to go without its last sentence (f5w6).
+    func testARecordTheLogCouldNotSaveIsWrittenAndNamedAfterARelaunch() async throws {
         plantAKilledArmedSession()
         let root = try XCTUnwrap(EventStore.rootOverrideForTesting)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -792,39 +788,39 @@ final class Item276ScreensWordsRoundTests: XCTestCase {
         switches.logSaveFails = true
         switches.journalOpenFails = true
         let store = EventStore(switchesForTesting: switches)
-        let (engine, _) = launch(store: store)
+        let engine = launch(store: store)
         let recorded = await Item265Rig.waitUntil(timeout: 3) { !self.interruptions(store).isEmpty }
         XCTAssertTrue(recorded, "the record, in memory only")
         XCTAssertTrue(engine.recoveredInterruptedSession)
         store.drainIOForTesting()   // Malinois stops; the next launch's store, with no failing writes, reads the disk
         UserDefaults.standard.removeObject(forKey: MonitoringEngine.pendingReArmKey)   // its owed re-arm ran meanwhile
-        let (next, entitlements) = launch()
-        entitlements.resolveForTesting(as: .trial)
+        let next = launch()
+        next.letTheStartsStepGoForTesting()
         let again = await Item265Rig.waitUntil(timeout: 3) { next.recoveredInterruptedSession }
         XCTAssertTrue(again, "the line, after the relaunch")
-        XCTAssertTrue(interruptions(next.eventStore).isEmpty, "no record in the log")
-        let shown = try await shownOnScreen(home(next, entitlements), until: { $0.contains(Self.interruptedShort) }).shown
-        XCTAssertFalse(shown.contains(Self.interrupted), "\(shown)")
+        XCTAssertEqual(interruptions(next.eventStore).count, 1, "the record, in the log now")
+        let shown = try await shownOnScreen(home(next), until: { $0.contains(Self.interrupted) }).shown
+        XCTAssertFalse(shown.contains(Self.interruptedShort), "\(shown)")
     }
 
     /// The recovery's record saved, then a plain relaunch: Home's line still names the record the log has, with its last
     /// sentence (f5w6). A test of the round's own change: a later launch restores the record with the line.
     func testAfterARelaunchHomesLineStillNamesTheRecordTheLogHas() async throws {
         plantAKilledArmedSession()
-        let (engine, _) = launch()
+        let engine = launch()
         let noted = await Item265Rig.waitUntil(timeout: 3) {
             !self.interruptions(engine.eventStore).isEmpty && engine.interruptedSessionRecord != nil
         }
         XCTAssertTrue(noted, "the recovery's record, noted")
         engine.eventStore.drainIOForTesting()   // on the disk
         UserDefaults.standard.removeObject(forKey: MonitoringEngine.pendingReArmKey)   // its owed re-arm ran meanwhile
-        let (next, entitlements) = launch()
-        entitlements.resolveForTesting(as: .trial)
+        let next = launch()
+        next.letTheStartsStepGoForTesting()
         let again = await Item265Rig.waitUntil(timeout: 3) {
             next.recoveredInterruptedSession && !self.interruptions(next.eventStore).isEmpty
         }
         XCTAssertTrue(again, "the line, and the record read from the disk, after the relaunch")
-        let shown = try await shownOnScreen(home(next, entitlements), until: { $0.contains(Self.interrupted) }).shown
+        let shown = try await shownOnScreen(home(next), until: { $0.contains(Self.interrupted) }).shown
         XCTAssertFalse(shown.contains(Self.interruptedShort), "\(shown)")
     }
 
@@ -841,27 +837,26 @@ final class Item276ScreensWordsRoundTests: XCTestCase {
         XCTAssertEqual(interruptions(phone.store).count, 1, "the lapse's record")
         phone.store.drainIOForTesting()
         UserDefaults.standard.set(Date().timeIntervalSince1970 - 600, forKey: "com.malinois.recovery.lastAt")
-        let (next, entitlements) = launch()   // the kill: the armed marker is still there
+        let next = launch()   // the kill: the armed marker is still there
         let recovered = await Item265Rig.waitUntil(timeout: 3) { next.recoveredInterruptedSession }
         XCTAssertTrue(recovered, "the recovery ran")
         await settle()
         XCTAssertEqual(interruptions(next.eventStore).count, 1, "no second record")
-        let shown = try await shownOnScreen(home(next, entitlements), until: { $0.contains(Self.interrupted) }).shown
+        let shown = try await shownOnScreen(home(next), until: { $0.contains(Self.interrupted) }).shown
         XCTAssertFalse(shown.contains(Self.interruptedShort), "\(shown)")
-        _ = entitlements
     }
 
     /// After a kill: the automatic re-arm, the owner's disarm on its stop pad, then a plain relaunch: Home's line again. A
     /// guard against astra's mutation (f5w15: the saved line cleared at the automatic re-arm).
     func testTheLineOutlivesTheAutomaticReArmADisarmAndARelaunch() {
         plantAKilledArmedSession()
-        let (engine, entitlements) = launch()
-        entitlements.resolveForTesting(as: .trial)
+        let engine = launch()
+        engine.letTheStartsStepGoForTesting()
         XCTAssertTrue(Item265ArmingRig.pump(until: { engine.state == .arming }, timeout: 5), "the owed re-arm counts down")
         XCTAssertTrue(engine.armWasAutoRecovered, "the automatic re-arm")
         engine.disarm()   // the owner's PIN on the stop pad
-        let (next, nextEntitlements) = launch()   // nothing removed: a plain launch
-        nextEntitlements.resolveForTesting(as: .trial)
+        let next = launch()   // nothing removed: a plain launch
+        next.letTheStartsStepGoForTesting()
         XCTAssertTrue(Item265ArmingRig.pump(until: { next.recoveredInterruptedSession }, timeout: 3), "the line again")
     }
 
@@ -871,14 +866,14 @@ final class Item276ScreensWordsRoundTests: XCTestCase {
     func testAYesTextUnderTheLinesKeyBringsNoLineBack() {
         for edited: Any in ["yes", 1] {
             storeAloneUnderTheLinesKey(edited)
-            let (engine, entitlements) = launch()
-            entitlements.resolveForTesting(as: .trial)
+            let engine = launch()
+            engine.letTheStartsStepGoForTesting()
             Item265ArmingRig.pump(until: { engine.recoveredInterruptedSession }, timeout: 1)
             XCTAssertFalse(engine.recoveredInterruptedSession, "\(edited) under the key is not a stored true")
         }
         storeAloneUnderTheLinesKey(true)
-        let (engine, entitlements) = launch()
-        entitlements.resolveForTesting(as: .trial)
+        let engine = launch()
+        engine.letTheStartsStepGoForTesting()
         XCTAssertTrue(Item265ArmingRig.pump(until: { engine.recoveredInterruptedSession }, timeout: 3), "the control")
     }
 
@@ -897,14 +892,6 @@ final class Item276ScreensWordsRoundTests: XCTestCase {
         let shown = try shownOnScreen(FirstRunVerificationView(onDone: {}).environmentObject(phone.engine),
                                       in: CGSize(width: 402, height: 2_000)).shown
         XCTAssertTrue(shown.contains(FirstRunVerification.text), "\(shown)")
-    }
-
-    /// The trial welcome's row for the other devices, read on the laid-out screen. Red: its words not drawn where a test
-    /// can read them.
-    func testTheTrialWelcomeDrawsTheOtherDevicesRow() throws {
-        let shown = try shownOnScreen(TrialWelcomeView(onDismiss: {}).environmentObject(ProEntitlements(resolvedAs: .trial)),
-                                      in: CGSize(width: 402, height: 2_000)).shown
-        XCTAssertTrue(shown.contains(TrialWelcomeView.proRows[1].2), "\(shown)")
     }
 
     // MARK: - Laying out a screen that stays up

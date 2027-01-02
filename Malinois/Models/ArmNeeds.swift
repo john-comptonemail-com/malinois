@@ -2,17 +2,17 @@
 //  ArmNeeds.swift
 //  Malinois
 //
-//  BACKLOG 265's group 6, part 1 (docs/design/arming-share-settings.md; ADR 0115): what the armed session an ARM tap is
+//  ADR 0115: what the armed session an ARM tap is
 //  starting needs of the camera and the microphone, from one pure rule.
 //
 
 import Foundation
 
-/// What needs the microphone, as W3 and W6 say it.
+/// What needs the microphone, as the arming screens say it.
 enum MicClause: Equatable, Sendable {
     case clips, sound, both
 
-    /// What goes without the microphone, in W3's and W6's words.
+    /// What goes without the microphone, in the arming screens' words.
     var words: String {
         switch self {
         case .clips: return "clips have no sound"
@@ -22,8 +22,8 @@ enum MicClause: Equatable, Sendable {
     }
 }
 
-/// The armed session's needs (part 1 (a)), for the session the ARM tap is starting, never the engine's state now: the
-/// camera (Camera on, which Vision needs too), Sound (the Sound tripwire on and Pro's), and clips with sound (Camera on
+/// The armed session's needs, for the session the ARM tap is starting, never the engine's state now: the
+/// camera (Camera on, which Vision needs too), Sound (the Sound tripwire on), and clips with sound (Camera on
 /// and allowed, clips as the armed session records them: not Siren mode's photos, not Both on a phone that records both
 /// cameras at once, and Record audio in clips on). It decides the ARM tap's two questions, the arming list's boxes and
 /// lines, and the notices; never whether a clip has sound, which stays the grant's alone (`clipAudioAllowed`).
@@ -45,21 +45,20 @@ struct ArmNeeds: Equatable, Sendable {
         }
     }
 
-    /// The rule, from Pro as `pro` gives it and the settings Pro gives, whether this phone records both cameras at once,
-    /// and whether the camera is allowed.
-    @MainActor static func forArm(settings: AppSettings, pro: Bool, multiCam: Bool, cameraAllowed: Bool) -> ArmNeeds {
-        let sensors = settings.effectiveEnabledSensors(pro: pro)
+    /// The rule, from the settings, whether this phone records both cameras at once, and whether the camera is allowed.
+    @MainActor static func forArm(settings: AppSettings, multiCam: Bool, cameraAllowed: Bool) -> ArmNeeds {
+        let sensors = settings.effectiveEnabledSensors
         let cameraOn = sensors.contains(.camera)
         let clips = MonitoringEngine.micPermissionMatters(
             audioSensorOn: false,
             cameraOn: cameraOn && cameraAllowed,
-            captureIsClip: ResponseTable.takesClips(in: settings.responseMode) && settings.effectiveCaptureMode(pro: pro).isClip,
-            multiCam: settings.effectiveCameraPosition(pro: pro) == .both && multiCam,
+            captureIsClip: ResponseTable.takesClips(in: settings.responseMode) && settings.captureMode.isClip,
+            multiCam: settings.effectiveCameraPosition == .both && multiCam,
             clipAudioOn: settings.clipAudio)
         return ArmNeeds(camera: cameraOn, sound: sensors.contains(.audio), clips: clips)
     }
 
-    /// Pure (unit-tested; part 1 (b)): whether the ARM tap asks iOS for the microphone: the armed session needs it, iOS
+    /// Pure (unit-tested): whether the ARM tap asks iOS for the microphone: the armed session needs it, iOS
     /// has never been asked, and Guided Access is off, where a blocked question could be taken for a refusal.
     nonisolated static func microphoneQuestionIsDue(needed: Bool, undetermined: Bool, guidedAccessOn: Bool) -> Bool {
         needed && undetermined && !guidedAccessOn

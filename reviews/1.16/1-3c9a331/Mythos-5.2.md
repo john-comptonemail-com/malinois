@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 Model: Mythos 5.2 (`claude-mythos-5-2`) · effort: max · 2026-12-20 · read-only review of Malinois 1.16 (95), commit `3c9a331`
 
 # Malinois 1.16 (95): what it promises, and what breaks each promise

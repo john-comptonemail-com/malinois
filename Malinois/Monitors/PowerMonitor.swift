@@ -26,7 +26,7 @@ final class PowerMonitor: SensorMonitor {
     /// initial resolve when monitoring is enabled, and transient resolves mid-session — are
     /// ignored: they neither trip nor overwrite this. Tracking the last KNOWN value (rather
     /// than the immediately prior sample) is what fails closed across an intermediate
-    /// `.unknown`, e.g. `.full → .unknown → .unplugged` still trips (F-20).
+    /// `.unknown`, e.g. `.full → .unknown → .unplugged` still trips.
     private var lastKnownPowered: Bool?
     /// Where the live battery state comes from — the device, or a test's stand-in.
     var batteryStateProvider: () -> UIDevice.BatteryState = { UIDevice.current.batteryState }
@@ -38,7 +38,7 @@ final class PowerMonitor: SensorMonitor {
         observer = NotificationCenter.default.addObserver(
             forName: UIDevice.batteryStateDidChangeNotification,
             object: nil, queue: .main) { [weak self] _ in
-                Task { @MainActor in self?.evaluate() }
+                MainActor.assumeIsolated { self?.evaluate() }   // read in the notice itself: a step later the cable can be back in
             }
     }
 
@@ -54,7 +54,10 @@ final class PowerMonitor: SensorMonitor {
 
     func rearm() { hasTripped = false }
 
-    /// Back in the foreground after a suspension (review 3, R3.3): `batteryStateDidChange` is
+    /// Whether it took "on battery" as the normal state as monitoring began, or since. False while iOS doesn't know the battery's state.
+    var takesBatteryAsNormal: Bool { lastKnownPowered == false }
+
+    /// Back in the foreground after a suspension: `batteryStateDidChange` is
     /// not delivered to a suspended process and never replayed, so a plug or unplug during a
     /// Guided Access lock left the pre-lock baseline standing — and the next change back was
     /// compared against it and never tripped. Evaluate the live state now exactly as a
@@ -87,7 +90,7 @@ final class PowerMonitor: SensorMonitor {
     /// powered-ness of a known state differing from the last known powered-ness. `.unknown`
     /// never trips; establishing the first baseline (`lastKnownPowered == nil`) isn't a
     /// change. Because the caller only advances the baseline on known states, an
-    /// intermediate `.unknown` can't mask a real change (F-20).
+    /// intermediate `.unknown` can't mask a real change.
     nonisolated static func powerChangeTrips(state: UIDevice.BatteryState,
                                              lastKnownPowered: Bool?) -> Bool {
         guard let nowPowered = poweredness(state) else { return false }   // unknown → ignore
@@ -105,7 +108,7 @@ final class PowerMonitor: SensorMonitor {
             // Never "hot" from state alone: the real tripwire is edge-triggered (a power-
             // connection CHANGE, either direction — see `powerChangeTrips`), so sitting on
             // battery is not a trip condition. The actual transition still flashes the row
-            // through the live monitor → `dryRunTrips`. (BACKLOG 13)
+            // through the live monitor → `dryRunTrips`.
             hot: false)
     }
 }

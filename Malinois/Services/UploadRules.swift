@@ -2,8 +2,9 @@
 //  UploadRules.swift
 //  Malinois
 //
-//  What decides an upload run's order (docs/design/1.17/icloud.md, step 1): plain functions over plain values, with no
-//  CloudKit, no settings store and no clock. The cloud coordinator holds the marks, asks these rules, and acts.
+//  What decides an upload run's order: plain functions over plain values, with no
+//  CloudKit, no settings store and no clock. The cloud coordinator holds the marks, asks these rules, and acts. And how
+//  soon the five-minute check begins the next run while iCloud turns everything down.
 //
 
 import Foundation
@@ -168,6 +169,52 @@ enum UploadRules {
         /// changed, or that left the log.
         mutating func keep(where stillWaits: (Piece, Event) -> Bool) {
             marks = marks.filter { stillWaits($0.key, $0.value.sent) }
+        }
+    }
+
+    // MARK: - How soon the five-minute check asks again
+
+    /// How a pass went, as far as the wait below goes.
+    enum PassEnd: Equatable, Sendable {
+        /// iCloud answered, and turned down something of each record handed out: a full iCloud, usually.
+        case allTurnedDown
+        /// Something got through whole, or failed without an answer, which needs its next try soon.
+        case other
+        /// Nothing was handed out, or iCloud named a wait of its own, which the run keeps: it says nothing here.
+        case saysNothing
+    }
+
+    static func passEnd(landed: Bool, refused: [Bool], namedAWait: Bool) -> PassEnd {
+        if landed { return .other }
+        if refused.isEmpty || namedAWait { return .saysNothing }
+        return refused.allSatisfy { $0 } ? .allTurnedDown : .other
+    }
+
+    /// While iCloud turns down everything that waits, the five-minute check begins the next run after 10 minutes, then 20, 40, and then every 60: each run
+    /// sends every record and clip again, which warms the iPhone and drains it. Counted in checks, not by a clock. In memory: a start sends at once.
+    /// Only the check asks it. A tamper's own sending, a disarm, and every other trigger of a run go without.
+    struct CheckWait: Equatable, Sendable {
+        /// After so many runs in a row that were turned down, every so many checks.
+        static let checks = [1, 2, 4, 8, 12]
+        private var turnedDown = 0
+        private var checksSince = 0
+
+        /// The check runs: whether it may begin a run now.
+        mutating func mayBegin() -> Bool {
+            checksSince += 1
+            return checksSince >= Self.checks[min(turnedDown, Self.checks.count - 1)]
+        }
+
+        mutating func note(_ end: PassEnd) {
+            switch end {
+            case .allTurnedDown:
+                turnedDown = min(turnedDown + 1, Self.checks.count - 1)
+                checksSince = 0
+            case .other:
+                self = CheckWait()
+            case .saysNothing:
+                break
+            }
         }
     }
 }

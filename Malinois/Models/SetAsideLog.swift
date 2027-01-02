@@ -2,11 +2,12 @@
 //  SetAsideLog.swift
 //  Malinois
 //
-//  An event log Malinois set aside because it could not be read as a whole (BACKLOG item 122; the owner, 2026-11-07: "as
-//  you recommend, wording approved"; the design in docs/design/set-aside-log.md). Read record by record, so a record a
+//  An event log Malinois set aside because it could not be read as a whole.
+//  Read record by record, so a record a
 //  build cannot read, or damaged bytes, cost only what they touch; listed at the top of the Event Log, with a screen of its
 //  own that shows what could be read, read only; shared as the file as kept, with the photos and clips it names and a
-//  README. Nothing read from one goes back into the log: the signer has named its signed records gone, and that stays true.
+//  README. What can be read of one goes back into the event log at the start that sets it aside, and at no other time: afterwards the signer may have named
+//  its signed records gone, and that stays true.
 //
 
 import Foundation
@@ -25,7 +26,7 @@ struct SetAsideLog: Identifiable, Equatable, Sendable {
 
     /// The set-aside event logs in `root`, newest first: the plain files named `events.corrupt-…`, never the other files
     /// the app keeps apart (the limit's removals, the reports owed), and never a folder or a link under such a name, which
-    /// only an edited backup restored to the phone can put there (item 218's Codex-1): the app sets aside files, and
+    /// only an edited backup restored to the phone can put there: the app sets aside files, and
     /// reads, shares and deletes nothing through a link or a folder. None when the folder cannot be listed. Those of
     /// one second are newest first too, by the number after the seconds in their names (`EventStore.setAsideURL`).
     static func all(in root: URL) -> [SetAsideLog] {
@@ -39,12 +40,12 @@ struct SetAsideLog: Identifiable, Equatable, Sendable {
     var order: Int { EventStore.corruptArtifactOrder(url.lastPathComponent) }
 
     /// The forms in which a set-aside log's bytes are searched for a photo's or clip's name: as written, and, where they
-    /// have a JSON `\u` escape, with each such escape of a plain character read as that character (item 230). A
+    /// have a JSON `\u` escape, with each such escape of a plain character read as that character. A
     /// set-aside log does not decode as a whole, so it is searched and not decoded; its screen decodes the records that
     /// do decode. A name written with an escape for one of its letters, as only an edited backup writes it, was on the
     /// screen and not in the search: Delete of another set-aside log, and the limits' removals, took its photo.
     ///
-    /// The search finds every spelling of a name the store gives, and of no wider name (item 231's Codex-10). Such a
+    /// The search finds every spelling of a name the store gives, and of no wider name. Such a
     /// name is plain digits, capital letters, hyphens, a dot and "jpg" or "mov" (`EventStore.isStoredMediaName`): JSON
     /// writes each as itself or as its `\u` escape, and nothing else is the same name to the decoder or to a
     /// phone's file system. A quote, a tab or a backslash
@@ -102,7 +103,7 @@ struct SetAsideLog: Identifiable, Equatable, Sendable {
     }
 
     /// Pure (unit-tested): every name the store gives (`EventStore.isStoredMediaName`) that one of a set-aside log's search
-    /// forms has, found in one pass over each form (item 232's DS-5): such a name is a UUID in capitals and ".jpg" or
+    /// forms has, found in one pass over each form: such a name is a UUID in capitals and ".jpg" or
     /// ".mov", so each ".jpg" or ".mov" with the 36 bytes before it is all there is to look at. The names `names(_:in:)`
     /// finds one by one, for each file in the media folder; Share and Delete ask once, then look each file up.
     nonisolated static func storedMediaNames(in forms: [Data]) -> Set<String> {
@@ -130,13 +131,19 @@ struct SetAsideLog: Identifiable, Equatable, Sendable {
     }
 
     #if DEBUG
-    /// How many times a set-aside log's bytes were searched, for a test to count (item 232's DS-5). Kept under a lock
-    /// (BACKLOG 265): the event store's file queue and Share's detached task add to it while a test reads it.
+    /// How many times a set-aside log's bytes were searched, for a test to count. Kept under a lock:
+    /// the event store's file queue and Share's detached task add to it while a test reads it.
     static var searchesForTesting: Int {
         get { searches.withLock { $0 } }
         set { searches.withLock { $0 = newValue } }
     }
     private static let searches = OSAllocatedUnfairLock(initialState: 0)
+    /// How many bytes the searches for a record's end looked at, for a test of their bound.
+    static var bytesLookedAtForTesting: Int {
+        get { bytesLookedAt.withLock { $0 } }
+        set { bytesLookedAt.withLock { $0 = newValue } }
+    }
+    private static let bytesLookedAt = OSAllocatedUnfairLock(initialState: 0)
     #endif
 
     /// What could be read of a set-aside log.
@@ -144,71 +151,113 @@ struct SetAsideLog: Identifiable, Equatable, Sendable {
         /// The records it could read, in the file's order (newest first, as the log keeps them), each held to the limits a
         /// copy from iCloud is read under, as the log's own load does.
         var records: [Event]
-        /// The parts it could not read: each record that did not decode, what follows where the list breaks off, and
-        /// whatever but white space follows the list's end.
+        /// The parts it could not read: each record that did not decode, and damaged bytes between two or behind the last.
         var unreadable: Int
     }
 
     /// Pure (unit-tested): what `data` has, read record by record. A log is a JSON list of records, and each is read on its
-    /// own, so a record this build cannot read (one with a value an older or newer build wrote) or damaged bytes inside one
-    /// cost that record only. Where the list breaks off, or its bytes stop making a list, what follows counts as one
-    /// unreadable part, and so does anything but white space after the list's end (item 218's Codex-3). A file that is
-    /// not a list reads nothing, as one unreadable part; an empty file has nothing.
+    /// own, so a record this build cannot read (one with a value an older or newer build wrote) costs that record only, and it
+    /// goes on after that record's end. Damaged bytes make one unreadable part, and nobody can say where a damaged record ends:
+    /// behind a quotation mark that is gone, text reads as structure and structure as text. So it goes on at the next beginning
+    /// of a record, looked for from the damaged one's own beginning (`nextRecord`). Only a bracket with nothing but white space behind it is the list's end. Any
+    /// other, a damaged comma or one from inside a damaged record, is one part too, and so is a file that is no list; an empty file has nothing.
     static func reading(_ data: Data) -> Reading {
         let bytes = [UInt8](data)
         var index = 0
+        func isSpace(_ byte: UInt8) -> Bool { byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D }
         func skipSpace() {
-            while index < bytes.count, bytes[index] == 0x20 || bytes[index] == 0x09 || bytes[index] == 0x0A || bytes[index] == 0x0D {
-                index += 1
-            }
+            while index < bytes.count, isSpace(bytes[index]) { index += 1 }
         }
         skipSpace()
         guard index < bytes.count else { return Reading(records: [], unreadable: 0) }
-        guard bytes[index] == UInt8(ascii: "[") else { return Reading(records: [], unreadable: 1) }
-        index += 1
         var records: [Event] = []
         var unreadable = 0
+        let isAList = bytes[index] == UInt8(ascii: "[")
+        if isAList {
+            index += 1
+        } else {   // its beginning is damaged, or it is no log
+            guard let next = mayBegin(bytes, at: index) ? index : nextRecord(in: bytes, after: index) else { return Reading(records: [], unreadable: 1) }
+            unreadable = 1
+            index = next
+        }
         while true {
             skipSpace()
             guard index < bytes.count else {   // cut off before the list's end
                 unreadable += 1
                 break
             }
-            if bytes[index] == UInt8(ascii: "]") {
-                // The list's end. Anything after it but white space is damage, and counts as one part (item 218's
-                // Codex-3): the log's own decoder refuses it, which is how such a log came to be set aside.
-                index += 1
-                skipSpace()
-                if index < bytes.count { unreadable += 1 }
-                break
-            }
+            if bytes[index] == UInt8(ascii: "]"), bytes[(index + 1)...].allSatisfy(isSpace) { break }   // the list's end
             if bytes[index] == UInt8(ascii: ",") {
                 index += 1
                 continue
             }
-            guard bytes[index] == UInt8(ascii: "{"), let end = objectEnd(in: bytes, from: index) else {
-                unreadable += 1   // the list breaks off here: what follows is one part
-                break
-            }
-            if let record = try? StoredJSON.decode(Event.self, from: Data(bytes[index...end])) {
-                records.append(CloudExfiltrator.boundedCopy(record))
-            } else {
+            if bytes[index] == UInt8(ascii: ":"), index + 1 < bytes.count, bytes[index + 1] == UInt8(ascii: "{") {   // a damaged comma, though `mayBegin` passes over what follows
                 unreadable += 1
+                index += 1
+                continue
             }
-            index = end + 1
+            if bytes[index] == UInt8(ascii: "{") {
+                let found = object(in: bytes, from: index)
+                #if DEBUG
+                let looked = found.last - index + 1
+                bytesLookedAt.withLock { $0 += looked }
+                #endif
+                if found.isWhole {
+                    let object = Data(bytes[index...found.last])
+                    if let record = try? StoredJSON.decode(Event.self, from: object) {
+                        records.append(CloudExfiltrator.boundedCopy(record))
+                        index = found.last + 1
+                        continue
+                    }
+                    if (try? JSONSerialization.jsonObject(with: object)) != nil {   // whole, and of a build that this one doesn't know
+                        unreadable += 1
+                        index = found.last + 1
+                        continue
+                    }
+                }
+            }
+            unreadable += 1
+            guard let next = nextRecord(in: bytes, after: index) else { break }
+            index = next
         }
-        return Reading(records: records, unreadable: unreadable)
+        return Reading(records: records, unreadable: records.isEmpty && !isAList ? 1 : unreadable)
     }
 
-    /// The index of the `}` that closes the object opening at `start`, across nested objects and lists and skipping what is
-    /// inside strings; nil when the bytes end first, or a list closes where the object should.
-    private static func objectEnd(in bytes: [UInt8], from start: Int) -> Int? {
+    /// Whether a record can begin at `index`: a brace and its first name's quotation mark, and no colon before them, as an object inside a record has. Inside a whole
+    /// record that is otherwise only where a text ends in a brace, since a record has no list of objects. What follows there is no JSON, so a false beginning
+    /// in a damaged record costs one part too many in the count, and no record.
+    private static func mayBegin(_ bytes: [UInt8], at index: Int) -> Bool {
+        index + 1 < bytes.count && bytes[index] == UInt8(ascii: "{") && bytes[index + 1] == UInt8(ascii: "\"") && (index == 0 || bytes[index - 1] != UInt8(ascii: ":"))
+    }
+
+    /// Where the next record begins after `index`, the damage between them, however much it is.
+    private static func nextRecord(in bytes: [UInt8], after index: Int) -> Int? {
+        var next = index + 1
+        while next < bytes.count {
+            if mayBegin(bytes, at: next) { return next }
+            next += 1
+        }
+        return nil
+    }
+
+    /// So many beginnings of other records the search for a record's end passes before it gives up. Reading goes on at the very next beginning, so in whatever file no
+    /// byte is searched more than about ten times: one made to be slow can't hold up the saves, which wait behind this reading at a set-aside log's Delete.
+    private static let beginningsPassed = 8
+
+    /// From the `{` at `start` to the `}` that closes it, across nested objects and lists and skipping what is inside strings. `isWhole` is false when the
+    /// bytes end first, a list closes where the object should, or it is past too many other records' beginnings (`beginningsPassed`); `last` is the last byte looked at.
+    private static func object(in bytes: [UInt8], from start: Int) -> (last: Int, isWhole: Bool) {
         var depth = 0
         var inString = false
         var escaped = false
+        var passed = 0
         var index = start
         while index < bytes.count {
             let byte = bytes[index]
+            if index > start, mayBegin(bytes, at: index) {
+                passed += 1
+                if passed > beginningsPassed { return (index, false) }
+            }
             if inString {
                 if escaped {
                     escaped = false
@@ -223,15 +272,15 @@ struct SetAsideLog: Identifiable, Equatable, Sendable {
                 depth += 1
             } else if byte == UInt8(ascii: "}") || byte == UInt8(ascii: "]") {
                 depth -= 1
-                if depth == 0 { return byte == UInt8(ascii: "}") ? index : nil }
+                if depth == 0 { return (index, byte == UInt8(ascii: "}")) }
             }
             index += 1
         }
-        return nil
+        return (bytes.count - 1, false)
     }
 
     /// What `log` has, read from its file: one unreadable part when the file itself cannot be read, or is not a plain
-    /// file (a link is never read for the file it points to: item 218's Codex-1).
+    /// file (a link is never read for the file it points to).
     static func read(_ log: SetAsideLog) -> Reading {
         guard EventStore.isPlainFile(log.url), let data = try? Data(contentsOf: log.url) else {
             return Reading(records: [], unreadable: 1)
@@ -240,7 +289,7 @@ struct SetAsideLog: Identifiable, Equatable, Sendable {
     }
 }
 
-/// What a set-aside log's Delete did (item 227's DS-5): the Event Log says so unless the log went with the photos and
+/// What a set-aside log's Delete did: the Event Log says so unless the log went with the photos and
 /// clips only it names, as its confirmation says.
 enum SetAsideLogDeletion: Equatable, Sendable {
     /// The log was not deleted, and nothing else was.
@@ -255,7 +304,7 @@ enum SetAsideLogDeletion: Equatable, Sendable {
     case deletedMediaLeft
 }
 
-/// What a set-aside log's Delete did, for the status entry that says so (item 234's A1).
+/// What a set-aside log's Delete did, for the status entry that says so.
 struct SetAsideLogDeletionReport: Equatable, Sendable {
     let outcome: SetAsideLogDeletion
     /// Whether this Delete removed the log's file: not when nothing was deleted, nor when the log was gone already.
@@ -266,8 +315,8 @@ struct SetAsideLogDeletionReport: Equatable, Sendable {
     let mediaRemoved: Int
 }
 
-/// The steps of a set-aside log's Delete on its screen (item 232; the owner, 2026-11-11: "as you recommend, wording
-/// approved"): the PIN pad first, every time, then the confirmation. The Event Log may have been opened by a face or
+/// The steps of a set-aside log's Delete on its screen:
+/// the PIN pad first, every time, then the confirmation. The Event Log may have been opened by a face or
 /// finger, which opens what is read and must not delete; a PIN entered to open it is not taken for this. Kept apart
 /// from the screen, pure and unit-tested, so that its rules hold whatever iOS tells the screen and in whatever order:
 /// no confirmation without the PIN entered on the pad that was asked for; one confirmation for each entry; and nothing
@@ -317,34 +366,38 @@ struct SetAsideLogDeleteSteps: Equatable {
     }
 }
 
-/// The words of a set-aside log's screens, in the owner's approved words (2026-11-07; Home's notice 2026-11-09, item 216).
+/// The words of a set-aside log's screens.
 enum SetAsideLogWords {
-    /// Home, while any set-aside log is kept: what happened, and where the log is, in the words of its row in the Event Log
-    /// (item 216; the owner, 2026-11-09: "a, 1").
+    /// Home, while any set-aside log is kept: what happened, and where the log is, in the words of its row in the Event Log.
     static let home = "Malinois set aside an event log it couldn't read. It's at the top of the Event Log."
-    /// Home's notice for `count` set-aside logs: with more than one, their number (full-189; the owner, 2026-12-22: "Approve all").
+    /// Home's notice for `count` set-aside logs: with more than one, their number.
     static func home(of count: Int) -> String {
         count > 1 ? "Malinois set aside \(count) event logs it couldn't read. They're at the top of the Event Log." : home
     }
     /// Its screen's title, and the start of its row in the Event Log.
     static let title = "Set-aside log"
-    /// Under its screen's title. Its third sentence leaves out the rows marked `alsoInLog` (item 213's fable-3; Claude's
-    /// draft, approved by the owner on 2026-11-08). Its last says what a badge on this screen is (item 227's DS-2): what
+    /// Under its screen's title. Its third sentence leaves out the rows marked `alsoInLog`.
+    /// Its last says what a badge on this screen is: what
     /// the file recorded, which nothing checks again. It said that the records backed up to iCloud "are still there",
     /// and the app's own iCloud retention removes old full photos and clips as a matter of course.
     static let explanation = "This log couldn't be read as a whole, so Malinois set it aside and started a new one. These are the "
         + "records it could read. Except any marked below, they are not in your event log. A badge shows whether a record was "
         + "backed up to iCloud when the log was set aside; Malinois doesn't check again."
-    /// Under a record the event log also has: the journal brought it back at the launch that set the log aside, or a pull
+    /// The same for a log whose readable records went back into the event log as it was set aside.
+    static let explanationWhereItsRecordsAreBack = "This log couldn't be read as a whole, so Malinois set it aside and started a new one "
+        + "with the records it could read. They are listed here, and marked while they are in your event log too. A badge shows whether a "
+        + "record was backed up to iCloud when the log was set aside; Malinois doesn't check again."
+    static func explanation(itsRecordsAreBack: Bool) -> String { itsRecordsAreBack ? explanationWhereItsRecordsAreBack : explanation }
+    /// Under a record the event log also has: the launch that set the log aside took it back, from the file or the journal, or a pull
     /// from iCloud did (this phone's own uploaded records come back as copies under its name, without their photos and
-    /// clips; item 214's note). Such a record shows no iCloud badge on the set-aside screens (item 214's fable-4).
+    /// clips). Such a record shows no iCloud badge on the set-aside screens.
     static let alsoInLog = "Also in your event log"
     /// Its screen, when no record could be read.
     static let noneReadable = "No records could be read."
-    /// Delete's confirmation, its title and its message, and its button (item 122's decision 3 (a); the owner, 2026-11-07:
-    /// the photos and clips only it names go at once, `EventStore.deleteSetAsideLog`). Since item 227 the message also
-    /// says that they go from this iPhone whatever iCloud has of them (DS-2), and that the launch's sweep takes what no
-    /// record names once no set-aside log is kept (DS-1: ADR 0078's decision 3, which nothing told the owner).
+    /// Delete's confirmation, its title and its message, and its button
+    /// (the photos and clips only it names go at once, `EventStore.deleteSetAsideLog`). The message also
+    /// says that they go from this iPhone whatever iCloud has of them, and that the launch's sweep takes what no
+    /// record names once no set-aside log is kept (ADR 0078's decision 3).
     static let deleteTitle = "Delete this set-aside log?"
     static let deleteMessage = "The photos and clips only it names are deleted from this iPhone too, whether or not iCloud has full "
         + "copies of them. After the last set-aside log is deleted, Malinois also clears photos and clips that no record names. "
@@ -352,12 +405,12 @@ enum SetAsideLogWords {
     static let deleteButton = "Delete"
     /// In Delete's place while the event log can be neither read nor set aside, or while Malinois waits for the
     /// iPhone's unlock to read it (`EventStore.acceptsWrites` false), when its note could not be saved either (ADR 0099's
-    /// decision 4; the owner's words, W-j1, 2026-11-19: "wording approved"). On a full disk Delete stays offered.
+    /// decision 4). On a full disk Delete stays offered, unless the log's records were taken back and no save has them yet.
     static let deleteUnavailable = "You can delete this log once Malinois is saving new events again."
-    /// The title of the PIN pad Delete opens first (item 232; the owner, 2026-11-11: "wording approved"): a face or
+    /// The title of the PIN pad Delete opens first: a face or
     /// finger may open the Event Log, and never deletes from it.
     static let deletePINTitle = "Enter PIN to delete this log"
-    /// What the Event Log says after a Delete that did less than its confirmation said (item 227's DS-5).
+    /// What the Event Log says after a Delete that did less than its confirmation said.
     struct DeleteNotice: Equatable, Sendable {
         let title: String
         let message: String
@@ -370,6 +423,8 @@ enum SetAsideLogWords {
     static let notDeletedTitle = "The set-aside log couldn't be deleted"
     static let notDeletedMessage = "Nothing was deleted."
     static let deleteNoticeButton = "OK"
+    /// On its screen where Share could make no ZIP, whatever stood in the way.
+    static let notShared = "This log couldn't be shared. Try again before you delete it."
     /// Pure (unit-tested): the Event Log's notice after a Delete, or nil when the log went with the photos and clips only
     /// it names.
     static func deleteNotice(for outcome: SetAsideLogDeletion) -> DeleteNotice? {
@@ -379,10 +434,10 @@ enum SetAsideLogWords {
         case .notDeleted: return DeleteNotice(title: notDeletedTitle, message: notDeletedMessage)
         }
     }
-    /// The README in its ZIP. Since item 232 (DS-1 of the second full review; the owner, 2026-11-11: "wording
-    /// approved") it says which photos and clips the ZIP has: those still on the iPhone, as `SetAsideLogShare.folder`
-    /// takes them, where it said "the photos and clips it names"; and since 1.13 not those the current event log also
-    /// names (item 241's gpt6-astra-r1; the owner, 2026-11-13: "as you recommend, wording approved").
+    /// The README in its ZIP. It
+    /// says which photos and clips the ZIP has: those still on the iPhone, as `SetAsideLogShare.folder`
+    /// takes them, not all "the photos and clips it names"; and since 1.13 not those the current event log also
+    /// names.
     static let readme = "This ZIP contains an event log Malinois set aside because it couldn't be read, with the photos and clips "
         + "it names that were still on the iPhone when it was shared, except any the current event log also names. It is not "
         + "signed evidence: it is the file as the phone kept it. Malinois's verifier does not check it."
@@ -397,7 +452,7 @@ enum SetAsideLogWords {
     }
 }
 
-/// Share of a set-aside log (item 122's decision 2 (a); ADR 0087 since 1.13): one ZIP of the file as the phone kept it, the
+/// Share of a set-aside log (ADR 0087 since 1.13): one ZIP of the file as the phone kept it, the
 /// photos and clips it names that are on the phone and that the current log does not name, and a README saying it is not
 /// signed evidence.
 enum SetAsideLogShare {
@@ -411,14 +466,14 @@ enum SetAsideLogShare {
     }
 
     /// Writes the folder Share zips into `directory`: README.txt, the file as the phone kept it, byte for byte, and in Media
-    /// each photo and clip on the phone, under a name the store gives (`EventStore.isStoredMediaName`, item 231's
-    /// Codex-10), whose name the file's bytes have, as written or with a JSON escape read (`SetAsideLog.searchForms`);
+    /// each photo and clip on the phone, under a name the store gives (`EventStore.isStoredMediaName`),
+    /// whose name the file's bytes have, as written or with a JSON escape read (`SetAsideLog.searchForms`);
     /// nil when the file cannot be read or is not a plain file. A file under any other name is not the log's, and is
     /// not carried, as the log's screen does not show it. The photos and clips are taken as plain
-    /// files from a real media folder only (item 218's Codex-1): nothing is read through a link, in the log's place, the
+    /// files from a real media folder only: nothing is read through a link, in the log's place, the
     /// media folder's or a photo's, and a folder under a photo's name is not copied. A photo or clip in `liveMedia`, the
     /// current log's and those of captures still being saved (`EventStore.mediaSetAsideShareLeavesOut`), stays out
-    /// (`sharedMedia`, item 241's A4, gpt6-astra-r1 and -m1).
+    /// (`sharedMedia`).
     static func folder(of log: SetAsideLog, mediaDirectory: URL, in directory: URL,
                        liveMedia: Set<String> = []) throws -> URL? {
         guard EventStore.isPlainFile(log.url), let bytes = try? Data(contentsOf: log.url) else { return nil }
@@ -427,15 +482,18 @@ enum SetAsideLogShare {
         try manager.createDirectory(at: folder, withIntermediateDirectories: true)
         try Data((SetAsideLogWords.readme + "\n").utf8).write(to: folder.appendingPathComponent("README.txt"))
         try bytes.write(to: folder.appendingPathComponent(log.url.lastPathComponent))
-        let onPhone = EventStore.realDirectory(mediaDirectory)
-            ? ((try? manager.contentsOfDirectory(atPath: mediaDirectory.path)) ?? []) : []
-        // One search of the log for every name the store gives, not one for each file in the media folder (item 232's
-        // DS-5).
+        // A folder that is there and can't be listed makes no ZIP: the README would name photos that nobody has looked for.
+        let onPhone = EventStore.realDirectory(mediaDirectory) ? try manager.contentsOfDirectory(atPath: mediaDirectory.path) : []
+        // One search of the log for every name the store gives, not one for each file in the media folder.
         let inTheLog = SetAsideLog.storedMediaNames(in: SetAsideLog.searchForms(of: bytes))
-        let found = onPhone.filter { name in
-            inTheLog.contains(name) && EventStore.isPlainFile(mediaDirectory.appendingPathComponent(name))
+        // One that can't be looked at stops it too, as it stops Delete: passed over, it would be missing from the ZIP without a word.
+        let named = try sharedMedia(named: onPhone.filter(inTheLog.contains), liveMedia: liveMedia).filter { name in
+            switch ProtectedFile.look(at: mediaDirectory.appendingPathComponent(name)) {
+            case .plainFile: true
+            case .notAPlainFile, .nothing: false
+            case .notKnown: throw CocoaError(.fileReadUnknown)
+            }
         }
-        let named = sharedMedia(named: found, liveMedia: liveMedia)
         guard !named.isEmpty else { return folder }
         let media = folder.appendingPathComponent("Media", isDirectory: true)
         try manager.createDirectory(at: media, withIntermediateDirectories: true)
@@ -445,18 +503,18 @@ enum SetAsideLogShare {
         return folder
     }
 
-    /// The photos and clips the current log names (item 241's A4): with those of captures still being saved, what Share of
-    /// a set-aside log leaves out (`EventStore.mediaSetAsideShareLeavesOut`, gpt6-astra-m1).
+    /// The photos and clips the current log names: with those of captures still being saved, what Share of
+    /// a set-aside log leaves out (`EventStore.mediaSetAsideShareLeavesOut`).
     static func liveMedia(of events: [Event]) -> Set<String> {
         Set(events.flatMap(\.storedMediaNames))
     }
 
     /// Pure (unit-tested): which of `named`, the photos and clips a set-aside log's bytes name, Share carries: those the
-    /// current log does not name (item 241's A4, DeepSeek-4, and gpt6-astra-r1; ADR 0087). Only an edited backup restored
+    /// current log does not name (ADR 0087). The records that a start took back share theirs with the current log; beside them only an edited backup restored
     /// to the phone can make a set-aside log name a live capture, and nothing in the set-aside file can show which event a
     /// photo is of: an edit can copy a live event's ID as readily as its photo's name. So, as its Delete, Share leaves out
     /// every photo and clip the current log names, a record the journal brought back included, whose event in the Event
-    /// Log shares it; and, in the names the store gives, every one a capture still being saved names (gpt6-astra-m1).
+    /// Log shares it; and, in the names the store gives, every one a capture still being saved names.
     static func sharedMedia(named: [String], liveMedia: Set<String>) -> [String] {
         named.filter { !liveMedia.contains($0) }
     }
@@ -469,7 +527,7 @@ enum SetAsideLogShare {
                     temporaryDirectory: URL = FileManager.default.temporaryDirectory,
                     liveMedia: Set<String> = []) throws -> URL? {
         let manager = FileManager.default
-        let place = try EvidenceExporter.shareFolder(in: temporaryDirectory)   // with the evidence's protection (item 252)
+        let place = try EvidenceExporter.shareFolder(in: temporaryDirectory)   // with the evidence's protection
         do {
             guard let folder = try folder(of: log, mediaDirectory: mediaDirectory, in: place, liveMedia: liveMedia) else {
                 try? manager.removeItem(at: place)

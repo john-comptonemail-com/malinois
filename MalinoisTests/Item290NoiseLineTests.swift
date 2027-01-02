@@ -29,8 +29,8 @@ final class Item290NoiseLineTests: XCTestCase {
     }
 
     /// A phone on its charger with Sound and Camera on and Vision off, allowed to use both: the line's one case.
-    private func phone(pro: Bool = true, _ configure: (AppSettings) -> Void = { _ in }) -> Item265ArmingPhone {
-        let phone = Item265ArmingRig.phone(pro: pro) {
+    private func phone(_ configure: (AppSettings) -> Void = { _ in }) -> Item265ArmingPhone {
+        let phone = Item265ArmingRig.phone {
             $0.enabledSensors = [.touch, .motion, .audio, .camera]
             $0.gracePeriodSeconds = 60
             configure($0)
@@ -52,7 +52,7 @@ final class Item290NoiseLineTests: XCTestCase {
 
     private func says(_ phone: Item265ArmingPhone) -> Bool { list(phone).contains { $0.text == Self.noise } }
 
-    /// Of the eight ways the three switches can stand, one has the line, and it is Pro's, as Sound is. Red: none has it.
+    /// Of the eight ways the three switches can stand, one has the line. Red: none has it.
     func testTheListSaysWhatSoundMissesWithVisionOff() {
         for sound in [true, false] {
             for camera in [true, false] {
@@ -62,7 +62,6 @@ final class Item290NoiseLineTests: XCTestCase {
                 }
             }
         }
-        XCTAssertFalse(says(phone(pro: false)), "Sound is Pro's")
     }
 
     /// Only where Vision would watch if it were on. Battery mode decides with the charger: Instant with and without it, Auto on it alone,
@@ -152,7 +151,7 @@ final class Item290NoiseLineTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first, "a scene - a control")
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(origin: .zero, size: CGSize(width: 402, height: 874))
-        window.rootViewController = UIHostingController(rootView: ArmingView().environmentObject(phone.engine).environmentObject(phone.entitlements)
+        window.rootViewController = UIHostingController(rootView: ArmingView().environmentObject(phone.engine)
             .environmentObject(phone.settings).environment(\.onScreenRecorder, recorder))
         window.isHidden = false
         phone.engine.beginArming()
@@ -176,7 +175,7 @@ final class Item290NoiseLineTests: XCTestCase {
     }
 
     private func screen(_ phone: Item265ArmingPhone) throws -> [String] {
-        try shownOnScreen(ArmingView().environmentObject(phone.engine).environmentObject(phone.entitlements)
+        try shownOnScreen(ArmingView().environmentObject(phone.engine)
             .environmentObject(phone.settings)).shown
     }
 }

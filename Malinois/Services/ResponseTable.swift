@@ -2,10 +2,10 @@
 //  ResponseTable.swift
 //  Malinois
 //
-//  What Malinois does when something trips: the table of docs/design/1.17/response-table.md, section 1, in one place (BACKLOG 290; ADR 0126).
-//  It answers, and never acts: the code that records, photographs, sends, shows and sounds asks it at a named moment, with the facts
-//  as they are then, and carries the answer out in its own order. It has no clock, camera, setting or screen; the facts come from
-//  `MonitoringEngine.situation()`.
+//  What Malinois does when something trips, in one place. ADR 0126 shows it as a table, whose rows the comments here and in
+//  the tests name: 1 to 8 what is kept, A to G what shows and sounds. It answers, and never acts: the code that records,
+//  photographs, sends, shows and sounds asks it at a named moment, with the facts as they are then, and carries the answer out in
+//  its own order. It has no clock, camera, setting or screen; the facts come from `MonitoringEngine.situation()`.
 //
 
 import Foundation
@@ -42,7 +42,7 @@ struct Situation: Equatable, Sendable {
     var up: AlarmKind?
     /// Somebody is typing on the armed screen's PIN pad (`DisarmEntryCoordinator.warningSuppressed`): until 20 seconds after the last key, and at
     /// most 30 from the pad's opening. That the pad is open is not enough: it stays up for minutes, and whoever can hold a finger on the
-    /// screen for five seconds would have that much silence. Nor is a finger on the screen (A-02, F1).
+    /// screen for five seconds would have that much silence. Nor is a finger on the screen.
     var isTyping = false
 
     /// A network shows now; one was seen since arming; and none has shown for `MonitoringEngine.offlineBlipFilter`, two seconds, or more.
@@ -63,7 +63,7 @@ enum AlarmKind: Equatable, Sendable {
     case yourMessage
     /// "SUSTAINED TAMPERING DETECTED".
     case aFlood
-    /// "SIGNAL INTERFERENCE DETECTED": the network is lost, or a trip's record can't be sent though one shows.
+    /// "POSSIBLE SIGNAL INTERFERENCE": the network is lost, or a trip's record can't be sent though one shows.
     case theNetwork
 }
 
@@ -150,13 +150,13 @@ struct Kept: Equatable, Sendable {
         case none
         /// Row 1; in a flood too, for a tripwire that had none in the last minute and is not over its own limit.
         case itsOwn
-        /// Row 2: it joins the record whose photo or clip is being taken. It is not counted toward a flood.
+        /// Row 2: it joins the record whose photo or clip is being taken, and is saved and sent with it at once. It is not counted toward a flood.
         case joinsTheCapture
         /// Row 3a: its own, which becomes the flood's.
         case beginsAFlood
         /// Row 3b: it joins the flood's.
         case joinsTheFlood
-        /// Row 4. It is not counted toward a flood.
+        /// Row 4, while a photo or clip is being taken too: whoever stops Malinois before that ends takes no wrong PIN along. It is not counted toward a flood.
         case ofAWrongPIN
         /// Not known yet: the trip is counted first, and then asked about again.
         case onceItIsCounted
@@ -213,7 +213,7 @@ enum ShownMoment: Equatable, Sendable {
     /// The record of the trip that begins a flood is written, or a trip has joined one.
     case aFloodBegins
     case aFloodGoesOn
-    /// A trip or a wrong PIN has joined a record whose photo or clip is being taken.
+    /// A trip has joined a record whose photo or clip is being taken, or the typing of a wrong PIN has.
     case somethingJoinsTheCapture
     /// An "Until clear" clip has run for as long as the default clip (`EngineTiming.untilClearWarningAfter`), and goes on.
     case aLongClipHasShownEnough
@@ -273,7 +273,7 @@ struct Shown: Equatable, Sendable {
     var siren = Siren.none
     var lasts = Lasts.aMessagesTime
     /// A siren that should sound and doesn't is tried again, at once: tampering goes on, and its tries may have been used up while something
-    /// else had the sound (eighth-review M5).
+    /// else had the sound.
     var keepsSounding = false
 }
 
@@ -284,26 +284,29 @@ enum ResponseTable {
     /// More trips in all than this within a minute are one too: two sources that take turns could each stay below the other limit. One
     /// handling that several tripwires answer is one trip.
     static let tripsInAll = 15
-    /// The "Signal loss" records of an armed session (BACKLOG 265's group 3, part 6), and its departures' (group 6, part 7).
+    /// The "Signal loss" records of an armed session, and its departures'.
     static let signalLosses = 3
     static let departures = 5
     static let networkLosses = 3
 
+    /// Whether an armed session with so many departures ends with a summary of them all, their number and their length (ADR 0134): some had no entry of their
+    /// own.
+    static func wantsASummary(departures number: Int) -> Bool { number > departures }
+
     static func kept(_ moment: KeptMoment, _ now: Situation) -> Kept {
         switch moment {
         case .aTripArrives:
-            if now.isAnswering { return Kept(record: .joinsTheCapture) }
+            if now.isAnswering { return Kept(record: .joinsTheCapture, send: .quick) }
             return Kept(record: now.isWatching ? .onceItIsCounted : .none)
         case .aWrongPINArrives:
-            if now.isAnswering { return Kept(record: .joinsTheCapture) }
-            return Kept(record: now.isWatching ? .ofAWrongPIN : .none)
+            return Kept(record: now.isWatching || now.isAnswering ? .ofAWrongPIN : .none)
         case .aNoisePersists:
             // Row 1, and not counted toward a flood. A photo or clip being taken comes first, an extra photo too: the noise persists, and is asked about again.
             return Kept(record: now.isWatching && !now.isAnswering && !now.isTakingAnExtraPhoto ? .itsOwn : .none)
         case .aTripIsCounted(let ofItsTripwire, let ofAll, let inAFlood, let hadItsOwn):
             guard ofItsTripwire > tripsOfOneTripwire || ofAll > tripsInAll else { return Kept(record: .itsOwn) }
             guard inAFlood else { return Kept(record: .beginsAFlood) }
-            // Another tripwire than the flood's is something new, such as the cable pulled while the phone is shaken (the page's change 2). Its records
+            // Another tripwire than the flood's is something new, such as the cable pulled while the phone is shaken. Its records
             // count and not its trips, or trips that join would keep the next one from having its own.
             return Kept(record: ofItsTripwire > tripsOfOneTripwire || hadItsOwn ? .joinsTheFlood : .itsOwn)
         case .theCameraIsAsked(let asker):
@@ -368,8 +371,8 @@ enum ResponseTable {
                 shown.keepsSounding = now.mode.showsMessage
                 return shown
             }
-            // What is up stays up while the flood goes on (item 152's lead 5). With the switch off, one that has faded comes back as any trip's
-            // does: the phone was put down for a moment, and is handled again (the page's change 7).
+            // What is up stays up while the flood goes on. With the switch off, one that has faded comes back as any trip's
+            // does: the phone was put down for a moment, and is handled again.
             if now.mode.showsMessage, now.up != nil { return goesOn(now) }
             return now.switchIsOn ? attack(.aFlood, now) : aWarning(now)
         case .somethingJoinsTheCapture:
@@ -380,7 +383,7 @@ enum ResponseTable {
             return aWarning(now)
         case .theAnswerEnds(let after):
             // Row E for a trip: what was recorded can't go out, since a network this phone had is gone. Not within two seconds of losing it, as
-            // between Wi-Fi and cellular, and not where none was seen: a cellar is no attack (V-03).
+            // between Wi-Fi and cellular, and not where none was seen: a cellar is no attack.
             let isCutOff = now.switchIsOn && !now.aNetworkShows && now.aNetworkWasSeen && now.noneHasShownForTwoSeconds
             return isCutOff && cameAfterTheLastEnd(after, now) ? attack(.theNetwork, now) : aWarning(now)
         case .aNoisesAnswerEnds:
@@ -426,8 +429,8 @@ enum ResponseTable {
     /// send can end minutes later, when nobody is there any more, and what shook the phone may have been the siren.
     private static func cameAfterTheLastEnd(_ after: Int, _ now: Situation) -> Bool { after == now.alarmsRunOut }
 
-    /// Rows A to C: the owner's message. One that is up stays, whoever touches what: only the PIN stops a siren (N-01). A new one waits while
-    /// somebody types, so that the owner's own disarm is not met with it; it is late then, never left out (item 167's A1).
+    /// Rows A to C: the owner's message. One that is up stays, whoever touches what: only the PIN stops a siren. A new one waits while
+    /// somebody types, so that the owner's own disarm is not met with it; it is late then, never left out.
     private static func aWarning(_ now: Situation) -> Shown {
         guard now.mode.showsMessage else { return Shown() }
         if now.up != nil { return goesOn(now) }
@@ -463,17 +466,17 @@ enum ResponseTable {
     }
 
     /// In Siren mode every alarm plays from this iPhone's speaker, whatever is connected. Alert's and Stealth's, which only a suspected attack has,
-    /// plays wherever the iPhone's sound goes (the owner's ruling, 2026-10-28; ADR 0062).
+    /// plays wherever the iPhone's sound goes (ADR 0062).
     static func sirenIsFromTheSpeaker(_ now: Situation) -> Bool { now.mode == .siren }
 
     private static func picture(for asker: CameraAsker, _ now: Situation) -> Kept.Picture {
         // No clip in Siren mode, while a siren sounds or while the network's alarm is up: a clip can take the sound away from the siren,
-        // and goes on for as long as the tampering does (F4). A photo is there at once.
+        // and goes on for as long as the tampering does. A photo is there at once.
         let isLoud = !takesClips(in: now.mode) || now.isSounding || now.up == .theNetwork
         let photoOrClip = now.photoOrClip.isClip && isLoud ? .photo : now.photoOrClip
         switch asker {
         case .aWrongPIN:
-            // Whoever types looks at the screen, and a photo is taken while they still do (item 49).
+            // Whoever types looks at the screen, and a photo is taken while they still do.
             return .taken(.photo, from: .front)
         case .aTrip(let touched):
             guard now.lens == .both else { return .taken(photoOrClip, from: oneLens(now, touched: touched)) }

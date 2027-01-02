@@ -54,12 +54,13 @@ final class Item83TouchAlwaysOnTests: XCTestCase {
     }
 
     /// At arm, belt and braces (ADR 0012's pattern): the set the engine runs with has Touch,
-    /// with or without Pro, whatever the saved set says.
+    /// whatever the saved set says.
     func testTheArmTimeSetAlwaysHasTouch() {
-        XCTAssertTrue(AppSettings.effectiveSensors([.motion], pro: false).contains(.touch))
-        XCTAssertTrue(AppSettings.effectiveSensors([.motion], pro: true).contains(.touch))
-        XCTAssertEqual(AppSettings.effectiveSensors([.audio], pro: false), [.touch],
-                       "a Pro-only set on the free tier still has Touch")
+        let settings = AppSettings(alarm: true)
+        for saved: Set<SensorType> in [[.motion], [.audio], []] {
+            settings.enabledSensors = saved
+            XCTAssertEqual(settings.effectiveEnabledSensors, saved.union([.touch]))
+        }
     }
 
     /// Test Sensors counts a tap on its pad whatever the saved set said about Touch.
@@ -67,7 +68,7 @@ final class Item83TouchAlwaysOnTests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.enabledSensors.remove(.touch)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.startDryRun()
         engine.dryRunReportTouch()

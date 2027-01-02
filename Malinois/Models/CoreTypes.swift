@@ -44,7 +44,7 @@ enum SensorType: String, Codable, CaseIterable, Identifiable {
     var summary: String {
         switch self {
         case .motion:    return "The phone itself is moved, tilted or bumped."
-        case .power:     return "The charging cable is pulled or plugged in."
+        case .power:     return "The power goes or comes back: at the cable, the charger or the wall socket."
         case .proximity: return ""   // no switch offers it (ADR 0121)
         case .audio:     return "A sudden sound nearby, or a noise that goes on, louder than the room's usual level."
         case .vision:    return "Movement seen by the camera - with Camera on, and only while the camera is warm (Battery mode on Instant, or on Auto while plugged in)."
@@ -88,29 +88,15 @@ enum SensorType: String, Codable, CaseIterable, Identifiable {
     static let retiredTripwires: Set<SensorType> = [.proximity]
 
     /// The tripwires with a sensitivity setting, in Settings' order: Power is binary. The settings records
-    /// (1.8.2's step 22) read it, Touch's among them, though Settings offers Touch none since 1.14 (`sensitivityPickers`).
+    /// read it, Touch's among them, though Settings offers Touch none since 1.14 (`sensitivityPickers`).
     static var sensitivityTripwires: [SensorType] {
         tripwires.filter { $0 != .power }
     }
 
-    /// The tripwires Settings offers a sensitivity picker for: not Touch, which trips at any contact whatever the setting
-    /// (item 258's Codex-7). Touch stays among `sensitivityTripwires`, so its older settings records are still read.
+    /// The tripwires Settings offers a sensitivity picker for: not Touch, which trips at any contact whatever the
+    /// setting. Touch stays among `sensitivityTripwires`, so its older settings records are still read.
     static var sensitivityPickers: [SensorType] {
         sensitivityTripwires.filter { $0 != .touch }
-    }
-
-    /// The tripwires gated behind Pro. Defined once here because the set is consulted from
-    /// three unrelated places — the entitlement clamp (`AppSettings.effectiveSensors`), the
-    /// Settings row, and the Test Sensors row — and they must never disagree: a UI that
-    /// forgets a sensor is Pro shows a toggle that silently does nothing at arm time.
-    static var proTripwires: Set<SensorType> { [.audio, .vision] }
-
-    /// Whether this sensor is enabled in name only — switched on, but clamped off at use
-    /// because the owner isn't entitled. The Settings and Test Sensors rows both surface
-    /// this, so "the paywall never silently reduces protection" holds per-row and not only
-    /// in the all-tripwires-locked case that `hasActiveTripwire(pro:)` catches.
-    func isInertWithoutPro(enabled: Bool, pro: Bool) -> Bool {
-        enabled && !pro && Self.proTripwires.contains(self)
     }
 }
 
@@ -143,8 +129,8 @@ enum Sensitivity: String, Codable, CaseIterable, Identifiable {
 /// correlation logic was the source of a real deafness bug (a lone uncorroborated trip
 /// could latch a one-shot monitor — the fix is the refractory sweep, which is retained as a
 /// backstop, though every latch path now reaches a re-arm: see `MonitoringEngine`'s
-/// `latchedSensors`). Kept as an enum rather than inlined so re-introducing it is a purely
-/// additive change — see BACKLOG "Motion-confirmed trigger mode".
+/// `latchedSensors`). Kept as an enum rather than inlined so re-introducing that mode is a purely
+/// additive change.
 enum TriggerMode: String, Codable, CaseIterable, Identifiable {
     /// Any single enabled sensor tripping fires the alarm.
     case any
@@ -184,7 +170,7 @@ enum MonitoringState: Equatable {
 /// the sensors start (go-live, as calibration ends), from when the "Calibrated" card shows until the screen goes covert.
 /// Read from the armed session's one value (`ArmedSession.phase`; ADR 0122), never stored beside it. The three
 /// questions the code asks of it are named below; a place that means the plain armed state asks for `.watching`. Whether it
-/// is armed at all has three names of its own, in ArmedSession.swift (BACKLOG 290).
+/// is armed at all has three names of its own, in ArmedSession.swift.
 enum SessionPhase: Equatable, Sendable {
     case disarmed
     case guidedAccessCheck
@@ -229,10 +215,17 @@ extension TimeInterval {
 }
 
 extension Date {
-    /// "11:42 PM", or with its day, "Tue 11:42 PM", when that is not `now`'s: how the screens name a time a person looks back at.
+    /// How the screens name a time that a person looks back at: "11:42 PM" where it is `now`'s day, "Tue 11:42 PM" on the five days before, else "Dec 15, 11:42 PM", so
+    /// that no weekday stands for two days.
     func clockWithItsDay(asOf now: Date, calendar: Calendar = .current) -> String {
         let time = formatted(.dateTime.hour().minute())
-        return calendar.isDate(self, inSameDayAs: now) ? time : formatted(.dateTime.weekday(.abbreviated)) + " " + time
+        // By the calendar's days, not by hours.
+        let daysAgo = (0...5).first { days in calendar.date(byAdding: .day, value: -days, to: now).map { calendar.isDate(self, inSameDayAs: $0) } == true }
+        return switch daysAgo {
+        case 0: time
+        case nil: formatted(.dateTime.month(.abbreviated).day()) + ", " + time   // together iOS writes "Dec 15 at 11:42 PM"
+        default: formatted(.dateTime.weekday(.abbreviated)) + " " + time
+        }
     }
 }
 
@@ -250,13 +243,13 @@ enum CloudSyncState: String, Codable {
         }
     }
 
-    /// A set-aside record's badge when it was backed up before its log was set aside (item 227's DS-2): what the file
+    /// A set-aside record's badge when it was backed up before its log was set aside: what the file
     /// recorded, in the past tense. The screens never ask iCloud about a set-aside record, so they do not say "iCloud
     /// synced", which reads as checked now.
     static let syncedWhenSetAside = "Synced when set aside"
 
     /// The badge once only the record is known to be in iCloud (`Event.onlyItsRecordIsKnownSynced`): with a thumbnail when
-    /// the capture made one, and nothing said of its photo or clip (ADR 0117; the owner's approved words, 2026-12-14).
+    /// the capture made one, and nothing said of its photo or clip (ADR 0117).
     static let recordSynced = "Record synced"
 
     /// The badge's colour, one decision for the Event Log's row and the event's screen.
@@ -265,7 +258,7 @@ enum CloudSyncState: String, Codable {
     }
 
     /// The words of a record's iCloud badge, in the Event Log and on its screen: `displayName`, or "Local only" while its
-    /// upload is held. A record of a set-aside log never uploads and no hold applies to it (item 213): "Synced when set
+    /// upload is held. A record of a set-aside log never uploads and no hold applies to it: "Synced when set
     /// aside" if it was backed up before the log was set aside, "Local only" otherwise, never "Syncing…". `recordOnly`: only
     /// the record is known to be in iCloud (`Event.onlyItsRecordIsKnownSynced`): "Record synced" once it is, never "iCloud
     /// synced" (ADR 0117).
@@ -287,7 +280,7 @@ enum CloudSyncState: String, Codable {
     }
 
     /// Whether a record's iCloud badge shows: always in the event log; on a set-aside log's screens, not for a record the
-    /// event log also has (item 214's fable-4). Its copy in the set-aside log keeps the state the file froze, often
+    /// event log also has. Its copy in the set-aside log keeps the state the file froze, often
     /// "waiting to upload" for a record the journal brought back, while the event log's row for the same record, which
     /// the mark "Also in your event log" points to, has the badge that is true now.
     static func showsBadge(setAside: Bool, alsoInLog: Bool) -> Bool {

@@ -24,6 +24,8 @@ final class ICloudStandIn {
         case refusesEach(CKError.Code)
         /// It fails as a whole.
         case fails(CKError.Code)
+        /// It fails as a whole, and iCloud asks not to be asked again for so many seconds.
+        case asksToWait(TimeInterval)
         /// It ends as a success without a word on any record or alert, as on 2026-08-28 (`CloudExfiltrator.saveError`).
         case endsWithoutAWord
         /// It never ends.
@@ -113,6 +115,8 @@ final class ICloudStandIn {
             end(.success(()))
         case .fails(let code):
             end(.failure(CKError(code)))
+        case .asksToWait(let seconds):
+            end(.failure(CKError(.requestRateLimited, userInfo: [CKErrorRetryAfterKey: seconds])))
         case .endsWithoutAWord:
             end(.success(()))
         case .silent:

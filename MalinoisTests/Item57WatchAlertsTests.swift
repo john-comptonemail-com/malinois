@@ -168,6 +168,7 @@ final class Item57WatchAlertsTests: XCTestCase {
     /// link at launch, handles messages that wake it in the background, and shows each as a local
     /// alert (since 1.8 (73) through `WatchRelayInbox`, ADR 0051).
     func testTheWatchReceivesAlertsStraightFromItsIPhone() throws {
+        try skipWithoutTheRepository()
         let delegate = try text("MalinoisWatch/WatchAppDelegate.swift")
         XCTAssertTrue(delegate.contains("WCSession.default.activate()"))
         XCTAssertTrue(delegate.contains("WKWatchConnectivityRefreshBackgroundTask"))
@@ -179,15 +180,33 @@ final class Item57WatchAlertsTests: XCTestCase {
                        "the iPhone app, the watch app and its alert extension")
     }
 
-    /// The watch looks for the iPhone app's own tamper subscription.
-    func testTheWatchLooksForThePhonesTamperSubscription() {
-        XCTAssertEqual(WatchAlertStatus.tamperSubscriptionID, CloudExfiltrator.makeTamperSubscription().subscriptionID)
+    /// The watch looks for both of the iPhone app's alerts, for a tamper and for a disarm: ready with both, off with neither, and with one alone it says so. The test alert's
+    /// counts for none. Red: the tamper alert alone made it ready, and the disarm's alone read as off.
+    func testTheWatchLooksForBothOfThePhonesAlerts() {
+        let tamper = CloudExfiltrator.makeTamperSubscription().subscriptionID, disarm = CloudExfiltrator.disarmSubscriptionID, test = CloudExfiltrator.testSubscriptionID
+        func status(_ ids: Set<String>) -> WatchAlertStatus {
+            var checks = Self.ready
+            checks.subscriptions = WatchCloudCheck.subscriptions(in: ids)
+            return WatchAlertStatus.describe(checks)
+        }
+        func says(_ ids: Set<String>) -> String { status(ids).headline }
+        XCTAssertEqual(says([tamper, disarm]), "Ready for alerts")
+        XCTAssertEqual(says([]), "Alerts are off for this account")
+        XCTAssertEqual(says([test]), "Alerts are off for this account")
+        XCTAssertEqual(says([tamper, test]), "Some alerts are off")
+        XCTAssertEqual(says([disarm]), "Some alerts are off")
+        // An iPhone whose iCloud access isn't verified sets up no alert, however often it is armed: that comes first.
+        for one in [tamper, disarm] {
+            XCTAssertEqual(status([one]).detail, "iCloud has only one of Malinois's two alerts, for a tamper and for a disarm. On your iPhone, check in Malinois (Settings → iCloud) "
+                           + "that iCloud access is verified and Cross-device alerts is on. When you arm it next, Malinois tries to turn both on again.")
+        }
     }
 
     /// When it opens, the watch signs up again, lists the account's subscriptions on the iCloud server
     /// (the September build that delivered alerts contacted the server; 1.6 (59) did not), and records
     /// each alert it sees.
     func testTheWatchListsSubscriptionsAndRecordsTheLastAlert() throws {
+        try skipWithoutTheRepository()
         let delegate = try text("MalinoisWatch/WatchAppDelegate.swift")
         XCTAssertTrue(delegate.contains("privateCloudDatabase.allSubscriptions()"))
         XCTAssertTrue(delegate.contains("func didReceiveRemoteNotification"))
@@ -196,6 +215,7 @@ final class Item57WatchAlertsTests: XCTestCase {
 
     /// The watch requests the permission when it opens; an answer already given returns at once.
     func testTheWatchAsksForNotificationPermission() throws {
+        try skipWithoutTheRepository()
         let delegate = try text("MalinoisWatch/WatchAppDelegate.swift")
         XCTAssertTrue(delegate.contains("requestAuthorization(options: [.alert, .sound])"))
     }
@@ -245,6 +265,7 @@ final class Item57WatchAlertsTests: XCTestCase {
     /// listing while the account needs attention, and reads iOS's answer and the listing's error through the rule
     /// `Item274AccountPauseTests` checks (1.16's feature 1).
     func testTheWatchReadsItsCloudStatusThroughTheDeadline() throws {
+        try skipWithoutTheRepository()
         let delegate = try text("MalinoisWatch/WatchAppDelegate.swift")
         XCTAssertTrue(delegate.contains("WatchCloudCheck.run(account:"))
         XCTAssertTrue(delegate.contains("WatchCloudCheck.account(fromStatus:"))

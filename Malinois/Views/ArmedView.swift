@@ -28,16 +28,16 @@ struct ArmedView: View {
     // The PIN pad follows the engine's disarm-entry flag (not local state), so the
     // engine's inactivity timeout can dismiss it and return to covert.
 
-    /// True while a finger is down, so the touch trip is logged once per press. A `GestureState`
-    /// (item 120, F6): SwiftUI resets it when the touch ends AND when iOS cancels it (the Guided
+    /// True while a finger is down, so the touch trip is logged once per press. A `GestureState`:
+    /// SwiftUI resets it when the touch ends AND when iOS cancels it (the Guided
     /// Access triple-click, leaving the app). The `@State` flag before it was cleared only when a
     /// touch ended, so after a cancelled touch every later tap was ignored until a full hold.
     @GestureState private var fingerDown = false
 
     private let holdSeconds: Double = 5
-    /// What a test finds the Touch layer's shape by: where a finger is a touch (BACKLOG 290).
+    /// What a test finds the Touch layer's shape by: where a finger is a touch.
     static let touchArea = "Touch tripwire's area"
-    /// What a test puts a finger down on the Touch layer by, and lifts it (`onPress`; BACKLOG 290).
+    /// What a test puts a finger down on the Touch layer by, and lifts it (`onPress`).
     static let touchPress = "Touch tripwire's press"
 
     var body: some View {
@@ -45,23 +45,23 @@ struct ArmedView: View {
             Color.black.ignoresSafeArea()
 
             if engine.disarmEntryActive {
-                // Item 126: the armed time and, while a camera runs, the REC badge sit in rows of their
+                // The armed time and, while a camera runs, the REC badge sit in rows of their
                 // own above the pad, so at any text size neither lies over its title (both were laid
                 // over the top of the pad, which scrolls at the largest sizes). The screen's own REC
                 // badge below steps aside for the pad's while the pad is up. So does the full-screen
                 // warning: a warning that is up while the pad is open shows in a row of its own under
-                // the armed time (codex-4 on 0920241, the owner's option 1). The pad is laid out below
+                // the armed time. The pad is laid out below
                 // the rows, so it scrolls under none of them: in a top inset, its scroll view painted
-                // into the inset (gpt6.3-astra-f5b1).
+                // into the inset.
                 VStack(spacing: 0) {
                     armedDurationBadge
                     padWarning
                     PINEntryView(title: "Enter PIN to disarm", onSuccess: {
-                        engine.disarm()   // restores brightness + returns to Home; records the first disarm (item 107)
+                        engine.disarm()   // restores brightness + returns to Home; records the first disarm
                     }, onCancel: {
                         engine.endDisarmEntry()   // back to covert black
                     }, onActivity: { engine.noteDisarmActivity() },
-                    onFailure: { engine.noteWrongDisarmPIN() })   // a wrong PIN is on the record (item 49)
+                    onFailure: { engine.noteWrongDisarmPIN() })   // a wrong PIN is on the record
                 }
                 .recordingBadge(whileLive: engine.camera.isRecordingActivePublisher)
                 .transition(.opacity)
@@ -71,7 +71,7 @@ struct ArmedView: View {
                 // hold reveals the disarm pad (and raises brightness so the pad is visible).
                 Color.black
                     // The shape first, then past the safe areas: the other way round it stops at them, and a finger at the
-                    // very top or bottom of the screen is no touch (full-5). The Calibrated card has the same order.
+                    // very top or bottom of the screen is no touch. The Calibrated card has the same order.
                     .contentShape(Rectangle())
                     .reportedFrame(Self.touchArea)
                     .ignoresSafeArea()
@@ -97,9 +97,9 @@ struct ArmedView: View {
             // Tamper warning (alert / siren modes). Non-interactive so the
             // press-and-hold to disarm still works underneath it. An escalation
             // (jamming blackout / tamper flood) shows its own aggressive warning.
-            // Until the owner's first disarm it also says how to disarm (item 107).
+            // Until the owner's first disarm it also says how to disarm.
             // While the disarm pad is up it steps aside, and shows above the pad
-            // instead (`padWarning`, codex-4 on 0920241).
+            // instead (`padWarning`).
             if engine.alertActive && !engine.disarmEntryActive {
                 AlertMessageView(
                     message: alertMessage,
@@ -115,14 +115,14 @@ struct ArmedView: View {
             // mode, disarm state, or any setting — it cannot be disabled, and the engine
             // raises the screen brightness while it shows so the screen is never blank
             // during recording (see MonitoringEngine.brightnessLevel). While the disarm pad
-            // is up, the pad shows the same badge in a row of its own above its title
-            // (item 126), so this one steps aside rather than lie over the title.
+            // is up, the pad shows the same badge in a row of its own above its title,
+            // so this one steps aside rather than lie over the title.
             if camera.isRecordingActive && !engine.disarmEntryActive {
                 RecordingIndicator()
                     .safeAreaPadding(.top, 18)
                     .padding(.trailing, 18)
                     // A tap on the badge's corner is a Touch trip like a tap anywhere else, and a hold
-                    // there opens the pad (item 124: the badge used to catch them).
+                    // there opens the pad (the badge used to catch them).
                     .allowsHitTesting(false)
                     .transition(.opacity)
             }
@@ -132,7 +132,7 @@ struct ArmedView: View {
         // A tactile confirmation the moment the 5-second hold registers and the pad
         // reveals — the owner feels it without needing to see the (still-black) screen.
         .sensoryFeedback(trigger: engine.disarmEntryActive) { _, revealed in revealed ? .impact(weight: .medium) : nil }
-        // The status bar stays hidden while recording (owner ruling 2026-09-06, item 73): iOS
+        // The status bar stays hidden while recording: iOS
         // draws its camera and microphone indicator in the Dynamic Island or the top corner
         // whatever the app does with the bar — seen on device — so un-hiding it lit a strip of
         // clock, carrier and battery over the black screen for nothing. The REC badge and its
@@ -146,13 +146,13 @@ struct ArmedView: View {
     private func notePressDown() {
         // Open the owner-attribution window at press-down, BEFORE reporting the touch, so
         // the touch that starts a legitimate disarm hold is a candidate for attribution
-        // rather than an un-attributed self-tamper (R-02). Confirmed by a correct PIN;
+        // rather than an un-attributed self-tamper. Confirmed by a correct PIN;
         // discarded on early release or a failed entry.
         engine.noteDisarmCandidate()
-        // Any contact counts as a touch trip (F-08): report on press-DOWN, not only on a
+        // Any contact counts as a touch trip: report on press-DOWN, not only on a
         // sub-second release. A lingering finger, a drag, or the start of the disarm hold
         // itself is exactly the interaction a snoop makes — and it must be logged. Touch has
-        // no switch (item 83, ADR 0015), so there is no setting to ask.
+        // no switch (ADR 0015), so there is no setting to ask.
         engine.reportTouch()
     }
 
@@ -163,12 +163,12 @@ struct ArmedView: View {
     }
 
     /// The warning's message, as both its views show it: an escalation's own, or the owner's. Clamped at the render
-    /// (R1-L4, the deviceLabel rule): bounded and never blank, whatever the stored value or decode admitted.
+    /// (as the device label is): bounded and never blank, whatever the stored value or decode admitted.
     private var alertMessage: String {
-        AppSettings.shownAlertMessage(engine.escalation?.message ?? settings.alertMessage, cameraOn: settings.isEnabled(.camera))
+        AppSettings.shownAlertMessage(engine.escalation?.message ?? settings.alertMessage, recording: camera.isRecordingActive)
     }
 
-    /// The tamper warning while the disarm pad is open (codex-4 on 0920241, the owner's option 1, the armed time kept):
+    /// The tamper warning while the disarm pad is open (the armed time kept):
     /// the full-screen warning steps aside for the pad, so a warning that is up while the pad is open (a new trip's on a
     /// pad nobody is typing on, one the owner's typing held back once the typing stops, or one already up when the pad
     /// opened) shows here, in a row of its own under the armed time, the keys clear. Its text stops growing where the
@@ -199,12 +199,14 @@ struct ArmedView: View {
     /// Live "Armed for H:MM:SS" shown above the disarm pad.
     @ViewBuilder
     private var armedDurationBadge: some View {
-        if let since = engine.armedSince {
-            MainActorTimelineView(.periodic(from: .now, by: 1)) { date in
-                Text("Armed for \(date.timeIntervalSince(since).clockString)")
+        if engine.armedFor != nil {
+            MainActorTimelineView(.periodic(from: .now, by: 1)) { _ in
+                let words = "Armed for \((engine.armedFor ?? 0).clockString)"
+                Text(words)
                     .font(.footnote.monospacedDigit())
                     .foregroundStyle(.white.opacity(0.6))
                     .reportedOnScreen("Armed for")
+                    .reportedOnScreen(words)
             }
             // Safe-area-relative so it clears the Dynamic Island on all models,
             // instead of a hardcoded top inset.
@@ -216,20 +218,20 @@ struct ArmedView: View {
 extension View {
     /// The REC badge at the top trailing corner while `live` says a camera session runs, in a row of its own above the
     /// screen, which is laid out in the room below it, so nothing on the screen is drawn under the badge at any text
-    /// size or scroll position (item 120: the arming screens and the recovery PIN, F4, V3, V4; item 126: the disarm pad;
-    /// gpt6.3-astra-f5b1: in a top inset, a scroll view painted into it). The covert armed screen, which has no text
+    /// size or scroll position (the arming screens and the recovery PIN; the disarm pad;
+    /// in a top inset, a scroll view painted into it). The covert armed screen, which has no text
     /// beneath it, overlays its own; a screen with a navigation bar has the row above its bar (`recordingRowAboveBar`).
     /// `backdrop` fills the screen behind the row, as a dark screen's own background did under the inset; nil, for a
     /// screen on the system's background: what is behind it shows there.
     /// `place`, when given, is told to a test that lays the screen out with the badge ("REC: " and the place), never
-    /// drawn: a screen over another tells its own badge apart from the one beneath (gpt6.3-astra-f5e10). `live` nil: the
-    /// root's signal (`recordingSignal`), for a screen with no engine of its own (BACKLOG 276's C′).
+    /// drawn: a screen over another tells its own badge apart from the one beneath. `live` nil: the
+    /// root's signal (`recordingSignal`), for a screen with no engine of its own.
     func recordingBadge(whileLive live: AnyPublisher<Bool, Never>? = nil, reportedAs place: String? = nil,
                         backdrop: Color? = .black) -> some View {
         modifier(RecordingBadgeRow(live: live, place: place, backdrop: backdrop))
     }
 
-    /// The REC badge of a screen with a navigation bar (BACKLOG 276's feature 5, C′; gpt6.3-astra-f5r8): in a row of its
+    /// The REC badge of a screen with a navigation bar: in a row of its
     /// own ABOVE the screen, its bar included, while a camera session runs, the screen laid out in the room below and
     /// cut at its top edge, so the badge is never over its title, Done, Share or Restore at any text size, and the
     /// screen, its navigation and its sheets stay as they are when the badge comes and goes. Nothing else is cut: the
@@ -242,7 +244,7 @@ extension View {
 
 extension EnvironmentValues {
     /// The camera's live signal, set once at the app's root from the engine's camera, which production shares with Test
-    /// Sensors: the REC rows of the screens that have no engine of their own read it (BACKLOG 276's C′). Nil: no row.
+    /// Sensors: the REC rows of the screens that have no engine of their own read it. Nil: no row.
     @Entry var recordingSignal: AnyPublisher<Bool, Never>?
 }
 
@@ -352,11 +354,11 @@ struct RecordingIndicator: View {
 struct AlertMessageView: View {
     let message: String
     /// How to disarm, shown under the warning until the owner's first disarm, then `nil`
-    /// (`DisarmTip.alertTip`, item 107, ADR 0044). The hold only opens the PIN pad: a running
+    /// (`DisarmTip.alertTip`, ADR 0044). The hold only opens the PIN pad: a running
     /// alarm stays up until a correct PIN, and a wrong one is recorded and counts toward the
     /// lockout. Still, after the first disarm the owner knows it and a later intruder is not shown it.
     var disarmTip: String?
-    /// Whether it stands on the white screen that lights a photo or clip (BACKLOG 290): then in black, or it could not be read,
+    /// Whether it stands on the white screen that lights a photo or clip: then in black, or it could not be read,
     /// and on white, so that the screen goes on lighting the scene.
     var lit = false
 
@@ -396,7 +398,7 @@ struct AlertMessageView: View {
                 .padding(.top, 10)
                 // Laid out before the message, which can shrink to fit: a stack offers its parts equal shares of the
                 // room, and at the capped size on a short screen the box's share was a line short of 1.13's longer tip
-                // though the warning had room for it, so the tip lost its last line (item 240).
+                // though the warning had room for it, so the tip lost its last line.
                 .layoutPriority(1)
             }
         }
@@ -404,7 +406,7 @@ struct AlertMessageView: View {
         // The warning cannot scroll: touches must reach the armed screen beneath it (Touch, and the
         // hold that opens the pad). So its text stops growing two steps above the standard size, where
         // the message and the disarm tip fit a short screen whole with room to spare (at the larger
-        // sizes they were cut off, BACKLOG 128).
+        // sizes they were cut off).
         .dynamicTypeSize(...Self.largestTextSize)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background((lit ? Color.white : Color.black).ignoresSafeArea())
@@ -422,7 +424,7 @@ struct AlertMessageView: View {
 
 extension View {
     /// The Touch tripwire's layer: its gestures, and the label a test finds the layer by ("Touch tripwire", drawn in
-    /// Debug builds only), attached in one place, so that the label is where the gestures are (BACKLOG 253's T2).
+    /// Debug builds only), attached in one place, so that the label is where the gestures are.
     /// `press` is the screen's own `@GestureState`, on while a finger is down; the screen logs the Touch trip when it
     /// turns on. A function and not a `ViewModifier`: a modifier storing that state would have storage of its own, and
     /// the screen would hear no press.

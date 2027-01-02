@@ -74,6 +74,7 @@ final class Item212WatchWakeTests: XCTestCase {
     /// The watch app (its own target: read from the source tree, as built) holds each link wake through it, and keeps
     /// watchOS's expiration handler beside the deadline.
     func testTheWatchAppHoldsEachWakeThroughIt() throws {
+        try skipWithoutTheRepository()
         let delegate = try String(contentsOf: Self.root.appendingPathComponent("MalinoisWatch/WatchAppDelegate.swift"),
                                   encoding: .utf8)
         XCTAssertTrue(delegate.contains("WatchLinkWakes<WKWatchConnectivityRefreshBackgroundTask>("))

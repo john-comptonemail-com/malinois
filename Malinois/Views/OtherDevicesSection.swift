@@ -2,7 +2,7 @@
 //  OtherDevicesSection.swift
 //  Malinois
 //
-//  Home's section on the owner's other devices armed now (ADR 0107, which restates ADR 0106; BACKLOG item 248): each
+//  Home's section on the owner's other devices armed now (ADR 0107, which restates ADR 0106): each
 //  device's name, when it was last heard from and its battery, as of its session's latest beat, which the reader fetches
 //  whole (ADR 0020's decision 4, as amended). Nothing alerts: ADR 0020's decision 5.
 //
@@ -10,15 +10,15 @@
 import SwiftUI
 
 /// The other devices armed now, on Home in plain view (ADR 0107): what Home read for each, shown. The reads are Home's
-/// (`read`), run outside Home's scroll view, so each device is read once a round (round p, GPT-6-o.8); Home's pull to
-/// refresh does not restart them (item 271's B).
+/// (`read`), run outside Home's scroll view, so each device is read once a round; Home's pull to
+/// refresh does not restart them.
 struct OtherDevicesSection: View {
     let devices: [Heartbeat.ArmedDevice]
     /// Each session's latest answer; the last one stays shown while the next read runs.
     let heard: [UUID: LastHeard]
-    /// The sessions whose latest answer was already old as it was read (`Heartbeat.isSilent`; field-15).
+    /// The sessions whose latest answer was already old as it was read (`Heartbeat.isSilent`).
     var silent: Set<UUID> = []
-    /// Whether the device is online: offline, nothing reads, so a row with no answer says so (round q, GPT-6-p.3).
+    /// Whether the device is online: offline, nothing reads, so a row with no answer says so.
     let online: Bool
 
     var body: some View {
@@ -26,7 +26,7 @@ struct OtherDevicesSection: View {
             Text(Heartbeat.otherDevicesTitle)
                 .font(.subheadline.weight(.semibold))
                 .reportedOnScreen(Heartbeat.otherDevicesTitle)
-            // Rows that read the section's state, built on the main thread (item 246).
+            // Rows that read the section's state, built on the main thread.
             MainActorForEach(devices, id: \.session) { device in
                 row(device)
             }
@@ -45,11 +45,11 @@ struct OtherDevicesSection: View {
             Text(device.name)
                 .font(.subheadline)
                 .reportedOnScreen(device.name)
-            // The time gone by, in iOS's words, kept current between reads; built on the main thread (item 246).
+            // The time gone by, in iOS's words, kept current between reads; built on the main thread.
             MainActorTimelineView(.periodic(from: .now, by: Heartbeat.otherDevicesLinePeriod)) { now in
                 // Offline with no answer yet, iCloud could not be asked: ADR 0020's words, not "Checking iCloud".
                 let answer = heard[device.session] ?? (online ? nil : .unknown)
-                if silent.contains(device.session), case .at(let date, _)? = answer {   // field-15
+                if silent.contains(device.session), case .at(let date, _)? = answer {
                     let line = Heartbeat.silentLine(since: date, now: now)
                     Text(line)
                         .font(.caption)
@@ -89,12 +89,12 @@ struct OtherDevicesSection: View {
                      answer: (UUID, LastHeard) -> Void) async {
         while !Task.isCancelled {
             for device in devices {
-                // Offline, nothing is read: a read could only fail (ADR 0107's decision 4; round q).
+                // Offline, nothing is read: a read could only fail (ADR 0107's decision 4).
                 guard engine.isOnline else { continue }
                 let heard = await engine.lastHeard(session: device.session)
                 guard !Task.isCancelled else { return }
                 // A read whose failure arrives while the device is offline says nothing new: the row still shows its
-                // last answer, and the reads pause offline (round q, GPT-6-p.2). One that arrives after a drop and
+                // last answer, and the reads pause offline. One that arrives after a drop and
                 // return within one screen update is a failure online (ADR 0107's limits). Skipped, not returned from:
                 // an offline-then-online pair can leave the task's id as it was, and the reads must go on.
                 if heard == .unknown, !engine.isOnline { continue }

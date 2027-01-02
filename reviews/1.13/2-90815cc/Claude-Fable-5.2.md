@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Open review of Malinois 1.13 (88) at `90815cc`
 
 **Reviewer:** Claude Fable 5.2 (Anthropic), running in OpenCode. The file name `gpt6-astra` is the one the owner asked for; the finding IDs follow it.

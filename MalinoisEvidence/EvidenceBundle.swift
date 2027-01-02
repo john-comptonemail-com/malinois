@@ -2,7 +2,7 @@
 //  EvidenceBundle.swift
 //  MalinoisEvidence
 //
-//  The export bundle (BACKLOG item 90, phase 4; the owner's rulings of 2026-10-31): what Share sends beside a signed
+//  The export bundle: what Share sends beside a signed
 //  record so that someone else can check it, one folder that iOS zips. The phone writes it and a verifier reads and
 //  checks it here, so the app's tests and the Mac verifier share one layout:
 //    bundle.json       the index: the format, the record shared, the phone's certified keys in order, the attachments
@@ -13,12 +13,12 @@
 //                      revisions, the watch around it, retention, absence and unkept statements, and the export statement
 //    notes.jsonl       the phone's unsigned notes: a key lost
 //    attachments/      the shared record's photo or clip, thumbnail and traces, as its latest revision signed them
-//  The index names the format "malinois-evidence-bundle/1", or "/2" when the bundle holds an unkept statement (item 188;
-//  ADR 0073, the owner's "A"), which 1.10's verifier refuses as another format rather than reading it as damaged; a check
-//  names a label that is not what the bundle holds, either way (item 193's codex-2, the owner's "a").
+//  The index names the format "malinois-evidence-bundle/1", or "/2" when the bundle holds an unkept statement
+//  (ADR 0073), which 1.10's verifier refuses as another format rather than reading it as damaged; a check
+//  names a label that is not what the bundle holds, either way.
 //  The index and each line are in the fixed JSON form (`EvidenceJSON`), as the phone writes them. A check names what it
 //  finds as facts, and every file in the bundle must be one this layout names: any other is named, Finder's `.DS_Store`
-//  files apart (item 187). Only a hash, a key ID or a plain attachment name becomes a file name, and only plain files
+//  files apart. Only a hash, a key ID or a plain attachment name becomes a file name, and only plain files
 //  are read, so nothing outside the bundle is. Shared by the app and the Mac verifier.
 //
 
@@ -28,13 +28,13 @@ enum EvidenceBundle {
     /// The format the index names first: this, or `formatWithUnkept`. A reader refuses any other (a newer app's):
     /// `EvidenceProblem.unknownFormat`.
     static let format = "malinois-evidence-bundle/1"
-    /// The format of a bundle that holds an unkept statement (item 188; ADR 0073, the owner's "A"): 1.10's verifier, which
+    /// The format of a bundle that holds an unkept statement (ADR 0073): 1.10's verifier, which
     /// cannot read one, refuses the bundle as in another format, saying a newer verifier is needed, rather than reporting
     /// a statement not in its fixed form, which reads like damage. Every other bundle stays in `format`, which it checks.
     static let formatWithUnkept = "malinois-evidence-bundle/2"
 
     /// The format a bundle of `contents` names: `formatWithUnkept` when it shows an unkept statement in full, as a check
-    /// judges what it holds (item 193's codex-2); the phone's export shows every one.
+    /// judges what it holds; the phone's export shows every one.
     static func format(of contents: Contents) -> String {
         let holdsUnkept = contents.signatures.contains { signature in
             guard signature.shown, case .unkept? = try? EvidenceForm.read(signature.statement) else { return false }
@@ -49,10 +49,8 @@ enum EvidenceBundle {
     static let keysFolder = "keys"
     static let statementsFolder = "statements"
     static let attachmentsFolder = "attachments"
-    /// The README beside the index in every bundle: what the archive is and how to check it, in the words the owner
-    /// approved (2026-10-31; its sentence on what the verifier prints, 2026-11-04: "a"; "contains" for "holds", 2026-11-07,
-    /// item 208; the armed session's status entries named among what the folder contains, 2026-11-17, and what an event
-    /// recorded before 1.14 can bring with them, 2026-11-18, item 252). Not
+    /// The README beside the index in every bundle: what the archive is and how to check it, in plain words.
+    /// Not
     /// signed, and no check reads it.
     static let readmeName = "README.txt"
     static let readme = [
@@ -68,7 +66,8 @@ enum EvidenceBundle {
         "",
         "    malinois-verify \"Malinois evidence 2026-10-31 1302.zip\"",
         "",
-        "It prints what it checked, then PASS or the problems it found. What a check can and cannot show is "
+        "It prints what it checked, then its result. Only PASS is a pass. Build the verifier from the newest release: an older "
+            + "one can print PASS where a newer one doesn't. What a check can and cannot show is "
             + "in the repository's SECURITY.md (\"Evidence someone else can check\").",
         "",
         "This README is not signed, and the verifier does not read it: get the verifier from the repository, not from a "
@@ -179,58 +178,83 @@ enum EvidenceBundle {
         let export: EvidenceForm.Export?
         /// The counters of the export's key above the export statement's own.
         let afterExport: [UInt32]
-        /// The shared record's revisions shown, in the order signed.
+        /// The lines that count, each signature once (`repeatedLines` names the others), in the order the keys' certified
+        /// statements and their counters prove, or the index's where nothing signed proves which key came first: the export's
+        /// chain, oldest key first, after any key outside it. What the report prints and compares.
+        let counted: [SignatureCheck]
+        /// The shared record's revisions shown, in the order signed (`counted`).
         let revisions: [EvidenceForm.Record]
-        /// Its revision numbers up to the one the export names (or the highest shown) that are not shown.
+        /// Its revision numbers up to the one the export names (or the highest shown) that are not shown, listed only up to
+        /// `EvidenceVerifier.revisionsListed`.
         let missingRevisions: [Int64]
+        /// How many there are, however far they lie.
+        var missingRevisionCount: Int64
         /// Whether its revisions shown rise in the order signed, none above the one the export names.
         let revisionsInOrder: Bool
+        /// The other records shown whose revisions do not rise in the order signed, whichever keys signed them.
+        let recordsOutOfOrder: [UUID]
         /// The attachments of the last revision shown (the latest, when they are in order), in its order, then the files
         /// the bundle lists that it does not sign.
         let attachments: [AttachmentCheck]
         /// The phone's notes, unsigned, in order.
         let notes: [Note]
         /// What could not be read outside the keys, the lines and the attachments: a file missing, a note; and a format
-        /// label that is not what the bundle holds (item 193's codex-2).
+        /// label that is not what the bundle holds.
         let problems: [EvidenceProblem]
-        /// The absence statements shown: signed records the phone said left its log other than by its limit (item 182),
+        /// The absence statements shown: signed records the phone said left its log other than by its limit,
         /// in the order signed. A verifier reports each.
         let absences: [EvidenceForm.Absence]
         /// The counters the export statement names as shown that the bundle does not show in full: sent as their hash
-        /// alone, or missing (item 182, the owner's "B"). A verifier reports them.
+        /// alone, or missing. A verifier reports them.
         let unshown: [EvidenceForm.KeyCounters]
         /// The counters of the statements the bundle shows in full that its export statement does not name, the export's
         /// own line apart, by key in the index's order: statements put in by someone passing the bundle on, from another
-        /// of the phone's bundles or another phone (item 190, codex-1 and deepseek-4). Empty without an export statement.
+        /// of the phone's bundles or another phone. Empty without an export statement.
         /// A verifier reports them.
         let unnamed: [EvidenceForm.KeyCounters]
         /// The counters the export statement names where a statement shown in full shares its counter with another signature
-        /// shown only as its hash, by key as the export names them (item 206, Codex-1). The count went back there, and an
+        /// shown only as its hash, by key as the export names them. The count went back there, and an
         /// export names by counter, so it does not say which of the two it means. Not a problem: an honest bundle can hold
         /// one, and a statement someone cut down to its fingerprint looks the same. A verifier says so.
         let ambiguous: [EvidenceForm.KeyCounters]
         /// The certified keys the index lists that are neither the export statement's key nor one it follows, by the key
-        /// statements' `follows`, in the index's order: another phone's key, or one no restore led from (item 190,
-        /// codex-1). Empty without an export statement. A verifier reports each.
+        /// statements' `follows`, in the index's order: another phone's key, or one no restore led from.
+        /// Empty without an export statement. A verifier reports each.
         let unrelatedKeys: [Data]
         /// The export statement's key and the keys it follows that the bundle holds certified, oldest first: the order
-        /// the phone made them in, which a verifier shows the signatures in (item 190, codex-1). Empty without an export
+        /// the phone made them in, which a verifier shows the signatures in. Empty without an export
         /// statement.
         let keyOrder: [Data]
         /// The key the export's chain stops at: the one the oldest key of `keyOrder` follows, which the bundle does not
         /// hold certified (a key an edited backup took out of the signature file, or one from before a reinstall). The
         /// keys of `unrelatedKeys` then cannot be tied to the export's key, whatever they are, rather than shown to be
-        /// another phone's (item 190, deepseek-1 on 29d6501 and deepseek-2 on b7702f5). nil when the chain ends at a key
+        /// another phone's. nil when the chain ends at a key
         /// that follows none, and without an export statement.
         let chainBreak: Data?
         /// The files and folders in the bundle that its layout does not name as plain files, each as its path in the
         /// bundle, in order: a file added on the way, a folder (named, not opened), a link (never followed), and anything
-        /// but a plain file under a name the layout lists, the README's included. A verifier reports each (item 187,
-        /// codex-1 on 09d997f and on 07b7134).
+        /// but a plain file under a name the layout lists, the README's included. A verifier reports each.
         let unlisted: [String]
         /// macOS's own `.DS_Store` files in the bundle, which Finder leaves in a folder it shows, each as its path in the
         /// bundle, in order: named, not judged.
         let ignored: [String]
+        /// Whether the shared record began more than a day before the key that first signed it was certified, by its last
+        /// revision's own start, when both Apple's certificate for the key and the phone's own time of it say so (ADR 0131).
+        /// Not a problem: an event recorded while the phone had no certified key, as after a restore, is signed once it has one.
+        let beganBeforeItsKey: Bool
+
+        /// The lines that repeat a signature another line gives, each with the line that counts: the first that shows its
+        /// statement, or, when none does, the first. A phone can write one twice (on a full disk), and anyone can copy a line,
+        /// so a verifier counts it once and says so (ADR 0131).
+        var repeatedLines: [Int: Int] { EvidenceBundle.repeatedLines(among: signatures) }
+
+        /// The certified keys that are a development copy's, or that a development build signed with, in the index's order
+        /// (ADR 0130): one anywhere in the bundle, and a verifier gives it no pass. Every line is asked, those that repeat
+        /// another too.
+        var developmentKeys: [Data] {
+            let signedWith = Set(signatures.compactMap(\.entry).filter(\.isDevelopment).map(\.keyID))
+            return keys.compactMap(\.key).filter { $0.isDevelopment || signedWith.contains($0.keyID) }.map(\.keyID)
+        }
     }
 
     // MARK: - Writing and checking
@@ -298,7 +322,7 @@ enum EvidenceBundle {
     }
 
     /// As `check(_:appID:roots:)`, for the app whose App ID has the SHA-256 `appIDHash`, as every attestation carries
-    /// it: the Mac verifier knows Malinois by it, and its source never holds the team ID (item 90, phase 5).
+    /// it: the Mac verifier knows Malinois by it, and its source never holds the team ID.
     static func check(_ folder: URL, appIDHash: Data, roots: [Data]) throws -> Report {
         let index = try readIndex(folder)
         // Each key: Apple's certification of its statement.
@@ -325,21 +349,17 @@ enum EvidenceBundle {
         }
         let entries = signatures.compactMap(\.entry)
         // The format the index names is the phone's word, not signed: "/2" exactly when the bundle holds an unkept
-        // statement (ADR 0073's decision 6), so either label on the other content is named (item 193's codex-2).
+        // statement (ADR 0073's decision 6), so either label on the other content is named.
         // What it holds, as the writer judges it: a statement it shows in full that reads as an unkept statement, whether
         // or not its signature checks out (that is a problem of its own).
-        let holdsUnkept = signatureLines.contains { line in
-            guard let fields = try? signatureFields(line), fields.shown,
-                  let shown = try? read(statementPath(fields.hash), in: folder, limit: statementLimit),
+        // Each statement read once, however many lines name it.
+        let shownHashes = Set(signatureLines.compactMap { line in (try? signatureFields(line)).flatMap { $0.shown ? $0.hash : nil } })
+        let holdsUnkept = shownHashes.contains { hash in
+            guard let shown = try? read(statementPath(hash), in: folder, limit: statementLimit),
                   case .unkept? = try? EvidenceForm.read(shown) else { return false }
             return true
         }
         if index.format != (holdsUnkept ? formatWithUnkept : format) { problems.append(.formatNotAsHeld(index.format)) }
-        // Each certified key's counters, a retention statement counting only from the key or a key that follows it.
-        let statements = index.keys.compactMap { certified[$0]?.statement }
-        let sequences = index.keys.compactMap { certified[$0] }.map { key in
-            EvidenceVerifier.sequence(of: entries, keyID: key.keyID, followers: EvidenceVerifier.followers(of: key.keyID, among: statements))
-        }
         // The bundle's export statement is its last line's: its key signs nothing after it.
         var export: EvidenceForm.Export?
         var afterExport: [UInt32] = []
@@ -347,14 +367,35 @@ enum EvidenceBundle {
             export = statement
             afterExport = Set(entries.filter { $0.keyID == last.keyID && $0.counter > last.counter }.map(\.counter)).sorted()
         }
+        // Every key the export's or one it follows, by the keys' certified statements: another phone's key with its own
+        // genuine statements could otherwise be put in, and the check would pass.
+        let exportLine = export == nil ? nil : signatures.last?.entry
+        let keyOrder = exportLine.map { Array(Self.lineage(from: $0.keyID, certified: certified).reversed()) } ?? []
+        let inChain = Set(keyOrder)
+        // Each signature once, however many lines give it, in the order those statements and the counters prove, so that no
+        // copied line and no swapped key changes it. Where nothing signed proves which key came first, the index's order
+        // stands: only for a key outside the export's chain or with no export at all, each a problem of its own.
+        let repeated = repeatedLines(among: signatures)
+        let counted = inTheOrderSigned(signatures.filter { repeated[$0.line] == nil },
+                                       keys: Self.madeInOrder(index.keys, certified: certified).filter { !inChain.contains($0) } + keyOrder)
+        let distinct = counted.compactMap(\.entry)
+        // Each certified key's counters, a retention statement counting only from the key or a key that follows it.
+        let statements = index.keys.compactMap { certified[$0]?.statement }
+        let sequences = index.keys.compactMap { certified[$0] }.map { key in
+            EvidenceVerifier.sequence(of: distinct, keyID: key.keyID, followers: EvidenceVerifier.followers(of: key.keyID, among: statements))
+        }
         // The shared record: the export statement names it, signed; without one, the index does.
         let record = export?.record ?? index.record
-        let revisions = sharedRevisions(of: record, in: entries, keyOrder: index.keys)
+        let signedRevisions = revisionsByRecord(in: distinct)
+        let shared = signedRevisions[record] ?? []
+        let revisions = shared.map(\.revision)
+        // The key that first signed it is known only where the bundle shows its first revision.
+        let beganBeforeItsKey = shared.first { $0.revision.revision == 1 }.flatMap { certified[$0.keyID] }
+            .map { began(revisions.last, longBefore: $0) } ?? false
         let shown = Set(revisions.map(\.revision))
-        let highest = min(max(export?.revision ?? 0, shown.max() ?? 0), EvidenceVerifier.revisionsListed)
-        let missingRevisions = highest < 1 ? [] : (1...highest).filter { !shown.contains($0) }
-        let rising = zip(revisions, revisions.dropFirst()).allSatisfy { $0.revision < $1.revision }
-        let revisionsInOrder = rising && revisions.allSatisfy { $0.revision <= (export?.revision ?? .max) }
+        let missing = missingRevisions(shown, upTo: max(export?.revision ?? 0, shown.max() ?? 0))
+        let revisionsInOrder = rise(shared) && revisions.allSatisfy { $0.revision <= (export?.revision ?? .max) }
+        let recordsOutOfOrder = signedRevisions.filter { $0.key != record && !rise($0.value) }.keys.sorted { $0.uuidString < $1.uuidString }
         var notes: [Note] = []
         for (offset, line) in (lines(notesName, in: folder, problems: &problems) ?? []).enumerated() {
             if let note = readNote(line) {
@@ -364,39 +405,36 @@ enum EvidenceBundle {
             }
         }
         let attachments = checkAttachments(signed: revisions.last?.attachments ?? [], listed: index.attachments, in: folder)
-        let absences = entries.compactMap { entry -> EvidenceForm.Absence? in
+        let absences = distinct.compactMap { entry -> EvidenceForm.Absence? in
             if case .absence(let absence)? = entry.statement { return absence }
             return nil
         }
-        // Whether a statement is shown is not signed; the export statement names what the bundle shows (the owner's "B").
+        // Whether a statement is shown is not signed; the export statement names what the bundle shows.
         let unshown: [EvidenceForm.KeyCounters] = (export?.shown ?? []).compactMap { named in
             let present = Set(entries.filter { $0.keyID == named.keyID && $0.statement != nil }.map(\.counter)).sorted()
             let missing = Self.gaps(in: named.counters, present: present)
             return missing.isEmpty ? nil : EvidenceForm.KeyCounters(keyID: named.keyID, counters: missing)
         }
-        // And the other way, with every key the export's or one it follows (item 190, codex-1 and deepseek-4): someone
-        // passing the bundle on could add genuine statements from another of the phone's bundles, or another phone's key
-        // with its own, and the check would pass.
-        let exportLine = export == nil ? nil : signatures.last?.entry
-        let keyOrder = exportLine.map { Array(Self.lineage(from: $0.keyID, certified: certified).reversed()) } ?? []
-        let unrelatedKeys = exportLine == nil ? [] : index.keys.filter { certified[$0] != nil && !keyOrder.contains($0) }
+        // And the other way: someone passing the bundle on could add genuine statements from another of the phone's bundles.
+        let unrelatedKeys = exportLine == nil ? [] : index.keys.filter { certified[$0] != nil && !inChain.contains($0) }
         let unnamed = exportLine.map { Self.unnamed(in: entries, apart: $0, named: export?.shown ?? [], keyOrder: index.keys) } ?? []
         let ambiguous = Self.ambiguous(in: entries, named: export?.shown ?? [])
         // Where the chain stops at a key the bundle does not hold, the keys it cannot reach are cut off by that key, not
-        // shown to be another phone's (item 190, deepseek-1 on 29d6501, the owner's "b").
+        // shown to be another phone's.
         let chainBreak = keyOrder.first.flatMap { certified[$0]?.statement.follows }
-        // Every file the bundle holds must be one its layout names, so a check covers every file (codex-1 on 09d997f).
+        // Every file the bundle holds must be one its layout names, so a check covers every file.
         let files = inventory(folder, index: index, signatureLines: signatureLines, problems: &problems)
         return Report(record: record, keys: keys, signatures: signatures, sequences: sequences, export: export,
-                      afterExport: afterExport, revisions: revisions, missingRevisions: missingRevisions,
-                      revisionsInOrder: revisionsInOrder, attachments: attachments, notes: notes, problems: problems,
+                      afterExport: afterExport, counted: counted, revisions: revisions, missingRevisions: missing.listed,
+                      missingRevisionCount: missing.count, revisionsInOrder: revisionsInOrder, recordsOutOfOrder: recordsOutOfOrder,
+                      attachments: attachments, notes: notes, problems: problems,
                       absences: absences, unshown: unshown, unnamed: unnamed, ambiguous: ambiguous, unrelatedKeys: unrelatedKeys,
                       keyOrder: keyOrder,
-                      chainBreak: chainBreak, unlisted: files.unlisted, ignored: files.ignored)
+                      chainBreak: chainBreak, unlisted: files.unlisted, ignored: files.ignored, beganBeforeItsKey: beganBeforeItsKey)
     }
 
     /// The export statement's key and, by the key statements' `follows`, each key before it the bundle holds certified,
-    /// newest first, none twice (item 190, codex-1).
+    /// newest first, none twice.
     static func lineage(from key: Data, certified: [Data: EvidenceCertifiedKey]) -> [Data] {
         var chain: [Data] = []
         var next: Data? = key
@@ -407,8 +445,34 @@ enum EvidenceBundle {
         return chain
     }
 
+    /// The certified keys among `keys` in the order their statements prove they were made: each after the one it follows,
+    /// otherwise as `keys` has them.
+    static func madeInOrder(_ keys: [Data], certified: [Data: EvidenceCertifiedKey]) -> [Data] {
+        var order: [Data] = []
+        var placed = Set<Data>()
+        for key in keys {
+            var path: [Data] = []
+            var next: Data? = key
+            while let current = next, let certifiedKey = certified[current], placed.insert(current).inserted {
+                path.append(current)
+                next = certifiedKey.statement.follows
+            }
+            order += path.reversed()
+        }
+        return order
+    }
+
+    /// The revisions missing among `shown` up to `highest`: the first of them, listed up to
+    /// `EvidenceVerifier.revisionsListed`, and how many there are in all.
+    static func missingRevisions(_ shown: Set<Int64>, upTo highest: Int64) -> (listed: [Int64], count: Int64) {
+        guard highest > 0 else { return ([], 0) }
+        // A revision's number is 1 or more, as its form is read, so each one shown up to the highest is one of these.
+        let count = highest - Int64(shown.filter { (1...highest).contains($0) }.count)
+        return ((1...min(highest, EvidenceVerifier.revisionsListed)).filter { !shown.contains($0) }, count)
+    }
+
     /// The counters, by key in `keyOrder`, of the statements `entries` shows in full that `named` does not name, the
-    /// export statement's own line `export` apart (item 190, codex-1 and deepseek-4): one pass through each key's counters
+    /// export statement's own line `export` apart: one pass through each key's counters
     /// and its named ranges, both ascending, however many or wide the ranges (as `gaps`).
     static func unnamed(in entries: [EvidenceSignedEntry], apart export: EvidenceSignedEntry, named: [EvidenceForm.KeyCounters],
                         keyOrder: [Data]) -> [EvidenceForm.KeyCounters] {
@@ -433,7 +497,7 @@ enum EvidenceBundle {
     }
 
     /// The counters of `named` at which `entries` shows a statement in full beside a different signature shown only as its
-    /// hash (item 206, Codex-1): one pass through each key's such counters and its named ranges, both ascending, however many
+    /// hash: one pass through each key's such counters and its named ranges, both ascending, however many
     /// or wide the ranges (as `gaps`). One signature listed twice is one signature, so its hash beside its own statement counts
     /// for nothing.
     static func ambiguous(in entries: [EvidenceSignedEntry], named: [EvidenceForm.KeyCounters]) -> [EvidenceForm.KeyCounters] {
@@ -461,7 +525,7 @@ enum EvidenceBundle {
 
     /// The counters of `ranges` (ascending and apart, as the readers take them) not among `present` (ascending, each
     /// once), as ranges: what an export names as shown and the bundle does not show. One pass through both lists, however
-    /// many or wide the ranges (codex-6 on 73441cbe).
+    /// many or wide the ranges.
     static func gaps(in ranges: [ClosedRange<UInt32>], present: [UInt32]) -> [ClosedRange<UInt32>] {
         var gaps: [ClosedRange<UInt32>] = []
         var index = present.startIndex
@@ -507,6 +571,28 @@ enum EvidenceBundle {
         let keyID: Data
         let counter: UInt32
         let formHash: Data
+
+        init(_ entry: EvidenceSignedEntry) {
+            keyID = entry.keyID
+            counter = entry.counter
+            formHash = entry.formHash
+        }
+    }
+
+    /// `Report.repeatedLines`, from the lines checked.
+    private static func repeatedLines(among signatures: [SignatureCheck]) -> [Int: Int] {
+        var counted: [Listed: SignatureCheck] = [:]
+        for line in signatures {
+            guard let entry = line.entry else { continue }
+            if let before = counted[Listed(entry)], before.entry?.statement != nil || entry.statement == nil { continue }
+            counted[Listed(entry)] = line
+        }
+        var repeated: [Int: Int] = [:]
+        for line in signatures {
+            guard let entry = line.entry, let first = counted[Listed(entry)], first.line != line.line else { continue }
+            repeated[line.line] = first.line
+        }
+        return repeated
     }
 
     /// The largest key statement or statement a reader takes, as `EvidenceJSON` reads them.
@@ -555,18 +641,20 @@ enum EvidenceBundle {
               case .array(let keyList) = members[2].value, case .array(let attachmentList) = members[3].value else {
             throw EvidenceProblem.formNotFixed
         }
+        // Each key and name looked up, not compared with each before it, however many the index lists.
         var keys: [Data] = []
+        var keysListed = Set<Data>()
         for item in keyList {
             let key = try hash(item)
-            guard !keys.contains(key) else { throw EvidenceProblem.formNotFixed }
+            guard keysListed.insert(key).inserted else { throw EvidenceProblem.formNotFixed }
             keys.append(key)
         }
         var attachments: [(name: String, file: String)] = []
+        var namesListed = Set<String>()
         for item in attachmentList {
             guard case .object(let fields) = item, fields.map(\.key) == ["name", "file"],
                   case .string(let name) = fields[0].value, case .string(let file) = fields[1].value,
-                  isPlainFileName(file, of: name),
-                  !attachments.contains(where: { $0.name.lowercased() == name.lowercased() }) else { throw EvidenceProblem.formNotFixed }
+                  isPlainFileName(file, of: name), namesListed.insert(name.lowercased()).inserted else { throw EvidenceProblem.formNotFixed }
             attachments.append((name, file))
         }
         return Index(format: named, record: record, keys: keys, attachments: attachments)
@@ -622,19 +710,41 @@ enum EvidenceBundle {
         return nil
     }
 
-    /// The shared record's revisions shown among `entries`, in the order signed (the keys in the index's order, then by
-    /// counter), a signature listed twice taken once.
-    private static func sharedRevisions(of record: UUID, in entries: [EvidenceSignedEntry], keyOrder: [Data]) -> [EvidenceForm.Record] {
-        // The index lists each key once; a key listed again keeps its first place rather than stopping the check.
-        let place = Dictionary(keyOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
-        var listed = Set<Listed>()
-        return entries
-            .filter { listed.insert(Listed(keyID: $0.keyID, counter: $0.counter, formHash: $0.formHash)).inserted }
-            .sorted { (place[$0.keyID] ?? 0, $0.counter) < (place[$1.keyID] ?? 0, $1.counter) }
-            .compactMap { entry -> EvidenceForm.Record? in
-                guard case .record(let revision)? = entry.statement, revision.id == record else { return nil }
-                return revision
-            }
+    /// `lines` in the order signed: by their key's place in `keys`, then by counter. Where a count went back and gave a
+    /// counter out twice (ADR 0077), nothing signed says which came first: the lower revision does then, never the file's order.
+    private static func inTheOrderSigned(_ lines: [SignatureCheck], keys: [Data]) -> [SignatureCheck] {
+        let place = Dictionary(keys.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        func order(_ line: SignatureCheck) -> (Int, UInt32, Int64, Int) {
+            guard let entry = line.entry else { return (.max, .max, .max, line.line) }
+            var revision = Int64.max
+            if case .record(let record)? = entry.statement { revision = record.revision }
+            return (place[entry.keyID] ?? .max, entry.counter, revision, line.line)
+        }
+        return lines.map { ($0, order($0)) }.sorted { $0.1 < $1.1 }.map(\.0)
+    }
+
+    /// The revisions `entries` shows, by record, each with the key that signed it, in the order of `entries`.
+    private static func revisionsByRecord(in entries: [EvidenceSignedEntry]) -> [UUID: [(keyID: Data, revision: EvidenceForm.Record)]] {
+        var found: [UUID: [(keyID: Data, revision: EvidenceForm.Record)]] = [:]
+        for entry in entries {
+            if case .record(let record)? = entry.statement { found[record.id, default: []].append((entry.keyID, record)) }
+        }
+        return found
+    }
+
+    /// Whether the revisions rise, each above the one before.
+    private static func rise(_ revisions: [(keyID: Data, revision: EvidenceForm.Record)]) -> Bool {
+        zip(revisions, revisions.dropFirst()).allSatisfy { $0.revision.revision < $1.revision.revision }
+    }
+
+    /// Whether `record` says it began more than a day before `key`: before Apple's certificate for it was valid, which is about
+    /// a day before the key was certified, and more than a day before the phone made it by its own clock. Each alone could
+    /// mislead: Apple states nowhere how long before a certification its certificate begins, and a clock can be wrong. The
+    /// first event after a restore begins moments before its key does, and is not said to.
+    private static func began(_ record: EvidenceForm.Record?, longBefore key: EvidenceCertifiedKey) -> Bool {
+        guard case .int(let start)? = record?.facts.first(where: { $0.key == "startDate" })?.value else { return false }
+        let day = 86_400.0
+        return Double(start) / 1_000 < min(key.certificateLife.lowerBound.timeIntervalSince1970, Double(key.statement.signedAt) / 1_000 - day)
     }
 
     /// Each attachment `signed` names, against the file the index lists for it, then the files listed that it does not
@@ -649,7 +759,12 @@ enum EvidenceBundle {
             }
             let path = "\(attachmentsFolder)/\(file)"
             do {
-                let url = try plainFile(path, in: folder).url
+                let (url, length) = try plainFile(path, in: folder)
+                // A file of another length than the one signed is another file: not read, so one of any size costs nothing.
+                guard length == attachment.digest.bytes else {
+                    checks.append(AttachmentCheck(name: attachment.name, outcome: .differs))
+                    continue
+                }
                 // Read a megabyte at a time: a clip is never held whole.
                 guard let digest = try? EvidenceHash.digest(ofFileAt: url) else { throw EvidenceProblem.unreadable("\(path) cannot be read") }
                 checks.append(AttachmentCheck(name: attachment.name, outcome: digest == attachment.digest ? .matches : .differs))
@@ -665,10 +780,10 @@ enum EvidenceBundle {
     }
 
     /// The files and folders in the bundle that its layout does not name, and macOS's `.DS_Store` files, each as its path
-    /// in the bundle, in order (item 187, codex-1 on 09d997f). The layout names the index, the README, the signatures and
+    /// in the bundle, in order. The layout names the index, the README, the signatures and
     /// the notes; the keys', statements' and attachments' folders; each listed key's statement and attestation; the
     /// statement of each line shown; and each listed attachment, each only as a plain file: anything else under a name it
-    /// lists is unlisted too (item 187, codex-1 on 07b7134), and the reads report what they cannot read. Every name in a
+    /// lists is unlisted too, and the reads report what they cannot read. Every name in a
     /// folder is listed, those beginning "._" too (`names(in:)`). A folder it does not name is named, not opened; a link
     /// is never followed; a folder that cannot be listed is a problem.
     private static func inventory(_ folder: URL, index: Index, signatureLines: [Data],
@@ -707,7 +822,7 @@ enum EvidenceBundle {
                     continue   // listed in its turn
                 } else if !named.contains(path) || kind != .typeRegular {
                     // A name on the layout's list counts only as a plain file: the README is read by no check, so a
-                    // folder or a link in its place would pass unseen (item 187, codex-1 on 07b7134).
+                    // folder or a link in its place would pass unseen.
                     unlisted.append(path)
                 }
             }
@@ -717,7 +832,7 @@ enum EvidenceBundle {
 
     /// Every name in the folder `folder` but "." and "..", in no order; nil when it cannot be listed. Read with the
     /// system's `readdir`: Foundation's folder listings on macOS leave out every name that begins "._", so a file so named
-    /// would pass a check unseen (item 187's round B). The Mac verifier lists with it too.
+    /// would pass a check unseen. The Mac verifier lists with it too.
     static func names(in folder: URL) -> [String]? {
         guard let directory = opendir(folder.path) else { return nil }
         defer { closedir(directory) }
@@ -752,8 +867,22 @@ enum EvidenceBundle {
     private static func read(_ path: String, in folder: URL, limit: Int64) throws -> Data {
         let file = try plainFile(path, in: folder)
         guard file.length <= limit else { throw EvidenceProblem.unreadable("\(path) is too large") }
-        guard let data = try? Data(contentsOf: file.url) else { throw EvidenceProblem.unreadable("\(path) cannot be read") }
+        guard let data = bytes(ofFileAt: file.url, length: file.length) else { throw EvidenceProblem.unreadable("\(path) cannot be read") }
         return data
+    }
+
+    /// The bytes of the file at `url` when there are `length` of them, its length as it was just looked at; nil when it
+    /// cannot be read or has another length by now. No more than a byte past `length` is read, whatever it has become.
+    static func bytes(ofFileAt url: URL, length: Int64) -> Data? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        defer { try? handle.close() }
+        return (try? bytes(from: handle, length: length)) ?? nil
+    }
+
+    /// As `bytes(ofFileAt:length:)`, from the file as it is open.
+    static func bytes(from handle: FileHandle, length: Int64) throws -> Data? {
+        let data = try handle.read(upToCount: Int(length) + 1) ?? Data()   // nil at the end of the file, as in an empty one
+        return data.count == length ? data : nil
     }
 
     /// The plain file at `path` in the bundle, and its length: neither a link nor in a linked folder, so nothing outside the
@@ -761,14 +890,14 @@ enum EvidenceBundle {
     private static func plainFile(_ path: String, in folder: URL) throws -> (url: URL, length: Int64) {
         let manager = FileManager.default
         let url = folder.appendingPathComponent(path)
-        // The attributes of a link are its own, never those of what it points to.
-        guard let attributes = try? manager.attributesOfItem(atPath: url.path) else { throw EvidenceProblem.fileMissing(path) }
-        var inPlainFolder = true
-        if path.contains("/") {
-            let parent = try? manager.attributesOfItem(atPath: url.deletingLastPathComponent().path)
-            inPlainFolder = parent?[.type] as? FileAttributeType == .typeDirectory
+        // The attributes of a link are its own, never those of what it points to; the folder's first, since a file asked for
+        // in a linked folder would be asked for outside the bundle.
+        if path.contains("/"), let parent = try? manager.attributesOfItem(atPath: url.deletingLastPathComponent().path),
+           parent[.type] as? FileAttributeType != .typeDirectory {
+            throw EvidenceProblem.unreadable("\(path) is not a plain file in the bundle")
         }
-        guard attributes[.type] as? FileAttributeType == .typeRegular, inPlainFolder else {
+        guard let attributes = try? manager.attributesOfItem(atPath: url.path) else { throw EvidenceProblem.fileMissing(path) }
+        guard attributes[.type] as? FileAttributeType == .typeRegular else {
             throw EvidenceProblem.unreadable("\(path) is not a plain file in the bundle")
         }
         return (url, (attributes[.size] as? NSNumber)?.int64Value ?? 0)

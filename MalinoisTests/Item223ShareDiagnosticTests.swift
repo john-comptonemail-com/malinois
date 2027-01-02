@@ -210,6 +210,7 @@ final class Item223ShareDiagnosticTests: XCTestCase {
 
     /// The event's screen (read from the source tree, as built) reports the sheet's end to the share's item.
     func testTheEventScreenReportsTheShareEnd() throws {
+        try skipWithoutTheRepository()
         let screen = try source("Malinois/Views/EventDetailView.swift")
         XCTAssertTrue(screen.contains("request.bundle?.shareEnded(destination: destination, completed: completed)"))
     }

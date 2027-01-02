@@ -35,6 +35,7 @@ final class Item290SwitchDefaultTests: XCTestCase {
         let defaults = UserDefaults.standard
         [Self.settingsKey, Self.baselineKey, Self.armedOnceKey, AppSettings.resetPendingKey, AppSettings.backupOffByResetKey].forEach(defaults.removeObject)
         defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix(Self.settingsKey + ".corrupt-") }.forEach(defaults.removeObject)
+        try? FileManager.default.removeItem(at: AppSettings.canaryURL)   // which says that settings were stored
     }
 
     // MARK: - What the phone has

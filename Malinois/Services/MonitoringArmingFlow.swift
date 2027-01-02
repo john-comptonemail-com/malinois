@@ -5,9 +5,6 @@ protocol MonitoringArmingHost: AnyObject {
     // All queried on demand, including after permission or queued timer callbacks.
     /// The armed session as it is now (ADR 0122). The flow changes it by the moves below, and never keeps a copy.
     var armingSession: ArmedSession { get }
-    var armingEntitlementResolved: Bool { get }
-    /// Pro as it answers now: the ARM tap reads it once for both its questions (BACKLOG 265's group 6, part 1).
-    var armingProActive: Bool { get }
     var armingGuidedAccessEnabled: Bool { get }
     var armingDryRunActive: Bool { get }
     var armingFirstArmBriefing: FirstArmBriefing.Parts? { get }
@@ -21,23 +18,34 @@ protocol MonitoringArmingHost: AnyObject {
     func armingRefreshIdleTimer()
     func armingSetDevicePasscodeMissing(_ missing: Bool)
     func armingSetArmAnywayAsked(_ asked: Bool)
+    var armingArmAnywayRisks: ArmCheck.Risks { get }
+    func armingAskArmAnyway(about risks: ArmCheck.Risks)
+    func consumeEventLogOpenRequest()
 
     // beginArming's two parts, around the flow's GA-lift choice: what is asked of a disarmed phone, with the attempt's beginning at its
     // end, then the first arming screen's.
+    /// Whether the start has looked at what an earlier run left; it does now, if it can.
+    func armingStartHasLooked() -> Bool
     func armingPrepareWatch(origin: ArmOrigin)
-    /// `origin`: only the owner's ARM tap checks iCloud (BACKLOG 265's group 3, part 3).
+    /// `origin`: only the owner's ARM tap checks iCloud.
     func armingPresentGuidedAccessCheck(origin: ArmOrigin)
     func armingSetGuidedAccessLift(_ lifted: Bool)
     /// The countdown to `deadline`, then its saved mark, in one step; false, and neither, when it was refused.
-    func armingStartCountdown(endsAt deadline: Date) -> Bool
+    func armingStartCountdown(endsAt deadline: ContinuousClock.Instant) -> Bool
     /// The number of the calibration run that begins; nil when the countdown to `deadline` is not the one running, or not over.
-    func armingStartCalibrating(after deadline: Date, now: Date) -> Int?
-    /// Malinois has left the screen at `now`; false when nothing counts down or calibrates, or it had left before.
-    func armingLeave(at now: Date) -> Bool
-    /// What its return at `now` finds; nil when it had not left.
-    func armingComeBack(at now: Date) -> ArmedSession.Return?
+    func armingStartCalibrating(after deadline: ContinuousClock.Instant) -> Int?
+    /// Malinois has left the screen; false when nothing counts down or calibrates, or it had left before.
+    func armingLeave() -> Bool
+    /// What its return finds; nil when it had not left.
+    func armingComeBack() -> ArmedSession.Return?
     /// The entry of a return that leaves the phone disarmed.
     func armingRecordThatItStaysDisarmed()
+    /// "Before you arm" comes up: saved from here, as a countdown is, for whoever walks away believes that the phone is arming.
+    func armingBriefingComesUp()
+    /// The clock that no setting moves, and that goes on through sleep.
+    var armingLapseNow: ContinuousClock.Instant { get }
+    /// The entry of an arm that nobody touched for a minute, which was over `ago`.
+    func armingRecordThatItWasLeftUntouched(_ ago: Duration)
     // Root owns monitor iteration and the calibration summary, which dry run also writes.
     func armingBeginMonitorCalibration()
     /// A calibration that will not be completed: its sensors stop, and what they read counts for nothing.
@@ -47,9 +55,9 @@ protocol MonitoringArmingHost: AnyObject {
     /// The card goes and the screen turns covert; nothing when no card is up.
     func armingGoCovert()
     func armingDisarm()
-    /// A move of the arming's is complete (BACKLOG 290, stage 2).
+    /// A move of the arming's is complete.
     func armingMoveCompleted(_ move: ArmedMove)
-    @discardableResult func armingLogStateChange(_ kind: String) -> Event
+    @discardableResult func armingLogStateChange(_ kind: StatusKind) -> Event
 }
 
 /// Owns arming progression and timers. The engine remains its weak physical/recovery and publication host.
@@ -82,23 +90,23 @@ final class MonitoringArmingFlow {
     /// The screen's minute without a touch (MonitoringArmingFlow+Briefing.swift): its timer, and the last touch.
     var firstArmBriefingTimer: Timer?
 
-    var firstArmBriefingLastTouch = Date()
+    var firstArmBriefingLastTouch = ContinuousClock.now
 
-    /// R3-8: leave-and-return re-arms the lift button, and every unauthenticated tap used
+    /// Leave-and-return re-arms the lift button, and every unauthenticated tap used
     /// to mint a fresh pushed audit record — repeatable without consequence. One record
     /// per unconsumed spree: this latches on the first logged lift and releases only when
     /// a watch goes LIVE (consuming the spree), so the "someone poked at it" signal survives
     /// while the repetition is deduplicated. It used to release when an arm merely BEGAN, so
     /// ARM → lift → Cancel minted a record per cycle — five hundred cycles filled the count
-    /// cap and evicted genuine evidence first (item 73, review 3 R3.4). Going live is out of
+    /// cap and evicted genuine evidence first. Going live is out of
     /// a snoop's reach: the countdown has to complete.
     var unconsumedLiftLogged = false
 
-    /// The owner answered "Arm anyway" in this arm (ADR 0101): Start countdown does not ask again until the next arm.
-    var logRiskAcceptedThisArm = false
-    /// "Arm anyway" is owed once the first-arm screen has gone: asked while it is still closing, the system refuses the
-    /// alert (gemini-4-neon-m2.7).
-    var armAnywayOwedAfterBriefing = false
+    /// What the owner has answered "Arm anyway" to in this arm (ADR 0101), as it was shown: Start countdown does not ask about that again until the next arm.
+    var risksAccepted = ArmCheck.Risks()
+    /// "Arm anyway" is owed, once the first-arm screen or the question before it has gone: asked while that is still closing, the system refuses the
+    /// alert. What it is about is read as it is asked.
+    var armAnywayIsOwed = false
 
     var armAnywayAsked: Bool {
         get { host?.armingArmAnywayAsked ?? false }
@@ -110,7 +118,7 @@ final class MonitoringArmingFlow {
     var session: ArmedSession { host?.armingSession ?? ArmedSession() }
     var sessionPhase: SessionPhase { session.phase }
     var state: MonitoringState { sessionPhase.state }
-    var graceEndsAt: Date? { session.countdownEndsAt }
+    var graceEndsAt: ContinuousClock.Instant? { session.countdownEndsAt }
     var showingCalibrationReview: Bool { sessionPhase == .card }
     var guidedAccessLiftedThisArm: Bool { session.currentTerms?.guidedAccessLifted ?? false }
     var guidedAccessEnabled: Bool { host?.armingGuidedAccessEnabled ?? false }
@@ -124,9 +132,6 @@ final class MonitoringArmingFlow {
         Self.armingBlocked(requireGuidedAccess: settings.requireGuidedAccess,
                            guidedAccessOn: guidedAccessEnabled,
                            liftedThisArm: guidedAccessLiftedThisArm)
-    }
-    var armingBlockedByEntitlementCheck: Bool {
-        Self.armingBlockedByEntitlementCheck(entitlementResolved: host?.armingEntitlementResolved ?? false)
     }
     var armPINCheckIsDue: Bool {
         Self.armPINCheckDue(lastEntry: KeychainService.lastCorrectEntry, now: Date())

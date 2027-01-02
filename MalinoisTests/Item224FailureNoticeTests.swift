@@ -44,11 +44,10 @@ final class Item224FailureNoticeTests: XCTestCase {
         XCTAssertTrue(shown.contains(HomeView.setAsideNotListedNotice), "\(shown)")
         // The Event Log says it too, in place of its all-clear (full-194; BACKLOG 290, the second round). Red: not a word.
         let cloud = CloudExfiltrator()
-        let entitlements = ProEntitlements(resolvedAs: .free)
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: cloud, camera: FakeCamera(),
-                                                          entitlements: entitlements, timing: EngineCharacterizationTests.fastTiming))
+                                                          timing: EngineCharacterizationTests.fastTiming))
         let log = try shownOnScreen(NavigationStack { EventLogView() }
-            .environmentObject(engine).environmentObject(cloud).environmentObject(store).environmentObject(entitlements)).shown
+            .environmentObject(engine).environmentObject(cloud).environmentObject(store)).shown
         XCTAssertTrue(log.contains(HomeView.setAsideNotListedNotice), "\(log)")
         XCTAssertFalse(log.contains("No tamper events have been recorded."), "\(log)")
     }
@@ -100,13 +99,12 @@ final class Item224FailureNoticeTests: XCTestCase {
     /// What the real Home shows over `store`.
     private func home(_ store: EventStore) throws -> [String] {
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements(resolvedAs: .free)
         let cloud = CloudExfiltrator()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return try shownOnScreen(HomeView()
             .environmentObject(engine).environmentObject(settings).environmentObject(cloud)
-            .environmentObject(store).environmentObject(entitlements)).shown
+            .environmentObject(store)).shown
     }
 }

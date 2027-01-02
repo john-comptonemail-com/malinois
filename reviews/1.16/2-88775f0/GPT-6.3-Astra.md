@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # GPT-6 (Codex) · Reasoning effort high (self-assessed, configured level unavailable)
 
 **READY for the Malinois 1.16 build 96 TestFlight archive from 88775f0.** I found no everyday regression or High finding in this round. The change prevents the false loss when a download has already joined its record. I would clarify Watch permission before publication and include the reverse ordering in the owner's checks. That ordering could still leave a permanent loss mark beside a restored photo. I found no evidence that the new code deletes a capture.

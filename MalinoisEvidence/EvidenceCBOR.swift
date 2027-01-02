@@ -5,13 +5,13 @@
 //  The CBOR (RFC 8949) that Apple's App Attest writes: a key's attestation, each signature (an "assertion"), the key
 //  inside an attestation, and Apple's extensions. Only the subset App Attest uses is read, and strictly: definite lengths
 //  only, no floating-point values or tags, no repeated map key, bounded depth, and nothing after the value. Shared by the
-//  app and the Mac verifier (BACKLOG item 90).
+//  app and the Mac verifier.
 //
 
 import Foundation
 
 /// A CBOR value.
-indirect enum EvidenceCBOR: Equatable, Sendable {
+indirect enum EvidenceCBOR: Hashable, Sendable {
     case unsigned(UInt64)
     /// The value -1 - n.
     case negative(UInt64)
@@ -23,7 +23,7 @@ indirect enum EvidenceCBOR: Equatable, Sendable {
     case simple(UInt8)
 
     /// One entry of a map, in its place.
-    struct Pair: Equatable, Sendable {
+    struct Pair: Hashable, Sendable {
         let key: EvidenceCBOR
         let value: EvidenceCBOR
     }
@@ -133,9 +133,11 @@ indirect enum EvidenceCBOR: Equatable, Sendable {
             case 5:
                 let count = try container(info, depth: depth)
                 var pairs: [Pair] = []
+                // Looked up, not compared with each before it: a map made to hold very many entries is read once through.
+                var keys = Set<EvidenceCBOR>()
                 for _ in 0..<count {
                     let key = try item(depth: depth + 1)
-                    guard !pairs.contains(where: { $0.key == key }) else { throw EvidenceProblem.unreadable("a repeated CBOR map key") }
+                    guard keys.insert(key).inserted else { throw EvidenceProblem.unreadable("a repeated CBOR map key") }
                     pairs.append(Pair(key: key, value: try item(depth: depth + 1)))
                 }
                 return .map(pairs)

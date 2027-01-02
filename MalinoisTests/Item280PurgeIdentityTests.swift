@@ -408,7 +408,7 @@ final class Item280PurgeIdentityTests: XCTestCase {
             })
         let log = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: log, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         addTeardownBlock { @MainActor in log.drainIOForTesting() }
         return Rig(cloud: cloud, store: log, engine: engine, icloud: icloud)

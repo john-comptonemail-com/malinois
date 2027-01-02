@@ -3,6 +3,9 @@
 - **Status:** accepted
 - **Amended by ADR 0109** (1.15, BACKLOG items 242 and 265): decision 1's "audit rows excluded" no longer covers
   the wrong-PIN status entries that the pads but the armed screen's write: they count as new.
+- **Decision 4 changed by ADR 0140** (1.18, BACKLOG 290): where the log has entries and nothing says what was read, nothing counts as seen. A log first read as
+  empty still owes a restore, whose older records count as seen.
+- **Decision 3 changed by ADR 0149** (1.18, BACKLOG 290): the close marks nothing. What comes while the log is open is seen at a touch of its list.
 - **Date:** 2026-09-28
 
 ## Context
@@ -29,6 +32,9 @@ and then, on two ways of remembering "seen", "remember what I've seen" (2026-09-
    do not acknowledge records, since they can run after navigation has returned to Home.
    Redundant closes and cancelled PIN prompts leave unread events untouched. A cloud pull
    completing after closure does not acknowledge its arrivals; they remain new.
+   **Amended 2026-12-30** (1.18; the developer, 2026-12-29): with one exception. Where the log closes by itself after its minute (ADR 0149) and no finger has
+   come down on Malinois since it opened, nobody has read it: its entries are new again, and Home says again what it said of a log set aside and of a journal
+   that couldn't be read in full. The opening itself stays noted.
 4. **What the log already held is seen, and so is what a restore brings from before the
    install.** The first time the log can be read with the feature (an update from 1.3.x; a locked
    launch waits for the unlock), its history is adopted as seen. When that first read finds the

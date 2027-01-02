@@ -22,10 +22,6 @@ import XCTest
 @MainActor
 final class Item276ScreensWordsTests: XCTestCase {
 
-    /// What the other devices need (BACKLOG 286's mythos-2; the owner, 2026-12-20: "Approve as written"): the first run's step and
-    /// the trial welcome say "there too" after their own Verify.
-    private static let otherDevicesThereToo = "On an iPhone or iPad, install Malinois, set a PIN, verify iCloud access "
-        + "there too and allow notifications; on an Apple Watch, open it once."
     private static let otherDevicesCaption = "Another iPhone or iPad gets these alerts once Malinois on it has a PIN, "
         + "verified iCloud access and notifications allowed."
     private static let interrupted = "An armed session was interrupted: Malinois stopped or the iPhone restarted while armed. "
@@ -45,17 +41,14 @@ final class Item276ScreensWordsTests: XCTestCase {
         super.tearDown()
     }
 
-    // MARK: - mythos-1: what the other device needs, in three places
+    // MARK: - What the other device needs, in two places
 
-    /// The first run's iCloud step, the trial welcome's row and Settings' caption under Cross-device
-    /// alerts, in the approved words: since build 96 another iPhone or iPad needs a PIN and iCloud access verified there,
-    /// as only then does Malinois ask it for notifications (BACKLOG 286's mythos-2). Red: "open it once" was all they said.
-    func testTheThreePlacesSayWhatTheOtherDeviceNeeds() {
+    /// The first run's iCloud step and Settings' caption under Cross-device alerts, in the approved words: another iPhone or iPad
+    /// needs a PIN and iCloud access verified there, as only then does Malinois ask it for notifications.
+    func testTheTwoPlacesSayWhatTheOtherDeviceNeeds() {
         XCTAssertTrue(FirstRunVerification.text.hasSuffix(" For the alerts on your other devices: on an iPhone or iPad, "
             + "install Malinois, set a PIN, verify iCloud access there too and allow notifications; on an Apple Watch, open "
             + "it once."), FirstRunVerification.text)
-        XCTAssertEqual(TrialWelcomeView.proRows[1].2, "Once you verify iCloud access, your other devices get a tamper alert "
-            + "through iCloud when they can be reached. " + Self.otherDevicesThereToo)
         XCTAssertTrue(SettingsView.alertsCaption.hasSuffix(" until its own switch is off. " + Self.otherDevicesCaption
             + " An Apple Watch gets these alerts after Malinois has been opened on it once."), SettingsView.alertsCaption)
     }
@@ -79,50 +72,47 @@ final class Item276ScreensWordsTests: XCTestCase {
 
     // MARK: - mythos-12: Home's line after an interrupted armed session
 
-    /// A launch after an armed session was killed: the engine on the defaults a kill leaves, the Pro check not yet
-    /// answered (the owed re-arm waits for it), Require Guided Access off.
-    private func launchAfterAKill() -> (MonitoringEngine, ProEntitlements) {
+    /// A launch after an armed session was killed: the engine on the defaults a kill leaves, its start's own step
+    /// held (the owed re-arm waits for it), Require Guided Access off.
+    private func launchAfterAKill() -> MonitoringEngine {
         UserDefaults.standard.set(0.5, forKey: MonitoringEngine.armedMarkerKey)   // the armed session's marker, left behind
         UserDefaults.standard.set(Date().timeIntervalSince1970 - 600, forKey: "com.malinois.recovery.lastAt")   // no loop
         return launch()
     }
 
     /// The next launch after the one that recovered, as a plain launch: its owed re-arm ran meanwhile, in the app.
-    private func relaunch() -> (MonitoringEngine, ProEntitlements) {
+    private func relaunch() -> MonitoringEngine {
         UserDefaults.standard.removeObject(forKey: MonitoringEngine.pendingReArmKey)
         return launch()
     }
 
-    /// An engine launched on fresh settings, the Pro check not yet answered.
-    private func launch() -> (MonitoringEngine, ProEntitlements) {
+    /// An engine launched on fresh settings, its start's own step held.
+    private func launch() -> MonitoringEngine {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.requireGuidedAccess = false
         settings.enabledSensors = [.touch, .motion]
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(),
-                                                          cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
-        return (engine, entitlements)
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: EventStore(),
+                                                              cloud: CloudExfiltrator(), camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming))
+        return engine
     }
 
-    private func home(_ engine: MonitoringEngine, _ entitlements: ProEntitlements) -> some View {
+    private func home(_ engine: MonitoringEngine) -> some View {
         HomeView()
             .environmentObject(engine)
             .environmentObject(engine.settings)
             .environmentObject(engine.cloud)
             .environmentObject(engine.eventStore)
-            .environmentObject(entitlements)
             .environment(\.scenePhase, .active)
     }
 
     /// Home says it in the approved words. Red: "Recovered an interrupted armed session - re-syncing any pending
     /// evidence.".
     func testHomeSaysAnArmedSessionWasInterruptedInTheApprovedWords() throws {
-        let (engine, entitlements) = launchAfterAKill()
+        let engine = launchAfterAKill()
         XCTAssertTrue(engine.recoveredInterruptedSession, "the recovery ran")
-        let shown = try shownOnScreen(home(engine, entitlements)).shown
+        let shown = try shownOnScreen(home(engine)).shown
         XCTAssertTrue(shown.contains(Self.interrupted), "\(shown)")
         XCTAssertFalse(shown.contains { $0.hasPrefix("Recovered an interrupted armed session") }, "\(shown)")
     }
@@ -130,21 +120,21 @@ final class Item276ScreensWordsTests: XCTestCase {
     /// The automatic re-arm that follows leaves the line: the owner who comes back and disarms sees it. Red: the re-arm
     /// cleared it.
     func testTheAutomaticReArmLeavesTheLine() throws {
-        let (engine, entitlements) = launchAfterAKill()
-        entitlements.resolveForTesting(as: .trial)
+        let engine = launchAfterAKill()
+        engine.letTheStartsStepGoForTesting()
         XCTAssertTrue(Item265ArmingRig.pump(until: { engine.state == .arming }, timeout: 5), "the owed re-arm counts down")
         XCTAssertTrue(engine.armWasAutoRecovered, "the automatic re-arm")
         XCTAssertTrue(engine.recoveredInterruptedSession, "the line stays through the automatic re-arm")
         engine.disarm()
-        let shown = try shownOnScreen(home(engine, entitlements)).shown
+        let shown = try shownOnScreen(home(engine)).shown
         XCTAssertTrue(shown.contains(Self.interrupted), "on Home after the disarm: \(shown)")
     }
 
     /// A relaunch shows it again, once the settings have loaded. Red: gone with the process.
     func testTheLineOutlivesARelaunch() {
         _ = launchAfterAKill()
-        let (relaunched, entitlements) = relaunch()
-        entitlements.resolveForTesting(as: .trial)
+        let relaunched = relaunch()
+        relaunched.letTheStartsStepGoForTesting()
         XCTAssertTrue(Item265ArmingRig.pump(until: { relaunched.recoveredInterruptedSession }, timeout: 3),
                       "shown by the next launch")
     }
@@ -153,14 +143,14 @@ final class Item276ScreensWordsTests: XCTestCase {
     /// arm cleared the line in memory and nothing was saved.
     func testTheOwnersOwnArmTapEndsIt() {
         _ = launchAfterAKill()
-        let (relaunched, entitlements) = relaunch()
-        entitlements.resolveForTesting(as: .trial)
+        let relaunched = relaunch()
+        relaunched.letTheStartsStepGoForTesting()
         Item265ArmingRig.pump(until: { relaunched.recoveredInterruptedSession }, timeout: 3)
         relaunched.beginArming()
         XCTAssertFalse(relaunched.recoveredInterruptedSession, "gone at the owner's ARM tap")
         relaunched.cancelArming()
-        let (again, againPro) = relaunch()
-        againPro.resolveForTesting(as: .trial)
+        let again = relaunch()
+        again.letTheStartsStepGoForTesting()
         Item265ArmingRig.pump(until: { false }, timeout: 0.5)
         XCTAssertFalse(again.recoveredInterruptedSession, "and at the next launch")
     }
@@ -203,7 +193,6 @@ final class Item276ScreensWordsTests: XCTestCase {
     private func arming(_ phone: Item265Phone) -> some View {
         ArmingView()
             .environmentObject(phone.engine)
-            .environmentObject(phone.entitlements)
             .environmentObject(phone.settings)
     }
 
@@ -253,17 +242,14 @@ final class Item276ScreensWordsTests: XCTestCase {
         phone.engine.cancelArming()
     }
 
-    /// The rule: only on Pro with backup on, in a build with iCloud, while the checks are out. Red: never.
+    /// The rule: only with backup on, in a build with iCloud, while the checks are out. Red: never.
     func testTheCheckingLinesRule() {
         var input = ArmCheck.Input()
         input.iCloudChecking = true
-        XCTAssertTrue(ArmCheck.showsICloudChecking(input), "Pro, backup on, checks out")
+        XCTAssertTrue(ArmCheck.showsICloudChecking(input), "backup on, checks out")
         var off = input
         off.backupOn = false
         XCTAssertFalse(ArmCheck.showsICloudChecking(off), "backup off")
-        var free = input
-        free.pro = false
-        XCTAssertFalse(ArmCheck.showsICloudChecking(free), "the free tier")
         var noICloud = input
         noICloud.cloudUnavailable = true
         XCTAssertFalse(ArmCheck.showsICloudChecking(noICloud), "a build with no iCloud")
@@ -272,8 +258,8 @@ final class Item276ScreensWordsTests: XCTestCase {
 
     /// The automatic re-arm, which checks nothing, never says it. A guard.
     func testTheAutomaticReArmNeverSaysCheckingICloud() {
-        let (engine, entitlements) = launchAfterAKill()
-        entitlements.resolveForTesting(as: .trial)
+        let engine = launchAfterAKill()
+        engine.letTheStartsStepGoForTesting()
         XCTAssertTrue(Item265ArmingRig.pump(until: { engine.state == .arming }, timeout: 5), "the owed re-arm counts down")
         XCTAssertFalse(engine.armCheckInput.iCloudChecking)
         engine.disarm()
@@ -305,7 +291,7 @@ final class Item276ScreensWordsTests: XCTestCase {
         phone.engine.beginArming()
         defer { phone.engine.cancelArming() }
         let shown = try await shownOnScreen(ArmingView().environmentObject(phone.engine)
-            .environmentObject(phone.entitlements).environmentObject(phone.settings),
+            .environmentObject(phone.settings),
                                             until: { $0.contains(Self.lowBattery) }).shown
         XCTAssertFalse(shown.contains(ArmCheck.nothingToFix), "\(shown)")
     }

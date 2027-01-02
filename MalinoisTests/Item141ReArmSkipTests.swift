@@ -24,7 +24,6 @@ final class Item141ReArmSkipTests: XCTestCase {
         let engine: MonitoringEngine
         let settings: AppSettings
         let store: EventStore
-        let entitlements: ProEntitlements
     }
 
     override func setUp() {
@@ -101,7 +100,7 @@ final class Item141ReArmSkipTests: XCTestCase {
         let record = CloudExfiltrator.makeStateRecord(event, kind: "reArmSkipped", deviceName: "iPhone Air")
         XCTAssertEqual(CloudExfiltrator.stateEvent(from: record)?.stateChange, "reArmSkipped")
         XCTAssertFalse(CloudExfiltrator.disarmSignalWanted(kind: "reArmSkipped"), "no disarm alert through iCloud")
-        XCTAssertTrue(WatchAlertRelay.alerts(for: [event], alertsOn: true, proActive: true).isEmpty, "nothing to the watch")
+        XCTAssertTrue(WatchAlertRelay.alerts(for: [event], alertsOn: true).isEmpty, "nothing to the watch")
         XCTAssertEqual(EventRow.placeholderIcon(for: "reArmSkipped"), "exclamationmark.arrow.triangle.2.circlepath",
                        "Home's notice's own symbol")
     }
@@ -113,18 +112,16 @@ final class Item141ReArmSkipTests: XCTestCase {
         UserDefaults.standard.set(Date().timeIntervalSince1970 - seconds, forKey: Self.lastAttemptKey)
     }
 
-    /// A launch with a re-arm owed: the recovery runs once the Pro check has resolved, as on the phone.
+    /// A launch with a re-arm owed: the recovery runs in the start's own step, as on the phone.
     private func launch() -> Rig {
-        let entitlements = ProEntitlements.unresolvedForTesting()
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         let store = EventStore()
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
-                                                          cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
-        entitlements.resolveForTesting(as: .trial)
-        return Rig(engine: engine, settings: settings, store: store, entitlements: entitlements)
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: store,
+                                                              cloud: CloudExfiltrator(), camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming))
+        engine.letTheStartsStepGoForTesting()
+        return Rig(engine: engine, settings: settings, store: store)
     }
 
     /// What the real Home shows.
@@ -133,8 +130,7 @@ final class Item141ReArmSkipTests: XCTestCase {
             .environmentObject(rig.engine)
             .environmentObject(rig.settings)
             .environmentObject(CloudExfiltrator())
-            .environmentObject(rig.store)
-            .environmentObject(rig.entitlements)).shown
+            .environmentObject(rig.store)).shown
     }
 
     @discardableResult
@@ -148,8 +144,8 @@ final class Item141ReArmSkipTests: XCTestCase {
 // MARK: - Recovery marker handoffs (item 175, codex-4)
 
 /// Observe the real launch/foreground transition immediately after each predecessor is retired.
-/// Launch starts locked so the observer is installed before recovery runs; unresolved entitlements
-/// keep the first handoff owed until a test explicitly permits the countdown.
+/// Launch starts locked so the observer is installed before recovery runs; the start's own step, held,
+/// keeps the first handoff owed until a test explicitly permits the countdown.
 @MainActor
 final class Item175RecoveryMarkerTests: XCTestCase {
     private let defaults = UserDefaults.standard
@@ -163,7 +159,6 @@ final class Item175RecoveryMarkerTests: XCTestCase {
     private struct Rig {
         let engine: MonitoringEngine
         let store: EventStore
-        let pro: ProEntitlements
     }
 
     override func setUp() {
@@ -172,14 +167,8 @@ final class Item175RecoveryMarkerTests: XCTestCase {
     }
 
     override func tearDown() {
-        let stores = storesForTeardown
-        MainActor.assumeIsolated {
-            TestIsolation.letQueuedWorkLand()
-            TestIsolation.disarmTrackedEngines()
-            stores.forEach { $0.drainIOForTesting() }
-        }
+        TestIsolation.tearDown(draining: storesForTeardown)
         storesForTeardown.removeAll()
-        TestIsolation.tearDown()
         for folder in snapshotFolders { try? FileManager.default.removeItem(at: folder) }
         snapshotFolders.removeAll()
         super.tearDown()
@@ -190,14 +179,13 @@ final class Item175RecoveryMarkerTests: XCTestCase {
         settings.gracePeriodSeconds = 60
         let store = store ?? EventStore()
         storesForTeardown.append(store)
-        let pro = ProEntitlements.unresolvedForTesting()
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: pro,
-                                                          timing: EngineCharacterizationTests.fastTiming,
-                                                          protectedDataAvailable: { false }))
-        return Rig(engine: engine, store: store, pro: pro)
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
+                                                              camera: FakeCamera(),
+                                                              timing: EngineCharacterizationTests.fastTiming,
+                                                              protectedDataAvailable: { false }))
+        return Rig(engine: engine, store: store)
     }
 
     func testArmedMarkerRetiresAfterTheInterruptionAndOwedReArm() {
@@ -214,7 +202,7 @@ final class Item175RecoveryMarkerTests: XCTestCase {
         defer { rig.engine.recoveryMarkerRetiredForTesting = nil }
         rig.engine.handleScenePhase(true)
         XCTAssertTrue(sawRetirement)
-        XCTAssertEqual(rig.engine.state, .disarmed, "The unresolved Pro check keeps recovery owed.")
+        XCTAssertEqual(rig.engine.state, .disarmed, "The start's own step has not run, which keeps recovery owed.")
     }
 
     func testInterruptedRecoveryRetiresAfterItsInterruptionAndOwedReArm() {
@@ -245,7 +233,7 @@ final class Item175RecoveryMarkerTests: XCTestCase {
             XCTAssertTrue(self.defaults.bool(forKey: MonitoringEngine.recoveryInProgressKey))
         }
         defer { rig.engine.recoveryMarkerRetiredForTesting = nil }
-        rig.pro.resolveForTesting(as: .free)
+        rig.engine.letTheStartsStepGoForTesting()
         rig.engine.handleScenePhase(true)
         XCTAssertTrue(sawRetirement)
         XCTAssertEqual(rig.engine.state, .arming)
@@ -263,7 +251,7 @@ final class Item175RecoveryMarkerTests: XCTestCase {
             XCTAssertTrue(rig.store.events.contains { $0.stateChange == "reArmSkipped" })
         }
         defer { rig.engine.recoveryMarkerRetiredForTesting = nil }
-        rig.pro.resolveForTesting(as: .free)
+        rig.engine.letTheStartsStepGoForTesting()
         rig.engine.handleScenePhase(true)
         XCTAssertTrue(sawRetirement)
         XCTAssertEqual(rig.engine.state, .disarmed)
@@ -303,7 +291,7 @@ final class Item175RecoveryMarkerTests: XCTestCase {
         defaults.set(true, forKey: MonitoringEngine.pendingReArmKey)
         let rig = launch()
         MonitoringEngine.recoveryPendingForTesting = true
-        rig.pro.resolveForTesting(as: .free)
+        rig.engine.letTheStartsStepGoForTesting()
         var retired: [String] = []
         rig.engine.recoveryMarkerRetiredForTesting = { retired.append($0) }
         defer { rig.engine.recoveryMarkerRetiredForTesting = nil }
@@ -330,7 +318,7 @@ final class Item175RecoveryMarkerTests: XCTestCase {
         XCTAssertTrue(settings.awaitingUnlock)
         defaults.set(true, forKey: MonitoringEngine.pendingReArmKey)
         let rig = launch(settings: settings)
-        rig.pro.resolveForTesting(as: .free)
+        rig.engine.letTheStartsStepGoForTesting()
         var retired: [String] = []
         rig.engine.recoveryMarkerRetiredForTesting = { retired.append($0) }
         defer { rig.engine.recoveryMarkerRetiredForTesting = nil }
@@ -380,7 +368,7 @@ final class Item175RecoveryMarkerTests: XCTestCase {
         relaunched.engine.handleScenePhase(true)
         XCTAssertEqual(relaunched.store.events.filter { $0.interrupted == true }.count, 1)
         XCTAssertTrue(defaults.bool(forKey: MonitoringEngine.pendingReArmKey), "A kill at retirement cannot lose the owed recovery.")
-        relaunched.pro.resolveForTesting(as: .free)
+        relaunched.engine.letTheStartsStepGoForTesting()
         relaunched.engine.handleScenePhase(true)
         XCTAssertEqual(relaunched.engine.state, .arming)
     }

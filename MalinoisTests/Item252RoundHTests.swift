@@ -56,21 +56,21 @@ final class Item252RoundHTests: XCTestCase {
 
     // MARK: - ADR 0097: a record written while the backup switch cannot be read stays (red at the red commit)
 
-    /// The armed app was killed, Malinois was started before the first unlock, and it comes on screen with the settings
-    /// still unread, so the recovery writes its record with the switch not known. The record is marked to stay and
+    /// Malinois was started before the first unlock, and it comes on screen with the settings still unread, and a record is
+    /// written with the switch not known. (Until 1.18 a start's record of an interruption was one; that waits for the
+    /// settings now, ADR 0139.) The record is marked to stay and
     /// registered to no account at its writing, and it is never sent, though the settings then read backup on; a record
     /// made after that, the control, is sent by the same sweep. At the red commit it was marked as waiting, tied to the
     /// account, and sent once the settings read on.
     func testARecordWrittenBeforeTheSettingsAreReadStaysOnThePhoneThoughBackupReadsOn() async throws {
         let enrollment = try await verifiedEnrollment()
-        UserDefaults.standard.set(0.5, forKey: MonitoringEngine.armedMarkerKey)   // an armed session the process died out of
         let rig = try sealedLaunch(backup: true, enrollment: enrollment)
         let offered = Offered()
         rig.engine.sweepUploadForTesting = { event in offered.add(event.id); return (.synced, nil) }
         defer { rig.engine.sweepUploadForTesting = nil }
         rig.engine.handleScenePhase(true)   // on screen, the settings still unread
         XCTAssertTrue(rig.settings.awaitingUnlock, "the settings still wait")
-        let written = try XCTUnwrap(rig.store.events.first { $0.interrupted == true }, "the recovery wrote its record at once")
+        let written = rig.engine.logStateChange("pinChanged")
         XCTAssertEqual(written.keptLocal, true, "marked to stay at its writing: nothing said backup was on")
         XCTAssertNil(written.backupUndecided, "and nothing is left to decide")
         XCTAssertTrue(enrollment.holdsForGood(written), "registered to no account at its writing")
@@ -94,14 +94,13 @@ final class Item252RoundHTests: XCTestCase {
     /// read.
     func testTheSameRecordWithBackupSavedOffIsMarkedToStayBeforeTheSettingsAreRead() async throws {
         let enrollment = try await verifiedEnrollment()
-        UserDefaults.standard.set(0.5, forKey: MonitoringEngine.armedMarkerKey)
         let rig = try sealedLaunch(backup: false, enrollment: enrollment)
         let offered = Offered()
         rig.engine.sweepUploadForTesting = { event in offered.add(event.id); return (.synced, nil) }
         defer { rig.engine.sweepUploadForTesting = nil }
         rig.engine.handleScenePhase(true)
         XCTAssertTrue(rig.settings.awaitingUnlock, "the settings still wait")
-        let written = try XCTUnwrap(rig.store.events.first { $0.interrupted == true }, "the recovery wrote its record at once")
+        let written = rig.engine.logStateChange("pinChanged")
         XCTAssertEqual(written.keptLocal, true, "marked to stay at its writing")
         XCTAssertTrue(enrollment.holdsForGood(written), "registered to no account at its writing")
         try theKeysArrive(rig)
@@ -112,18 +111,20 @@ final class Item252RoundHTests: XCTestCase {
         XCTAssertFalse(offered.contains(written.id), "never sent, even once backup is on")
     }
 
-    /// The launch's own recovery, running at once while the settings wait (a canary that cannot be read on a phone
-    /// UIKit calls unlocked): its record is marked to stay and registered to no account at its writing. At the red
-    /// commit it waited for a decision.
-    func testTheLaunchsOwnRecoveryWritingBeforeTheSettingsAreReadIsMarkedToStayAtOnce() async throws {
+    /// The launch's own recovery while the settings wait (a canary that cannot be read on a phone UIKit calls unlocked): since 1.18 it waits for them too and takes
+    /// nothing away (ADR 0139), so its record goes where backup's switch says. Until then it was written at once, and stayed on this iPhone for good.
+    func testTheLaunchsOwnRecoveryWaitsForTheSettingsAndItsRecordFollowsTheSwitch() async throws {
         let enrollment = try await verifiedEnrollment()
         UserDefaults.standard.set(0.5, forKey: MonitoringEngine.armedMarkerKey)
         let rig = try sealedLaunch(backup: true, enrollment: enrollment, enginesPhoneUnlocked: true)
         XCTAssertTrue(rig.settings.awaitingUnlock, "the settings wait")
-        let written = try XCTUnwrap(rig.store.events.first { $0.interrupted == true }, "the launch's recovery ran at once")
-        XCTAssertEqual(written.keptLocal, true, "marked to stay at its writing")
-        XCTAssertNil(written.backupUndecided, "nothing is left to decide")
-        XCTAssertTrue(enrollment.holdsForGood(written), "registered to no account at its writing")
+        XCTAssertFalse(rig.store.events.contains { $0.interrupted == true }, "nothing is told yet")
+        XCTAssertNotNil(UserDefaults.standard.object(forKey: MonitoringEngine.armedMarkerKey), "nor taken away")
+        try theKeysArrive(rig)
+        rig.settings.resolveIfReadable()
+        let written = try XCTUnwrap(rig.store.events.first { $0.interrupted == true }, "told once they are read")
+        XCTAssertNotEqual(written.keptLocal, true, "backup is on")
+        XCTAssertFalse(enrollment.holdsForGood(written))
     }
 
     /// A writer's own copy of such a record has the store's mark since round i: the store hands back the record as it
@@ -219,7 +220,6 @@ final class Item252RoundHTests: XCTestCase {
         XCTAssertTrue(store.isWaitingForUnlock, "the log waits")
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming,
                                                           protectedDataAvailable: { phone.unlocked }))
         XCTAssertTrue(engine.setCloudBackup(true), "nothing waits for the log's reading")
@@ -273,7 +273,6 @@ final class Item252RoundHTests: XCTestCase {
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming, protectedDataAvailable: { true }))
         let read = try XCTUnwrap(store.events.first { $0.id == left.id }, "brought back by the journal")
         XCTAssertEqual(read.keptLocal, true, "read as a record that stays")
@@ -589,7 +588,7 @@ final class Item252RoundHTests: XCTestCase {
     private func verifiedEnrollment() async throws -> CloudEnrollment {
         let enrollment = CloudEnrollment(file: Self.enrollmentFile(), authenticate: { _ in true })
         let verified = await enrollment.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return enrollment
     }
 
@@ -598,13 +597,12 @@ final class Item252RoundHTests: XCTestCase {
         let file = Self.enrollmentFile()
         let first = CloudEnrollment(file: file, authenticate: { _ in true })
         let verified = await first.enroll(account: "owner", resolve: { "owner" })
-        try XCTSkipUnless(verified, "the enrollment could not be written")
+        XCTAssertTrue(verified, "the enrollment could not be written")
         return file
     }
 
     /// A launch whose settings (backup as given) cannot be read yet, so they wait; the event log can be read. UIKit
-    /// says locked to the settings. To the engine it says locked too, so the launch's recovery waits, unless
-    /// `enginesPhoneUnlocked`: then the launch's own recovery runs at once.
+    /// says locked to the settings. To the engine it says locked too, unless `enginesPhoneUnlocked`. The launch's recovery waits for the settings in either case.
     private func sealedLaunch(backup: Bool, enrollment: CloudEnrollment, enginesPhoneUnlocked: Bool = false) throws -> Rig {
         let owner = AppSettings(alarm: true)
         owner.cloudBackup = backup
@@ -624,12 +622,11 @@ final class Item252RoundHTests: XCTestCase {
         cloud.accountIdentityForTesting = { "owner" }   // iCloud names the verified account
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming,
                                                           protectedDataAvailable: { phone.unlocked }))
         engine.simulateConnectivityForTesting(online: true)
         engine.requiresCloudLeaseForTesting = true   // the sweep takes the real lease, and its check of each binding
-        XCTAssertEqual(engine.launchRecoveryWaiting, !enginesPhoneUnlocked, "the launch's recovery waits, or ran")
+        XCTAssertTrue(engine.launchRecoveryWaiting, "the launch's recovery waits for the settings")
         return Rig(engine: engine, store: store, settings: settings, cloud: cloud, phone: phone)
     }
 
@@ -652,7 +649,6 @@ final class Item252RoundHTests: XCTestCase {
         cloud.accountIdentityForTesting = { "owner" }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: Self.sweepTiming, protectedDataAvailable: { true }))
         engine.simulateConnectivityForTesting(online: true)
         engine.simulateGuidedAccessForTesting(on: false)
@@ -661,7 +657,7 @@ final class Item252RoundHTests: XCTestCase {
         return (engine, settings, store, offered)
     }
 
-    /// An engine of its own on the free tier, its settings read, the phone unlocked, and its camera.
+    /// An engine of its own, its settings read, the phone unlocked, and its camera.
     private func plainRig() -> (engine: MonitoringEngine, store: EventStore, camera: FakeCamera) {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
@@ -673,7 +669,6 @@ final class Item252RoundHTests: XCTestCase {
         let camera = FakeCamera()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: camera,
-                                                          entitlements: ProEntitlements(resolvedAs: .free),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           protectedDataAvailable: { true }))
         engine.simulateGuidedAccessForTesting(on: false)

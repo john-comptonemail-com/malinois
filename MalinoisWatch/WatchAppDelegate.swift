@@ -2,7 +2,7 @@
 //  WatchAppDelegate.swift
 //  MalinoisWatch
 //
-//  Registers the watch for the Malinois alert pushes (item 57, ADR 0042). The watch registers its
+//  Registers the watch for the Malinois alert pushes (ADR 0042). The watch registers its
 //  own device token, so an alert reaches the wrist over the watch's own connection, also when the
 //  armed iPhone is the watch's own: an armed iPhone stays in the foreground and never forwards its
 //  notifications to its watch. The push carries the alert's fixed text; nothing is fetched. The alerts
@@ -33,8 +33,8 @@ final class WatchAlertState: ObservableObject {
 @MainActor
 final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCenterDelegate, WCSessionDelegate {
     let state = WatchAlertState()
-    /// An error's domain and code, safe to log publicly; the description is logged privately (R1-L3,
-    /// as the iPhone app's `Log.ref`).
+    /// An error's domain and code, safe to log publicly; the description is logged privately
+    /// (as the iPhone app's `Log.ref`).
     nonisolated static func reference(_ error: Error) -> String {
         let nsError = error as NSError
         return "\(nsError.domain)#\(nsError.code)"
@@ -46,10 +46,10 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
     nonisolated static let lastAlertSourceKey = "com.malinois.watch.lastAlertSource"
     private let log = Logger(subsystem: "com.johncompton.Malinois.watchkitapp", category: "alerts")
     /// Background wakes for the iPhone link, held until the delivered alerts are handled, and given
-    /// back at the app's own deadline at the latest, well inside watchOS's 15 seconds (item 212).
+    /// back at the app's own deadline at the latest, well inside watchOS's 15 seconds.
     private lazy var linkWakes = Self.makeLinkWakes()
 
-    /// The wakes' keeper (item 212): a wake given back is completed without a snapshot, and a
+    /// The wakes' keeper: a wake given back is completed without a snapshot, and a
     /// deadline is a task sleeping on the main actor.
     private static func makeLinkWakes() -> WatchLinkWakes<WKWatchConnectivityRefreshBackgroundTask> {
         WatchLinkWakes<WKWatchConnectivityRefreshBackgroundTask>(
@@ -70,19 +70,19 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         delivered: { await WatchAppDelegate.deliveredAlerts() },
         remove: { UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: $0) })
     /// Set when the link's activation completes without activating; a held wake then ends, since
-    /// nothing more can arrive (the 1.6 review's finding 6). Cleared at each new activation.
+    /// nothing more can arrive. Cleared at each new activation.
     private var activationFailed = false
     /// Relayed alerts the link has handed over but the app has not yet handled (posted on their own or
     /// in the summary, or passed over as already shown). The link reports nothing pending as soon as it
-    /// has handed an alert over, so a wake is held until this is zero too (TestFlight 1.6 (60), Test 3:
-    /// a wake ended in between could lose the alert).
+    /// has handed an alert over, so a wake is held until this is zero too
+    /// (a wake ended in between could lose the alert).
     private let alertsInFlight = OSAllocatedUnfairLock(initialState: 0)
 
     func applicationDidFinishLaunching() {
         UNUserNotificationCenter.current().delegate = self
         // Registration needs no permission; showing an alert does, asked for when the app opens.
         WKApplication.shared().registerForRemoteNotifications()
-        handOwedAlerts()   // before the link can hand new ones over (BACKLOG 219)
+        handOwedAlerts()   // before the link can hand new ones over
         activateLink()
     }
 
@@ -105,9 +105,9 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
                 heldALinkWake = true
                 activateLink()
                 // Out of time: give the wake back rather than be ended by watchOS, which can cost
-                // the app its background deliveries; an alert not yet posted is lost either way
-                // (the 1.6 review's finding 6). The deadline `linkWakes` sets comes first: on 1.8.2
-                // (79) watchOS ended the app at 15 seconds with a wake still held (item 212).
+                // the app its background deliveries; an alert not yet posted stays owed either way.
+                // The deadline `linkWakes` sets comes first: on 1.8.2
+                // (79) watchOS ended the app at 15 seconds with a wake still held.
                 linkTask.expirationHandler = { [weak self] in
                     Task { @MainActor in self?.linkWakes.giveBack(linkTask) }
                 }
@@ -116,12 +116,12 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
                 task.setTaskCompletedWithSnapshot(false)
             }
         }
-        // The alerts an earlier run was handed and did not handle, before the wake can end (BACKLOG 219).
+        // The alerts an earlier run was handed and did not handle, before the wake can end.
         if heldALinkWake { handOwedAlerts() }
         finishLinkTasksIfDone()
     }
 
-    /// Hands the owed alerts to the inbox (BACKLOG 219, `WatchRelayOwed`): at launch, and at each wake for the link. Each
+    /// Hands the owed alerts to the inbox (`WatchRelayOwed`): at launch, and at each wake for the link. Each
     /// is counted in flight until handled, so a wake is held for them as for new ones, and given back at its deadline as
     /// now; one the wake's end cuts off again stays owed for the next run.
     private func handOwedAlerts() {
@@ -147,8 +147,7 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
     }
 
     /// Hands a relayed alert to the inbox, which shows it on the wrist with its time, joins it to the
-    /// summary, or knows it already (ADR 0051). Recorded for the screen only once something was posted
-    /// (item 108, CE-03).
+    /// summary, or knows it already (ADR 0051). Recorded for the screen only once something was posted.
     private func showRelayed(_ message: WatchAlertMessage) async {
         if await relayInbox.receive(message) { recordAlert(source: .iPhoneLink) }
     }
@@ -162,7 +161,7 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
             await relayInbox.reconcile()   // iCloud's copies of alerts already shown (ADR 0052)
             await refreshLastAlert()
             await requestNotificationPermission()
-            if state.notifications == .allowed { handOwedAlerts() }   // refused while off, owed again (item 243's gpt6-astra-4)
+            if state.notifications == .allowed { handOwedAlerts() }   // refused while off, owed again
             await refreshCloud()
         }
     }
@@ -200,9 +199,14 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
     /// older than the alert already recorded changes nothing.
     private func refreshLastAlert() async {
         let delivered = await UNUserNotificationCenter.current().deliveredNotifications()
-        guard let newest = delivered.max(by: { $0.date < $1.date }),
-              newest.date > (state.lastAlert ?? .distantPast) else { return }
-        recordAlert(at: newest.date, source: WatchAlertStatus.source(ofNotification: newest.request.identifier))
+        guard let newest = delivered.max(by: { $0.date < $1.date }) else { return }
+        recordAlertIfNewer(at: newest.date, source: WatchAlertStatus.source(ofNotification: newest.request.identifier))
+    }
+
+    /// The last alert is the one delivered last, not the one looked at last.
+    private func recordAlertIfNewer(at date: Date, source: WatchAlertStatus.AlertSource) {
+        guard WatchAlertStatus.isNewer(date, than: state.lastAlert) else { return }
+        recordAlert(at: date, source: source)
     }
 
     func didRegisterForRemoteNotifications(withDeviceToken deviceToken: Data) {
@@ -229,8 +233,8 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
 
     /// The iCloud account the alerts come through, then the account's subscriptions: the watch's one
     /// server call, which reads no event records and says whether the tamper alert is set up. Each read
-    /// has a deadline (item 180's codex-5), so a stalled one leaves the screen saying it could not check. While
-    /// iOS says the account is temporarily unavailable the listing is not sent (1.16's feature 1).
+    /// has a deadline, so a stalled one leaves the screen saying it could not check. While
+    /// iOS says the account is temporarily unavailable the listing is not sent.
     private func refreshCloud() async {
         cloudRefreshGeneration += 1
         let generation = cloudRefreshGeneration
@@ -243,14 +247,13 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         }, subscriptions: { [log] in
             do {
                 let subscriptions = try await Self.container().privateCloudDatabase.allSubscriptions()
-                let found = subscriptions.contains { $0.subscriptionID == WatchAlertStatus.tamperSubscriptionID }
-                return found ? .found : .missing
+                return WatchCloudCheck.subscriptions(in: Set(subscriptions.map { $0.subscriptionID }))
             } catch {
                 log.error("Subscription check failed: \(Self.reference(error), privacy: .public) \(error, privacy: .private)")
                 return WatchCloudCheck.subscriptions(failedWith: error)
             }
         })
-        // Only the newest check's answer is shown: an older one ending later changes nothing (the end look's c6).
+        // Only the newest check's answer is shown: an older one ending later changes nothing.
         guard generation == cloudRefreshGeneration else { return }
         state.account = checked.account
         state.subscriptions = checked.subscriptions
@@ -283,7 +286,7 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
 
     /// A queued alert from the paired iPhone, delivered in the background or at launch. Written down and counted before
     /// this returns, since the link hands a queued alert over once and reports nothing pending once it has: the count
-    /// holds the wake until the alert is shown, and the list (`WatchRelayOwed`, BACKLOG 219) keeps it owed should the
+    /// holds the wake until the alert is shown, and the list (`WatchRelayOwed`) keeps it owed should the
     /// wake end first, for the next run to show.
     nonisolated func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
         let message = WatchAlertMessage(userInfo: userInfo)
@@ -308,12 +311,12 @@ final class WatchAppDelegate: NSObject, WKApplicationDelegate, UNUserNotificatio
         }
     }
 
-    /// An alert opened from the watch face is recorded too.
+    /// An alert opened from the watch face is recorded too, by the time it was delivered.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
-        let identifier = response.notification.request.identifier
-        Task { @MainActor in self.recordAlert(source: WatchAlertStatus.source(ofNotification: identifier)) }
+        let (identifier, delivered) = (response.notification.request.identifier, response.notification.date)
+        Task { @MainActor in self.recordAlertIfNewer(at: delivered, source: WatchAlertStatus.source(ofNotification: identifier)) }
         completionHandler()
     }
 }

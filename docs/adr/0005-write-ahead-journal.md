@@ -6,6 +6,8 @@
   not ending on a newline cuts a torn last line away, where this record says it writes a newline first; the newline goes
   first only before a whole record lacking one, when the cut cannot be made, or (round g) when the append cannot look
   at the journal's last byte. And the journal is opened only as a plain file: the append follows no link in its place.
+- **Amended 2026-12-27** (1.18, BACKLOG 290): a record whose line could not be written is noted by its number, its line is tried again, and the next start
+  says where the log lacks one (ADR 0140).
 - **Date:** 2026-08-30
 
 ## Context
@@ -69,7 +71,10 @@ Deliberate bounds:
   path. First-hand media attachments now have a separate recovery intent (ADR 0037,
   2026-10-11): a completed file can rejoin its existing event after interruption before
   the filename update. `flush()` still requests persistence rather than acting as a
-  synchronous barrier.
+  synchronous barrier. *(Amended 2026-12-28, accepted by the developer, 2026-12-28; 1.18, BACKLOG 290: a tripwire that joins an event during
+  its photo or clip, or a flood, has no line here either. The log is saved with its name at once, whole
+  (ADR 0147), where it waited for the end of that photo or clip. On an iPhone too full for a save of the log
+  the name is in memory until one gets through; the event itself has its line.)*
 - **Tolerant recovery.** A torn final line — the kill arriving mid-append, the file's
   whole reason to exist — or any garbage line is skipped, never fatal; a checkpoint
   rewrite sheds it, self-healing the file. *(Amended 2026-10-18, 1.7.1, item 129's F1,

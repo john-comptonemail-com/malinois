@@ -51,24 +51,25 @@ final class Item290EmptyLogReinstallTests: XCTestCase {
 
     /// The three phones whose Event Log can be empty, and what it says there with no reinstall to tell.
     private enum Phone: CaseIterable {
-        case onFree, neverVerified, iCloudUnread
+        case iCloudRead, neverVerified, iCloudUnread
 
         @MainActor var words: (title: String, detail: String) {
             switch self {
-            case .onFree:        return (allClearTitle, allClear)
+            case .iCloudRead:        return (allClearTitle, allClear)
             case .neverVerified: return (title, Item290EmptyLogReinstallTests.neverVerified)
             case .iCloudUnread:  return (title, unread)
             }
         }
     }
 
-    /// A phone of that kind, its log empty: without Pro; on Pro and never verified for iCloud; or verified and offline, so that no
-    /// read of this visit can end.
+    /// A phone of that kind, its log empty: verified, with iCloud read to its end on this visit; never verified for iCloud; or verified and
+    /// offline, so that no read of this visit can end.
     private func emptyPhone(_ kind: Phone) async throws -> Item265Phone {
         let phone: Item265Phone
         switch kind {
-        case .onFree:
-            phone = try await Item265Rig.phone(pro: false)
+        case .iCloudRead:
+            phone = try await Item265Rig.phone()
+            phone.engine.cloudFetchForTesting = { _ in ([], true) }
         case .neverVerified:
             let file = try XCTUnwrap(EventStore.rootOverrideForTesting)
                 .appendingPathComponent("grant-" + UUID().uuidString).appendingPathComponent("state.json")
@@ -95,7 +96,7 @@ final class Item290EmptyLogReinstallTests: XCTestCase {
 
     private func log(_ phone: Item265Phone) -> some View {
         NavigationStack { EventLogView() }.environmentObject(phone.store).environmentObject(phone.engine)
-            .environmentObject(phone.cloud).environmentObject(phone.entitlements)
+            .environmentObject(phone.cloud)
     }
 
     /// The Event Log in a window that stays up until it is closed.
@@ -112,17 +113,40 @@ final class Item290EmptyLogReinstallTests: XCTestCase {
     }
 
     /// After a reinstall each empty Event Log says so first, then what it says of iCloud, whole; the all-clear stands nowhere. Red:
-    /// not a word of the reinstall, and without Pro "No tamper events have been recorded."
+    /// not a word of the reinstall, and with iCloud read "No tamper events have been recorded."
     func testAnEmptyEventLogSaysFirstThatMalinoisWasReinstalled() async throws {
         for kind in Phone.allCases {
             let phone = try await emptyPhone(kind)
             reinstall(phone)
-            let words = kind == .onFree ? Self.reinstalled : Self.reinstalled + " " + kind.words.detail
+            let words = kind == .iCloudRead ? Self.reinstalled : Self.reinstalled + " " + kind.words.detail
             let shown = try await shownOnScreen(log(phone), until: { $0.contains(words) }).shown
             XCTAssertTrue(shown.contains(Self.title), "\(kind): \(shown)")
             for untrue in [Self.allClear, Self.allClearTitle] { XCTAssertFalse(shown.contains(untrue), "\(kind): \(shown)") }
             XCTAssertFalse(shown.contains(Self.spoken), "\(kind), in the empty log's words alone, not as a line too: \(shown)")
         }
+    }
+
+    /// The Event Log's own read has ended and found a record that this version can't read, while the start's read of iCloud still runs: the log says so, and no all-clear
+    /// (1.18's full review, G2-4). What an earlier read left stands back while the start's runs, until this visit's own has ended. Red: "No tamper events have been recorded."
+    func testAnEmptyLogSaysThatARecordCantBeReadWhileTheStartsReadGoesOn() async throws {
+        let phone = try await emptyPhone(.iCloudRead), log = try layOut(phone)
+        defer { log.close() }
+        let clear = await Item265Rig.waitUntil(timeout: 5) { log.recorder.shown.contains(Self.allClear) }
+        XCTAssertTrue(clear, "a control: read to its end, and nothing in it: \(log.recorder.shown)")
+        phone.engine.cloudCoordinator.cloudRestoreInProgress = true
+        phone.engine.cloudCoordinator.lastCloudPull = CloudPullOutcome(complete: true, unreadable: 1)
+        let says = "1 record in iCloud can't be read by this version of Malinois and isn't shown."
+        let said = await Item265Rig.waitUntil(timeout: 3) { log.recorder.shown.contains(says) }
+        XCTAssertTrue(said, "\(log.recorder.shown)")
+        for untrue in [Self.allClear, Self.allClearTitle] { XCTAssertFalse(log.recorder.shown.contains(untrue), "\(log.recorder.shown)") }
+        phone.engine.cloudCoordinator.cloudRestoreInProgress = false
+        let offline = try await emptyPhone(.iCloudUnread), unread = try layOut(offline)
+        defer { unread.close() }
+        offline.engine.cloudCoordinator.cloudRestoreInProgress = true
+        offline.engine.cloudCoordinator.lastCloudPull = CloudPullOutcome(complete: true, unreadable: 1)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertFalse(unread.recorder.shown.contains(says), "an earlier read's, while this visit's own has not ended: \(unread.recorder.shown)")
+        offline.engine.cloudCoordinator.cloudRestoreInProgress = false
     }
 
     /// A guard: with no reinstall to tell, each empty Event Log says what it did. A fresh install has none, nor has a damaged
@@ -143,7 +167,7 @@ final class Item290EmptyLogReinstallTests: XCTestCase {
     /// The entry takes the sentence's place on the open Event Log as it is written, in the same words, and from then on an empty
     /// log says nothing of a reinstall. Red: the sentence was never there.
     func testTheEntryTakesTheSentencesPlaceAndEndsIt() async throws {
-        let phone = try await emptyPhone(.onFree)
+        let phone = try await emptyPhone(.iCloudRead)
         reinstall(phone)
         let entry = String(Self.reinstalled.dropLast())   // the entry has no full stop
         let (recorder, close) = try layOut(phone)
@@ -157,7 +181,7 @@ final class Item290EmptyLogReinstallTests: XCTestCase {
 
         // The same install with an empty log again: nothing is owed any more.
         EventStore.rootOverrideForTesting = try XCTUnwrap(EventStore.rootOverrideForTesting).appendingPathComponent(Self.next)
-        let later = try await emptyPhone(.onFree)
+        let later = try await emptyPhone(.iCloudRead)
         let shown = try await shownOnScreen(log(later), until: { $0.contains(Self.allClear) }).shown
         XCTAssertFalse(shown.contains(Self.reinstalled), "\(shown)")
     }
@@ -196,7 +220,7 @@ final class Item290EmptyLogReinstallTests: XCTestCase {
             (WrongPINPad.resume.kind, { $0.noteWrongPIN(on: .resume) }), (Event.backupOffKind, { $0.setCloudBackup(false) })
         ]
         for (kind, write) in entries {
-            let phone = try await Item265Rig.phone(pro: false) { $0.gracePeriodSeconds = 0 }
+            let phone = try await Item265Rig.phone { $0.gracePeriodSeconds = 0 }
             write(phone.engine)
             reinstall(phone)
             XCTAssertEqual(phone.store.events.map(\.stateChange), [kind], "a control: that entry alone")
@@ -246,7 +270,7 @@ final class Item290EmptyLogReinstallTests: XCTestCase {
     /// The sentence never stands beside its own entry, though Malinois was closed between writing that and noting it; an entry that
     /// tells of another device's reinstall, or came back from iCloud, takes nothing away. Red for the second: no sentence.
     func testTheSentenceNeverStandsBesideItsOwnEntry() async throws {
-        let own = try await emptyPhone(.onFree)
+        let own = try await emptyPhone(.iCloudRead)
         reinstall(own)
         own.engine.writeOwedReinstallRecord()
         reinstall(own)   // still noted as owed, as after such a stop
@@ -256,7 +280,7 @@ final class Item290EmptyLogReinstallTests: XCTestCase {
         XCTAssertFalse(beside.shown.contains(Self.reinstalled), "beside its entry: \(beside.shown)")
 
         try nextPhone()
-        let other = try await emptyPhone(.onFree)
+        let other = try await emptyPhone(.iCloudRead)
         let at = Date(timeIntervalSinceNow: -3_600)
         other.store.add(Event(startDate: at, endDate: at, triggeredSensors: [], cloudSyncState: .synced, stateChange: "reinstalled",
                               sourceDevice: "iPad mini"))
@@ -268,7 +292,7 @@ final class Item290EmptyLogReinstallTests: XCTestCase {
     func testWithNoReinstallToTellAFilledLogHasNoSuchLine() async throws {
         let none: [(KeychainService.RecoveryKind?, Bool)] = [(nil, false), (.lostHash, false), (.lostSetupFlag, true)]
         for (recovery, earlierLog) in none {
-            let phone = try await Item265Rig.phone(pro: false)
+            let phone = try await Item265Rig.phone()
             phone.engine.noteWrongPIN(on: .log)
             phone.engine.noteRecoveryFinished(recovery, priorLocalEvidence: earlierLog)
             let screen = try shownOnScreen(log(phone))
@@ -285,7 +309,7 @@ final class Item290EmptyLogReinstallTests: XCTestCase {
         XCTAssertNil(EventRow.summaryLineLimit(for: entry("reinstalled")), "every word")
         XCTAssertEqual(EventRow.summaryLineLimit(for: entry("disarmed")), 1, "a control: another entry as before")
         func height(_ kind: String, _ size: DynamicTypeSize) throws -> CGFloat {
-            let row = EventRow(event: entry(kind)).environmentObject(ProEntitlements(resolvedAs: .free)).dynamicTypeSize(size).frame(width: 320)
+            let row = EventRow(event: entry(kind)).dynamicTypeSize(size).frame(width: 320)
             return try XCTUnwrap(shownOnScreen(row, in: CGSize(width: 320, height: 2_000)).frames[EventRow.summaryFrame], "\(kind): no summary").height
         }
         for size in [DynamicTypeSize.large, .accessibility5] {

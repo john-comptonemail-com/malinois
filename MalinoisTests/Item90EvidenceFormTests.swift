@@ -363,6 +363,74 @@ final class Item90EvidenceFormTests: XCTestCase {
         XCTAssertThrowsError(try EvidenceHash.digest(ofFileAt: breaksOff), "a file that breaks off has no hash")
     }
 
+    /// How the app itself goes on with each fact once a revision has signed it: what it gives as it makes the record stays;
+    /// the owner's mark, a lost file's and why there is no photo are kept; tripwires only grow, where there was one; a later end
+    /// and the counts only rise, that of a run of activity from its first alone; short covered screens are counted, and taken
+    /// back one by one; a camera's reason stays, whatever it becomes; what the app learns later it updates; a noise that
+    /// persists may go. An unset fact, null or false, is one value.
+    func testAFactGoesOnOnlyAsTheAppTakesIt() {
+        func allowed(_ fact: String, _ earlier: EvidenceJSON, _ later: EvidenceJSON) -> Bool? {
+            EvidenceFactRule.ofFacts[fact]?.allows(from: earlier, to: later)
+        }
+        for fact in ["startDate", "stateChange", "interrupted", "interruptionCause", "capturedOffline", "thermalState", "visionReferenceTakenAt",
+                     "motionJoltBarMicroG", "motionSensitivity", "motionReadings", "soundHadNoReadings", "visionHadNoCamera", "armedByItself",
+                     "volumeWentBelowHalf", "armedOnBattery"] {
+            XCTAssertEqual(allowed(fact, .null, .string("x")), false, "\(fact): given as the record is made")
+            XCTAssertEqual(allowed(fact, .string("x"), .null), false, fact)
+            XCTAssertEqual(allowed(fact, .string("x"), .string("x")), true, fact)
+            XCTAssertEqual(allowed(fact, .null, .bool(false)), true, "\(fact): unset either way")
+        }
+        for fact in ["ownerAttributed", "mediaDiscarded", "visionWatchedTheMove"] {
+            XCTAssertEqual(allowed(fact, .bool(false), .bool(true)), true, fact)
+            XCTAssertEqual(allowed(fact, .bool(true), .bool(false)), false, "\(fact): never taken back")
+        }
+        let busy = EvidenceJSON.string("cameraBusy")
+        XCTAssertEqual(allowed("captureFailure", .null, busy), true, "the first shot failed")
+        XCTAssertEqual(allowed("captureFailure", busy, .null), false, "a later photo doesn't take the note back")
+        XCTAssertEqual(allowed("captureFailure", busy, .string("disarmed")), false, "nor is it another")
+        for fact in ["endDate", "wrongPINCount", "cancelCount"] {
+            XCTAssertEqual(allowed(fact, .null, .int(1)), true, fact)
+            XCTAssertEqual(allowed(fact, .int(1), .int(2)), true, fact)
+            XCTAssertEqual(allowed(fact, .int(2), .int(1)), false, fact)
+            XCTAssertEqual(allowed(fact, .int(2), .null), false, fact)
+        }
+        let motion = EvidenceJSON.array([.string("motion")]), both = EvidenceJSON.array([.string("motion"), .string("touch")])
+        XCTAssertEqual(allowed("triggeredSensors", motion, both), true)
+        XCTAssertEqual(allowed("triggeredSensors", both, motion), false)
+        XCTAssertEqual(allowed("triggeredSensors", .array([]), motion), false, "a signal loss, an interruption or a status entry gets none")
+        XCTAssertEqual(allowed("triggeredSensors", .null, motion), false)
+        XCTAssertEqual(allowed("sustainedCount", .int(1), .int(2)), true)
+        XCTAssertEqual(allowed("sustainedCount", .int(1), .int(40)), true, "not every count is signed")
+        for (earlier, later) in [(EvidenceJSON.null, EvidenceJSON.int(1)), (.null, .int(2)), (.int(0), .int(1)), (.int(2), .int(1)), (.int(1), .null)] {
+            XCTAssertEqual(allowed("sustainedCount", earlier, later), false, "\(earlier) to \(later)")
+        }
+        for (earlier, later, goesOn) in [(EvidenceJSON.null, EvidenceJSON.int(1), true), (.null, .int(3), true), (.int(1), .int(2), true), (.int(2), .int(6), true),
+                                         (.int(2), .int(1), true), (.int(1), .null, true), (.int(3), .int(1), false), (.int(5), .int(1), false),
+                                         (.int(2), .null, false), (.int(1), .string("x"), false), (.int(.max), .int(.min), false), (.int(.min), .int(1), true)] {
+            XCTAssertEqual(allowed("coverCount", earlier, later), goesOn, "\(earlier) to \(later): one at a time is taken back")
+        }
+        func cameras(_ reasons: [(String, String)]) -> EvidenceJSON { .object(reasons.map { EvidenceJSON.Member($0.0, .string($0.1)) }) }
+        let rear = cameras([("rear", "captureTimedOut")])
+        for (later, goesOn) in [(cameras([("front", "cameraBusy"), ("rear", "captureTimedOut")]), true), (cameras([("rear", "disarmed")]), true),
+                                (cameras([("front", "captureTimedOut")]), false), (cameras([]), false), (EvidenceJSON.null, false), (.string("rear"), false)] {
+            XCTAssertEqual(allowed("captureFailuresByCamera", rear, later), goesOn, "\(later): a camera's reason can change, and none goes")
+        }
+        XCTAssertEqual(allowed("captureFailuresByCamera", .null, rear), true, "a file that came late")
+        let front = EvidenceJSON.array([.string("front")]), two = EvidenceJSON.array([.string("front"), .string("rear")])
+        for (earlier, later, goesOn) in [(EvidenceJSON.null, front, true), (.null, two, true), (front, two, true), (two, front, false),
+                                         (front, .array([.string("rear")]), false), (front, .array([]), false), (front, .null, false),
+                                         (.null, .string("front"), false), (.string("front"), front, false)] {
+            XCTAssertEqual(allowed("camerasLost", earlier, later), goesOn, "\(earlier) to \(later): a file goes after the record was signed, and stays gone")
+        }
+        XCTAssertEqual(allowed("persistentNoise", .bool(true), .null), true)
+        XCTAssertEqual(allowed("persistentNoise", .null, .bool(true)), false)
+        for fact in ["primaryCamera", "primaryDuration", "secondaryCamera", "secondaryDuration"] {
+            for (earlier, later) in [(EvidenceJSON.null, EvidenceJSON.int(1)), (.int(1), .int(2)), (.int(2), .int(1)), (.int(1), .null)] {
+                XCTAssertEqual(allowed(fact, earlier, later), true, fact)
+            }
+        }
+    }
+
     // MARK: - Helpers
 
     private func assertRefused(_ data: Data, _ why: String, file: StaticString = #filePath, line: UInt = #line) {

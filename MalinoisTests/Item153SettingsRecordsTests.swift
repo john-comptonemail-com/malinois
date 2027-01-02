@@ -14,6 +14,7 @@
 
 import XCTest
 import CloudKit
+import SwiftUI
 import UIKit
 @testable import Malinois
 
@@ -60,7 +61,6 @@ final class Item153SettingsRecordsTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return Rig(engine: engine, settings: settings, store: store)
     }
@@ -157,7 +157,7 @@ final class Item153SettingsRecordsTests: XCTestCase {
             XCTAssertFalse(CloudExfiltrator.disarmSignalWanted(kind: kind), "no alert: \(kind)")
             XCTAssertEqual(EventRow.placeholderIcon(for: kind), "slider.horizontal.3", "the settings icon: \(kind)")
         }
-        XCTAssertTrue(WatchAlertRelay.alerts(for: everyKind.map(stateEvent), alertsOn: true, proActive: true).isEmpty,
+        XCTAssertTrue(WatchAlertRelay.alerts(for: everyKind.map(stateEvent), alertsOn: true).isEmpty,
                       "nothing relayed to the watch")
     }
 
@@ -225,5 +225,178 @@ final class Item153SettingsRecordsTests: XCTestCase {
         rig.settings.cloudRetention = .months1
         rig.engine.recordProtectionChanges()   // the first Settings visit closes
         XCTAssertEqual(settingsRecords(rig).sorted(), everyKind.sorted(), "the first visit's changes are caught, each once")
+    }
+
+    // MARK: - The three since 1.18: the camera, the capture mode, the clips' sound
+
+    /// What a Settings visit leaves in the log, in the order written.
+    private func visit(_ rig: Rig, _ change: (AppSettings) -> Void) -> [String] {
+        let earlier = Set(rig.store.events.map(\.id))
+        change(rig.settings)
+        rig.engine.recordProtectionChanges()
+        return rig.store.events.filter { !earlier.contains($0.id) }.reversed().compactMap(\.stateChange)
+    }
+
+    private func switchVision(_ on: Bool, in settings: AppSettings) {
+        SettingsView.switchBinding(for: .vision, settings: settings, readings: SettingsReadings()).wrappedValue = on
+    }
+
+    /// Somebody chooses Front, and then switches Vision off in the same visit, which now changes no camera. As Settings closes both have their entries, and not before; a
+    /// later visit that only switches Vision on has none for the camera. What was put back leaves nothing, and nor does Front where Malinois itself went back to it, in
+    /// this visit or an earlier one. Red: the choice, and with it all else that was changed so far, counted as Vision was switched off.
+    func testAChoiceOfFrontCountsAsSettingsClosesThoughVisionWasSwitchedOff() throws {
+        func phone() -> Rig {
+            UserDefaults.standard.removeObject(forKey: Self.baselineKey)
+            return makeRig { $0.enabledSensors.insert(.vision); $0.cameraPosition = .rear }
+        }
+        /// What a visit leaves, and that it leaves it only as it closes.
+        func leaves(_ rig: Rig, _ steps: [(Rig) throws -> Void], _ what: String, line: UInt = #line) throws -> [String] {
+            let earlier = settingsRecords(rig)
+            for step in steps { try step(rig) }
+            XCTAssertEqual(settingsRecords(rig), earlier, "nothing before Settings closes, \(what)", line: line)
+            return visit(rig) { _ in }
+        }
+        func choose(_ choice: CameraChoice) -> (Rig) -> Void { { SettingsView.whichCamera($0.settings, $0.engine).wrappedValue = choice } }
+        func pick(_ choice: CameraChoice) -> (Rig) throws -> Void { { try CamerasPicker.pick(choice, $0.engine) } }
+        func vision(_ on: Bool) -> (Rig) throws -> Void { { try VisionsSwitch.flip(on, $0.engine) } }
+        func mode(_ mode: CaptureMode) -> (Rig) -> Void { { $0.settings.captureMode = mode } }
+        let chosen = ["settingOff.vision", "settingSet.cameraPosition.front"], was = CaptureMode.clip3
+        let rig = phone()
+        XCTAssertEqual(rig.settings.captureMode, was, "a control")
+        XCTAssertEqual(try leaves(rig, [pick(.front), vision(false)], "chosen in the page's own menu"), chosen)
+        XCTAssertEqual(try leaves(phone(), [choose(.front), vision(false)], "chosen"), chosen)
+        XCTAssertEqual(try leaves(rig, [vision(true)], "a later visit"), ["settingOn.vision"])
+        XCTAssertEqual(try leaves(phone(), [choose(.front), mode(.photo), vision(false), mode(was)], "the mode put back"), chosen)
+        XCTAssertEqual(try leaves(phone(), [choose(.front), vision(false), vision(true), choose(.rear)], "all put back"), [])
+        XCTAssertEqual(try leaves(phone(), [choose(.front), choose(.rear), vision(false)], "chosen, and put back before"), ["settingOff.vision"])
+        let along = phone()
+        XCTAssertEqual(try leaves(along, [vision(false)], "Malinois's own change"), ["settingOff.vision"])
+        XCTAssertEqual(along.settings.cameraPosition, .front, "a control")
+        XCTAssertEqual(try leaves(along, [vision(true), vision(false)], "on and off in a later visit"), [])
+    }
+
+    /// Whoever knows the PIN can point the camera at the table, take a photo in place of a clip, or switch the clips' sound off: each has its entry, in the
+    /// approved words, once, in the order of the Settings screen, before the battery mode. Red: none left a trace.
+    func testWhichCameraTheCaptureModeAndTheClipsSoundAreNamed() {
+        let rig = makeRig { $0.enabledSensors.insert(.vision); $0.clipAudio = true }
+        XCTAssertEqual(rig.settings.captureMode, .clip3, "a control")
+        let kinds = visit(rig) { ($0.cameraPosition, $0.captureMode, $0.clipAudio, $0.cameraReadiness) = (.rear, .photo, false, .batterySaver) }
+        XCTAssertEqual(kinds, ["settingSet.captureMode.photo", "settingOff.clipAudio", "settingSet.cameraPosition.rear", "settingSet.cameraReadiness.battery"])
+        XCTAssertEqual(kinds.dropLast().map(words), ["Capture mode set to Single photo (low data) in Settings", "Record audio in clips switched off in Settings",
+                                                     "“Which camera” set to Rear (face-down) in Settings"])
+        XCTAssertEqual(visit(rig) { _ in }, [], "once")
+        XCTAssertEqual(visit(rig) { ($0.cameraPosition, $0.captureMode, $0.clipAudio) = (.both, .clip5, true) },
+                       ["settingSet.captureMode.clip5", "settingOn.clipAudio", "settingSet.cameraPosition.both"], "and back")
+    }
+
+    /// Switching Vision off takes the camera from Rear or Auto back to Front by itself: Vision's entry says it, and none says that somebody chose Front, as long as
+    /// Vision is off. With Vision on again the camera stays at Front, and that has its entry then, in the same visit or in a later one: without it somebody could
+    /// turn a phone that lies face down blind, and the log would read as if all had been put back. A choice of somebody's own beside Vision has its entry too.
+    /// Red but for the first case.
+    func testACameraThatWentBackToFrontWithVisionHasNoEntryOfItsOwn() {
+        /// A phone of its own: the settings last recorded are the installation's, and the phone before it would have left its own.
+        func phone(_ choice: CameraChoice) -> Rig {
+            UserDefaults.standard.removeObject(forKey: Self.baselineKey)
+            return makeRig { $0.enabledSensors.insert(.vision); $0.cameraPosition = choice }
+        }
+        for choice in [CameraChoice.rear, .auto] {
+            let rig = phone(choice)
+            XCTAssertEqual(visit(rig) { self.switchVision(false, in: $0) }, ["settingOff.vision"], "\(choice)")
+            XCTAssertEqual(rig.settings.cameraPosition, .front, "a control: Malinois changed it")
+            XCTAssertEqual(visit(rig) { _ in }, [], "nor at the next visit")
+            XCTAssertEqual(visit(rig) { self.switchVision(true, in: $0) }, ["settingOn.vision", "settingSet.cameraPosition.front"], "but once Vision is on again, \(choice)")
+            XCTAssertEqual(visit(rig) { _ in }, [], "once")
+        }
+        let putBack = phone(.rear)
+        XCTAssertEqual(visit(putBack) { self.switchVision(false, in: $0) }, ["settingOff.vision"])
+        XCTAssertEqual(visit(putBack) { self.switchVision(true, in: $0); $0.cameraPosition = .rear }, ["settingOn.vision"], "put back as it was")
+        let again = phone(.rear)
+        XCTAssertEqual(visit(again) { self.switchVision(false, in: $0); self.switchVision(true, in: $0) }, ["settingSet.cameraPosition.front"],
+                       "off and on again in one visit")
+        let both = phone(.rear)
+        XCTAssertEqual(visit(both) { self.switchVision(false, in: $0); $0.cameraPosition = .both }, ["settingOff.vision", "settingSet.cameraPosition.both"])
+        let front = phone(.both)
+        XCTAssertEqual(visit(front) { self.switchVision(false, in: $0); $0.cameraPosition = .front }, ["settingOff.vision", "settingSet.cameraPosition.front"],
+                       "Both needs no Vision, so somebody chose this")
+    }
+
+    /// The update from 1.17: what that recorded lacks the three, and the first start takes them over without an entry, so that a change at the first visit is
+    /// caught. Until then none is compared with nothing. Red: the first visit's change left no entry.
+    func testTheUpdateFrom117WritesNothingAndCatchesTheFirstChange() throws {
+        let settings = AppSettings(alarm: true)
+        settings.gracePeriodSeconds = 0
+        settings.requireGuidedAccess = false
+        (settings.captureMode, settings.clipAudio, settings.cameraPosition) = (.untilClear, true, .both)
+        var recorded = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(ProtectionSettings(settings))) as? [String: Any])
+        for name in ["captureMode", "clipAudio", "cameraPosition"] { recorded[name] = nil }
+        UserDefaults.standard.set(try JSONSerialization.data(withJSONObject: recorded), forKey: Self.baselineKey)
+        let rig = makeRig(settings)   // the update's first launch
+        XCTAssertEqual(settingsRecords(rig), [], "launch adds no row")
+        XCTAssertEqual(visit(rig) { ($0.captureMode, $0.clipAudio, $0.cameraPosition) = (.photo, false, .front) },
+                       ["settingSet.captureMode.photo", "settingOff.clipAudio", "settingSet.cameraPosition.front"], "the first visit: one before it would have taken them over too")
+        XCTAssertEqual(visit(rig) { _ in }, [], "nor does a visit that changes nothing")
+    }
+}
+
+/// A part of the Settings page in a window of its own, high enough for every row at once.
+@MainActor
+private func onScreen(_ part: some View, _ engine: MonitoringEngine, line: UInt, _ use: @MainActor (UIWindow) throws -> Void) throws {
+    let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first, line: line)
+    let window = UIWindow(windowScene: scene)
+    window.frame = CGRect(x: 0, y: 0, width: 402, height: 3_000)
+    let page = Form { part }.environmentObject(engine.settings).environmentObject(engine).environmentObject(SettingsReadings()).environmentObject(CloudExfiltrator())
+    window.rootViewController = UIHostingController(rootView: page)
+    window.isHidden = false
+    defer {
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+    try use(window)
+}
+
+/// The menu "Which camera" on the Settings page itself, as somebody uses it.
+@MainActor
+enum CamerasPicker {
+    static func pick(_ choice: CameraChoice, _ engine: MonitoringEngine, line: UInt = #line) throws {
+        func buttons(_ view: UIView) -> [UIButton] { ((view as? UIButton).map { [$0] } ?? []) + view.subviews.flatMap(buttons) }
+        func actions(_ menu: UIMenu) -> [UIAction] { menu.children.flatMap { ($0 as? UIAction).map { [$0] } ?? ($0 as? UIMenu).map(actions) ?? [] } }
+        try onScreen(SettingsCapturePart(), engine, line: line) { window in
+            @MainActor func menus() -> [UIButton] { buttons(window).filter { $0.menu != nil || $0.showsMenuAsPrimaryAction } }
+            XCTAssertTrue(Item265ArmingRig.pump(until: { menus().count > 1 }, timeout: 5), "the page's menus - a control", line: line)
+            for button in menus() {
+                button.performPrimaryAction()
+                defer { button.contextMenuInteraction?.dismissMenu() }
+                Item265ArmingRig.pump(until: { !(button.menu.map(actions) ?? []).isEmpty }, timeout: 3)
+                let offered = button.menu.map(actions) ?? []
+                guard offered.map(\.title) == CameraChoice.allCases.map(\.displayName) else { continue }
+                try XCTUnwrap(offered.first { $0.title == choice.displayName }, line: line).performWithSender(nil, target: nil)
+                XCTAssertTrue(Item265ArmingRig.pump(until: { engine.settings.cameraPosition == choice }, timeout: 3), "it is chosen - a control", line: line)
+                return
+            }
+            XCTFail("no menu of the page offers the cameras", line: line)
+        }
+    }
+}
+
+/// Vision's switch on the Settings page itself, as somebody uses it.
+@MainActor
+enum VisionsSwitch {
+    static func flip(_ on: Bool, _ engine: MonitoringEngine, line: UInt = #line) throws {
+        try onScreen(SettingsTripwiresPart(), engine, line: line) { window in flip(on, engine, in: window, line: line) }
+    }
+
+    private static func flip(_ on: Bool, _ engine: MonitoringEngine, in window: UIWindow, line: UInt) {
+        func switches(_ view: UIView) -> [UISwitch] { (view as? UISwitch).map { [$0] } ?? view.subviews.flatMap(switches) }
+        let rows = SensorType.tripwires.filter { $0 != .touch }
+        var all: [UISwitch] = []
+        XCTAssertTrue(Item265ArmingRig.pump(until: {
+            all = switches(window).sorted { $0.convert($0.bounds, to: window).minY < $1.convert($1.bounds, to: window).minY }
+            return all.count == rows.count
+        }, timeout: 5), "a switch for each tripwire - a control: \(all.count)", line: line)
+        guard all.count == rows.count, let row = rows.firstIndex(of: .vision) else { return }
+        XCTAssertEqual(all.map(\.isOn), rows.map(engine.settings.isEnabled), "in the order of the page - a control", line: line)
+        all[row].setOn(on, animated: false)
+        all[row].sendActions(for: .valueChanged)
+        XCTAssertEqual(engine.settings.isEnabled(.vision), on, "it is switched - a control", line: line)
     }
 }

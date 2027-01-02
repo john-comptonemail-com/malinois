@@ -2,12 +2,12 @@
 //  CameraController+ClipThumbnail.swift
 //  Malinois
 //
-//  A clip's thumbnail chosen by what changed in it (BACKLOG 154, the owner's idea and his refinement; 1.8.2's step
-//  35). It was the frame about 1 s in, often the empty room a Vision trip had just seen change, or the darkest frames.
+//  A clip's thumbnail chosen by what changed in it.
+//  It was the frame about 1 s in, often the empty room a Vision trip had just seen change, or the darkest frames.
 //  The finished clip is sampled two frames a second from its start, 24 at most, each sample scored with the Vision
 //  tripwire's own measure against the clip's first frame, and the first sample reaching 80% of the clip's greatest
 //  score is shown; the frame about 1 s in stays for a clip too short to sample twice, or one where nothing changed.
-//  Every wait on AVFoundation here has a limit (codex-14 on 1.8.2): this runs on the store's queue, which saves the clip
+//  Every wait on AVFoundation here has a limit: this runs on the store's queue, which saves the clip
 //  and which a clip trip's response waits for before it re-arms and alerts, so an answer that never comes costs the
 //  thumbnail, never the save.
 //
@@ -40,8 +40,8 @@ extension CameraController {
     }
 
     #if DEBUG
-    /// Test-only (codex-14 on 1.8.2): AVFoundation never answers, neither the clip's length nor its frames. Kept under a
-    /// lock (BACKLOG 265): the event store's file queue reads it as it stores a clip while a test sets it on the main
+    /// Test-only: AVFoundation never answers, neither the clip's length nor its frames. Kept under a
+    /// lock: the event store's file queue reads it as it stores a clip while a test sets it on the main
     /// thread. A static still, since the tests also call the thumbnail's code with no store.
     static var thumbnailStallsForTesting: Bool {
         get { thumbnailStalls.withLock { $0 } }
@@ -50,12 +50,12 @@ extension CameraController {
     private static let thumbnailStalls = OSAllocatedUnfairLock(initialState: false)
     #endif
 
-    /// Two samples a second, from the clip's start (the owner's refinement).
+    /// Two samples a second, from the clip's start.
     static let thumbnailSampleInterval = 0.5
     /// At most 24 samples: a longer clip (Until clear runs to two minutes) is sampled over its first 12 s, where the
     /// trip that started it is.
     static let maxThumbnailSamples = 24
-    /// How long the store's queue waits on AVFoundation for a thumbnail (codex-14 on 1.8.2): the clip's length when the
+    /// How long the store's queue waits on AVFoundation for a thumbnail: the clip's length when the
     /// caller does not know it (a capture hands it over measured, a download does not), all the samples together,
     /// and the old fallback's frames. Generous for a phone: a 5 s full-HD clip's ten samples took 0.06 s on the
     /// Simulator.
@@ -72,9 +72,10 @@ extension CameraController {
     }
 
     /// Pure (unit-tested): each sample's score, the Vision tripwire's measure (`changedFraction` of mean-normalized
-    /// cells, so a change of light over the whole frame scores nothing) against the clip's own first frame, at the
-    /// tripwire's least threshold (no calibration measured the clip's noise). The clip's first frame rather than the
-    /// session's baseline: a lit clip would read as wholly changed, and the Both option's second camera has none.
+    /// cells, so a change that moves every cell by the same amount scores nothing) against the clip's own first
+    /// frame, at the tripwire's least threshold (no calibration measured the clip's noise). The clip's first frame
+    /// rather than the session's baseline: a lit clip would read as wholly changed, and the Both option's second
+    /// camera has none.
     static func changeScores(_ frames: [VisionFrame]) -> [Double] {
         guard let first = frames.first else { return [] }
         let reference = VisionDetector.normalized(first)
@@ -172,8 +173,8 @@ extension CameraController {
 
     /// A sample's cells for the scorer: its grey drawn into a plane of six pixels to a cell (192 by 144), whatever the
     /// frame's shape, then the tripwire's own downsampling. Drawn at its own size, a 200-pixel frame lost its edges: the
-    /// downsampling takes whole cells, and the rest of a 200 by 113 frame, 15% of it, was never scored (codex-15 on
-    /// 1.8.2). The camera's frames the tripwire itself reads divide evenly, so it is unchanged.
+    /// downsampling takes whole cells, and the rest of a 200 by 113 frame, 15% of it, was never scored.
+    /// The camera's frames the tripwire itself reads divide evenly, so it is unchanged.
     private static func visionFrame(of image: CGImage) -> VisionFrame? {
         let width = VisionFrame.width * 6, height = VisionFrame.height * 6
         var plane = [UInt8](repeating: 0, count: width * height)
@@ -221,7 +222,7 @@ extension CameraController {
 }
 
 /// The frames a bounded request has had back: written on AVFoundation's queue, read once by the waiting queue, then
-/// closed, so a late answer is dropped (codex-14 on 1.8.2).
+/// closed, so a late answer is dropped.
 private final class FrameAnswers: @unchecked Sendable {
     private let lock = NSLock()
     private let expected: Int

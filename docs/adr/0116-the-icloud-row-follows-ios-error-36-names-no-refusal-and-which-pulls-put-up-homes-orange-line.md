@@ -55,6 +55,11 @@ feature went back to its design.
      read's failure is not shown over a later one that finished as deep.
    - Losing the verification clears the line, its count and its depth. The count of records a pull could not read is
      shown after any pull that finishes, a shorter one leaving the deeper retry up.
+   Amended 2026-12-29 (1.18, BACKLOG 290): of two finished pulls that asked as far, the one that began last gives the
+   count of records it cannot read. While there is such a record, the Event Log's "Since then" says "Nothing on this
+   device" where it would say "Nothing".
+   Amended 2026-12-30 (1.18, BACKLOG 290): a shorter pull can add to that count and never lowers it, since what a deeper
+   one could not read lies further back. Only one that asks as far takes it back.
 4. **The Event Log's reads.**
    - The opening read runs on the screen's own task, cancelled when the Event Log closes.
    - Its pull-down and Retry run their own read, under the screen's busy flag; Retry is not stopped by the close.
@@ -73,6 +78,9 @@ feature went back to its design.
    **Amended 2026-12-24** (1.17's full review; the developer's ruling): they no longer stay. Once iCloud access has been verified, the
    empty log then says "No events on this device yet" over "Malinois can't read your event log in iCloud right now. Check iCloud in
    Settings.", and so it does where iCloud is restricted or the verification record is damaged.
+   Amended 2026-12-29 (1.18, BACKLOG 290): the last read of a visit counts. One that didn't run to its end, as offline,
+   takes back what an earlier one had confirmed; not one that was only cancelled.
+   Amended 2026-12-30 (1.18, BACKLOG 290): so does the loss of the account's verification, until the log's next own read.
 
 ## Consequences
 
@@ -82,7 +90,9 @@ feature went back to its design.
   - while iOS says "temporarily unavailable", requests still go and fail with error 36, against Apple's guidance, until
     the rebuild's single CloudKit runner gives the pause one gate;
   - an incident can reach iCloud before a missing alert subscription exists, so the other devices never alert for it.
-    That one is an uncommon High, accepted by the developer as a limit until the rebuild orders setup before uploads;
+    That one is an uncommon High, accepted by the developer as a limit until the rebuild orders setup before uploads; since 1.18 the alerts are set up at
+    Verify and before what waits (ADR 0100, as amended 2026-12-27), and it can still happen where that setup has not worked within five seconds, or to a tamper in the seconds
+    around a network's return;
   - a real read failure while the installation waits for its verified account (a relaunch, a notice) says nothing,
     as in 1.15 (limit 8, with ruling (b), simplify).
 - **Outside this decision:** item 277 (gpt6.3-astra's i1, older than 1.16): each account answer is applied once, as it

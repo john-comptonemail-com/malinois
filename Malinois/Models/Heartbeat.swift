@@ -2,7 +2,7 @@
 //  Heartbeat.swift
 //  Malinois
 //
-//  The heartbeat (item 52): while a watch is live on Pro, the phone sends a small encrypted record
+//  The heartbeat: while a watch is live, the phone sends a small encrypted record
 //  to its owner's iCloud every few minutes, so another of the owner's devices can tell when it
 //  was last heard from, and a silence becomes a fact with a time: "armed 14:02, heard from until
 //  14:37, nothing after" is a dark moment on the record (a restart, a Faraday bag, destruction),
@@ -24,7 +24,7 @@ struct HeartbeatBeat: Equatable, Sendable {
     let batteryLevel: Double?
     let charging: Bool
     /// iOS's thermal state as the beat went out, in the tamper records' words (nominal, fair,
-    /// serious, critical; item 52's follow-up 1, from item 38), or nil for a state a later iOS
+    /// serious, critical), or nil for a state a later iOS
     /// adds. Context for a phone that went quiet: heat can shut one down.
     var thermalState: String? = nil
 }
@@ -34,21 +34,21 @@ enum LastHeard: Equatable, Sendable {
     /// The server's time of the session's latest beat, and the battery that beat carried, when it carried a level
     /// (ADR 0106).
     case at(Date, battery: BeatBattery? = nil)
-    /// No beat on record for the session (a phone on 1.3.x, the free tier, or offline throughout).
+    /// No beat on record for the session (a phone on 1.3.x, or offline throughout).
     case never
     /// iCloud could not be asked.
     case unknown
 }
 
 /// A watch this phone ran with the heartbeat, kept until the retention pass has trimmed its
-/// trail (item 52's follow-up 2): its session (the arm record's id) and when it began. Kept
+/// trail: its session (the arm record's id) and when it began. Kept
 /// apart from the event log, whose cap drops an old watch's arm record before it comes due.
 struct BeatSession: Codable, Equatable, Sendable {
     let id: UUID
     let start: Date
 }
 
-/// What one watch's trim came to (item 52's follow-up 2).
+/// What one watch's trim came to.
 enum BeatTrimOutcome: Equatable, Sendable {
     /// Nothing of the trail is left: deleted, already gone, or the watch never beat.
     case trimmed
@@ -58,14 +58,14 @@ enum BeatTrimOutcome: Equatable, Sendable {
     case failed
 }
 
-/// A beat record as a trim reads it (item 52's follow-up 2): the server's time of it and the
+/// A beat record as a trim reads it: the server's time of it and the
 /// number it carries, each nil when the record came back without it.
 struct FetchedBeat: Equatable, Sendable {
     let modified: Date?
     let sequence: Int?
 }
 
-/// What one watch's latest record tells a trim to do (item 52's follow-up 2).
+/// What one watch's latest record tells a trim to do.
 enum BeatTrimStep: Equatable, Sendable {
     /// Stop here, with this outcome.
     case stop(BeatTrimOutcome)
@@ -73,7 +73,7 @@ enum BeatTrimStep: Equatable, Sendable {
     case deleteThrough(Int)
 }
 
-/// What a trim found at one number past the latest record's (item 52's follow-up 2): the two
+/// What a trim found at one number past the latest record's: the two
 /// records of a beat save separately, so a watch's last beats may have trail records its latest
 /// record never counted.
 enum BeatTailRecord: Equatable, Sendable {
@@ -85,7 +85,7 @@ enum BeatTailRecord: Equatable, Sendable {
     case unreadable
 }
 
-/// The battery a beat carried (item 255's M11; ADR 0106): its level, 0 to 1, and whether the phone was charging.
+/// The battery a beat carried (ADR 0106): its level, 0 to 1, and whether the phone was charging.
 struct BeatBattery: Equatable, Sendable {
     let level: Double
     let charging: Bool
@@ -109,7 +109,7 @@ enum Heartbeat {
     /// its name only while no start or end of that name with an identifier comes at or after it; an end with none never
     /// closes a row that has one. A row shows the name of its device's newest record. At most `listedCap` are listed, the
     /// newest arms, in order of name and then of arm. `include` leaves out records that must not count: on Home, the
-    /// copies another iCloud account supplied (round o, GPT-6-n.3).
+    /// copies another iCloud account supplied.
     static func armedOtherDevices(_ events: [Event], thisDevice: String? = nil, thisDeviceID: UUID? = nil,
                                   include: (Event) -> Bool = { _ in true }) -> [ArmedDevice] {
         var identified: [UUID: [Event]] = [:]
@@ -125,14 +125,14 @@ enum Heartbeat {
         }
         var rows: [ArmedDevice] = []
         for (_, records) in identified {
-            guard let arm = newestArm(of: records), !records.contains(where: { ends($0, identified: true) && $0.startDate >= arm.startDate }),
+            guard let arm = newestArm(of: records), !records.contains(where: { RecordRules.endsMonitoring($0, identified: true) && $0.startDate >= arm.startDate }),
                   let newest = records.max(by: { $0.startDate < $1.startDate }), let name = newest.sourceDevice else { continue }
             rows.append(ArmedDevice(name: name, session: arm.id, armedAt: arm.startDate))
         }
-        let identifiedMarks = identified.values.joined().filter { $0.stateChange == "armed" || ends($0, identified: true) }
+        let identifiedMarks = identified.values.joined().filter { $0.stateChange == "armed" || RecordRules.endsMonitoring($0, identified: true) }
         for (name, records) in named {
             guard let arm = newestArm(of: records),
-                  !records.contains(where: { ends($0, identified: false) && $0.startDate >= arm.startDate }),
+                  !records.contains(where: { RecordRules.endsMonitoring($0, identified: false) && $0.startDate >= arm.startDate }),
                   !identifiedMarks.contains(where: { $0.sourceDevice == name && $0.startDate >= arm.startDate }) else { continue }
             rows.append(ArmedDevice(name: name, session: arm.id, armedAt: arm.startDate))
         }
@@ -145,17 +145,9 @@ enum Heartbeat {
         records.filter { $0.stateChange == "armed" }.max { $0.startDate < $1.startDate }
     }
 
-    /// Whether `event` ends its device's monitoring: a disarm or a stopped or skipped re-arm, an interruption whatever its
-    /// cause, and, from a record that carries the identifier, a reinstall, which cannot be another phone's.
-    private static func ends(_ event: Event, identified: Bool) -> Bool {
-        if event.interrupted == true { return true }
-        guard let kind = event.stateChange else { return false }
-        return monitoringEnds.contains(kind) || (identified && kind == "reinstalled")
-    }
-
     /// The records that end a device's monitoring (ADR 0106, as amended): a disarm, and the two an armed session can end
     /// with no disarm after them, an automatic re-arm stopped with the PIN before it went live and one the crash-loop
-    /// guard skipped (round o, GPT-6-n.4). The interruption before either has already alerted the other devices.
+    /// guard skipped. The interruption before either has already alerted the other devices.
     static let monitoringEnds: Set<String> = ["disarmed", "armingCancelled", "reArmSkipped"]
 
     /// The most devices Home lists (ADR 0113): the ones whose arms are newest.
@@ -163,14 +155,14 @@ enum Heartbeat {
 
     /// The other devices Home lists as armed (ADR 0107): `armedOtherDevices` without this device's own name and without
     /// the copies another iCloud account supplied, as the enrollment knows them now. Home shows this list, and the event
-    /// store keeps each listed device's arm record from its budget by the same list (round p, GPT-6-o.4).
+    /// store keeps each listed device's arm record from its budget by the same list.
     @MainActor static func listedOnHome(_ events: [Event]) -> [ArmedDevice] {
         let enrollment = CloudEnrollment.shared
         return armedOtherDevices(events, thisDevice: DeviceInfo.name, thisDeviceID: DeviceIdentity.current(),
                                  include: { enrollment.copyIsOfThisAccount($0.id) })
     }
 
-    /// Home's section (ADR 0106; the owner's words, 2026-11-21: "b, wording approved").
+    /// Home's section (ADR 0106).
     static let otherDevicesTitle = "Armed on your other devices"
     static let otherDevicesFooter = "A device that loses power or its connection, or is turned off, stops being heard from. "
         + "Malinois sends no alert when it does."
@@ -192,8 +184,7 @@ enum Heartbeat {
             : date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
     }
 
-    /// How old a device's last sign of life is, as it is read, before its row says that it may no longer be watching: three beats
-    /// (field-15; BACKLOG 290, the second round).
+    /// How old a device's last sign of life is, as it is read, before its row says that it may no longer be watching: three beats.
     static let silentAfter: TimeInterval = 900
     /// Whether `heard`, read at `readAt`, is that old. By when it was read, not by the time now: an answer from before this device
     /// went to the background, or offline, is old without saying anything of the other.
@@ -201,14 +192,14 @@ enum Heartbeat {
         guard case .at(let date, _) = heard else { return false }
         return readAt.timeIntervalSince(date) > silentAfter
     }
-    /// The row's line then, in the owner's words (2026-12-22: "Approve all"). "May": a device that only lost its network goes on
+    /// The row's line then. "May": a device that only lost its network goes on
     /// watching.
     static func silentLine(since date: Date, now: Date) -> String {
         "Not heard from since \(clock(date, now: now)). It may no longer be watching."
     }
 
-    /// A row's battery line, in the owner's words, or nil when the beat carried no level (ADR 0106, as amended): iOS's
-    /// flag means on a charger, charging or full, so it reads "plugged in" (the owner, 2026-11-22: "a, wording approved").
+    /// A row's battery line, or nil when the beat carried no level (ADR 0106, as amended): iOS's
+    /// flag means on a charger, charging or full, so it reads "plugged in".
     static func batteryLine(_ heard: LastHeard?) -> String? {
         guard case .at(_, let battery?)? = heard else { return nil }
         let percent = Int((min(max(battery.level, 0), 1) * 100).rounded())
@@ -234,14 +225,9 @@ enum Heartbeat {
     #if DEBUG
     /// A test's shorter interval; nil outside tests.
     nonisolated(unsafe) static var otherDevicesReadIntervalForTesting: TimeInterval?
-    /// A test's shorter period (BACKLOG 290); nil outside tests.
+    /// A test's shorter period; nil outside tests.
     nonisolated(unsafe) static var otherDevicesLinePeriodForTesting: TimeInterval?
     #endif
-
-    /// Whether a beat goes out now: a Pro session, online.
-    static func beatAllowed(sessionPro: Bool, online: Bool) -> Bool {
-        sessionPro && online
-    }
 
     /// iOS's battery level as a beat carries it: nil when iOS does not know it (it says -1).
     static func batteryLevel(fromIOS level: Float) -> Double? {
@@ -249,11 +235,11 @@ enum Heartbeat {
     }
 
     /// Whether an Event Log record shows when its phone was last heard from: an arm record from
-    /// another phone, on Pro. Never a record of a set-aside log, which asks nothing of iCloud
-    /// (item 213): its row would say "Checking iCloud" for good. The event's screen asks this for
+    /// another phone. Never a record of a set-aside log, which asks nothing of iCloud:
+    /// its row would say "Checking iCloud" for good. The event's screen asks this for
     /// both the read and the row, so the two cannot disagree.
-    static func showsLastHeard(for event: Event, pro: Bool, setAside: Bool) -> Bool {
-        !setAside && pro && event.stateChange == "armed" && event.isMirrored
+    static func showsLastHeard(for event: Event, setAside: Bool) -> Bool {
+        !setAside && event.stateChange == "armed" && event.isMirrored
     }
 
     /// The detail row's words (nil: the reader has not answered yet).

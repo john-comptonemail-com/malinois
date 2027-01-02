@@ -40,7 +40,6 @@ final class Item38ThermalSentinelTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming,
                                                           thermalState: thermal))
         return Rig(engine: engine, store: store)
@@ -79,7 +78,7 @@ final class Item38ThermalSentinelTests: XCTestCase {
     /// that flaps between fair and serious writes nothing more, and cooling is not news.
     func testEachLevelIsRecordedOncePerSession() {
         func kind(_ state: ProcessInfo.ThermalState, _ logged: Set<String>) -> String? {
-            MonitoringEngine.thermalRecordKind(for: state, alreadyLogged: logged)
+            MonitoringEngine.thermalRecordKind(for: state, alreadyLogged: logged)?.rawValue
         }
         XCTAssertNil(kind(.nominal, []))
         XCTAssertNil(kind(.fair, []), "a warm phone is not news")
@@ -153,6 +152,29 @@ final class Item38ThermalSentinelTests: XCTestCase {
         heat.becomes(.serious)
         XCTAssertTrue(pump(until: { self.thermalRecords(rig) == ["thermalSerious", "thermalSerious"] }, timeout: 2),
                       "the next armed session: \(thermalRecords(rig))")
+    }
+
+    /// What the engine asked of iOS on the phone's heat: at each question, whether Malinois listened for a change already.
+    @MainActor
+    private final class Questions {
+        weak var engine: MonitoringEngine?
+        private(set) var whileListening: [Bool] = []
+        func ask() -> ProcessInfo.ThermalState {
+            if let engine { whileListening.append(engine.thermalObserver != nil) }
+            return .nominal
+        }
+    }
+
+    /// iOS tells of a change only whoever read the heat before beginning to listen (Apple's header on the notice). So it is read once before, or the first armed
+    /// session after a start could miss a phone that gets hot; and once after, for a change between the two. Asked of the listening itself: in an armed session
+    /// the first heartbeat reads the heat too, but not with iCloud backup off or without a network. Red: only after.
+    func testTheHeatIsReadBeforeMalinoisListensForItsChanges() {
+        let questions = Questions()
+        let rig = makeRig(thermal: { questions.ask() })
+        questions.engine = rig.engine
+        rig.engine.startThermalSentinel()
+        defer { rig.engine.stopThermalSentinel() }
+        XCTAssertEqual(questions.whileListening, [false, true], "once before it listens and once after")
     }
 
     // MARK: - The record elsewhere

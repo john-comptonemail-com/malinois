@@ -11,6 +11,8 @@
   burst arrive quietly, not Time Sensitive, saying they are one of many.
 - **Amended 2026-11-20 by ADR 0102** (1.14): the test alert is shown Time Sensitive too, on the iPhone and the watch, so
   it shows whether a Focus would hold a tamper alert back; it is never counted in the burst nor worded as one.
+- **Amended 2026-12-27 by ADR 0143** (1.18): on the owner's other iPhones and iPads a tamper alert, and a test alert, has a sound of
+  Malinois's own; the rest is as sent.
 - **Date:** 2026-10-12
 
 ## Context

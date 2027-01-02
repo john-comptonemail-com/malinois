@@ -2,7 +2,7 @@
 //  MonitoringEngine+CoveredScreen.swift
 //  Malinois
 //
-//  BACKLOG 290: another screen over Malinois while the sensors run (Control Center, Notification Center, a system alert)
+//  Another screen over Malinois while the sensors run (Control Center, Notification Center, a system alert)
 //  is one quiet entry, written while that screen is there; its length is added when Malinois is in front again or leaves
 //  for the background. The first five of an armed session have an entry each. From the sixth on only one that stays a minute
 //  has, from the minute on, and the entry written at the sixth counts the shorter ones.
@@ -72,14 +72,14 @@ extension MonitoringEngine {
             coveredScreen.noted = true
             coveredScreen.count += 1
             if coveredScreen.count == Self.maxLapseRecords + 1 {
-                coveredScreen.shorterOnes = logStateChange(Event.coversCappedKind, at: since.date, armedSession: armedSessionName).id
+                coveredScreen.shorterOnes = logStateChange(.fixed(.coversCapped), at: since.date, armedSession: armedSessionName).id
             } else if coveredScreen.count > Self.maxLapseRecords {
                 countAShorterOne(1)
             }
         }
         guard coveredScreen.count <= Self.maxLapseRecords || lapseNow - since.instant >= Self.coveredScreenOwnEntry else { return }
         stopCoveredScreenTimer()
-        coveredScreen.entry = logStateChange(Event.coveredKind, at: since.date, armedSession: armedSessionName).id
+        coveredScreen.entry = logStateChange(.fixed(.covered), at: since.date, armedSession: armedSessionName).id
         if coveredScreen.count > Self.maxLapseRecords + 1 { countAShorterOne(-1) }   // no shorter one after all
     }
 

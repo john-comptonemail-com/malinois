@@ -5,6 +5,8 @@
   242; below): when the entry is written, and a setting changed and taken back unrecorded. Decisions 1 and 2's count
   changed in 1.16 (ADR 0117, decision 4): the entry and Settings count the events of which iCloud deleted a full photo
   or clip, and no entry is written when it deleted none; entries written before keep their count.
+- **Superseded in part by ADR 0136** (1.18, 2026-12-27): when the entry is written. A clean-up that was cut off, or that iCloud never confirmed, has one too, and
+  "Manual only" is no longer offered.
 - **Date:** 2026-11-12
 
 ## Context

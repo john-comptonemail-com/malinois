@@ -33,6 +33,13 @@ device's evidence and racing the capturing device's richer re-upload under `.all
    state moves only where `mayTransitionSyncState` allows — the same rule `setSyncState`
    enforces, now unbypassable. Callers keep their natural shape (mutate a copy, write it
    back); the store guarantees the invariants.
+   **Amended 2026-12-27 (1.18):** a row that shows as synced waits again from just before the log saves the right PIN's mark or a long handling's count on
+   it (`reopenUntilItsFactLands`). Without that a stop of Malinois between the save and its sending left it showing as synced for good, and the owner's
+   other devices with a trip that nobody explained, or an old count. The sending closes it again, and the receipts keep its photo from going twice.
+   Tests: `Item290SmallICloudTests`.
+   **Amended 2026-12-28 (1.18; accepted by the developer, 2026-12-28):** the names of the tripwires only grow, and a noise's event that became Sound's own stays it. An event's photo writes back a copy from
+   before, and what joined meanwhile is on the log's at once. Another device takes a copy at the same revision that has a tripwire more, and none that lacks one.
+   Tests: `Item290JoinedAtOnceTests`.
 2. **A superseding mirror inherits local enrichment it cannot carry itself**
    (`inheritingLocalEnrichment`): `mediaFilename`, `secondaryMediaFilename`, and a
    thumbnail the incoming copy lacks. Everything the cloud copy actually carries wins,

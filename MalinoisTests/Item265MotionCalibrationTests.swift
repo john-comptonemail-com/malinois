@@ -161,7 +161,7 @@ final class Item265MotionCalibrationTests: XCTestCase {
         let phone = Rig.phone { $0.enabledSensors = [.touch, .motion] }
         phone.engine.motionMonitorForTesting?.calibrationReadingsForTesting = Self.table[1].readings
         var firstWrites: [Event] = []
-        phone.store.onDurableWrite = { _, events in
+        phone.store.onDurableWrite = { _, events, _ in
             if firstWrites.isEmpty, let armed = events.first(where: { $0.stateChange == "armed" }) { firstWrites.append(armed) }
         }
         Rig.arm(phone)

@@ -35,33 +35,28 @@ final class Item265FirstRunVerificationTests: XCTestCase {
 
     // MARK: - When the step shows
 
-    /// On Pro, with backup on, an enrollment file that names no account ever granted, and Guided Access off: the step
+    /// With backup on, an enrollment file that names no account ever granted, and Guided Access off: the step
     /// shows. Red: never offered.
-    func testTheStepShowsOnProForAnInstallationNeverVerified() {
-        XCTAssertTrue(FirstRunVerification.stepWanted(pro: true, backupOn: true, noAccountEverGranted: true, guidedAccess: false,
+    func testTheStepShowsForAnInstallationNeverVerified() {
+        XCTAssertTrue(FirstRunVerification.stepWanted(backupOn: true, noAccountEverGranted: true, guidedAccess: false,
                                                        disarmed: true))
     }
 
-    /// Controls: no step on the free tier, with backup off, under Guided Access, or for an installation verified, sealed or
-    /// damaged; and none while the entitlement check has not answered (a pinned limit).
+    /// Controls: no step with backup off, under Guided Access, or for an installation verified, sealed or
+    /// damaged.
     func testNoStepOtherwise() {
-        XCTAssertFalse(FirstRunVerification.stepWanted(pro: false, backupOn: true, noAccountEverGranted: true, guidedAccess: false,
+        XCTAssertFalse(FirstRunVerification.stepWanted(backupOn: false, noAccountEverGranted: true, guidedAccess: false,
                                                        disarmed: true))
-        XCTAssertFalse(FirstRunVerification.stepWanted(pro: true, backupOn: false, noAccountEverGranted: true, guidedAccess: false,
+        XCTAssertFalse(FirstRunVerification.stepWanted(backupOn: true, noAccountEverGranted: true, guidedAccess: true,
                                                        disarmed: true))
-        XCTAssertFalse(FirstRunVerification.stepWanted(pro: true, backupOn: true, noAccountEverGranted: true, guidedAccess: true,
+        XCTAssertFalse(FirstRunVerification.stepWanted(backupOn: true, noAccountEverGranted: false, guidedAccess: false,
                                                        disarmed: true))
-        XCTAssertFalse(FirstRunVerification.stepWanted(pro: true, backupOn: true, noAccountEverGranted: false, guidedAccess: false,
-                                                       disarmed: true))
-        XCTAssertFalse(FirstRunVerification.stepWanted(pro: nil, backupOn: true, noAccountEverGranted: true, guidedAccess: false,
-                                                       disarmed: true),
-                       "Pro not answered when the PIN step ends: no step")
     }
 
     /// No step while the engine is not disarmed, so it never covers a countdown (a recovery's end can start the owed
     /// re-arm) or an armed session, after PIN setup as after a recovery (gpt6.2-astra-5). Red: offered over the countdown.
     func testNoStepWhileTheEngineIsNotDisarmed() async throws {
-        XCTAssertFalse(FirstRunVerification.stepWanted(pro: true, backupOn: true, noAccountEverGranted: true, guidedAccess: false,
+        XCTAssertFalse(FirstRunVerification.stepWanted(backupOn: true, noAccountEverGranted: true, guidedAccess: false,
                                                        disarmed: false))
         let phone = try await Item265Rig.phone(enrollment: try Self.neverVerified())
         XCTAssertTrue(phone.engine.firstRunVerificationWanted, "disarmed: offered")
@@ -72,16 +67,12 @@ final class Item265FirstRunVerificationTests: XCTestCase {
         phone.engine.cancelArming()
     }
 
-    /// After PIN setup the step comes first, then the trial welcome where that is due; after a recovery the step shows,
-    /// once only when the recovery goes on to Set a PIN (its end offers it). Red: never offered.
-    func testTheStepComesBeforeTheTrialWelcomeAndOnceAfterARecovery() {
-        let afterSetup = FirstRunVerification.afterPINSetup(stepWanted: true, trialWelcomeDue: true)
-        XCTAssertTrue(afterSetup.step)
-        XCTAssertTrue(afterSetup.trialWelcome, "the trial welcome follows the step")
+    /// After a recovery the step shows, once only when the recovery goes on to Set a PIN, whose end offers it.
+    func testTheStepComesOnceAfterARecovery() {
         XCTAssertTrue(FirstRunVerification.afterRecovery(goesOnToPINSetup: false, stepWanted: true))
         XCTAssertFalse(FirstRunVerification.afterRecovery(goesOnToPINSetup: true, stepWanted: true),
                        "the setup that follows offers it, once")
-        XCTAssertEqual(FirstRunVerification.afterPINSetup(stepWanted: false, trialWelcomeDue: true).step, false)
+        XCTAssertFalse(FirstRunVerification.afterRecovery(goesOnToPINSetup: false, stepWanted: false), "nor where it is not wanted")
     }
 
     /// A never-verified installation, read from the enrollment file: a file not there yet counts; a granted one does not.
@@ -96,11 +87,11 @@ final class Item265FirstRunVerificationTests: XCTestCase {
         XCTAssertFalse(enrollment.noAccountEverGranted)
     }
 
-    /// The engine offers it on a Pro installation never verified, whatever preferences a restore brought (nothing is saved
-    /// for the step), and not on a verified one. Red: never.
+    /// The engine offers it on an installation never verified, whatever preferences a restore brought (nothing is saved
+    /// for the step), and not on a verified one.
     func testTheEngineOffersItOnAnInstallationNeverVerified() async throws {
-        OnboardingState.hasSeenTrialWelcome = true   // a restored preferences file
-        defer { OnboardingState.hasSeenTrialWelcome = false }
+        OnboardingState.hasSeenGuidedAccessPrompt = true   // a restored preferences file
+        defer { OnboardingState.hasSeenGuidedAccessPrompt = false }
         let fresh = try XCTUnwrap(EventStore.rootOverrideForTesting)
             .appendingPathComponent("grant-" + UUID().uuidString).appendingPathComponent("state.json")
         let unverified = try await Item265Rig.phone(enrollment: CloudEnrollment(file: fresh, authenticate: { _ in true }))
@@ -298,7 +289,7 @@ final class Item265FirstRunVerificationTests: XCTestCase {
 
     /// Home's orange iCloud line for `phone`, as Home chooses it.
     private static func homeLine(_ phone: Item265Phone) -> String? {
-        HomeView.iCloudPauseLine(proActive: phone.entitlements.proActive, backupOn: phone.settings.cloudBackup,
+        HomeView.iCloudPauseLine(backupOn: phone.settings.cloudBackup,
                                  verified: phone.enrollment.verified,
                                  newEventsBound: phone.enrollment.newEventsBindToVerifiedAccount, cloudUnavailable: false)
     }
@@ -373,7 +364,7 @@ final class Item265FirstRunVerificationTests: XCTestCase {
     private func settingsScreen(_ phone: Item265Phone) -> some View {
         SettingsView()
             .environmentObject(phone.settings).environmentObject(phone.cloud)
-            .environmentObject(phone.entitlements).environmentObject(phone.engine)
+            .environmentObject(phone.engine)
             .environmentObject(phone.store).environmentObject(CameraController())
     }
 
@@ -492,8 +483,7 @@ final class Item265FirstRunVerificationTests: XCTestCase {
 
     // MARK: - The words (-8, -35)
 
-    /// The arm check's lines and the trial welcome's second row say "through iCloud", as approved (2026-12-04). Red:
-    /// 1.14's words.
+    /// The arm check's lines say "through iCloud".
     func testTheWordsSayThroughICloud() {
         XCTAssertEqual(ArmCheck.iCloudNotVerifiedLine, "iCloud access isn't verified on this iPhone, so nothing from this "
             + "armed session will upload or alert your other devices through iCloud. Verify it in Settings before you leave.")
@@ -508,11 +498,6 @@ final class Item265FirstRunVerificationTests: XCTestCase {
             + "tries again every five minutes while armed.")
         XCTAssertEqual(ArmCheck.noNetworkUploadsLine, "No network right now: uploads and alerts through iCloud wait until there "
             + "is one.")
-        XCTAssertEqual(TrialWelcomeView.proRows[0].2, "Once you verify iCloud access, uploading starts as soon as a tamper "
-            + "fires, so evidence can outlast the phone being switched off or lost.")
-        XCTAssertEqual(TrialWelcomeView.proRows[1].2, "Once you verify iCloud access, your other devices get a tamper alert "
-            + "through iCloud when they can be reached. On an iPhone or iPad, install Malinois, set a PIN, verify iCloud "
-            + "access there too and allow notifications; on an Apple Watch, open it once.")
     }
 
     /// Control (-35): an installation never verified, signed out of iCloud, with a paired watch: the arm check shows the

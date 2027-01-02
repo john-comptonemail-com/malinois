@@ -226,9 +226,8 @@ final class Item167ReviewTests: XCTestCase {
         rig.engine.disarm()
     }
 
-    /// With Camera off, nothing is recorded, so the standard warning doesn't say so (A14, full-255; the owner, 2026-12-22: "3 - 7
-    /// approved"); the owner's own message stays as it is, and with Camera on the standard one does, as App Review wants recording named
-    /// (the tests above). Red: "Recording in progress." with no camera.
+    /// The standard warning names a recording only while the camera runs (2.5.14), whatever the Camera switch says (A14, full-255; astra-118-11); here none does. The
+    /// owner's own message stays as it is.
     func testWithCameraOffTheStandardWarningClaimsNoRecording() throws {
         var timing = Self.padTiming
         timing.disarmActivityGrace = 0.5
@@ -239,9 +238,9 @@ final class Item167ReviewTests: XCTestCase {
             rig.engine.beginDisarmEntry()
             settle(0.8)
             rig.engine.handleTrip(.motion)
-            let words = "This device is protected. Unauthorized access has been logged."
+            let words = "This device is protected. Activity has been detected."
             XCTAssertTrue(pump(until: { screen.shown.contains(words) }, timeout: 4), "\(screen.shown)")
-            XCTAssertFalse(screen.shown.contains(Self.message), "\(screen.shown)")
+            XCTAssertFalse(screen.shown.contains { $0.contains("Recording") }, "\(screen.shown)")
             rig.settings.alertMessage = "Hands off."
             XCTAssertTrue(pump(until: { screen.shown.contains("Hands off.") }, timeout: 2), "\(screen.shown)")
         }
@@ -622,7 +621,7 @@ final class Item167ReviewTests: XCTestCase {
         settings.requireGuidedAccess = false
         let cloud = CloudExfiltrator(enrollment: enrollment)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.simulateConnectivityForTesting(online: true)
         try? await Task.sleep(for: .milliseconds(200))   // the launch sweep finds no identity and ends
@@ -736,7 +735,6 @@ final class Item167ReviewTests: XCTestCase {
         let engine: MonitoringEngine
         let camera: FakeCamera
         let store: EventStore
-        let entitlements: ProEntitlements
         let settings: AppSettings
     }
 
@@ -748,10 +746,9 @@ final class Item167ReviewTests: XCTestCase {
         configure(settings)
         let camera = FakeCamera()
         let store = EventStore()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: camera, entitlements: entitlements, timing: timing))
-        return Rig(engine: engine, camera: camera, store: store, entitlements: entitlements, settings: settings)
+                                                          camera: camera, timing: timing))
+        return Rig(engine: engine, camera: camera, store: store, settings: settings)
     }
 
     /// The real armed screen, live in a window of `size` (at the origin, safe areas ignored) for as long as `body`
@@ -809,7 +806,6 @@ final class Item167ReviewTests: XCTestCase {
         NavigationStack { EventDetailView(event: event) }
             .environmentObject(rig.store)
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
     }
 
     /// The texts the reporting views of `view` show when it is laid out on a 17 Pro (item 82's pattern), read before

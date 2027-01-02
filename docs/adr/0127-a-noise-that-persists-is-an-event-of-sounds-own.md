@@ -22,6 +22,7 @@ And in a loud noise, where Sound trips several times a second and the trips are 
    none shows, since with a message
    up the next trip's siren would not start.
 5. **It is no trip:** no flood counts it. While a trip's photo or clip is being taken it waits, and what joins its own photo or clip is a trip like any other, with that trip's answer; if Sound itself trips then, the record says "Sound".
+   That it began as a noise is kept on it all the same (1.18), for Home alone (ADR 0125).
    It is no record of Sound's own, is never marked as the owner's, takes no photo that a trip is owed, and gives a lost network no second check.
 6. **The calibrated room is the one that was measured,** not the ceiling that Sound's bar has. A phone armed in a loud room hears no noise in the room itself.
 7. **A trip of Sound that joins a flood starts Sound afresh and no other tripwire.** One of another tripwire that joins starts them all, as before. A noise's event starts Sound alone afresh too, unless something joined it.

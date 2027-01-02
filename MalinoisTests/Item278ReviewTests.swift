@@ -20,6 +20,8 @@ import XCTest
 
 @MainActor
 final class Item278ReviewTests: XCTestCase {
+    private static let nothingDeleted =
+        "Nothing was deleted. The last 30 days always stay. If iCloud is full, make room in iOS Settings → your name → iCloud."
 
     private static let onlyHere = "Without verified iCloud access, this switch changes only this iPhone's own alerts to its Apple "
         + "Watch. iCloud alerts that any device has set up stay on."
@@ -237,11 +239,10 @@ final class Item278ReviewTests: XCTestCase {
     }
 
     /// The notice asks iCloud nothing where nothing could follow: an iPhone never verified, whose Verify button is there
-    /// already; one iOS says is signed out; and one without Pro, where nothing else looks the account up either, so that
-    /// another account seen for a moment can't hold what is recorded from then on. Red for the last.
+    /// already; and one iOS says is signed out. A guard.
     func testTheAccountNoticeAsksNothingWhereNothingCouldFollow() async throws {
-        for (granted, account, pro) in [(false, "account-a", true), (true, nil, true), (true, "account-a", false)] as [(Bool, String?, Bool)] {
-            let phone = try await phone(granted: granted, signedInTo: account, Check(), pro: pro)
+        for (granted, account) in [(false, "account-a"), (true, nil)] as [(Bool, String?)] {
+            let phone = try await phone(granted: granted, signedInTo: account, Check())
             var asked = 0
             phone.cloud.accountIdentityForTesting = {
                 asked += 1
@@ -249,7 +250,7 @@ final class Item278ReviewTests: XCTestCase {
             }
             phone.cloud.noteAccountChanged()
             await settle()
-            XCTAssertEqual(asked, 0, "verified before: \(granted), signed in: \(account ?? "no"), Pro: \(pro)")
+            XCTAssertEqual(asked, 0, "verified before: \(granted), signed in: \(account ?? "no")")
         }
     }
 
@@ -319,7 +320,7 @@ final class Item278ReviewTests: XCTestCase {
     func testACameraThatGetsStuckWhileSettingsIsOpenIsOnItsRow() async throws {
         var timing = Item265CameraOwnershipTests.shortTiming
         timing.captureFinalizationDeadline = 4
-        let phone = try await Item265Rig.phone(pro: false, timing: timing) {
+        let phone = try await Item265Rig.phone(timing: timing) {
             $0.enabledSensors = [.touch, .motion, .camera]
             $0.captureMode = .photo
             $0.cameraReadiness = .instant
@@ -429,7 +430,7 @@ final class Item278ReviewTests: XCTestCase {
     /// through is not. Red: in grey.
     func testACleanUpStartedHereThatFailsIsInAmber() async throws {
         let failed = "Some records couldn't be deleted - check iCloud and try again."
-        for (works, line) in [(false, failed), (true, "Deleted full media from 0 event(s).")] {
+        for (works, line) in [(false, failed), (true, Self.nothingDeleted)] {
             let phone = try await phone(granted: true, signedInTo: "account-a", Check()) { $0.cloudRetention = .manual }
             phone.cloud.retentionAccessForTesting = access(works: works)
             let settings = try SettingsVisits(phone)
@@ -506,7 +507,7 @@ final class Item278ReviewTests: XCTestCase {
             settings.phase = .inactive
             await settle()
             answer.open()
-            let line = "Deleted full media from 0 event(s)."
+            let line = Self.nothingDeleted
             await expect(open, shows: [line])
             if cameBack {
                 settings.phase = .active
@@ -579,17 +580,16 @@ final class Item278ReviewTests: XCTestCase {
     func testBothIsNotForVisionOnAPhoneLyingFaceDown() throws {
         XCTAssertEqual(CameraChoice.faceDownVisionHint, "For a phone lying face down, set Capture → Which camera to Rear, so that Vision "
             + "watches the room. With Both, Vision watches through the front camera, which then faces the table.")
-        for (position, vision, twoCameras, status, said) in [
-            (CameraChoice.both, true, true, ProEntitlements.Status.trial, true), (.both, true, false, .trial, true),
-            (.both, false, true, .trial, false), (.rear, true, true, .trial, false), (.both, true, true, .free, false),
+        for (position, vision, twoCameras, said) in [
+            (CameraChoice.both, true, true, true), (.both, true, false, true), (.both, false, true, false), (.rear, true, true, false),
         ] {
             let camera = FakeCamera()
             camera.supportsMultiCam = twoCameras
-            let shown = try settingsShownOnScreen(.capture, status: status, camera: camera) {
+            let shown = try settingsShownOnScreen(.capture, camera: camera) {
                 $0.enabledSensors = vision ? [.touch, .camera, .vision] : [.touch, .camera]
                 $0.cameraPosition = position
             }
-            XCTAssertEqual(shown.contains(Self.bothAndVision), said, "\(position), Vision \(vision), \(status): \(shown)")
+            XCTAssertEqual(shown.contains(Self.bothAndVision), said, "\(position), Vision \(vision): \(shown)")
         }
     }
 
@@ -637,8 +637,8 @@ final class Item278ReviewTests: XCTestCase {
         EventStore.rootOverrideForTesting = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
     }
 
-    /// A Pro phone, verified for "account-a" when `granted`, whose iCloud account is `signedInTo` now, none for nil.
-    private func phone(granted: Bool, signedInTo account: String?, _ check: Check, pro: Bool = true,
+    /// A phone verified for "account-a" when `granted`, whose iCloud account is `signedInTo` now, none for nil.
+    private func phone(granted: Bool, signedInTo account: String?, _ check: Check,
                        _ configure: (AppSettings) -> Void = { _ in }) async throws -> Item265Phone {
         try aLogOfItsOwn()
         let file = try XCTUnwrap(EventStore.rootOverrideForTesting)
@@ -652,7 +652,7 @@ final class Item278ReviewTests: XCTestCase {
             let verified = await enrollment.enroll(account: "account-a", resolve: { "account-a" })
             XCTAssertTrue(verified, "a verified installation")
         }
-        let phone = try await Item265Rig.phone(enrollment: enrollment, pro: pro, configure: configure)
+        let phone = try await Item265Rig.phone(enrollment: enrollment, configure: configure)
         CloudEnrollment.sharedForTesting = enrollment
         phone.cloud.accountIdentityForTesting = { account }
         phone.cloud.accountStatusForTesting = account == nil ? .noAccount : .available

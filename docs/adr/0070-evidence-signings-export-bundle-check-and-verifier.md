@@ -23,6 +23,10 @@
 - **Superseded in part by ADR 0119** (1.16, BACKLOG item 284): section 6's verdict and exit status for a bundle that
   checks out under a root given with `--root` that is not Apple's as built in: NOT CHECKED AGAINST APPLE in place of
   PASS, with exit status 3.
+- **Superseded in part by ADR 0130** (1.18): section 6's verdict and exit status for a bundle with a development copy's key or
+  signature in it: MADE WITH A DEVELOPMENT COPY in place of PASS, with exit status 4. **ADR 0131** (1.18) adds to sections 5
+  and 6: the check's time limit, what it leaves behind, a repeated line, another record's revisions, and four lines of
+  information.
 - **Date:** 2026-11-01
 - **Summary:** The bundle's layout, the check that accounts for every counter of every key, and the verifier's report,
   as ADRs 0067 and 0068 and their amendments built them.
@@ -51,8 +55,8 @@ index: the format, the record, the phone's certified keys in order, each attachm
 (not signed, read by no check; ADR 0068's words, which a test pins); `keys/` (each key's statement and Apple's
 attestation of it); `signatures.jsonl` (every signature by those keys in the phone's order: its key, its assertion,
 the hash of what it signed, and whether that statement is shown); `statements/` (the statements shown, each under its
-hash); `notes.jsonl` (the phone's unsigned notes: a key lost); `attachments/` (the shared record's photo or clip,
-thumbnail and traces, as its latest revision signed them). The index and each line in the fixed JSON form. Nothing
+hash); `notes.jsonl` (the phone's unsigned notes: a key lost, since 1.18 only one that Apple had certified);
+`attachments/` (the shared record's photo or clip, thumbnail and traces, as its latest revision signed them). The index and each line in the fixed JSON form. Nothing
 else: every file in a bundle is one this layout names (section 5).
 
 ### 2. What a bundle shows

@@ -2,7 +2,7 @@
 //  MonitoringEngine+Response.swift
 //  Malinois
 //
-//  The facts `ResponseTable` is asked with (BACKLOG 290; ADR 0126): gathered here and nowhere else, so that what Malinois does when
+//  The facts `ResponseTable` is asked with (ADR 0126): gathered here and nowhere else, so that what Malinois does when
 //  something trips is decided in one place from one reading.
 //
 
@@ -18,7 +18,7 @@ extension MonitoringEngine {
         now.isAnswering = sessionPhase == .responding || capturePipeline.isCapturingUntilClear
         now.mode = settings.responseMode
         now.cameraIsOn = settings.isEnabled(.camera)
-        now.photoOrClip = effectiveCaptureMode
+        now.photoOrClip = settings.captureMode
         now.lens = effectiveCameraPosition
         now.hasTwoCamerasAtOnce = camera.supportsMultiCam
         now.liesFaceDown = liesFaceDown
@@ -31,9 +31,9 @@ extension MonitoringEngine {
         now.isTyping = disarmEntry.warningSuppressed
         now.aNetworkShows = connectivity.isOnline
         now.aNetworkWasSeen = connectionSeenWhileArmed
-        now.noneHasShownForTwoSeconds = networkLoss?.hasLasted(Self.offlineBlipFilter) ?? false
+        now.noneHasShownForTwoSeconds = networkLoss?.hasLasted(Self.offlineBlipFilter, at: lapseNow) ?? false
         now.theLossHasHadItsAlarm = networkLoss.map { $0.hasHadItsAlarm || $0.isCovered } ?? false
-        now.hasJustMoved = tally.lastMotionTrip.map { Date().timeIntervalSince($0) <= stationaryWindow } ?? false
+        now.hasJustMoved = tally.lastMotionTrip.map { lapseNow - $0 <= .seconds(stationaryWindow) } ?? false
         return now
     }
 
@@ -42,7 +42,7 @@ extension MonitoringEngine {
     func shown(_ moment: ShownMoment) -> Shown { ResponseTable.shown(moment, situation()) }
 
     /// Shows and sounds what the table answered. `capture`: what the photo or clip of the trip that led here came to, for the record of the
-    /// alarm it belongs to (BACKLOG 276's f5v4). `afterALongLoss`: the network was found gone by its own check.
+    /// alarm it belongs to. `afterALongLoss`: the network was found gone by its own check.
     func carryOut(_ shown: Shown, capture: AlertCaptures = AlertCaptures(), afterALongLoss: Bool = false) {
         endAnAlarmThatIsOver()   // the table was asked with it gone
         switch shown.change {
@@ -94,26 +94,25 @@ extension MonitoringEngine {
     /// Each new one writes its "Signal loss" before the warning and the siren, whether a trip's end, a failed send or the network's own check
     /// led to it: one for each loss, though its alarm can start again. Asked for again while it is up, it is no new one.
     private func startTheNetworksAlarm(_ shown: Shown, afterALongLoss: Bool) {
-        // Within the armed session's limit: past three, no record and no frame (BACKLOG 265's group 3, part 6), and nothing for the paired
+        // Within the armed session's limit: past three, no record and no frame, and nothing for the paired
         // watch and the other devices; the siren and the warning have none.
         let again = networkLoss?.hasHadItsAlarm ?? false
         if !again { tally.signalLosses += 1 }
         let kept = ResponseTable.kept(.theNetworksAlarmStarts(alarms: tally.signalLosses, afterALongLoss: afterALongLoss, again: again), situation())
-        if kept.entry == .laterSignalLossesHaveNoRecord { logStateChange(Event.signalLossCappedKind) }
+        if kept.entry == .laterSignalLossesHaveNoRecord { logStateChange(.fixed(.signalLossCapped)) }
         let record = kept.record == .aSignalLoss ? logBlackoutRecord() : nil
         if record != nil { networkLoss?.isInTheLog() }   // so its return is written too
-        let sessionAllowed = cloudAllowed   // with the record, before any asynchronous work
         start(.theNetwork, shown)
         let itsAlarm = alarm.up?.number, session = armSession
         networkLoss?.hasHadItsAlarm = true
         guard let record else { return }
-        beginBindingUse(record.id)   // through the frame grab, until the upload has it (codex-6 on 0ed887f)
+        beginBindingUse(record.id)   // through the frame grab, until the upload has it
         Task {
             defer { endBindingUse(record.id) }
             if kept.picture == .anExtraOne {   // a trip's or an upload's path already has an event, and starts no other capture
-                await captureBlackoutEvidence(for: record, of: itsAlarm, in: session, cloudAllowed: sessionAllowed)
+                await captureBlackoutEvidence(for: record, of: itsAlarm, in: session)
             } else {
-                await exfiltrate(record, as: .ofASignalLoss, cloudAllowedOverride: sessionAllowed)
+                await exfiltrate(record, as: .ofASignalLoss)
             }
         }
     }

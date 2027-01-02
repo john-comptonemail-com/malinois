@@ -97,3 +97,11 @@ Hide keeps the line out of the way, and Settings → iCloud keeps the ask. Not u
 while it is on, where iOS shows no permission question (the 1.3 (41) amendment: it took the camera's as a refusal), and
 shows it again once Guided Access ends (Codex's note on step 25, which made the line likelier; its button had no such
 guard). Tests: `Item155NotificationAskTests`.
+
+## Amendment (2026-12-29, 1.18): no question about notifications under Guided Access, from Settings either
+
+Settings had two Allow buttons and the Cross-device alerts switch that asked under Guided Access too. Now nothing asks iOS for notifications while it is on: both buttons
+go, the page says "To allow them, end Guided Access first.", and the switch goes on without the question. Once Guided Access has ended, Settings and Home offer it again (the developer,
+2026-12-29). Guided Access is looked at again right before the question, since it can come on while iOS looks up its settings. What iOS does with a request for notifications there, no device has shown; it took the camera's for a refusal. Tests:
+`Item278SettingsToFixTests.testUnderGuidedAccessThePageHasNoAllow`, `Item290OpenScreensTests.testUnderGuidedAccessTheAlertsGoOnWithoutTheQuestion` and
+`testGuidedAccessThatComesOnMeanwhileKeepsTheQuestionBack`.

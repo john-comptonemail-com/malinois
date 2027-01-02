@@ -147,7 +147,7 @@ final class Item248RoundNTests: XCTestCase {
     /// On Home, in orange, read aloud as a warning; a device heard from lately stays as it was, beside it. Red: both grey, both "Last
     /// heard".
     func testHomeWarnsOfAnArmedDeviceNotHeardFrom() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         let silent = mirrored("armed", from: "iPad mini", at: 100), lively = mirrored("armed", from: "iPhone Air", at: 90)
         rig.store.merge([silent, lively])
         let long = Date().addingTimeInterval(-3 * 3_600), lately = Date().addingTimeInterval(-240)
@@ -164,7 +164,7 @@ final class Item248RoundNTests: XCTestCase {
     /// On Pro, Home shows the section: its title, the armed device's name, when it was last heard from, its battery,
     /// and the line under it. Red: Home showed none of it.
     func testHomeShowsEachArmedDeviceOnPro() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         let arm = mirrored("armed", from: "iPad mini", at: 100)
         rig.store.merge([arm])
         let heard = Date().addingTimeInterval(-240)
@@ -182,19 +182,9 @@ final class Item248RoundNTests: XCTestCase {
         XCTAssertEqual(asked.first, arm.id, "the arm record's session read")
     }
 
-    /// Guard: on the free tier, no section: the reader needs the verified account's iCloud, and beats are Pro's.
-    func testHomeShowsNoSectionOnTheFreeTier() async throws {
-        let rig = makeRig(.free)
-        rig.store.merge([mirrored("armed", from: "iPad mini", at: 100)])
-        rig.engine.latestBeatFetchForTesting = { _ in .at(Date(), battery: BeatBattery(level: 0.64, charging: true)) }
-        let shown = try await shownOnScreen(home(rig), until: { $0.contains("Settings") }).shown
-        XCTAssertFalse(shown.contains(Heartbeat.otherDevicesTitle), "no section: \(shown)")
-        XCTAssertFalse(shown.contains("iPad mini"))
-    }
-
     /// Guard: with no other device armed (its disarm has arrived), no section.
     func testHomeShowsNoSectionWhenNoOtherDeviceIsArmed() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         rig.store.merge([mirrored("armed", from: "iPad mini", at: 100), mirrored("disarmed", from: "iPad mini", at: 200)])
         var asked = 0
         rig.engine.latestBeatFetchForTesting = { _ in asked += 1; return .never }
@@ -206,7 +196,7 @@ final class Item248RoundNTests: XCTestCase {
 
     /// The section reads again when the app comes forward. Red: no section, no read.
     func testTheSectionReadsAgainWhenTheAppComesForward() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         rig.store.merge([mirrored("armed", from: "iPad mini", at: 100)])
         var asked = 0
         rig.engine.latestBeatFetchForTesting = { _ in asked += 1; return .at(Date()) }
@@ -227,7 +217,7 @@ final class Item248RoundNTests: XCTestCase {
     /// read.
     func testTheSectionReadsAgainWhileOnScreen() async throws {
         Heartbeat.otherDevicesReadIntervalForTesting = 0.2
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         rig.store.merge([mirrored("armed", from: "iPad mini", at: 100)])
         var asked = 0
         rig.engine.latestBeatFetchForTesting = { _ in asked += 1; return .at(Date()) }
@@ -244,7 +234,7 @@ final class Item248RoundNTests: XCTestCase {
     func testTheTimeGoneByCountsOnWithNoFurtherAnswer() async throws {
         Heartbeat.otherDevicesReadIntervalForTesting = 300
         Heartbeat.otherDevicesLinePeriodForTesting = 0.2
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         rig.store.merge([mirrored("armed", from: "iPad mini", at: 100)])
         let heard = Date().addingTimeInterval(-20)
         var asked = 0
@@ -269,12 +259,12 @@ final class Item248RoundNTests: XCTestCase {
 
     /// The arm record's detail screen shows the battery too, in the same words. Red: it showed when only.
     func testTheDetailScreenShowsTheBattery() async throws {
-        let rig = makeRig(.trial)
+        let rig = makeRig()
         let arm = mirrored("armed", from: "iPad mini", at: 100)
         rig.store.merge([arm])
         rig.engine.latestBeatFetchForTesting = { _ in .at(Date(), battery: BeatBattery(level: 0.64, charging: true)) }
         let detail = NavigationStack { EventDetailView(event: arm) }
-            .environmentObject(rig.store).environmentObject(rig.engine).environmentObject(rig.entitlements)
+            .environmentObject(rig.store).environmentObject(rig.engine)
         let shown = try await shownOnScreen(detail, until: { $0.contains("Battery 64%, plugged in") }, timeout: .seconds(3)).shown
         XCTAssertTrue(shown.contains("Battery 64%, plugged in"), "the battery beside when: \(shown)")
     }
@@ -286,18 +276,16 @@ final class Item248RoundNTests: XCTestCase {
         let store: EventStore
         let settings: AppSettings
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
     }
 
-    private func makeRig(_ status: ProEntitlements.Status) -> Rig {
+    private func makeRig() -> Rig {
         let settings = AppSettings(alarm: true)
-        let entitlements = ProEntitlements(resolvedAs: status)
         let cloud = CloudExfiltrator()
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: FakeCamera(), entitlements: entitlements,
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
-        return Rig(engine: engine, store: store, settings: settings, cloud: cloud, entitlements: entitlements)
+        return Rig(engine: engine, store: store, settings: settings, cloud: cloud)
     }
 
     /// Home as a test hosts it, outside the app's scene, where its scene phase reads as the background (round o's run at
@@ -306,7 +294,7 @@ final class Item248RoundNTests: XCTestCase {
     private func home(_ rig: Rig) -> some View {
         HomeView()
             .environmentObject(rig.engine).environmentObject(rig.settings).environmentObject(rig.cloud)
-            .environmentObject(rig.store).environmentObject(rig.entitlements)
+            .environmentObject(rig.store)
     }
 
     /// A record mirrored from another device, `seconds` into a fixed day.
@@ -328,7 +316,7 @@ final class Item248RoundNTests: XCTestCase {
 
     /// The app's scene phase, set by the test.
     private final class Phase: ObservableObject {
-        @Published var value: ScenePhase = .active
+        @Published var value: ScenePhase = .active { didSet { IOSNotices.send(value, after: oldValue) } }
     }
 
     private struct PhaseHost<Content: View>: View {

@@ -17,7 +17,7 @@ final class Item290VisionLensLineTests: XCTestCase {
 
     // The approved words, written out: a test that read the app's own constants would pass a typo in them.
     private static let front = "Vision watches through the front camera. With this iPhone face down, it sees only the table."
-    private static let rear = "Vision watches through the rear camera."
+    private static let rear = "Vision watches through the rear camera. With this iPhone on its back, it sees only the table."
     private static let auto = "Vision watches through the front camera, or through the rear one while this iPhone lies face down."
 
     override func setUp() {
@@ -31,9 +31,9 @@ final class Item290VisionLensLineTests: XCTestCase {
     }
 
     /// A phone on its charger with Vision and Camera on, which Vision will watch from.
-    private func phone(pro: Bool = true, camera: FakeCamera = FakeCamera(),
+    private func phone(camera: FakeCamera = FakeCamera(),
                        _ configure: (AppSettings) -> Void = { _ in }) -> Item265ArmingPhone {
-        let phone = Item265ArmingRig.phone(pro: pro, camera: camera) {
+        let phone = Item265ArmingRig.phone(camera: camera) {
             $0.enabledSensors = [.touch, .motion, .vision, .camera]
             $0.gracePeriodSeconds = 60
             configure($0)
@@ -70,15 +70,13 @@ final class Item290VisionLensLineTests: XCTestCase {
         XCTAssertTrue(ArmCheck.showsNothingToFix(ArmCheck.lines(input)), "no fault")
     }
 
-    /// Only while Vision will watch: with it off, without Pro, and wherever its own orange line says that it won't, there is no line on
+    /// Only while Vision will watch: with it off, and wherever its own orange line says that it won't, there is no line on
     /// the camera, and it comes with what was missing. Red: it never comes.
     func testTheLineIsThereOnlyWhileVisionWillWatch() {
         let off = phone { $0.enabledSensors = [.touch, .motion, .camera] }
         XCTAssertEqual(lensLines(list(off)), [], "Vision off")
         off.settings.enabledSensors.insert(.vision)
         XCTAssertEqual(lensLines(list(off)), [Self.front], "Vision on")
-
-        XCTAssertEqual(lensLines(list(phone(pro: false))), [], "Vision is Pro's")
 
         let cameraOff = phone { $0.enabledSensors = [.touch, .motion, .vision] }
         XCTAssertEqual(lensLines(list(cameraOff)), [], "Camera off")
@@ -143,7 +141,7 @@ final class Item290VisionLensLineTests: XCTestCase {
     }
 
     private func screen(_ phone: Item265ArmingPhone) throws -> [String] {
-        try shownOnScreen(ArmingView().environmentObject(phone.engine).environmentObject(phone.entitlements)
+        try shownOnScreen(ArmingView().environmentObject(phone.engine)
             .environmentObject(phone.settings)).shown
     }
 }

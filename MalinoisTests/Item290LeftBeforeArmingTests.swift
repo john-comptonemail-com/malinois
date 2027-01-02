@@ -117,7 +117,7 @@ final class Item290LeftBeforeArmingTests: XCTestCase {
         let record = CloudExfiltrator.makeStateRecord(entry, kind: Self.staysDisarmed, deviceName: "iPhone Air")
         XCTAssertEqual(CloudExfiltrator.stateEvent(from: record)?.stateChange, Self.staysDisarmed)
         XCTAssertFalse(CloudExfiltrator.disarmSignalWanted(kind: Self.staysDisarmed), "no alert through iCloud")
-        XCTAssertTrue(WatchAlertRelay.alerts(for: [entry], alertsOn: true, proActive: true).isEmpty, "nor to the watch")
+        XCTAssertTrue(WatchAlertRelay.alerts(for: [entry], alertsOn: true).isEmpty, "nor to the watch")
     }
 
     /// An automatic re-arm waits, and goes on at the return: it calibrates and is armed, and both arming screens say since when nothing was
@@ -244,6 +244,33 @@ final class Item290LeftBeforeArmingTests: XCTestCase {
                        "Nothing was monitored from \(morning) until now: Malinois left the screen before it was armed.")
     }
 
+    /// The weekday stands for the five days before today alone. From six days before on the date stands in its place, so that no weekday names two days: a stretch
+    /// of ten days read as one of three, and the last as before the first (1.18's second look, mythos-118K-3). By calendar days, not by hours: just after midnight
+    /// and just before it alike, and where a day begins at 1:00, as in São Paulo on November 4, 2018. A time after today has its date too. Red: the weekday.
+    func testFromSixDaysBeforeOnATimeHasItsDate() throws {
+        for zone in [TimeZone.current, try XCTUnwrap(TimeZone(identifier: "America/Sao_Paulo"))] {
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = zone
+            func time(_ day: Int, _ hour: Int) throws -> Date {
+                try XCTUnwrap(calendar.date(from: DateComponents(year: 2018, month: 11, day: day, hour: hour, minute: 30)))
+            }
+            for (today, hour) in [(5, 0), (5, 23), (9, 0), (9, 23)] {
+                let now = try time(today, hour)
+                for before in -9...14 {
+                    for then in [try time(today - before, 0), try time(today - before, 23)] {
+                        let clock = then.formatted(.dateTime.hour().minute())
+                        let expected = switch before {
+                        case 0: clock
+                        case 1...5: then.formatted(.dateTime.weekday(.abbreviated)) + " " + clock
+                        default: then.formatted(.dateTime.month(.abbreviated).day()) + ", " + clock
+                        }
+                        XCTAssertEqual(then.clockWithItsDay(asOf: now, calendar: calendar), expected, "\(zone.identifier): \(then), read at \(now)")
+                    }
+                }
+            }
+        }
+    }
+
     private static let line = "Nothing was monitored from "
 
     /// The countdown says not to lock the phone. After a re-arm's wait, "Calibrating sensors…" and the Calibrated card each have the line; an arm
@@ -254,7 +281,7 @@ final class Item290LeftBeforeArmingTests: XCTestCase {
             let phone = countingDown(grace: 4, calibration: 1, card: 1, reArm: left)
             let screen = try Shown(phone)
             defer { screen.close() }
-            XCTAssertTrue(Item290ArmedRig.pump(until: { screen.has("Set the device down and step away. Don't lock it: the screen goes dark by itself.") },
+            XCTAssertTrue(Item290ArmedRig.pump(until: { screen.has("Set the device down. Don't lock it: the screen goes dark by itself.") },
                                                timeout: 3), "the countdown")
             if left {
                 phone.engine.handleEnteredBackground()
@@ -285,7 +312,7 @@ final class Item290LeftBeforeArmingTests: XCTestCase {
             window = UIWindow(windowScene: scene)
             window.frame = CGRect(x: 0, y: 0, width: 402, height: 2_000)
             window.rootViewController = UIHostingController(rootView: ArmingView()
-                .environmentObject(phone.engine).environmentObject(phone.entitlements).environmentObject(phone.settings)
+                .environmentObject(phone.engine).environmentObject(phone.settings)
                 .environment(\.onScreenRecorder, recorder))
             window.isHidden = false
         }

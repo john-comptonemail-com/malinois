@@ -69,6 +69,33 @@ final class Item278SettingsToFixTests: XCTestCase {
         XCTAssertNil(open.actions[SettingsView.fixAllowAction], "no button where iOS can't be asked again")
     }
 
+    /// Under Guided Access iOS shows no question, and it could take the request for a refusal: neither the page's top nor the notifications row has Allow then, and the
+    /// sentence says what to do. Once Guided Access has ended both are back (1.18's large review, G3-4). Red: both buttons were there.
+    func testUnderGuidedAccessThePageHasNoAllow() async throws { try await noAllowUnderGuidedAccess(anotherDevice: true) }
+
+    /// With this iPhone alone the page has no sentence at its top: the same one stands in grey under the row, while that has no Allow. Red: the button was there.
+    func testUnderGuidedAccessTheRowSaysWhyWithOneIPhone() async throws { try await noAllowUnderGuidedAccess(anotherDevice: false) }
+
+    private func noAllowUnderGuidedAccess(anotherDevice: Bool) async throws {
+        let plain = "Alerts from your other devices can't be shown here until you allow notifications."
+        let held = "Alerts from your other devices can't be shown here until you allow notifications. To allow them, end Guided Access first."
+        NotificationPermission.statusForTesting = { .notDetermined }
+        let phone = try await verifiedPhone(anotherDevice: anotherDevice)
+        let settings = try SettingsVisits(phone)
+        defer { settings.end() }
+        let open = try await settings.open()
+        await settle()
+        phone.engine.setNotificationFactsForTesting(.init(authUndetermined: true))
+        phone.engine.simulateGuidedAccessForTesting(on: true)
+        await expect(open, toFix: anotherDevice ? ["Notifications off"] : [], says: [held])
+        for action in [SettingsView.fixAllowAction, SettingsView.notificationsAllow] { XCTAssertNil(open.actions[action], action) }
+        phone.engine.simulateGuidedAccessForTesting(on: false)
+        let back = await Item265Rig.waitUntil(timeout: 5) { open.actions[SettingsView.notificationsAllow] != nil && !open.shown.contains(held) }
+        XCTAssertTrue(back, "it has ended: \(open.shown)")
+        XCTAssertEqual(open.actions[SettingsView.fixAllowAction] != nil, anotherDevice, "the button at the top")
+        XCTAssertEqual(open.shown.contains(plain), anotherDevice, "\(open.shown)")
+    }
+
     /// With this iPhone alone nothing is lost, so nothing is at the top: the sentence stands in grey under the
     /// notifications row. Red: not said.
     func testWithOneIPhoneItIsSaidPlainly() async throws {
@@ -173,10 +200,10 @@ final class Item278SettingsToFixTests: XCTestCase {
     // MARK: - A page is amber exactly when its row is
 
     /// Tripwires, Capture and Security, each laid out alone in the states where a page and its row could differ. Red: Capture
-    /// said "Both needs Pro" in grey, and warned of a sound no photo has; Security had no passcode line.
+    /// warned of a sound no photo has; Security had no passcode line.
     func testAPageIsAmberExactlyWhenItsRowIs() async throws {
         struct State {
-            var pro = true, camera = AVAuthorizationStatus.authorized, twoCameras = true
+            var camera = AVAuthorizationStatus.authorized, twoCameras = true
             var mic = CameraController.MicrophonePermission.granted, passcodeMissing = false, unlockUnusable = false
             var standing = BiometricBinding.Verdict.bound
             var set: (AppSettings) -> Void
@@ -187,7 +214,7 @@ final class Item278SettingsToFixTests: XCTestCase {
             State { $0.enabledSensors = [.vision] }, State { $0.enabledSensors = [.vision, .camera]; $0.cameraReadiness = .auto },
             State { $0.enabledSensors = [.vision, .camera]; $0.cameraReadiness = .batterySaver },
             State(camera: .denied) { $0.enabledSensors = [.vision, .camera] },
-            State(pro: false) { $0.enabledSensors = [.vision] }, State(pro: false) { $0.enabledSensors = [.motion] },
+            State { $0.enabledSensors = [.motion] },
         ]
         let sound: (AppSettings) -> Void = { $0.enabledSensors = [.camera]; $0.captureMode = .clip3; $0.clipAudio = true }
         let capture: [State] = [
@@ -197,11 +224,10 @@ final class Item278SettingsToFixTests: XCTestCase {
             State(camera: .denied) { $0.enabledSensors = [.camera] }, State(camera: .denied) { $0.enabledSensors = [.motion] },
             State(twoCameras: false) { $0.enabledSensors = [.camera]; $0.cameraPosition = .both },
             State(twoCameras: false) { $0.enabledSensors = [.motion]; $0.cameraPosition = .both },
-            State(pro: false, twoCameras: false) { $0.enabledSensors = [.motion]; $0.cameraPosition = .both },
-            State(pro: false) { $0.enabledSensors = [.camera]; $0.cameraPosition = .both },
-            State(pro: false) { $0.enabledSensors = [.camera]; $0.captureMode = .clip5 },
-            State(pro: false) { $0.enabledSensors = [.camera]; $0.captureMode = .clip5; $0.responseMode = .siren },
-            State(pro: false) { $0.enabledSensors = [.camera] },
+            State { $0.enabledSensors = [.camera]; $0.cameraPosition = .both },
+            State { $0.enabledSensors = [.camera]; $0.captureMode = .clip5 },
+            State { $0.enabledSensors = [.camera]; $0.captureMode = .clip5; $0.responseMode = .siren },
+            State { $0.enabledSensors = [.camera] },
         ]
         let security: [State] = [
             State { _ in }, State(passcodeMissing: true) { _ in }, State(unlockUnusable: true) { $0.biometricUnlock = true },
@@ -211,7 +237,7 @@ final class Item278SettingsToFixTests: XCTestCase {
         for (page, states) in [(SettingsPage.tripwires, tripwires), (.capture, capture), (.security, security)] {
             var warned = 0
             for (index, state) in states.enumerated() {
-                let phone = try await Item265Rig.phone(pro: state.pro) {
+                let phone = try await Item265Rig.phone {
                     $0.cameraReadiness = .instant
                     state.set($0)
                 }
@@ -270,17 +296,16 @@ final class Item278SettingsToFixTests: XCTestCase {
 
     /// In a switch's row a picture stands beside the words it belongs to, as on every other row: the Camera row's beside its
     /// name, as the tripwires' stand, and a warning's beside the warning. iOS puts a label's picture above its title there,
-    /// unless the label stands in a row of its own. Red: above, in all six places.
+    /// unless the label stands in a row of its own. Red: above, in all five places.
     func testAPictureInASwitchsRowStandsBesideItsWords() async throws {
         struct Place {
             var page = SettingsPage.tripwires, words: String
             /// What stands at the leading edge of the page's switches.
             var edge = "Tripwire: Sound"
-            var pro = true, mic = CameraController.MicrophonePermission.granted
+            var mic = CameraController.MicrophonePermission.granted
         }
         let face = BiometricKind.current.name
         let places = [
-            Place(words: "On, but not running - Sound needs Pro. Your choice is saved and resumes if you upgrade.", pro: false),
             Place(words: "Microphone access is off for Malinois in iOS Settings, so the Sound tripwire can't listen. Allow Microphone "
                 + "under iOS Settings → Apps → Malinois.", mic: .denied),
             Place(words: "Microphone access hasn't been allowed yet, so the Sound tripwire can't listen. Malinois asks for it at an "
@@ -290,7 +315,7 @@ final class Item278SettingsToFixTests: XCTestCase {
                 + "\(face) in iOS Settings.", edge: SettingsView.requireGuidedAccessCaption),
         ]
         for place in places {
-            let phone = try await Item265Rig.phone(pro: place.pro) {
+            let phone = try await Item265Rig.phone {
                 $0.enabledSensors = [.motion, .audio, .vision]
                 $0.biometricUnlock = true
             }
@@ -312,7 +337,7 @@ final class Item278SettingsToFixTests: XCTestCase {
 
     private func settle() async { try? await Task.sleep(for: .milliseconds(300)) }
 
-    /// A Pro phone verified for its account, Settings reading its verification, with another device's tamper in its log
+    /// A phone verified for its account, Settings reading its verification, with another device's tamper in its log
     /// when asked.
     private func verifiedPhone(anotherDevice: Bool, _ configure: (AppSettings) -> Void = { _ in }) async throws -> Item265Phone {
         let phone = try await Item265Rig.phone(configure: configure)
@@ -348,8 +373,7 @@ final class Item278SettingsToFixTests: XCTestCase {
     private func lay(_ page: SettingsPage, of phone: Item265Phone, _ readings: SettingsReadings) async throws
         -> (row: SettingsFacts.Row, amber: Bool, shown: [String]) {
         CloudEnrollment.sharedForTesting = phone.enrollment
-        let facts = SettingsFacts(settings: phone.settings, entitlements: phone.entitlements, engine: phone.engine,
-                                  readings: readings, cloud: phone.cloud, enrollment: phone.enrollment)
+        let facts = SettingsFacts(settings: phone.settings, engine: phone.engine, readings: readings, cloud: phone.cloud, enrollment: phone.enrollment)
         let row = switch page {
         case .tripwires: facts.tripwiresRow
         case .capture: facts.captureRow
@@ -366,7 +390,7 @@ final class Item278SettingsToFixTests: XCTestCase {
         -> (shown: [String], frames: [String: CGRect]) {
         let view = SettingsPartAlone(page: page)
             .environmentObject(phone.settings).environmentObject(phone.cloud)
-            .environmentObject(phone.entitlements).environmentObject(phone.engine)
+            .environmentObject(phone.engine)
             .environmentObject(phone.store).environmentObject(readings)
         let last = Date().addingTimeInterval(0.4)   // the page's rows come on in the same moment as its mark, or just after
         return try await shownOnScreen(view, in: CGSize(width: 402, height: 12_000),

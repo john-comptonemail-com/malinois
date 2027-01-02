@@ -63,7 +63,7 @@ final class Item265MicrophoneAskTests: XCTestCase {
 
     // MARK: - (a) The rule
 
-    private func needs(_ sensors: Set<SensorType>, pro: Bool = true, mode: ResponseMode = .alert,
+    private func needs(_ sensors: Set<SensorType>, mode: ResponseMode = .alert,
                        capture: CaptureMode = .clip3, position: CameraChoice = .front, multiCam: Bool = false,
                        clipAudio: Bool = true, cameraAllowed: Bool = true) -> ArmNeeds {
         let settings = AppSettings(alarm: true)
@@ -72,13 +72,13 @@ final class Item265MicrophoneAskTests: XCTestCase {
         settings.captureMode = capture
         settings.cameraPosition = position
         settings.clipAudio = clipAudio
-        return ArmNeeds.forArm(settings: settings, pro: pro, multiCam: multiCam, cameraAllowed: cameraAllowed)
+        return ArmNeeds.forArm(settings: settings, multiCam: multiCam, cameraAllowed: cameraAllowed)
     }
 
-    /// The armed session's needs, from Pro as it answers now and the settings it gives. Red: nothing needed.
+    /// The armed session's needs, from the settings. Red: nothing needed.
     func testTheNeedsOfTheArmAboutToStart() {
-        XCTAssertTrue(needs([.touch, .audio]).sound, "Pro with Sound: Sound")
-        XCTAssertFalse(needs([.touch, .audio], pro: false).sound, "free with Sound saved: none (Settings' \"needs Pro\")")
+        XCTAssertTrue(needs([.touch, .audio]).sound, "Sound on: Sound")
+        XCTAssertFalse(needs([.touch]).sound, "Sound off: none")
         XCTAssertTrue(needs([.touch, .camera]).clips, "clips with sound")
         XCTAssertTrue(needs([.touch, .camera]).camera, "the camera, Camera on")
         let both = needs([.touch, .camera], position: .both, multiCam: true)
@@ -231,7 +231,7 @@ final class Item265MicrophoneAskTests: XCTestCase {
         XCTAssertTrue(Rig.pump(until: { sound.engine.state == .guidedAccessCheck }, timeout: 3))
         let box = lines(sound).first { $0.title == "Allow the microphone first" }
         XCTAssertEqual(box?.text, "iOS can't show the microphone permission while Guided Access is on, so the Sound tripwire "
-                       + "can't listen yet. Tap Cancel, end Guided Access (triple-click the side (or Home) button), tap ARM "
+                       + "can't listen yet. Tap Cancel, end Guided Access \(EndingGuidedAccess.click()), tap ARM "
                        + "again and allow the microphone, then start Guided Access.")
         sound.engine.cancelArming()
         let both = phone(video: .notDetermined) {
@@ -242,7 +242,7 @@ final class Item265MicrophoneAskTests: XCTestCase {
         XCTAssertTrue(Rig.pump(until: { both.engine.state == .guidedAccessCheck }, timeout: 3))
         let camera = lines(both).first { $0.title == "Allow the camera first" }
         XCTAssertEqual(camera?.text, "iOS can't show the camera permission while Guided Access is on, so no photo or clip can "
-                       + "be captured yet. Tap Cancel, end Guided Access (triple-click the side (or Home) button), tap ARM "
+                       + "be captured yet. Tap Cancel, end Guided Access \(EndingGuidedAccess.click()), tap ARM "
                        + "again and allow the camera, then start Guided Access.", "W4: no promise of the other tripwires")
         XCTAssertTrue(lines(both).first { $0.title == "Allow the microphone first" }?.text
                         .contains("so the Sound tripwire can't listen yet.") ?? false, "Sound's clause alone")
@@ -286,12 +286,12 @@ final class Item265MicrophoneAskTests: XCTestCase {
     /// words are the test above's. Red: "the side button" alone.
     func testEveryTripleClickNamesTheHomeButtonToo() {
         XCTAssertEqual(AppLinks.footer(guidedAccessActive: true), "Links open in Safari. Guided Access is on, so end it first "
-                       + "(triple-click the side (or Home) button) - or long-press a row to copy its address.", "the links")
-        XCTAssertEqual(PINRecoveryView.guidedAccessBlockedLine, "End Guided Access first (triple-click the side (or Home) "
-                       + "button) - iOS won't show the verification screen while it's on. Then tap Try Again.",
+                       + "\(EndingGuidedAccess.click()) - or long-press a row to copy its address.", "the links")
+        XCTAssertEqual(PINRecoveryView.guidedAccessBlockedLine(), "End Guided Access first \(EndingGuidedAccess.click()) "
+                       + "- iOS won't show the verification screen while it's on. Then tap Try Again.",
                        "the PIN's verification")
         XCTAssertEqual(GuidedAccessPromptView.armingStep, "Then whenever you arm Malinois: tap ARM first, and on the arming "
-                       + "screen triple-click the side (or Home) button and tap Start.", "the Guided Access setup's steps")
+                       + "screen triple-click the side (or Home) button, and tap Start if it shows.", "the Guided Access setup's steps")
     }
 
     // MARK: - (d) The lines, by screen
@@ -324,12 +324,11 @@ final class Item265MicrophoneAskTests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 60
         settings.enabledSensors = [.touch, .camera]
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
-                                                          camera: camera, entitlements: entitlements,
-                                                          timing: EngineCharacterizationTests.fastTiming))
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
+                                                              camera: camera,
+                                                              timing: EngineCharacterizationTests.fastTiming))
         engine.simulateGuidedAccessForTesting(on: true)
-        entitlements.resolveForTesting(as: .trial)
+        engine.letTheStartsStepGoForTesting()
         let counting = await Item265Rig.waitUntil(timeout: 5) { engine.state == .arming }
         XCTAssertTrue(counting, "the automatic re-arm counts down")
         let shown = ArmCheck.lines(engine.armCheckInput)
@@ -413,11 +412,11 @@ final class Item265MicrophoneAskTests: XCTestCase {
     /// reads its lines again when the sheet closes (the candidate's look, Gemini 4 Neon-4). Settings' Done is pressed as
     /// a test presses Home's buttons. Red: a test cannot press Done.
     func testClosingSettingsTakesAwayALineSwitchedOffThere() async throws {
-        try XCTSkipUnless(KeychainService.setPIN(Self.pin), "Keychain unavailable in this build")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN(Self.pin))
         defer { KeychainService.wipeStalePINData() }
         let unasked = FakeCamera()
         unasked.microphonePermission = .undetermined
-        let phone = Rig.phone(pro: false, camera: unasked) {   // free: nothing leaves for CloudKit
+        let phone = Rig.phone(camera: unasked) {
             $0.enabledSensors = [.touch, .camera]; $0.captureMode = .clip3; $0.clipAudio = true
         }
         phone.engine.cloudFetchForTesting = { _ in ([], true) }   // Home's pulls read nothing
@@ -430,7 +429,7 @@ final class Item265MicrophoneAskTests: XCTestCase {
         XCTAssertEqual(phone.engine.micUnanswered, .clips, "Home's line after the cancel")
         let screen = try layOut(HomeView()
             .environmentObject(phone.engine).environmentObject(phone.settings).environmentObject(phone.engine.cloud)
-            .environmentObject(phone.store).environmentObject(phone.entitlements).environmentObject(CameraController()))
+            .environmentObject(phone.store).environmentObject(CameraController()))
         defer { screen.close() }
         await press(HomeView.settingsAction, on: screen)
         let padUp = await settles { screen.recorder.actions["PIN key 1"] != nil }
@@ -470,47 +469,45 @@ final class Item265MicrophoneAskTests: XCTestCase {
     }
 
     /// Settings' Both caption only when the camera the armed session would use is Both on a phone that records both
-    /// (W29, -62); Both saved without Pro: the single-camera captions. Red: read from the saved choice.
+    /// (W29, -62). Red: read from the saved choice.
     func testSettingsBothCaptionFollowsTheCameraInUse() {
-        XCTAssertTrue(SettingsView.bothCaptionShown(saved: .both, pro: true, multiCam: true))
-        XCTAssertFalse(SettingsView.bothCaptionShown(saved: .both, pro: false, multiCam: true), "free: the front camera")
-        XCTAssertFalse(SettingsView.bothCaptionShown(saved: .both, pro: true, multiCam: false))
+        XCTAssertTrue(SettingsView.bothCaptionShown(saved: .both, multiCam: true))
+        XCTAssertFalse(SettingsView.bothCaptionShown(saved: .both, multiCam: false))
+        XCTAssertFalse(SettingsView.bothCaptionShown(saved: .front, multiCam: true))
         XCTAssertEqual(SettingsView.clipAudioCaption(clipAudio: true, mic: .granted, bothShown: true), Self.w29)
     }
 
     /// The Camera picker's caption with Both saved: the two cameras' sentence only when the armed session would use
-    /// Both, its clips' words those of the candidate's look (A1); a free phone, which uses the front camera, none; a phone
+    /// Both, its clips' words those of the candidate's look (A1); a phone
     /// that cannot record both, its sentence as before (the end look's astra-4). Red: "clips will not contain audio".
     func testTheCameraPickersCaptionFollowsTheCameraInUse() {
         let both = Self.bothPickerCaption
-        XCTAssertEqual(SettingsView.bothPickerCaption(saved: .both, pro: true, multiCam: true, clip: true), both)
-        XCTAssertNil(SettingsView.bothPickerCaption(saved: .both, pro: false, multiCam: true, clip: true),
-                     "free: the front camera")
-        XCTAssertEqual(SettingsView.bothPickerCaption(saved: .both, pro: false, multiCam: false, clip: true),
+        XCTAssertEqual(SettingsView.bothPickerCaption(saved: .both, multiCam: true, clip: true), both)
+        XCTAssertEqual(SettingsView.bothPickerCaption(saved: .both, multiCam: false, clip: true),
                        "This device doesn't support multi-cam - “Both” will capture the front camera only.", "as before")
-        XCTAssertNil(SettingsView.bothPickerCaption(saved: .front, pro: true, multiCam: true, clip: true), "not Both")
+        XCTAssertNil(SettingsView.bothPickerCaption(saved: .front, multiCam: true, clip: true), "not Both")
     }
 
     /// The Camera picker's caption with Both saved in photo mode: the two cameras' sentence without the clips' words (the
     /// candidate's look, Gemini 4 Neon-5). Passes at red: a guard against the clips' caption in photo mode.
     func testTheCameraPickersCaptionInPhotoMode() {
-        XCTAssertEqual(SettingsView.bothPickerCaption(saved: .both, pro: true, multiCam: true, clip: false),
+        XCTAssertEqual(SettingsView.bothPickerCaption(saved: .both, multiCam: true, clip: false),
                        "Captures the front and rear cameras simultaneously.")
     }
 
-    /// Settings' Camera caption as the screen shows it, with Both and a clip mode saved on a phone that records both
-    /// cameras at once: none on a free phone, whose armed session uses the front camera; the two cameras' sentence with
-    /// Pro (a control). Settings asks the engine's camera whether the phone records both, as the arm does, so the test's
+    /// Settings' Camera caption as the screen shows it, with Both and a clip mode saved: the two cameras' sentence on a phone
+    /// that records both cameras at once, and none on one that doesn't. Settings asks the engine's camera whether the phone
+    /// records both, as the arm does, so the test's
     /// camera answers (the candidate's look, gpt6.2-astra-12). Red: Settings asked the hardware, and the simulator records
     /// one camera.
     func testSettingsShowsTheTwoCamerasCaptionOnlyWhenTheArmWouldUseBoth() throws {
-        for (status, shown) in [(ProEntitlements.Status.free, false), (.trial, true)] {
+        for twoCameras in [false, true] {
             let camera = FakeCamera()
-            camera.supportsMultiCam = true
-            let screen = try settingsShownOnScreen(.capture, status: status, camera: camera) {
+            camera.supportsMultiCam = twoCameras
+            let screen = try settingsShownOnScreen(.capture, camera: camera) {
                 $0.cameraPosition = .both; $0.captureMode = .clip3; $0.enabledSensors = [.touch, .camera]
             }
-            XCTAssertEqual(screen.contains(Self.bothPickerCaption), shown, "\(status): \(screen)")
+            XCTAssertEqual(screen.contains(Self.bothPickerCaption), twoCameras, "\(screen)")
         }
     }
 

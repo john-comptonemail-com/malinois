@@ -45,7 +45,6 @@ final class Item152TwoGuardsTests: XCTestCase {
     // MARK: - Helpers
 
     private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
-                         entitlements: ProEntitlements = ProEntitlements(resolvedAs: .trial),
                          _ configure: (AppSettings) -> Void = { _ in }) -> Rig {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
@@ -54,7 +53,7 @@ final class Item152TwoGuardsTests: XCTestCase {
         let camera = FakeCamera()
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: camera, entitlements: entitlements, timing: timing))
+                                                          camera: camera, timing: timing))
         return Rig(engine: engine, camera: camera, store: store)
     }
 
@@ -71,11 +70,10 @@ final class Item152TwoGuardsTests: XCTestCase {
         UserDefaults.standard.set(Date().timeIntervalSince1970 - 600, forKey: Self.lastAttemptKey)
     }
 
-    /// A launch with the re-arm owed: the recovery runs once the Pro check has resolved, as on the phone (item 141's rig).
+    /// A launch with the re-arm owed: the recovery runs in the start's own step, as on the phone.
     private func launch() -> Rig {
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let rig = makeRig(entitlements: entitlements) { $0.gracePeriodSeconds = 60 }
-        entitlements.resolveForTesting(as: .trial)
+        let rig = TestIsolation.holdingTheStart(makeRig { $0.gracePeriodSeconds = 60 })
+        rig.engine.letTheStartsStepGoForTesting()
         return rig
     }
 
@@ -387,7 +385,7 @@ final class Item152TwoGuardsTests: XCTestCase {
     /// the recovery finishes with a usable PIN, the owed re-arm runs.
     func testNoReArmWhileAPINRecoveryIsPending() throws {
         MonitoringEngine.recoveryPendingForTesting = nil   // the Keychain's own answer, not the isolation's "none"
-        try XCTSkipUnless(KeychainService.pinPresence == .absent, "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.pinPresence == .absent)
         UserDefaults.standard.set(true, forKey: Self.setupCompletedKey)
         XCTAssertEqual(KeychainService.pendingRecovery, .lostHash, "the restored phone's state")
         owe()
@@ -406,7 +404,7 @@ final class Item152TwoGuardsTests: XCTestCase {
     /// With no recovery pending, the owed re-arm runs as before.
     func testTheReArmRunsWhenNoRecoveryIsPending() throws {
         MonitoringEngine.recoveryPendingForTesting = nil   // the Keychain's own answer
-        try XCTSkipUnless(KeychainService.setPIN("4821"), "Keychain unavailable")
+        try KeychainTestEntitlement.needs(KeychainService.setPIN("4821"))
         UserDefaults.standard.set(true, forKey: Self.setupCompletedKey)
         XCTAssertNil(KeychainService.pendingRecovery)
         owe()

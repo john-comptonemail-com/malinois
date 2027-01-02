@@ -49,7 +49,7 @@ final class Item265NewEntriesTests: XCTestCase {
                        "Some of this armed session's records were removed to make room (log full)")
         XCTAssertEqual(words(Event.uploadAllowanceReachedKind),
                        "This armed session reached its 1 GB allowance of photos and clips for iCloud: Malinois does not "
-                       + "upload later ones, and their events and thumbnails still go to iCloud")
+                       + "upload later ones, except, since version 1.18, a wrong PIN's photo, and their events and thumbnails still go to iCloud")
         for kind in ["iCloudMediaAutoPurged.12.37.0", Event.sessionRecordsRemovedKind, Event.uploadAllowanceReachedKind] {
             XCTAssertNil(EventRow.summaryLineLimit(for: entry(kind)), "\(kind): the row shows every word")
         }

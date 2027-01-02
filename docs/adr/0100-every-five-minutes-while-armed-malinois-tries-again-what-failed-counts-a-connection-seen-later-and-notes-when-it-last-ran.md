@@ -4,13 +4,16 @@
   first everyday item, in the shape the developer ruled on 2026-11-18, and with item 255's ruling of
   2026-11-20 on the alert setup's retry). It changes the jamming response's rule in SECURITY.md's "Canary baseline",
   which no decision record stated before, and what a restart's or a kill's record carries (BACKLOG item 53's record).
+- **Decision 6 extended by ADR 0140** (1.18, BACKLOG 290): the lines of records that could not be written, and what was read, are tried again at the same two
+  places. And a stop's entry, placed by its time, stands above every entry of its own session: one dated ahead, by a clock that was, moves it no more.
 - **Date:** 2026-11-20
 - **Amended:** 2026-11-20, round m2 (BACKLOG item 252's look by gpt-6.2-astra): two stated limits. Again by round m3
   (the developer's ruling on the look at round m2): decision 3's answers, the sentence on earlier builds'
   records, one stated limit. 2026-12-23, for 1.17 (BACKLOG item 290; the developer's ruling of 2026-12-21 on the event log's
   page, `docs/design/1.17/event-log.md`, section 5): decision 6 and its stated limits.
 - **Corrected 2026-12-23** (1.17, BACKLOG 290; the developer, that day): the Consequences say "normally" now of where a
-  restart's record sits. And 2026-12-24: one stated limit, on a second stop after an unlock, has ended in 1.17 but for a stopped countdown.
+  restart's record sits. **Amended 2026-12-27** (1.18, BACKLOG 290): decision 3, the alerts before what waits; its stated limit ended by ADR 0135, and decision 2's
+  last sentence replaced by ADR 0137. And 2026-12-24: one stated limit, on a second stop after an unlock, has ended in 1.17 but for a stopped countdown.
 
 ## Context
 
@@ -39,13 +42,20 @@ needs Pro, a connection and backup on.
    and replaces none.
 2. **A waiting upload is tried again.** With a connection, the check asks for a sweep when something waits for one and
    the backup rules allow it (`sweepIfSomethingWaits`), one sweep at a time, as the other triggers do. A refusal, a full
-   iCloud among them, is asked again at the next check: at most one sweep every five minutes.
+   iCloud among them, is asked again at the next check: at most one sweep every five minutes. (Since 1.18 less often while iCloud turns everything
+   down: ADR 0137.)
 3. **The alert setup is tried again only when it failed** (the developer's ruling on item 255's M2). The arm's setup and a
    returning connection's setup each record whether every subscription was saved. While a setup is owed and the owner's
    switch is on, each check with a connection tries again. A setup that succeeded is not repeated, so a switch turned
    off on another device stays off until a device arms or regains its connection, as README.md says; the armed phone
    does not notice it (a stated limit). An answer is noted unless a setup begun later has answered (a test that never
    reached the setup gives none), and the arm's comes before its warm-up query.
+   **Amended 2026-12-27** (1.18; the design is `docs/design/1.18/icloud-three.md`, ruled 2026-12-25): Verify iCloud access sets the alerts up too, before anything is
+   sent. And until every alert has been set up once since that verification, each run of waiting uploads that has an event or a disarm's alert to send tries it first,
+   for five seconds at most, all its passes together, and then sends. A setup that failed, as on a connection that has only just come back, is tried again within that
+   time after a pause, but not before a wait that iCloud named is over. The run joins a setup under way. A photo that alone still waits holds no run up. A tamper's own upload is no such run and waits for nothing. That they were set up is
+   noted with the account; each verification clears the note, and so does turning the alerts off here, before they go. Where the note can't be saved it counts in
+   memory. Tests: `Item290AlertsFirstTests`.
 4. **A connection seen at any time in the armed session counts.** The jamming response's question becomes "has this
    phone had a network since it was armed": yes at go-live as now, and from the first moment a connection is seen while
    armed, by a returning connection or by a check. A phone armed in a dead zone has no signal-loss response until it has
@@ -85,7 +95,7 @@ needs Pro, a connection and backup on.
   Both times come from the phone's clock, as every time Malinois records does; SECURITY.md's paragraph on a clock set
   back applies to them.
 - A stated limit: another device's alerts switch, turned off while this phone is armed, is not noticed by it (decision
-  3). Its own paired watch is still told.
+  3). Its own paired watch is still told. **Since 1.18 it is noticed** (ADR 0135).
 - Tests (`Item248RoundKTests`, red first): the check runs on the timer, on the free tier too, and saves when monitoring
   last ran, cleared at the disarm; a waiting upload goes up at the next check with a connection, and none without one; a
   setup that failed at the arm, or found no account, is tried again, one that fails again is tried at the next check,

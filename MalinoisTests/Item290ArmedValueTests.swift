@@ -19,15 +19,22 @@ private extension ArmedSession.Moment {
     static func instant(of date: Date) -> ContinuousClock.Instant { start.advanced(by: .seconds(date.timeIntervalSince1970 - 1_800_000_000)) }
 }
 
+/// The moves by a time of day, which the tests are easier to read in. The session itself counts on the clock that no setting moves (row 98 of 1.18).
 private extension ArmedSession {
+    @discardableResult mutating func startCountdown(endsAt date: Date) -> Answer<Terms> { startCountdown(endsAt: Moment.instant(of: date)) }
+    @discardableResult mutating func startCalibrating(after deadline: Date, now: Date) -> Answer<Int> {
+        startCalibrating(after: Moment.instant(of: deadline), now: Moment.instant(of: now))
+    }
     @discardableResult mutating func leave(at date: Date) -> Answer<Terms> { leave(at: Moment(date)) }
-    @discardableResult mutating func comeBack(at date: Date) -> Answer<Return> { comeBack(at: Moment(date)) }
+    @discardableResult mutating func comeBack(at date: Date) -> Answer<Return> { comeBack(at: Moment.instant(of: date)) }
 }
 
 @MainActor
 final class Item290ArmedValueTests: XCTestCase {
     private static let noon = Date(timeIntervalSince1970: 1_800_000_000)
     private static let deadline = noon.addingTimeInterval(10)
+    /// The countdown's end, as the session holds it.
+    private static let end = ArmedSession.Moment.instant(of: deadline)
     private static let watch = ArmedSession.Watch(id: UUID(), since: noon.addingTimeInterval(20))
 
     private static let stages: [SessionPhase] = [.disarmed, .guidedAccessCheck, .countdown, .calibrating, .card, .watching, .responding]
@@ -39,7 +46,7 @@ final class Item290ArmedValueTests: XCTestCase {
         var session = start
         var run = 0
         guard stage != .disarmed else { return (session, run) }
-        session.begin(origin: origin, proKnown: true, pro: true, brightness: 0.7)
+        session.begin(origin: origin, brightness: 0.7)
         if stage == .guidedAccessCheck { return (session, run) }
         session.startCountdown(endsAt: Self.deadline)
         if stage == .countdown { return (session, run) }
@@ -59,7 +66,7 @@ final class Item290ArmedValueTests: XCTestCase {
 
     /// The seven moves that can be refused, each with what this session came with. What each answers: nil for admitted.
     private static let moves: [Move] = [
-        (.begin, { session, _ in refusal(session.begin(origin: .ownerTap, proKnown: true, pro: true, brightness: 0.7)) }),
+        (.begin, { session, _ in refusal(session.begin(origin: .ownerTap, brightness: 0.7)) }),
         (.startCountdown, { session, _ in refusal(session.startCountdown(endsAt: deadline)) }),
         (.startCalibrating, { session, _ in refusal(session.startCalibrating(after: deadline, now: deadline)) }),
         (.goLive, { session, run in refusal(session.goLive(run: run, as: watch)) }),
@@ -146,8 +153,8 @@ final class Item290ArmedValueTests: XCTestCase {
         XCTAssertNil(calibrating.watch)
     }
 
-    /// An arm the owner started goes no further after a wait: not where its countdown ran out meanwhile, not where it calibrated, and not where
-    /// the clock was set back. Nothing of it can be armed from there. Red: it calibrated at once, in the hand of whoever had come back.
+    /// An arm the owner started goes no further after a wait: not where its countdown ran out meanwhile, and not where it calibrated, however soon Malinois
+    /// is back. Nothing of it can be armed from there. Red: it calibrated at once, in the hand of whoever had come back.
     func testAnArmTheOwnerStartedStopsAfterAWait() {
         let left = Self.deadline.addingTimeInterval(-5), late = Self.deadline.addingTimeInterval(3_600)
         for (stage, back) in [(SessionPhase.countdown, late), (.calibrating, late), (.calibrating, left)] {
@@ -155,7 +162,7 @@ final class Item290ArmedValueTests: XCTestCase {
             session.leave(at: left)
             XCTAssertEqual(session.comeBack(at: back), .admitted(.stops), "left at \(stage), back at \(back)")
             XCTAssertNil(session.startCalibrating(after: Self.deadline, now: late).admitted, "left at \(stage), back at \(back)")
-            XCTAssertNil(session.startCalibrating(after: .distantPast, now: late).admitted, "left at \(stage), back at \(back)")
+            XCTAssertNil(session.startCalibrating(after: left, now: late).admitted, "left at \(stage), back at \(back)")
             XCTAssertNil(session.terms?.notMonitoredSince, "Home says it, and not the arming screens")
             session.end(at: late)
             XCTAssertEqual(session.phase, .disarmed)
@@ -170,32 +177,32 @@ final class Item290ArmedValueTests: XCTestCase {
         var early = session(at: .countdown).session
         early.leave(at: left)
         XCTAssertEqual(early.comeBack(at: Self.deadline.addingTimeInterval(-1)), .admitted(.countsDown))
-        XCTAssertEqual(early.countdownEndsAt, Self.deadline, "the end it had")
+        XCTAssertEqual(early.countdownEndsAt, Self.end, "the end it had")
         XCTAssertNil(early.terms?.notMonitoredSince, "nothing was missed")
         XCTAssertNotNil(early.startCalibrating(after: Self.deadline, now: Self.deadline).admitted, "and it ends as any other")
 
         var late = session(at: .countdown, origin: .automaticReArm).session
         late.leave(at: left)
         let back = Self.deadline.addingTimeInterval(3_600)
-        XCTAssertEqual(late.comeBack(at: back), .admitted(.calibrates(after: Self.deadline)))
+        XCTAssertEqual(late.comeBack(at: back), .admitted(.calibrates(after: Self.end)))
         XCTAssertEqual(late.terms?.notMonitoredSince, left)
         let run = try XCTUnwrap(late.startCalibrating(after: Self.deadline, now: back).admitted, "it calibrates")
         late.goLive(run: run, as: Self.watch)
         XCTAssertEqual(late.terms?.notMonitoredSince, left, "on the card too")
         late.end(at: back.addingTimeInterval(60))
-        late.begin(origin: .ownerTap, proKnown: true, pro: true, brightness: 0.7)
+        late.begin(origin: .ownerTap, brightness: 0.7)
         XCTAssertNil(late.terms?.notMonitoredSince, "the next arm's own")
     }
 
-    /// Left while it calibrates, an automatic re-arm calibrates anew at the return, whatever the clock says by then, as a run of its own. Of several such times
+    /// Left while it calibrates, an automatic re-arm calibrates anew at the return, though that comes in the same moment, as a run of its own. Of several such times
     /// the first is held: nothing was monitored from then on.
     func testACalibrationThatWasLeftBeginsAnew() throws {
         var (session, first) = session(at: .calibrating, origin: .automaticReArm)
         let left = Self.deadline.addingTimeInterval(1)
         session.leave(at: left)
-        let clockSetBack = Self.deadline.addingTimeInterval(-86_400)
-        guard case .admitted(.calibrates(let after)) = session.comeBack(at: clockSetBack) else { return XCTFail("it calibrates again") }
-        let second = try XCTUnwrap(session.startCalibrating(after: after, now: clockSetBack).admitted)
+        let back = ArmedSession.Moment.instant(of: left)
+        guard case .admitted(.calibrates(let after)) = session.comeBack(at: back) else { return XCTFail("it calibrates again") }
+        let second = try XCTUnwrap(session.startCalibrating(after: after, now: back).admitted)
         XCTAssertNotEqual(second, first, "a run of its own")
         XCTAssertEqual(session.terms?.notMonitoredSince, left)
         session.leave(at: left.addingTimeInterval(600))
@@ -203,35 +210,29 @@ final class Item290ArmedValueTests: XCTestCase {
         XCTAssertEqual(session.terms?.notMonitoredSince, left, "the first time stands")
     }
 
-    /// How long the wait was is measured on the clock no setting moves: past the countdown's end it is over, wherever the phone's clock stands by then,
-    /// before the time of leaving, between that and the end, or after it. Red, before stage 7 came to it and again until it was measured so: the countdown went on.
-    func testAWaitPastTheEndIsOverWhereverTheClockStands() throws {
-        let left = Self.deadline.addingTimeInterval(-5)
-        for clock in [-86_400.0, -4, -1, 3_600] {
-            let back = ArmedSession.Moment(date: Self.deadline.addingTimeInterval(clock), instant: ArmedSession.Moment.instant(of: left).advanced(by: .seconds(6)))
-            var owners = self.session(at: .countdown).session
-            owners.leave(at: left)
-            XCTAssertEqual(owners.comeBack(at: back), .admitted(.stops), "the clock at the end and \(clock) s")
-            var session = self.session(at: .countdown, origin: .automaticReArm).session
-            session.leave(at: left)
-            guard case .admitted(.calibrates(let after)) = session.comeBack(at: back) else { return XCTFail("it calibrates, the clock at the end and \(clock) s") }
-            XCTAssertNotNil(session.startCalibrating(after: after, now: back.date).admitted, "the clock at the end and \(clock) s")
-            XCTAssertEqual(session.terms?.notMonitoredSince, left)
-        }
-    }
-
-    /// Back in time, the countdown goes on for what was left of it: its end stays where it was, or moves with a clock that was moved by a second or more.
-    func testBackInTimeTheEndMovesWithTheClock() throws {
-        let left = Self.deadline.addingTimeInterval(-5)
-        for (clock, moves) in [(0.0, false), (0.9, false), (-0.9, false), (1.1, true), (-3, true), (-86_400, true), (86_400, true)] {
+    /// How long the wait was is measured on the clock no setting moves. Whichever way the iPhone's own was set as Malinois left, back or forward, a wait past the
+    /// countdown's end is over, that at the very end too, and one shorter than that is not. Only the time since when nothing was monitored is the iPhone's: it is shown.
+    func testAWaitIsMeasuredWhereverTheClockStands() throws {
+        for clock in [-86_400.0, -4, 0, 3_600] {
+            let left = ArmedSession.Moment(date: Self.deadline.addingTimeInterval(clock - 5), instant: Self.end - .seconds(5)), what = "the clock set by \(clock) s"
+            for (origin, away) in [(ArmOrigin.ownerTap, 5), (.ownerTap, 600), (.automaticReArm, 5), (.automaticReArm, 600)] {
+                var session = self.session(at: .countdown, origin: origin).session
+                session.leave(at: left)
+                let back = left.instant + .seconds(away)
+                guard origin == .automaticReArm else {
+                    XCTAssertEqual(session.comeBack(at: back), .admitted(.stops), "\(what), away for \(away) s")
+                    continue
+                }
+                XCTAssertEqual(session.comeBack(at: back), .admitted(.calibrates(after: Self.end)), "\(what), away for \(away) s")
+                XCTAssertNotNil(session.startCalibrating(after: Self.end, now: back).admitted, "\(what), away for \(away) s")
+                XCTAssertEqual(session.terms?.notMonitoredSince, left.date, what)
+            }
             for origin in [ArmOrigin.ownerTap, .automaticReArm] {
                 var session = self.session(at: .countdown, origin: origin).session
                 session.leave(at: left)
-                let back = ArmedSession.Moment(date: left.addingTimeInterval(3 + clock), instant: ArmedSession.Moment.instant(of: left).advanced(by: .seconds(3)))
-                XCTAssertEqual(session.comeBack(at: back), .admitted(.countsDown), "moved by \(clock) s")
-                let end = try XCTUnwrap(session.countdownEndsAt)
-                XCTAssertEqual(end.timeIntervalSince(Self.deadline), moves ? clock : 0, accuracy: 0.001, "moved by \(clock) s")
-                XCTAssertNil(session.terms?.notMonitoredSince, "nothing was missed")
+                XCTAssertEqual(session.comeBack(at: left.instant + .seconds(4)), .admitted(.countsDown), what)
+                XCTAssertEqual(session.countdownEndsAt, Self.end, "the end it had: \(what)")
+                XCTAssertNil(session.terms?.notMonitoredSince, "nothing was missed: \(what)")
             }
         }
     }
@@ -261,24 +262,23 @@ final class Item290ArmedValueTests: XCTestCase {
         }
     }
 
-    /// An arm waits for the Pro check: refused before it has answered, whatever it would say. Asked first and then made, the
-    /// answer is the same.
-    func testAnArmWaitsForTheProCheck() {
-        var session = ArmedSession()
-        XCTAssertEqual(session.refusalToBegin(proKnown: false), .proNotKnown)
-        XCTAssertEqual(session.begin(origin: .ownerTap, proKnown: false, pro: true, brightness: 0.7), .refused(.proNotKnown))
-        XCTAssertEqual(session, ArmedSession(), "nothing begun")
-        XCTAssertNil(session.refusalToBegin(proKnown: true))
-        XCTAssertNotNil(session.begin(origin: .ownerTap, proKnown: true, pro: true, brightness: 0.7).admitted)
-        XCTAssertEqual(session.refusalToBegin(proKnown: true), .alreadyUnderWay)
-    }
-
     // MARK: - What a move is admitted on
+
+    /// An arm begins from disarmed alone. Asked first and then made, the answer is the same.
+    func testAnArmBeginsFromDisarmedAlone() {
+        var session = ArmedSession()
+        XCTAssertNil(session.refusalToBegin)
+        XCTAssertNotNil(session.begin(origin: .ownerTap, brightness: 0.7).admitted)
+        let begun = session
+        XCTAssertEqual(session.refusalToBegin, .alreadyUnderWay)
+        XCTAssertEqual(session.begin(origin: .automaticReArm, brightness: 0.3), .refused(.alreadyUnderWay))
+        XCTAssertEqual(session, begun, "nothing changed")
+    }
 
     /// The countdown ends at its own deadline and not before, and once. A tick of another countdown does nothing.
     func testACountdownEndsOnceAtItsOwnDeadline() {
         var (session, _) = session(at: .countdown)
-        XCTAssertEqual(session.countdownEndsAt, Self.deadline)
+        XCTAssertEqual(session.countdownEndsAt, Self.end)
         XCTAssertEqual(session.startCalibrating(after: Self.deadline, now: Self.deadline.addingTimeInterval(-0.1)),
                        .refused(.notThisCountdownsEnd), "a tick before the deadline")
         XCTAssertEqual(session.startCalibrating(after: Self.noon, now: Self.deadline.addingTimeInterval(60)),
@@ -294,7 +294,7 @@ final class Item290ArmedValueTests: XCTestCase {
     func testASecondStartKeepsTheFirstDeadline() {
         var (session, _) = session(at: .countdown)
         XCTAssertEqual(session.startCountdown(endsAt: Self.deadline.addingTimeInterval(30)), .refused(.notOnTheFirstScreen))
-        XCTAssertEqual(session.countdownEndsAt, Self.deadline)
+        XCTAssertEqual(session.countdownEndsAt, Self.end)
     }
 
     /// A calibration leads to one armed session, and only its own: not a second time, and not for a later attempt.
@@ -348,11 +348,10 @@ final class Item290ArmedValueTests: XCTestCase {
     /// What the owner armed with is held from the first screen to the disarm, whatever changes meanwhile.
     func testTheTermsOfAnArmAreHeldToItsEnd() {
         var session = ArmedSession()
-        session.begin(origin: .automaticReArm, proKnown: true, pro: false, brightness: 0.35)
+        session.begin(origin: .automaticReArm, brightness: 0.35)
         for stage in Self.stages where stage != .disarmed {
             XCTAssertEqual(session.phase, stage, "at \(stage) - a control")
             XCTAssertEqual(session.terms?.origin, .automaticReArm, "at \(stage)")
-            XCTAssertEqual(session.terms?.pro, false, "at \(stage)")
             XCTAssertEqual(session.terms?.brightness, 0.35, "at \(stage)")
             switch stage {
             case .guidedAccessCheck: session.startCountdown(endsAt: Self.deadline)
@@ -369,7 +368,7 @@ final class Item290ArmedValueTests: XCTestCase {
         var session = ArmedSession()
         session.setGuidedAccessLift(true)
         XCTAssertEqual(session, ArmedSession(), "with no attempt there is nothing to lift")
-        session.begin(origin: .ownerTap, proKnown: true, pro: true, brightness: 0.7)
+        session.begin(origin: .ownerTap, brightness: 0.7)
         XCTAssertEqual(session.terms?.guidedAccessLifted, false)
         session.setGuidedAccessLift(true)
         XCTAssertEqual(session.terms?.guidedAccessLifted, true)
@@ -380,13 +379,13 @@ final class Item290ArmedValueTests: XCTestCase {
         XCTAssertEqual(session.phase, .countdown, "the countdown goes on")
         session.setGuidedAccessLift(true)
         session.end(at: Self.noon)
-        session.begin(origin: .ownerTap, proKnown: true, pro: true, brightness: 0.7)
+        session.begin(origin: .ownerTap, brightness: 0.7)
         XCTAssertEqual(session.terms?.guidedAccessLifted, false, "the next attempt asks again")
     }
 
     // MARK: - The end
 
-    /// As a disarm begins, the attempt's number, its Pro, its origin and its lift count no more, so nothing late takes them for
+    /// As a disarm begins, the attempt's number, its origin and its lift count no more, so nothing late takes them for
     /// its own. Its ID, its start and its brightness are still to be read, for what the disarm writes.
     func testAsADisarmBeginsTheTermsCountNoMore() {
         for stage in Self.stages where stage != .disarmed {
@@ -422,7 +421,7 @@ final class Item290ArmedValueTests: XCTestCase {
         var (calibrating, run) = session(at: .calibrating)
         calibrating.stopsCounting()
         XCTAssertEqual(calibrating.refusalToGoLive(run: run), .notThisCalibration, "asked first, the same answer")
-        XCTAssertEqual(calibrating.refusalToBegin(proKnown: true), .alreadyUnderWay, "and an arm waits for its end")
+        XCTAssertEqual(calibrating.refusalToBegin, .alreadyUnderWay, "and an arm waits for its end")
     }
 
     /// No two attempts share a number, a cancelled one's included, and while disarmed the number is no attempt's that has been.
@@ -431,7 +430,7 @@ final class Item290ArmedValueTests: XCTestCase {
         var numbers: [Int] = []
         for _ in 0..<3 {
             XCTAssertFalse(numbers.contains(session.number), "disarmed")
-            session.begin(origin: .ownerTap, proKnown: true, pro: true, brightness: 0.7)
+            session.begin(origin: .ownerTap, brightness: 0.7)
             numbers.append(session.terms?.number ?? -1)
             session.stopsCounting()
             session.end(at: Self.noon)

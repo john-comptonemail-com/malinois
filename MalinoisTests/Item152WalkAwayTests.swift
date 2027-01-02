@@ -58,7 +58,7 @@ final class Item152WalkAwayTests: XCTestCase {
         settings.requireGuidedAccess = false
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: timing))
         return Rig(engine: engine, store: store)
     }
@@ -114,18 +114,32 @@ final class Item152WalkAwayTests: XCTestCase {
     // MARK: - The minute
 
     /// A minute (here a fraction of a second) without a touch cancels the arm back to Home, disarmed: nothing is
-    /// acknowledged, so every part is still due, and nothing is recorded (the countdown never started).
+    /// acknowledged, so every part is still due. Since 1.18 an entry says so (Item290ArmLeftAloneTests); until then there was no record.
     func testAMinuteWithoutATouchCancelsTheArmWithThePartsStillDue() {
         let rig = makeRig(timeout: 0.3)
         showTheScreen(rig)
         XCTAssertTrue(pump(until: { rig.engine.state == .disarmed }, timeout: 3), "cancelled back to Home")
         XCTAssertNil(rig.engine.firstArmBriefing, "the screen is gone")
         XCTAssertFalse(acknowledgedAny(), "nothing acknowledged: the parts are still due")
-        XCTAssertTrue(rig.store.events.isEmpty, "no record: the countdown never started")
+        XCTAssertEqual(rig.store.events.compactMap(\.stateChange), ["armingLeftUntouched"], "and no cancelled countdown: it never started")
         rig.engine.beginArming()
         rig.engine.startCountdownTapped()
         XCTAssertNotNil(rig.engine.firstArmBriefing, "the next arm shows it again")
         rig.engine.cancelArming()
+    }
+
+    /// An alert was tapped while the screen was up, and its log waits for Home. Where the screen goes by its minute nobody is there, and the request goes too: else the
+    /// log's pad came up by itself, and asked a phone on a table for a face. A Cancel by hand keeps it. Red: the pad came up in both.
+    func testTheMinuteTakesARequestForTheLogAlong() {
+        for byHand in [false, true] {
+            let rig = makeRig(timeout: byHand ? 60 : 0.3)
+            showTheScreen(rig)
+            RemotePushCoordinator.shared.onOpenEventLog?()
+            XCTAssertTrue(rig.engine.eventLogOpenRequested, "a control: it waits")
+            if byHand { rig.engine.cancelArming() }
+            XCTAssertTrue(pump(until: { rig.engine.state == .disarmed }, timeout: 3), "back on Home")
+            XCTAssertEqual(rig.engine.eventLogOpenRequested, byHand, "by hand: \(byHand)")
+        }
     }
 
     /// A touch on the screen (a scroll, a tap) restarts the minute.
@@ -163,6 +177,7 @@ final class Item152WalkAwayTests: XCTestCase {
     /// The screen reports every touch to the engine, scrolls and taps alike, and the arming screen wires it so (read
     /// from their source: the harness renders screens but cannot touch them).
     func testTheScreenPassesEveryTouchToTheEngine() throws {
+        try skipWithoutTheRepository()
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let screen = try String(contentsOf: root.appendingPathComponent("Malinois/Views/FirstArmBriefingView.swift"),
                                 encoding: .utf8)

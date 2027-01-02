@@ -57,7 +57,7 @@ final class ConnectivityMonitorTests: XCTestCase {
         var timing = EngineCharacterizationTests.fastTiming
         timing.blackoutDebounce = 0.2
         // This rig, unlike others, never uses the stand-in, after which the monitor would no longer hear iOS.
-        let phone = Item265ArmingRig.phone(pro: false, timing: timing) {
+        let phone = Item265ArmingRig.phone(timing: timing) {
             $0.enabledSensors = [.touch, .motion]
             $0.responseMode = .stealth
             $0.jammingResponse = true

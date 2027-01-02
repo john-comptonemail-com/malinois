@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # Malinois 1.12 (87) — an independent review
 
 **Reviewer:** DeepSeek V4.1 Flash

@@ -1,7 +1,7 @@
 # ADR 0010: The first arm on a fresh install auto-lifts the Guided Access requirement
 
 - **Status:** accepted. Amended 2026-10-13 for 1.6 (65) (BACKLOG 108, the developer's decision 2):
-  an arm under the lift warns that the phone is unlocked (see "Amendment" below).
+  an arm under the lift warns that the phone is unlocked (see "Amendment" below). **Its decision no longer holds since 1.18** (the developer, 2026-12-29, "The first arm" below).
 - **Date:** 2026-09-04
 
 ## Context
@@ -69,3 +69,9 @@ anyone who picks it up can leave Malinois and use your unlocked phone. Stay near
 proposed wording said "this first try"; "this arm" keeps it true for the manual lift as well.
 An arm with the requirement switched off in Settings shows the arming screen's existing
 recommendation, not this warning: that was a deliberate choice behind the PIN.
+
+## The first arm, 1.18 (2026-12-29)
+
+**The first arm no longer lifts the requirement by itself.** It asks for Guided Access like every other arm, and one tap on "Don't require it for this arm" lifts it, with
+the same entry in the log and the same warning. Two reviews of 1.18 challenged the automatic lift again: somebody who arms for real on the first day, in a hotel room, leaves an
+unlocked iPhone behind a black screen without having chosen that. For trying Malinois out one tap is enough. The rest of this record, the warning above all, stays as it is.

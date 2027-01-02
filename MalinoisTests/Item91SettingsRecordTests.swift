@@ -46,7 +46,6 @@ final class Item91SettingsRecordTests: XCTestCase {
         let store = EventStore()
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
                                                           camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         return Rig(engine: engine, settings: settings, store: store)
     }
@@ -178,7 +177,7 @@ final class Item91SettingsRecordTests: XCTestCase {
         rig.settings.enabledSensors.remove(.camera)
         let relaunched = TestIsolation.track(MonitoringEngine(
             settings: rig.settings, eventStore: rig.store, cloud: CloudExfiltrator(), camera: FakeCamera(),
-            entitlements: ProEntitlements(resolvedAs: .trial), timing: EngineCharacterizationTests.fastTiming))
+            timing: EngineCharacterizationTests.fastTiming))
         XCTAssertEqual(UserDefaults.standard.data(forKey: "com.malinois.protection.recorded"), baseline)
         XCTAssertEqual(settingsRecords(rig), [], "launch must not invent an audit row")
         relaunched.recordProtectionChanges()

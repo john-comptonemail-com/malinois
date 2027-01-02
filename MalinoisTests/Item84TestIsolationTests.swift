@@ -64,7 +64,7 @@ final class Item84TestIsolationTests: XCTestCase {
         settings.gracePeriodSeconds = 0
         settings.requireGuidedAccess = false
         let engine = MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
-                                      camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                      camera: FakeCamera(),
                                       timing: EngineCharacterizationTests.fastTiming)
         engines.append(engine)
         engine.beginArming()
@@ -152,16 +152,15 @@ final class Item84TestIsolationTests: XCTestCase {
         XCTAssertEqual(engine.state, .disarmed)
     }
 
-    /// An engine hears its Pro check through the main run loop, so a test that never turns the loop
-    /// leaves the answer waiting. It used to land in the next test that turned the loop, where the
-    /// engine acted on that test's flags: it took the re-arm owed to that test's own engine (the
-    /// test-suite audit's ME206). The shared tearDown lets the answer land in the test that left it.
+    /// An engine does its start's own step through the main run loop, so a test that never turns the loop
+    /// leaves the step waiting. It would land in the next test that turns the loop, where the
+    /// engine would act on that test's flags and take the re-arm owed to that test's own engine.
+    /// The shared tearDown lets the step land in the test that left it.
     func testAnEnginesQueuedProAnswerLandsInItsOwnTest() {
         let owed = "com.malinois.recovery.pendingReArm"
         TestIsolation.setUp(folderPrefix: "MalinoisItem84")
         let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(),
-                                                          cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .free)))
+                                                          cloud: CloudExfiltrator(), camera: FakeCamera()))
         engines.append(engine)   // this class's tearDown disarms it too, so a red run leaks nothing
         TestIsolation.tearDown()   // a test that never turned the main run loop ends
 
@@ -171,6 +170,28 @@ final class Item84TestIsolationTests: XCTestCase {
 
         XCTAssertTrue(UserDefaults.standard.bool(forKey: owed), "the earlier test's engine took no re-arm")
         XCTAssertEqual(engine.state, .disarmed, "and did not re-arm itself")
+    }
+
+    /// A change of settings is saved 0.4 s after it, and an engine can outlive its test. Every teardown ends that save first, so it can't replace what the next test has
+    /// stored, also where the test's stores write on. In the test itself a change is saved, or a fault of the app's would pass unseen - a control.
+    func testAChangeOfSettingsIsNotSavedInTheNextTest() throws {
+        let key = "com.malinois.settings", defaults = UserDefaults.standard, earlier = defaults.data(forKey: key)
+        defer { defaults.set(earlier, forKey: key) }
+        TestIsolation.setUp(folderPrefix: "MalinoisItem84")
+        let store = EventStore()
+        let engine = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: store, cloud: CloudExfiltrator(), camera: FakeCamera()))
+        engines.append(engine)   // it outlives the test
+        engine.settings.deviceLabel = "saved in its own test"
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertTrue(String(data: defaults.data(forKey: key) ?? Data(), encoding: .utf8)?.contains("saved in its own test") == true, "a control")
+        engine.settings.deviceLabel = "too late"
+        TestIsolation.tearDown(draining: [store])
+
+        EventStore.rootOverrideForTesting = newFolder()   // the next test begins
+        let next = Data("the next test's".utf8)
+        defaults.set(next, forKey: key)
+        RunLoop.main.run(until: Date().addingTimeInterval(0.6))
+        XCTAssertEqual(defaults.data(forKey: key), next)
     }
 
     // MARK: - The test runner's app

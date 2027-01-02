@@ -108,7 +108,7 @@ final class Item276CountdownLapseCapTests: XCTestCase {
             !firstFive.contains { name == "meta-v2-" + $0.id.uuidString }
         }
         XCTAssertEqual(others, [], "no alert past the fifth")
-        XCTAssertEqual(WatchAlertRelay.alerts(for: capEntries(phone.store), alertsOn: true, proActive: true), [],
+        XCTAssertEqual(WatchAlertRelay.alerts(for: capEntries(phone.store), alertsOn: true), [],
                        "the entry alerts no watch")
     }
 
@@ -154,7 +154,6 @@ final class Item276CountdownLapseCapTests: XCTestCase {
         XCTAssertEqual(lapses(phone.store).count, 5, "five recorded before the close")
         let relaunched = TestIsolation.track(MonitoringEngine(settings: phone.settings, eventStore: phone.store,
                                                               cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                              entitlements: ProEntitlements(resolvedAs: .trial),
                                                               timing: EngineCharacterizationTests.fastTiming))
         relaunched.simulateConnectivityForTesting(online: true)
         relaunched.outputVolumeForTesting = { 1.0 }
@@ -179,7 +178,6 @@ final class Item276CountdownLapseCapTests: XCTestCase {
         XCTAssertFalse(phone.store.events.contains { $0.stateChange == "armingInterrupted" }, "nothing yet")
         let relaunched = TestIsolation.track(MonitoringEngine(settings: phone.settings, eventStore: phone.store,
                                                               cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                              entitlements: ProEntitlements(resolvedAs: .trial),
                                                               timing: EngineCharacterizationTests.fastTiming))
         let recorded = await Item265Rig.waitUntil(timeout: 3) {
             phone.store.events.contains { $0.stateChange == "armingInterrupted" }
@@ -245,7 +243,6 @@ final class Item276CountdownLapseCapTests: XCTestCase {
     private func relaunch(_ phone: Item265Phone) async throws -> MonitoringEngine {
         let engine = TestIsolation.track(MonitoringEngine(settings: phone.settings, eventStore: phone.store,
                                                           cloud: CloudExfiltrator(), camera: FakeCamera(),
-                                                          entitlements: ProEntitlements(resolvedAs: .trial),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.simulateConnectivityForTesting(online: true)
         engine.outputVolumeForTesting = { 1.0 }
@@ -474,6 +471,6 @@ final class Item276CountdownLapseCapTests: XCTestCase {
         let copy = try XCTUnwrap(CloudExfiltrator.stateEvent(from: record), "the copy")
         XCTAssertEqual(copy.stateChange, Event.countdownLapsesCappedKind)
         XCTAssertEqual(copy.sensorSummary, Self.capWords)
-        XCTAssertEqual(WatchAlertRelay.alerts(for: [copy], alertsOn: true, proActive: true), [], "no watch alert")
+        XCTAssertEqual(WatchAlertRelay.alerts(for: [copy], alertsOn: true), [], "no watch alert")
     }
 }

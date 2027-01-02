@@ -37,9 +37,9 @@ final class Item155NotificationAskTests: XCTestCase {
 
     /// Due once this installation is verified, with no other device's record; every other condition still applies.
     func testTheAskIsDueOnceVerifiedWithNoOtherDevicesRecord() {
-        func due(auth: Bool = true, alerts: Bool = true, pro: Bool = true, cloud: Bool = true, other: Bool = false,
+        func due(auth: Bool = true, alerts: Bool = true, cloud: Bool = true, other: Bool = false,
                  verified: Bool = true, hidden: Bool = false) -> Bool {
-            MonitoringEngine.notificationAskIsDue(authUndetermined: auth, notifyOtherDevices: alerts, pro: pro,
+            MonitoringEngine.notificationAskIsDue(authUndetermined: auth, notifyOtherDevices: alerts,
                                                   cloudReady: cloud, otherDeviceSeen: other, verified: verified,
                                                   hidden: hidden)
         }
@@ -48,14 +48,13 @@ final class Item155NotificationAskTests: XCTestCase {
         XCTAssertFalse(due(verified: false), "neither: not offered")
         XCTAssertFalse(due(auth: false), "already answered")
         XCTAssertFalse(due(alerts: false), "Cross-device alerts off")
-        XCTAssertFalse(due(pro: false), "no Pro, no alerts")
         XCTAssertFalse(due(cloud: false), "no iCloud, nothing to receive")
         XCTAssertFalse(due(hidden: true), "the owner tapped Hide")
     }
 
     // MARK: - The engine
 
-    /// A Pro install with iCloud ready and an empty log: the line once verified, not before.
+    /// An install with iCloud ready and an empty log: the line once verified, not before.
     private func makeEngine(verifiedFor account: String?) async -> MonitoringEngine {
         let root = EventStore.rootOverrideForTesting ?? FileManager.default.temporaryDirectory
         let enrollment = CloudEnrollment(file: root.appendingPathComponent("enrollment-155/state.json"),
@@ -68,7 +67,7 @@ final class Item155NotificationAskTests: XCTestCase {
         cloud.accountStatusForTesting = .available
         await cloud.refreshAccountState()
         return TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: EventStore(), cloud: cloud,
-                                                    camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                    camera: FakeCamera(),
                                                     timing: EngineCharacterizationTests.fastTiming))
     }
 
@@ -85,8 +84,7 @@ final class Item155NotificationAskTests: XCTestCase {
                 .environmentObject(engine)
                 .environmentObject(engine.settings)
                 .environmentObject(engine.cloud)
-                .environmentObject(engine.eventStore)
-                .environmentObject(engine.entitlements)).shown
+                .environmentObject(engine.eventStore)).shown
         }
         engine.simulateGuidedAccessForTesting(on: true)
         XCTAssertFalse(try home().contains(HomeView.notificationAskLine), "not under Guided Access")

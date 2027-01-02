@@ -99,10 +99,11 @@ final class Item152LockedSaveTests: XCTestCase {
         var named = event
         named.mediaFilename = saved.filename
         named.primaryCamera = "front"
+        (switches.sealed, switches.fullSyncFails) = (false, true)
         store.update(named)
         store.drainIOForTesting()
         XCTAssertTrue(FileManager.default.fileExists(atPath: note.path), "the log that names it could not be flushed: the note stays")
-        switches.sealed = false
+        switches.fullSyncFails = false
         store.flush()
         store.drainIOForTesting()
         XCTAssertFalse(FileManager.default.fileExists(atPath: note.path), "flushed, the note has done its work - a control")
@@ -262,7 +263,7 @@ final class Item152LockedSaveTests: XCTestCase {
         let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: CloudExfiltrator(),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.simulateConnectivityForTesting(online: true)
         try await Task.sleep(for: .milliseconds(200))   // the launch's pass finds no iCloud and ends

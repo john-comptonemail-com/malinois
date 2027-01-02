@@ -43,7 +43,7 @@ final class Item273NoticeTests: XCTestCase {
     private func home(_ engine: MonitoringEngine, _ store: EventStore) -> some View {
         HomeView()
             .environmentObject(engine).environmentObject(engine.settings).environmentObject(engine.cloud)
-            .environmentObject(store).environmentObject(engine.entitlements).environmentObject(CameraController())
+            .environmentObject(store).environmentObject(CameraController())
     }
 
     /// Five events missing, backup off: they wait for the switch.
@@ -124,7 +124,7 @@ final class Item273NoticeTests: XCTestCase {
         settings.cloudBackup = backupOn
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store,
                                                           cloud: CloudExfiltrator(enrollment: enrollment),
-                                                          camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .trial),
+                                                          camera: FakeCamera(),
                                                           timing: EngineCharacterizationTests.fastTiming))
         engine.cloudAccountForTesting = "owner"
         engine.cloudPresenceForTesting = { _ in [] }

@@ -34,14 +34,8 @@ final class Item247RoundATests: XCTestCase {
     }
 
     override func tearDown() {
-        let stores = storesForTeardown
-        MainActor.assumeIsolated {
-            TestIsolation.letQueuedWorkLand()
-            TestIsolation.disarmTrackedEngines()
-            stores.forEach { $0.drainIOForTesting() }
-        }
+        TestIsolation.tearDown(draining: storesForTeardown)
         storesForTeardown.removeAll()
-        TestIsolation.tearDown()
         super.tearDown()
     }
 
@@ -63,22 +57,6 @@ final class Item247RoundATests: XCTestCase {
         XCTAssertEqual(lastPushed(), 13, "the disarm sends the flood's final count")
     }
 
-    /// The seal goes with the armed session's Pro, as the disarm's own record does: a trial that ran out during the
-    /// session still sends the flood's final count. Sealed after the disarm released the session's snapshot, the push
-    /// was refused.
-    func testADisarmSendsTheFinalCountWhenTheTrialRanOutDuringTheSession() {
-        let pro = ProEntitlements(resolvedAs: .trial)
-        let rig = makeRig(timing: Self.floodTiming, entitlements: pro)
-        var pushed: [Event] = []
-        rig.engine.cloudCoordinator.factPushedForTesting = { pushed.append($0) }
-        defer { rig.engine.cloudCoordinator.factPushedForTesting = nil }
-        arm(rig)
-        guard let anchor = openFlood(rig, count: 4) else { return }
-        pro.resolveForTesting(as: .free)   // the trial runs out
-        rig.engine.disarm()
-        XCTAssertEqual(pushed.last { $0.id == anchor }?.sustainedCount, 4, "sent under the session's Pro")
-    }
-
     // MARK: - D3 and item 74's line 6: the records of a lapse
 
     /// A recovery countdown sent to the background logged its lapse then; iOS ended the app; the relaunch does not
@@ -93,7 +71,7 @@ final class Item247RoundATests: XCTestCase {
         let rig = launch(store: store)
         // Read as the recovery hands over (it retires its own marker then): the foreground that runs it clears the
         // lapse's marker itself afterwards, so a look after `handleScenePhase` would not tell (chain a's undo check,
-        // mutation 5).
+        // mutation 5). Since 1.18 the lapse's marker goes last (ADR 0139): a stop between the two still finds that the lapse is recorded.
         var markerAtHandoff: Bool?
         rig.engine.recoveryMarkerRetiredForTesting = { key in
             guard key == MonitoringEngine.recoveryInProgressKey else { return }
@@ -102,7 +80,7 @@ final class Item247RoundATests: XCTestCase {
         defer { rig.engine.recoveryMarkerRetiredForTesting = nil }
         rig.engine.handleScenePhase(true)
         XCTAssertEqual(store.events.filter { $0.interrupted == true }.map(\.id), [lapse.id], "one record of one interruption")
-        XCTAssertEqual(markerAtHandoff, false, "the recovery retired the lapse's marker it took as its record")
+        XCTAssertEqual(markerAtHandoff, true, "the lapse's marker, which stands for the record, outlasts the recovery's own")
         XCTAssertTrue(defaults.bool(forKey: MonitoringEngine.pendingReArmKey), "the re-arm is still owed")
     }
 
@@ -223,17 +201,19 @@ final class Item247RoundATests: XCTestCase {
 
     // MARK: - The guard on stopDryRun (items 242 (c) and 243's fable-6)
 
-    /// Arming ends Test Sensors itself; the sheet's own close, after arming began, leaves the session alone: its Pro
-    /// snapshot stays, so Sound and Vision stay on for it.
-    func testClosingTestSensorsAfterArmingBeganLeavesTheSessionsProSnapshot() {
-        let rig = makeRig { $0.gracePeriodSeconds = 10 }
+    /// Arming ends Test Sensors itself; the sheet's own close, after arming began, leaves the session alone: how the phone lies goes on
+    /// being read for Auto, and the camera is not stood down.
+    func testClosingTestSensorsAfterArmingBeganLeavesTheSessionAlone() {
+        let rig = makeRig { $0.gracePeriodSeconds = 10; $0.cameraPosition = .auto; $0.enabledSensors = [.touch, .motion, .vision, .camera] }
         rig.engine.startDryRun()
         XCTAssertTrue(rig.engine.dryRunActive, "Test Sensors running")
         rig.engine.beginArming()
         XCTAssertFalse(rig.engine.dryRunActive, "arming ended it")
-        XCTAssertTrue(rig.engine.armedPro, "the session's Pro snapshot")
+        XCTAssertTrue(rig.engine.phonePosition.isRunning, "the arm reads how the phone lies - a control")
+        let stopped = rig.camera.shutDowns
         rig.engine.stopDryRun()   // the sheet's onDisappear, as the screen changes
-        XCTAssertTrue(rig.engine.armedPro, "closing Test Sensors left the session alone")
+        XCTAssertTrue(rig.engine.phonePosition.isRunning, "closing Test Sensors left the session alone")
+        XCTAssertEqual(rig.camera.shutDowns, stopped, "its camera too")
     }
 
     // MARK: - Helpers
@@ -273,7 +253,6 @@ final class Item247RoundATests: XCTestCase {
     }
 
     private func makeRig(timing: EngineTiming = EngineCharacterizationTests.fastTiming,
-                         entitlements: ProEntitlements = ProEntitlements(resolvedAs: .trial),
                          configure: (AppSettings) -> Void = { _ in }) -> Rig {
         let settings = AppSettings(alarm: true)
         settings.gracePeriodSeconds = 0
@@ -289,7 +268,7 @@ final class Item247RoundATests: XCTestCase {
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: entitlements, timing: timing))
+                                                          camera: camera, timing: timing))
         return Rig(engine: engine, camera: camera, store: store)
     }
 
@@ -307,11 +286,10 @@ final class Item247RoundATests: XCTestCase {
         let cloud = CloudExfiltrator()
         cloud.accountIdentityForTesting = { nil }
         let camera = FakeCamera()
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera,
-                                                          entitlements: ProEntitlements.unresolvedForTesting(),
-                                                          timing: EngineCharacterizationTests.fastTiming,
-                                                          protectedDataAvailable: { false }))
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
+                                                              camera: camera,
+                                                              timing: EngineCharacterizationTests.fastTiming,
+                                                              protectedDataAvailable: { false }))
         return Rig(engine: engine, camera: camera, store: store)
     }
 

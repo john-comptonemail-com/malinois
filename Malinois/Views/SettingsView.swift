@@ -9,23 +9,25 @@
 import SwiftUI
 
 struct SettingsView: View {
-    /// Where Settings' REC row is, for a test (BACKLOG 276's C′).
+    /// Where Settings' REC row is, for a test.
     static let badgePlace = "Settings"
     /// The overview's Done button, under which a test that opens Settings from Home closes it.
     nonisolated static let doneAction = "Settings: Done"
+    nonisolated static let changePINAction = "Settings: Change PIN"
 
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var cloud: CloudExfiltrator
     @EnvironmentObject private var engine: MonitoringEngine
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.screenRest) private var rest
 
     /// The page open over the overview; none on the overview itself.
     @State private var path: [SettingsPage] = []
     @State private var showChangePIN = false
     /// What iOS says, for the pages: one for each opening.
     @StateObject private var readings = SettingsReadings()
-    /// The signer, for the signing key's row (item 199); nil where the app sets none (a test's screen).
+    /// The signer, for the signing key's row; nil where the app sets none (a test's screen).
     @Environment(\.evidenceExporter) private var exporter
 
     var body: some View {
@@ -46,7 +48,7 @@ struct SettingsView: View {
             if readings.online != online { readings.online = online }
         }
         // Another device's first record can arrive while Settings is open: by any pull, which counts the log anew, by the
-        // launch's or a verification's on a full log, or while Malinois was not in front (full-118).
+        // launch's or a verification's on a full log, or while Malinois was not in front.
         .onChange(of: engine.eventCount) { readings.otherDeviceSeen = engine.anotherDeviceSeen }
         .onChange(of: engine.cloudRestoreInProgress) { _, pulling in
             if !pulling { readings.otherDeviceSeen = engine.anotherDeviceSeen }
@@ -58,17 +60,24 @@ struct SettingsView: View {
         .task {
             await readings.read(for: engine)
             await cloud.refreshAccountState()
-            await cloud.nameAnAwaitedAccount()   // whose it is, where only that is awaited (full-82)
+            await cloud.nameAnAwaitedAccount()   // whose it is, where only that is awaited
         }
         .task { readings.signingKey = await exporter?.signer.signingKey() }
         .environmentObject(readings)
-        // While the camera may still be stopping (a disarm, Test Sensors): its own row, above Done (C′).
+        // While the camera may still be stopping (a disarm, Test Sensors): its own row, above Done.
         .recordingRowAboveBar(reportedAs: Self.badgePlace, whileLive: engine.camera.isRecordingActivePublisher)
-        .onAppear { engine.settingsOpened() }
+        .onAppear {
+            engine.settingsOpened()
+            engine.lookForMotionReadingsInSettings()
+        }
+        .onChange(of: settings.isEnabled(.motion)) { engine.lookForMotionReadingsInSettings() }
+        .onReceive(settings.objectWillChange) { _ in rest?.somebodyIsThere() }   // the keyboard's touches are in a window of its own
+        .keepsTheScreenOpen(while: !engine.settingsChanges.running.isEmpty)   // what it came to is said here
         // Persist even if the sheet is swiped down instead of tapping Done.
         .onDisappear {
             settings.save()
-            engine.settingsClosed()   // the results of its changes that were on screen go (item 278)
+            engine.settingsClosed()   // the results of its changes that were on screen go
+            engine.endTheLookOfSettings()
         }
     }
 

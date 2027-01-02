@@ -3,7 +3,7 @@
 //  Malinois
 //
 //  Settings' tripwire response with the alarm on a suspected attack, and the arming delay's row on the overview
-//  (BACKLOG 278, step 4: a file of its own for each part of the form, with its words).
+//  (a file of its own for each part of the form, with its words).
 //
 
 import AVFoundation
@@ -34,7 +34,14 @@ struct SettingsResponsePart: View {
                         .lineLimit(1...3)
                 }
             }
-            ReportedCaption(text: responseCaption)
+            VStack(alignment: .leading, spacing: 8) {
+                ReportedCaption(text: responseCaption)
+                // Not in amber, which on these pages means that something switched on can't work: here all works as it is set.
+                if let words = SettingsView.stealthLightNote(for: settings.responseMode, cameraOn: settings.isEnabled(.camera),
+                                                             video: engine.camera.videoPermission, illumination: settings.illumination) {
+                    Text(words).font(.caption).reportedOnScreen(words)
+                }
+            }
 
             if settings.responseMode == .siren {
                 Toggle(isOn: Binding(
@@ -48,7 +55,7 @@ struct SettingsResponsePart: View {
             }
         } footer: {
             if settings.responseMode == .siren {
-                Text("iOS gives no app control of the hardware volume buttons, so the alarm plays at whatever the media volume is. For Siren mode, turn OFF Volume Buttons in Guided Access → Options so it can't be turned down while armed.")
+                ReportedText(text: SettingsView.volumeButtonsNote())
             }
         }
     }
@@ -62,14 +69,14 @@ struct SettingsResponsePart: View {
 }
 
 /// "Alarm on suspected attack", below the mode it can override, Stealth included: its four notes stand beside the switch
-/// they depend on (RULED, 2026-12-21, for the ruling of 2026-09-05, which had it under Arming).
+/// they depend on.
 struct SettingsAlarmPart: View {
     @EnvironmentObject private var settings: AppSettings
     @EnvironmentObject private var cloud: CloudExfiltrator
 
     var body: some View {
         Section {
-            // The switch on the line of its title, the caption a text of its own below it (gpt6.3-astra-f4w8): as the
+            // The switch on the line of its title, the caption a text of its own below it: as the
             // switch's label, the whole caption put the switch mid-caption at the largest text sizes, its title out of
             // sight.
             VStack(alignment: .leading, spacing: 4) {
@@ -80,12 +87,15 @@ struct SettingsAlarmPart: View {
                 ReportedCaption(text: SettingsView.alarmCaptionShown(cloudUnavailable: cloud.cloudUnavailable))
                     .reportedFrame(SettingsView.alarmCaptionFrame)
             }
+        } footer: {
+            // In Siren mode it stands below the mode, which sounds the siren at every trip.
+            if settings.jammingResponse, settings.responseMode != .siren { ReportedText(text: SettingsView.volumeButtonsNote()) }
         }
     }
 }
 
-/// The arming delay: the row is the setting, and opens a menu in place, whose heading says what the delay is for (item 278's
-/// B4 and F1; RULED, 2026-12-21). A tap on it changes nothing by itself.
+/// The arming delay: the row is the setting, and opens a menu in place, whose heading says what the delay is for.
+/// A tap on it changes nothing by itself.
 struct ArmingDelayRow: View {
     @EnvironmentObject private var settings: AppSettings
 
@@ -123,9 +133,7 @@ extension SettingsView {
     /// The response picker's name.
     static let responseModeName = "Response mode"
 
-    /// Texts item 240 tests: "monitoring starts" for "the watch goes live" (the owner, 2026-11-12: "(a), (i), 1 to 4
-    /// approved"), and the lawful-use line under "Record audio in clips" (the owner's words, "wording approved").
-    /// The delay's row, and the values its menu offers (RULED, 2026-12-21), with a `saved` one that is not among them in its
+    /// The delay's row, and the values its menu offers, with a `saved` one that is not among them in its
     /// place: it is kept, shown and used until another is chosen.
     static let armingDelayName = "Arming delay"
     static func armingDelays(saved: Int) -> [Int] { Set([5, 10, 15, 20, 30, 45, 60, 90, 120, saved]).sorted() }
@@ -133,31 +141,31 @@ extension SettingsView {
     static func armingDelaySpoken(_ seconds: Int) -> String { "\(seconds) seconds" }
 
     /// The heading of the delay's menu, read while choosing.
-    static let armingDelayCaption = "Time to set the device down and step away before monitoring starts."
+    static let armingDelayCaption = "Time to set the device down before monitoring starts. Stay until the Calibrated card shows."
 
     /// "Alarm on suspected attack"'s caption: what can sound the siren in every mode and what ends it, in words true
-    /// without exact timings, which SECURITY.md gives in full (BACKLOG 276's mythos-8, route (b), and its end look's round;
-    /// the owner, 2026-12-15: "yes, words approved"). In a build with iCloud; `alarmCaptionWithoutICloud` in one without.
+    /// without exact timings, which SECURITY.md gives in full.
+    /// In a build with iCloud; `alarmCaptionWithoutICloud` in one without.
     static let alarmCaption = "Off: losing the network won't sound the siren, and a flood of triggers won't escalate. On: abandon covert mode when the pattern looks like a sophisticated attack. Once this iPhone has had a network while armed, the siren can sound, even in Stealth, when the network stays gone or when a trip is handled with the network gone. With iCloud backup on, a network failure while sending a trip to iCloud can sound it too, a check of your iCloud account included. It stops after two minutes, at your PIN, or when a lost network returns; another trip can start it again. A sensor flood shows the on-screen warning - it sirens only if your response is Siren."
 
     /// The same in a build with no iCloud (the Simulator, or a build that could not open its iCloud container), where no
-    /// send can fail (gpt6.3-astra-f4w7).
+    /// send can fail.
     static let alarmCaptionWithoutICloud = "Off: losing the network won't sound the siren, and a flood of triggers won't escalate. On: abandon covert mode when the pattern looks like a sophisticated attack. Once this iPhone has had a network while armed, the siren can sound, even in Stealth, when the network stays gone or when a trip is handled with the network gone. It stops after two minutes, at your PIN, or when a lost network returns; another trip can start it again. A sensor flood shows the on-screen warning - it sirens only if your response is Siren."
 
-    /// The caption shown: its failed send only in a build with iCloud (f4w7), whatever the backup switch says, which it names.
+    /// The caption shown: its failed send only in a build with iCloud, whatever the backup switch says, which it names.
     static func alarmCaptionShown(cloudUnavailable: Bool) -> String {
         cloudUnavailable ? alarmCaptionWithoutICloud : alarmCaption
     }
 
     /// "Start quiet, then ramp up"'s caption, and its note while "Alarm on suspected attack" is on: that alarm, and in
-    /// Siren mode a flood's, starts at full volume (gpt6.3-astra-f4w6; the owner, 2026-12-15: "yes, words approved").
+    /// Siren mode a flood's, starts at full volume.
     static let rampCaption = "The alarm opens quietly and rises to full over about 20 seconds, so disarming your own device isn't a jolt. Turn off for maximum volume immediately."
 
     static let rampAlarmNote = "With “Alarm on suspected attack” on, a suspected attack or a flood of triggers sounds it at full volume at once."
 
     static func rampCaptionShown(alarmOn: Bool) -> String { alarmOn ? rampCaption + " " + rampAlarmNote : rampCaption }
 
-    /// Where the switch's row and its caption are laid out, for a test of the layout (gpt6.3-astra-f4w8). Debug only.
+    /// Where the switch's row and its caption are laid out, for a test of the layout. Debug only.
     static let alarmSwitchFrame = "Alarm on suspected attack: the switch's row"
 
     static let alarmCaptionFrame = "Alarm on suspected attack: the caption"
@@ -165,15 +173,15 @@ extension SettingsView {
     /// The caption under the response mode's picker (unit-tested: the words must say what the code does).
     nonisolated static func responseHint(for mode: ResponseMode) -> String {
         switch mode {
-        case .alert:   return "Evidence is captured silently, then a warning appears on screen - a deterrent that also serves as the disarm prompt."
-        case .stealth: return "Covert: no warning appears and the screen stays dark, apart from the REC badge and the iOS recording indicator while the camera or the microphone is on and, in dim light, the light for the photo or clip (Capture → Illumination). Evidence is still captured, and uploaded if iCloud is verified and backup is on."
+        case .alert:   return "Evidence is captured silently, then a warning appears on the screen."
+        case .stealth: return "Covert: no warning appears and the screen stays dark, apart from the REC badge and the iOS recording indicator while the camera or the microphone is on. Evidence is still captured, and uploaded if iCloud is verified and backup is on."
         case .siren:   return "Captures evidence, shows the warning, and sounds a loud alarm (plays even on silent) until the tamper stops or you disarm."
         }
     }
 
     /// Pure: what follows Stealth's hint while an armed Malinois keeps the camera on, and with it the REC badge and iOS's
     /// indicator: always on Instant, on a charger on Auto, by the rule the engine follows (`CameraReadiness.keepsCameraWarm`). Nil
-    /// on Battery saver, and with Camera off or not allowed by iOS (item 278's A15; the developer, 2026-12-23).
+    /// on Battery saver, and with Camera off or not allowed by iOS.
     nonisolated static func stealthCameraNote(cameraOn: Bool, video: AVAuthorizationStatus, readiness: CameraReadiness) -> String? {
         guard cameraOn, video == .authorized else { return nil }
         if readiness.keepsCameraWarm(charging: false) { return "Malinois keeps the camera on the whole time (Capture → Battery mode)." }
@@ -181,15 +189,34 @@ extension SettingsView {
         return "On a charger, Malinois keeps the camera on the whole time (Capture → Battery mode)."
     }
 
-    /// The note after each hint while "Alarm on suspected attack" is on: what that switch adds in the mode
-    /// (gpt6.3-astra-f4w1, f4w6; the owner, 2026-12-15: "yes, words approved"). With it off, each hint is true as it is.
-    /// The setting's name in quotes since the follow-up look's last round, as in Siren mode's line on the arming list.
+    /// Pure: what a photo or clip does to Stealth's dark screen while Illumination can light the room, and what a dark one costs. Nil with
+    /// Illumination Off, in the other modes, and with Camera off or refused by iOS, where nothing is taken. Where iOS has not been asked yet the note stands: the
+    /// first arm asks, and nobody comes back to this page for it.
+    nonisolated static func stealthLightNote(for mode: ResponseMode, cameraOn: Bool, video: AVAuthorizationStatus,
+                                             illumination: IlluminationMode) -> String? {
+        guard mode == .stealth, cameraOn, [.authorized, .notDetermined].contains(video) else { return nil }
+        switch illumination {
+        case .off:  return nil
+        case .auto: return "In dim light, the screen turns white or the rear light comes on for each photo or clip. To stay dark, set Illumination to Off (Capture); photos and clips may then be black."
+        case .on:   return "The screen turns white or the rear light comes on for each photo or clip. To stay dark, set Illumination to Off (Capture); photos and clips may then be black."
+        }
+    }
+
+    /// The note after each hint while "Alarm on suspected attack" is on: what that switch adds in the mode.
+    /// With it off, each hint is true as it is.
+    /// The setting's name in quotes, as in Siren mode's line on the arming list.
     nonisolated static func alarmNote(for mode: ResponseMode) -> String {
         switch mode {
         case .alert:   return "With “Alarm on suspected attack” on, a suspected attack also sounds the siren."
         case .stealth: return "With “Alarm on suspected attack” on, a suspected attack still lights the screen with a warning and sounds the siren, and a flood of triggers shows a warning."
         case .siren:   return "With “Alarm on suspected attack” on, a suspected attack sounds it at full volume for up to two minutes; your PIN or a lost network's return ends it sooner."
         }
+    }
+
+    /// Below what can sound a siren: the mode, or in the other modes the alarm's switch.
+    nonisolated static func volumeButtonsNote(onIOS major: Int = EndingGuidedAccess.thisIOS) -> String {
+        "iOS gives no app control of the hardware volume buttons, so the alarm plays at whatever the media volume is. "
+            + "Turn OFF Volume Buttons in Guided Access → \(EndingGuidedAccess.settingsButton(onIOS: major)) so it can't be turned down while armed."
     }
 
     /// The caption shown under the picker: the mode's hint, in Stealth what the camera does (`stealthCameraNote`), and the

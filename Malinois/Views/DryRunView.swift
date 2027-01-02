@@ -11,16 +11,22 @@
 import SwiftUI
 
 struct DryRunView: View {
-    /// Where Test Sensors' REC row is, for a test (BACKLOG 276's C′), from Home and from Welcome.
+    /// Where Test Sensors' REC row is, for a test, from Home and from Welcome.
     static let badgePlace = "Test Sensors"
+    /// At its top, whichever tripwires are on: Sound's own row asks for a clap or a word.
+    static let advice = "Move or tap the phone to see each sensor react. Nothing is recorded and no events are logged."
 
     @EnvironmentObject private var engine: MonitoringEngine
     @EnvironmentObject private var settings: AppSettings
-    @EnvironmentObject private var entitlements: ProEntitlements
     @Environment(\.dismiss) private var dismiss
 
     private var testedSensors: [SensorType] {
         SensorType.tripwires.filter { settings.isEnabled($0) }
+    }
+
+    /// In Settings' words: the monitor knows only that no picture comes. Nil where a charger is all that is missing, which the row says itself.
+    private var whyVisionCannotWork: String? {
+        SettingsView.visionCaption(cameraOn: settings.isEnabled(.camera), video: engine.camera.videoPermission, readiness: settings.cameraReadiness)
     }
 
     var body: some View {
@@ -29,14 +35,15 @@ struct DryRunView: View {
                 // ~10 Hz re-render so the "would trip" highlights decay smoothly.
                 MainActorTimelineView(.periodic(from: .now, by: 0.1)) { _ in
                     VStack(spacing: 14) {
-                        Text("Move, tap, or make noise near the phone to see each sensor react. Nothing is recorded and no events are logged.")
+                        Text(Self.advice)
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal)
+                            .reportedOnScreen(Self.advice)
 
                         if let n = engine.dryRunCountdown {
-                            // Settle window (BACKLOG 12): the hand that tapped the button must
+                            // Settle window: the hand that tapped the button must
                             // be off the phone before the noise floor is learned.
                             HStack(spacing: 8) {
                                 Image(systemName: "hand.raised")
@@ -59,17 +66,15 @@ struct DryRunView: View {
                         MainActorForEach(testedSensors) { sensor in
                             if sensor == .touch {
                                 touchPad
-                            } else if SensorType.proTripwires.contains(sensor) && !entitlements.proActive {
-                                // The audio tripwire is Pro; on the free tier the monitor is
-                                // clamped off, so show why it won't react instead of a dead
-                                // reading (P-03).
-                                proLockedRow(sensor)
                             } else {
+                                let why = sensor == .vision ? whyVisionCannotWork : nil
+                                let reading = why.map { SensorReading(value: "-", detail: $0, level: 0, hot: false) } ?? engine.dryRunReadings[sensor]
                                 SensorReadingRow(
                                     sensor: sensor,
-                                    reading: engine.dryRunReadings[sensor],
+                                    reading: reading,
                                     count: engine.dryRunCounts[sensor] ?? 0,
-                                    tripped: isTripped(sensor, reading: engine.dryRunReadings[sensor]))
+                                    tripped: isTripped(sensor, reading: reading),
+                                    hint: why == nil ? sensor.testHint : nil)
                             }
                         }
 
@@ -97,7 +102,7 @@ struct DryRunView: View {
             }
         }
         // 2.5.14: the test warms the camera for the vision row, so the indicator shows here too, in a row of its own above
-        // Recalibrate and Done, from the engine's camera, which production shares with this screen (C′; f5d21).
+        // Recalibrate and Done, from the engine's camera, which production shares with this screen.
         .recordingRowAboveBar(reportedAs: Self.badgePlace, whileLive: engine.camera.isRecordingActivePublisher)
         .onAppear { engine.startDryRun() }
         .onDisappear { engine.stopDryRun() }
@@ -108,30 +113,6 @@ struct DryRunView: View {
         // Linger longer than the flash, so a trip that was looked away from is still seen.
         if let last = engine.dryRunTrips[sensor], Date().timeIntervalSince(last) < 1.8 { return true }
         return false
-    }
-
-    /// Free-tier stand-in for the audio row: the sensor is enabled in the user's settings but
-    /// clamped off without Pro, so it can never react in the test (P-03).
-    private func proLockedRow(_ sensor: SensorType) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label(sensor.displayName, systemImage: sensor.iconName)
-                    .font(.subheadline.weight(.semibold))
-                Spacer()
-                Text("PRO")
-                    .font(.caption2.weight(.bold))
-                    .padding(.horizontal, 6).padding(.vertical, 2)
-                    .background(Capsule().fill(Brand.blue.opacity(0.15)))
-                    .foregroundStyle(Brand.blue)
-            }
-            let why = "The \(sensor.displayName.lowercased()) tripwire is a Pro feature. It stays off on the free tier, so it won't react here."
-            Text(why)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .reportedOnScreen(why)
-        }
-        .padding()
-        .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
     }
 
     private var touchPad: some View {
@@ -162,6 +143,8 @@ struct SensorReadingRow: View {
     let reading: SensorReading?
     let count: Int
     let tripped: Bool
+    /// What to do to see it react; none where nothing would.
+    let hint: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -186,9 +169,13 @@ struct SensorReadingRow: View {
             Text(tripped ? "WOULD TRIP" : (reading?.detail ?? "…"))
                 .font(.caption2.weight(tripped ? .bold : .regular))
                 .foregroundStyle(tripped ? Color.red : .secondary)
-            Text(sensor.testHint)
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .reportedOnScreen(reading?.detail ?? "…")
+            if let hint {
+                Text(hint)
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .reportedOnScreen(hint)
+            }
         }
         .padding()
         .background(RoundedRectangle(cornerRadius: 12).fill(Color.primary.opacity(0.05)))
@@ -219,7 +206,7 @@ struct CalibrationSummaryView: View {
 
     /// The label and reading, with the detail beside them; at the accessibility text sizes one under
     /// the other, each the card's width: side by side there, each column was a few letters wide and
-    /// words broke ("Rest- / ing", BACKLOG 128).
+    /// words broke ("Rest- / ing").
     @ViewBuilder
     private func row(_ label: String, _ quality: String, _ detail: String?) -> some View {
         let reading = VStack(alignment: .leading, spacing: 2) {

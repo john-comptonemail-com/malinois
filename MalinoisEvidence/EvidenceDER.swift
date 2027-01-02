@@ -5,7 +5,7 @@
 //  The few parts of an X.509 certificate (DER, ITU-T X.690) that evidence checking reads itself: the certificate's
 //  validity, its public key, and Apple's App Attest extension that carries the nonce. The chain's signatures are left to
 //  the Security framework (SecTrust), which has no public way to read these parts on iOS. Shared by the app and the Mac
-//  verifier (BACKLOG item 90).
+//  verifier.
 //
 
 import Foundation

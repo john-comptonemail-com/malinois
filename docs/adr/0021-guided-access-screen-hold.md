@@ -1,6 +1,7 @@
 # ADR 0021: Disarmed under Guided Access, the screen stays on for ten minutes
 
 - **Status:** accepted
+- **Its second consequence narrowed by ADR 0149** (1.18, BACKLOG 290): the ten minutes stay, but the Event Log and Settings no longer stand open in them; they close after a minute without a touch.
 - **Date:** 2026-09-29
 
 ## Context

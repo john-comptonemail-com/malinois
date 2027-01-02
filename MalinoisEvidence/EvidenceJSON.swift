@@ -2,7 +2,7 @@
 //  EvidenceJSON.swift
 //  MalinoisEvidence
 //
-//  Evidence signing's fixed JSON form (BACKLOG item 90). The phone signs the SHA-256 of a statement's bytes, so a
+//  Evidence signing's fixed JSON form. The phone signs the SHA-256 of a statement's bytes, so a
 //  statement must have exactly one spelling: objects keep their members in the order written, numbers are whole,
 //  strings escape only what JSON requires, and there is no whitespace. A verifier reads bytes back only when writing
 //  what it read gives the very same bytes. Shared by the app and the Mac verifier.

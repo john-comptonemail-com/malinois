@@ -79,7 +79,7 @@ final class Item290RecoveryFindingsTests: XCTestCase {
             let owed = Item290Stop(after: "a stop", marks: [.reArmOwed: NSNumber(value: true),
                                                            .lastReArm: NSNumber(value: Date().timeIntervalSince1970 - ago)],
                                    journal: nil, log: nil)
-            let (phone, _) = try Item290ArmedRig.launch(after: owed, entitlements: ProEntitlements(resolvedAs: .trial), grace: delay)
+            let (phone, _) = try Item290ArmedRig.launch(after: owed, held: false, grace: delay)
             XCTAssertTrue(Item290ArmedRig.pump(until: { phone.engine.state == .arming || phone.engine.reArmSkipped }, timeout: 3), "tried - a control")
             XCTAssertEqual(phone.engine.reArmSkipped, isDeclined, "a delay of \(delay) s, the last try \(ago) s ago")
             phone.engine.disarm()
@@ -126,7 +126,7 @@ final class Item290RecoveryFindingsTests: XCTestCase {
         phone.engine.recordProtectionChanges()
         phone.store.drainIOForTesting()
         XCTAssertEqual(MonitoringEngine.recordedProtection()?.tripwires.contains(.motion), true, "it waits for its entry")
-        switches.logSaveFails = false
+        Item290ArmedRig.makeRoomForTheLog(switches)
         phone.engine.logStateChange("pinChanged")   // the next save takes both
         phone.store.drainIOForTesting()
         XCTAssertTrue(Item290ArmedRig.pump(until: { MonitoringEngine.recordedProtection()?.tripwires.contains(.motion) == false }, timeout: 3))
@@ -148,7 +148,7 @@ final class Item290RecoveryFindingsTests: XCTestCase {
         phone.engine.noteUnlockTurnedOff(.unbound)
         phone.store.drainIOForTesting()
         XCTAssertEqual(MonitoringEngine.recordedProtection()?.tripwires.contains(.motion), true, "Motion's change waits for its entry")
-        switches.logSaveFails = false
+        Item290ArmedRig.makeRoomForTheLog(switches)
         phone.engine.logStateChange("pinChanged")   // the next save takes them all
         phone.store.drainIOForTesting()
         XCTAssertTrue(Item290ArmedRig.pump(until: { MonitoringEngine.recordedProtection()?.tripwires.contains(.motion) == false }, timeout: 3), "it counts")
@@ -216,6 +216,47 @@ final class Item290RecoveryFindingsTests: XCTestCase {
         XCTAssertFalse(phone.engine.reArmSkipped)
         XCTAssertEqual(phone.engine.state, .arming, "re-arming")
         phone.engine.disarm()
+    }
+
+    /// That disarm cut off as soon as the armed mark had gone, then an arm by hand and one stop: its re-arm comes too. Red: the time of the last try was still
+    /// there, and the re-arm was declined, "closed again too soon".
+    func testADisarmThatWasCutOffEndsTheCountOfTriesToo() throws {
+        let phone = Item290ArmedRig.phone(), folder = try XCTUnwrap(EventStore.rootOverrideForTesting)
+        Item290ArmedRig.arm(phone)
+        UserDefaults.standard.set(Date().timeIntervalSince1970 - 20, forKey: Item290Mark.lastReArm.rawValue)
+        let writes = Item290Writes(of: phone.store, in: folder, file: phone.engine.saved.file)
+        phone.engine.disarm()
+        writes.finish()
+        let cut = try XCTUnwrap(writes.stops.first { $0.marks[.armed] == nil }, "a control")
+        let (again, own) = try Item290ArmedRig.launch(after: cut, grace: 0)
+        Item290ArmedRig.arm(again)
+        again.store.drainIOForTesting()
+        let armed = Item290Stop.now(after: "armed by hand", in: own)
+        again.engine.disarm()
+        let (third, _) = try Item290ArmedRig.launch(after: armed, held: false)
+        XCTAssertTrue(Item290ArmedRig.pump(until: { third.engine.state == .arming }, timeout: 3), "re-arming")
+        XCTAssertFalse(third.engine.reArmSkipped)
+        third.engine.disarm()
+    }
+
+    /// A start was stopped between "owed" and the end of an old departure's mark. The next one's automatic countdown is stopped in its turn: that departure doesn't stand
+    /// for it. Red: no word of the second stop.
+    func testAnOldDepartureStandsForNoStopOfTheNextCountdown() throws {
+        let owed = Item290Stop(after: "a start cut off", marks: [.reArmOwed: NSNumber(value: true), .leftScreen: NSNumber(value: true)], journal: nil, log: nil)
+        let (phone, folder) = try Item290ArmedRig.launch(after: owed)
+        XCTAssertNotNil(Item290Mark.saved()[.leftScreen], "still there after the look - a control")
+        let writes = Item290Writes(of: phone.store, in: folder)
+        phone.engine.letTheStartsStepGoForTesting()
+        XCTAssertTrue(Item290ArmedRig.pump(until: { phone.engine.state == .arming }, timeout: 3), "the countdown - a control")
+        writes.finish()
+        phone.engine.disarm()
+        let during = writes.stops.filter { $0.marks[.reArming] != nil }
+        XCTAssertFalse(during.isEmpty, "a control")
+        for stop in during {
+            let found = try Item290ArmedRig.openedAgain(after: stop)
+            XCTAssertEqual(found.written.map(\.armedSession), [Event.noArmedSession], stop.after)
+            XCTAssertNotNil(found.marks[.reArmOwed], stop.after)
+        }
     }
 
     /// A cancel needs no PIN, so it takes nothing away: anyone could end the re-arm with ARM and Cancel (a guard; the design's f4).

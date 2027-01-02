@@ -32,6 +32,8 @@ of it has reached the signer"; a signature that fails is tried again only at the
    connection. Share again once it is online." while no key is certified; otherwise "Sent without the signed evidence
    ZIP: Malinois could not make it just now. Share again later." Nothing is said for a record this phone never signed,
    or has not signed yet.
+   **Amended 2026-12-28** (1.18; ADR 0150; approved, the developer, 2026-12-28): that is said too, "Sent
+   without the signed evidence ZIP: this event isn't signed."
 2. **The sheet waits for the ZIP a minute at most** (`EvidenceBundleItem.makingLimit`). Past it the share goes on
    without the ZIP, as when the ZIP cannot be made, and the screen says the second line. The making is left to end by
    itself, and a ZIP that arrives late is removed at once.

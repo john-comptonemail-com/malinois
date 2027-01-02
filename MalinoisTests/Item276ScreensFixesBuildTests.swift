@@ -82,14 +82,14 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
         UserDefaults.standard.set(value, forKey: key)
     }
 
-    /// An engine launched on fresh settings, the Pro check not yet answered.
+    /// An engine launched on fresh settings, its start's own step held.
     private func launch() -> MonitoringEngine {
         let settings = AppSettings(alarm: true)
         settings.requireGuidedAccess = false
         settings.enabledSensors = [.touch, .motion]
-        return TestIsolation.track(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
-                                                    camera: FakeCamera(), entitlements: ProEntitlements.unresolvedForTesting(),
-                                                    timing: EngineCharacterizationTests.fastTiming))
+        return TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: EventStore(), cloud: CloudExfiltrator(),
+                                                        camera: FakeCamera(),
+                                                        timing: EngineCharacterizationTests.fastTiming))
     }
 
     // MARK: - f5f5 with its elapsed-time guard (f5d15, f5d24, f5d27)
@@ -151,7 +151,7 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
 
     /// The app's scene phase, set by the test.
     private final class Phase: ObservableObject {
-        @Published var value: ScenePhase = .active
+        @Published var value: ScenePhase = .active { didSet { IOSNotices.send(value, after: oldValue) } }
     }
 
     private struct PhaseHost<Content: View>: View {
@@ -423,7 +423,7 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
     func testTestSensorsRowFollowsTheEnginesCamera() async throws {
         let rig = makeRig()
         let screen = try layOut(DryRunView().environmentObject(rig.engine).environmentObject(rig.settings)
-            .environmentObject(rig.entitlements).environmentObject(CameraController()))
+            .environmentObject(CameraController()))
         defer { screen.close() }
         await assertTheRowFollows(DryRunView.badgePlace, rig.camera, on: screen)
     }
@@ -450,7 +450,7 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
         let rig = makeRig()
         let log = try aSetAsideLog(in: rig.store)
         let screen = try layOut(NavigationStack { SetAsideLogView(log: SetAsideLog(url: log)) }
-            .environmentObject(rig.store).environmentObject(rig.engine).environmentObject(rig.entitlements)
+            .environmentObject(rig.store).environmentObject(rig.engine)
             .environmentObject(rig.settings).environment(\.scenePhase, .active))
         defer { screen.close() }
         await press(SetAsideLogWords.deleteButton, on: screen)
@@ -459,8 +459,8 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
         await assertTheRowFollows(SetAsideLogView.deletePadBadgePlace, rig.camera, on: screen)
     }
 
-    /// The first run's screens before any PIN, laid out alone with the root's signal or the engine: Welcome, the Verify
-    /// step and the trial welcome, each its own row (C′; f5d28, f5r13). Red: none.
+    /// The first run's screens before any PIN, laid out alone with the root's signal or the engine: Welcome and the Verify
+    /// step, each its own row.
     func testTheFirstRunsScreensShowTheirOwnRows() async throws {
         let rig = makeRig()
         let signal = rig.camera.isRecordingActivePublisher
@@ -471,10 +471,6 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
             .environmentObject(rig.cloud).environmentObject(rig.settings).environment(\.recordingSignal, signal))
         await assertTheRowFollows(FirstRunVerificationView.badgePlace, rig.camera, on: verify)
         verify.close()
-        let trial = try layOut(TrialWelcomeView(onDismiss: {}).environmentObject(rig.entitlements)
-            .environment(\.recordingSignal, signal))
-        defer { trial.close() }
-        await assertTheRowFollows(TrialWelcomeView.badgePlace, rig.camera, on: trial)
     }
 
     /// From the app's root, with no PIN yet: Welcome's row from the root's signal, Welcome's "See it work" with Test
@@ -518,7 +514,7 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
             try await assertAboveTheBar(SettingsView.badgePlace, on: settings, size)
             settings.close()
             let test = try layOut(DryRunView().environmentObject(rig.engine).environmentObject(rig.settings)
-                .environmentObject(rig.entitlements).environmentObject(CameraController())
+                .environmentObject(CameraController())
                 .environment(\.dynamicTypeSize, size), safeAreas: true)
             try await assertAboveTheBar(DryRunView.badgePlace, on: test, size)
             test.close()
@@ -624,7 +620,6 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
     private func arming(_ rig: Rig) -> some View {
         ArmingView()
             .environmentObject(rig.engine)
-            .environmentObject(rig.entitlements)
             .environmentObject(rig.settings)
     }
 
@@ -803,12 +798,11 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
     /// lines: each drawn as tall as the same words, in the same font, with no line limit, at the row's measured width,
     /// within a display pixel (the page's check 23). A guard: it fails under astra's M3 (three lines).
     func testTheThreeEntriesAreDrawnWholeWhereTheyNeedMoreThanThreeLines() throws {
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let size = CGSize(width: 220, height: 800)
         let oneLine = UIFont.preferredFont(forTextStyle: .caption1).lineHeight
         for kind in [Event.signalLossCappedKind, Event.lapsesCappedKind, Event.countdownLapsesCappedKind] {
             let event = entry(kind)
-            let frames = try shownOnScreen(EventRow(event: event).environmentObject(entitlements), in: size).frames
+            let frames = try shownOnScreen(EventRow(event: event), in: size).frames
             let drawn = try XCTUnwrap(frames[EventRow.summaryFrame], "\(kind): no summary")
             let whole = UIHostingController(rootView: Text(event.sensorSummary).font(.caption)
                 .fixedSize(horizontal: false, vertical: true))
@@ -873,7 +867,6 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
         let store: EventStore
         let settings: AppSettings
         let cloud: CloudExfiltrator
-        let entitlements: ProEntitlements
     }
 
     /// An engine on Pro with "Require Guided Access" switched off, a fake camera, and a countdown long enough to look at.
@@ -884,11 +877,9 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
         let camera = FakeCamera()
         let store = EventStore()
         let cloud = CloudExfiltrator()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: entitlements, timing: timing))
-        return Rig(engine: engine, camera: camera, store: store, settings: settings, cloud: cloud,
-                   entitlements: entitlements)
+                                                          camera: camera, timing: timing))
+        return Rig(engine: engine, camera: camera, store: store, settings: settings, cloud: cloud)
     }
 
     private func home(_ rig: Rig) -> some View {
@@ -897,14 +888,13 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
             .environmentObject(rig.settings)
             .environmentObject(rig.cloud)
             .environmentObject(rig.store)
-            .environmentObject(rig.entitlements)
             .environment(\.scenePhase, .active)
     }
 
     private func settingsScreen(_ rig: Rig) -> some View {
         SettingsView()
             .environmentObject(rig.settings).environmentObject(rig.cloud)
-            .environmentObject(rig.entitlements).environmentObject(rig.engine)
+            .environmentObject(rig.engine)
             .environmentObject(rig.store).environmentObject(CameraController())   // the Debug rows read the log
     }
 
@@ -914,7 +904,6 @@ final class Item276ScreensFixesBuildTests: XCTestCase {
             .environmentObject(rig.settings)
             .environmentObject(rig.cloud)
             .environmentObject(rig.store)
-            .environmentObject(rig.entitlements)
             .environmentObject(CameraController())   // as the app hands its screens one (the Debug rows read it)
             .environment(\.scenePhase, .active)
     }
@@ -1038,7 +1027,8 @@ extension Item276ScreensFixesBuildTests {
         camera.setRecordingActive(true)
         let up = await settles { rows.allSatisfy { screen.recorder.shown.contains($0) } }
         XCTAssertTrue(up, "\(what): the rows \(rows): \(screen.recorder.shown)", file: file, line: line)
-        try await Task.sleep(for: .milliseconds(400))
+        let isLaidOut = await Self.scrollViews(in: Self.front(screen)).comeToRest(on: screen.host)
+        XCTAssertTrue(isLaidOut, "\(what): at rest under the rows", file: file, line: line)
         try assertNoRegionUnder(rows, on: screen, what + ", at rest", file: file, line: line)
         let regions = Self.scrollViews(in: Self.front(screen)).filter { $0.contentSize.height > $0.bounds.height + 1 }
         XCTAssertFalse(regions.isEmpty, "\(what): nothing scrolls", file: file, line: line)
@@ -1067,7 +1057,9 @@ extension Item276ScreensFixesBuildTests {
         camera.setRecordingActive(false)
         let gone = await settles { !screen.recorder.shown.contains(rows[0]) }
         XCTAssertTrue(gone, "\(what): REC gone with the camera", file: file, line: line)
-        try await Task.sleep(for: .milliseconds(400))
+        // The room that REC's row gives back comes in steps, and the content's end is read only after the last: a busy Mac can take longer than any fixed time.
+        let isAtRest = await regions.comeToRest(on: screen.host)
+        XCTAssertTrue(isAtRest, "\(what): at rest without REC", file: file, line: line)
         // Where each region may be: where it was, unless the room REC's row gave back moved the content's end above it,
         // as at the end of any content.
         offsets = offsets.map { id, offset in
@@ -1078,7 +1070,8 @@ extension Item276ScreensFixesBuildTests {
         camera.setRecordingActive(true)
         let back = await settles { rows.allSatisfy { screen.recorder.shown.contains($0) } }
         XCTAssertTrue(back, "\(what): REC back with the camera", file: file, line: line)
-        try await Task.sleep(for: .milliseconds(400))
+        let isAtRestAgain = await regions.comeToRest(on: screen.host)
+        XCTAssertTrue(isAtRestAgain, "\(what): at rest with REC back", file: file, line: line)
         try assertNoRegionUnder(rows, on: screen, what + ", the camera off and on while scrolled", file: file, line: line)
         let now = Self.scrollViews(in: Self.front(screen))
         for (id, offset) in offsets {
@@ -1126,7 +1119,7 @@ extension Item276ScreensFixesBuildTests {
         rig = makeRig()
         let log = try aSetAsideLog(in: rig.store)
         let delete = try layOut(NavigationStack { SetAsideLogView(log: SetAsideLog(url: log)) }
-            .environmentObject(rig.store).environmentObject(rig.engine).environmentObject(rig.entitlements)
+            .environmentObject(rig.store).environmentObject(rig.engine)
             .environmentObject(rig.settings).environment(\.scenePhase, .active), size: Self.small)
         await press(SetAsideLogWords.deleteButton, on: delete)
         let pad = await settles { delete.recorder.shown.contains(SetAsideLogWords.deletePINTitle) }
@@ -1167,11 +1160,6 @@ extension Item276ScreensFixesBuildTests {
                                                title: FirstRunVerification.title, camera: rig.camera, on: verify,
                                                "the Verify step")
         verify.close()
-        let trial = try layOut(TrialWelcomeView(onDismiss: {}).environmentObject(rig.entitlements)
-            .environment(\.recordingSignal, signal).environment(\.dynamicTypeSize, size), size: Self.small)
-        try await assertScrolledClearOfTheRows(["REC: " + TrialWelcomeView.badgePlace], title: nil, camera: rig.camera,
-                                               on: trial, "the trial welcome")
-        trial.close()
         let walkthrough = try layOut(GuidedAccessPromptView(onDismiss: {})
             .recordingBadge(whileLive: signal, reportedAs: GuidedAccessPromptView.badgePlace)
             .environment(\.dynamicTypeSize, size), size: Self.small)
@@ -1687,28 +1675,6 @@ extension Item276ScreensFixesBuildTests {
 
     // MARK: f5b9: the rows on the real routes
 
-    /// From the app's root with no PIN: Welcome, "Set a PIN", both entries, and the trial welcome that follows with backup
-    /// off, its row from the root's signal, following the camera on, off and on (gpt6.3-astra-f5b9, astra's M3: the
-    /// root's signal supplied only inside the first cover). A guard.
-    func testTheTrialWelcomeReachedFromSetupShowsItsRowFromTheRootsSignal() async throws {
-        KeychainService.wipeStalePINData()
-        try KeychainTestEntitlement.require()
-        UserDefaults.standard.removeObject(forKey: "com.malinois.setupCompleted")   // KeychainService's setup flag
-        defer { KeychainService.wipeStalePINData() }
-        let seen = OnboardingState.hasSeenTrialWelcome
-        OnboardingState.hasSeenTrialWelcome = false
-        defer { OnboardingState.hasSeenTrialWelcome = seen }
-        let rig = makeRig()
-        rig.settings.cloudBackup = false
-        let screen = try layOut(root(rig))
-        defer { screen.close() }
-        await press(Welcome.setAPIN, on: screen)
-        await submit("7394", on: screen)   // a PIN the setup takes, as item 246's test enters
-        try await Task.sleep(for: .seconds(1))   // the move to "Confirm your PIN", and its animation
-        await submit("7394", on: screen)
-        await assertTheRowFollows(TrialWelcomeView.badgePlace, rig.camera, on: screen)
-    }
-
     /// An event's detail pushed on Home's stack, at the standard and the largest text size: its Share in the bar, the
     /// stack's row above the bar (gpt6.3-astra-f5b9: pushed Share actions). A guard.
     func testAPushedEventsShareIsBelowTheStacksRow() async throws {
@@ -1720,7 +1686,7 @@ extension Item276ScreensFixesBuildTests {
                 Color.clear.navigationDestination(isPresented: .constant(true)) { EventDetailView(event: event) }
             }
             .recordingRowAboveBar(reportedAs: HomeView.stackBadgePlace, whileLive: rig.camera.isRecordingActivePublisher)
-            .environmentObject(rig.store).environmentObject(rig.engine).environmentObject(rig.entitlements)
+            .environmentObject(rig.store).environmentObject(rig.engine)
             .environmentObject(rig.settings).environmentObject(rig.cloud)
             .environment(\.dynamicTypeSize, size), safeAreas: true)
             let pushed = await settles { screen.recorder.actions["Share evidence"] != nil }
@@ -1819,8 +1785,8 @@ extension Item276ScreensFixesBuildTests {
         await assertTheLineFollows(ArmingWarnings.cardPlace, rig, on: screens)
     }
 
-    /// An engine launched with an automatic re-arm owed, as after an interruption: the re-arm's countdown starts once the
-    /// Pro check has resolved.
+    /// An engine launched with an automatic re-arm owed, as after an interruption: the re-arm's countdown starts in the
+    /// start's own step.
     private func reArmingRig(grace: Int = 60, timing: EngineTiming = EngineCharacterizationTests.fastTiming) -> Rig {
         UserDefaults.standard.set(true, forKey: MonitoringEngine.pendingReArmKey)
         UserDefaults.standard.set(Date().timeIntervalSince1970 - 600, forKey: "com.malinois.recovery.lastAt")
@@ -1830,13 +1796,11 @@ extension Item276ScreensFixesBuildTests {
         let camera = FakeCamera()
         let store = EventStore()
         let cloud = CloudExfiltrator()
-        let entitlements = ProEntitlements.unresolvedForTesting()
-        let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: entitlements,
-                                                          timing: timing))
-        entitlements.resolveForTesting(as: .trial)
-        return Rig(engine: engine, camera: camera, store: store, settings: settings, cloud: cloud,
-                   entitlements: entitlements)
+        let engine = TestIsolation.trackHeld(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
+                                                              camera: camera,
+                                                              timing: timing))
+        engine.letTheStartsStepGoForTesting()
+        return Rig(engine: engine, camera: camera, store: store, settings: settings, cloud: cloud)
     }
 
     /// An automatic re-arm's stop pad on the live re-arm, at the standard and the largest text size on the small phone:
@@ -1933,12 +1897,13 @@ extension Item276ScreensFixesBuildTests {
         init(_ on: Bool) { self.on = on }
     }
 
-    /// `content` at the root of a navigation stack, with another screen pushed over it while `pushed` is on.
+    /// `content` at the root of a navigation stack, with another screen pushed over it while `pushed` is on. `hasLeft`: once the other is there.
     private struct PushHost<Content: View>: View {
         @ObservedObject var pushed: Flag
         let content: Content
+        let hasLeft: () -> Void
         var body: some View {
-            NavigationStack { content.navigationDestination(isPresented: $pushed.on) { Text("Over the screen") } }
+            NavigationStack { content.onDisappear(perform: hasLeft).navigationDestination(isPresented: $pushed.on) { Text("Over the screen") } }
         }
     }
 
@@ -2054,15 +2019,16 @@ extension Item276ScreensFixesBuildTests {
             held.reply = reply
         }
         let pushed = Flag(false)
-        let screen = try layOut(PushHost(pushed: pushed, content: PINContinuityView(kind: .lostHash, onWrongPIN: {},
-                                                                                     onDone: {}))
+        var departures = 0
+        let screen = try layOut(PushHost(pushed: pushed, content: PINContinuityView(kind: .lostHash, onWrongPIN: {}, onDone: {}), hasLeft: { departures += 1 })
             .environment(\.scenePhase, .active))
         defer { screen.close() }
         let asked = await settles { held.reply != nil }
         XCTAssertTrue(asked, "asked")
         let earlier = try XCTUnwrap(screen.recorder.actions[PINRecoveryView.successPastItsOwnCheck], "the request's success")
         pushed.on = true
-        try await Task.sleep(for: .milliseconds(800))
+        let left = await settles { departures == 1 }   // not after a fixed time: a busy Mac can take longer to push a screen
+        XCTAssertTrue(left, "the other screen is there")
         pushed.on = false
         let again = await settles { held.policies.count == 2 }
         XCTAssertTrue(again, "back, it asks again: \(held.policies)")

@@ -241,6 +241,7 @@ final class Item140WatchPairingTests: XCTestCase {
 
     /// The extension itself, with the test host's own (empty) list: a tamper push comes out Time Sensitive.
     func testTheExtensionDeliversATamperPushTimeSensitive() async {
+        await waitForTheListOfNotifications()
         let box = ContentBox()
         let done = expectation(description: "delivered")
         WatchNotificationService().didReceive(tamperPush(UUID())) { content in
@@ -526,6 +527,7 @@ final class Item140WatchPairingTests: XCTestCase {
 
     /// The watch tidies the list when it opens and when an iCloud push wakes it.
     func testTheWatchTidiesWhenItOpensAndWhenICloudWakesIt() throws {
+        try skipWithoutTheRepository()
         let delegate = try String(contentsOf: Self.root.appendingPathComponent("MalinoisWatch/WatchAppDelegate.swift"),
                                   encoding: .utf8)
         func body(of signature: String) throws -> String {

@@ -151,8 +151,8 @@ final class Item276RECRowEdgesTests: XCTestCase {
             let what = rowUp ? "the row up" : "the row down again"
             let changed = await settles { screen.recorder.shown.contains("REC: " + SettingsView.badgePlace) == rowUp }
             XCTAssertTrue(changed, "\(what): \(screen.recorder.shown)")
-            try await Task.sleep(for: .milliseconds(500))
-            screen.host.view.layoutIfNeeded()
+            let isAtRest = await [list].comeToRest(on: screen.host)
+            XCTAssertTrue(isAtRest, "\(what): at rest")
             let now = try XCTUnwrap(Self.largestScrollView(in: screen.window), "\(what): Settings' list")
             XCTAssertTrue(now === list, "\(what): the same list, not one made again")
             let nowPlace = now.contentOffset.y + now.adjustedContentInset.top
@@ -324,12 +324,11 @@ final class Item276RECRowEdgesTests: XCTestCase {
         let camera = FakeCamera()
         let store = EventStore()
         let cloud = CloudExfiltrator()
-        let entitlements = ProEntitlements(resolvedAs: .trial)
         let engine = TestIsolation.track(MonitoringEngine(settings: settings, eventStore: store, cloud: cloud,
-                                                          camera: camera, entitlements: entitlements,
+                                                          camera: camera,
                                                           timing: EngineCharacterizationTests.fastTiming))
         let screen = try layOut(SettingsView()
-            .environmentObject(settings).environmentObject(cloud).environmentObject(entitlements)
+            .environmentObject(settings).environmentObject(cloud)
             .environmentObject(engine).environmentObject(store).environmentObject(CameraController()))
         return (screen, camera)
     }

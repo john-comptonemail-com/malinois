@@ -2,7 +2,7 @@
 //  PhonePosition.swift
 //  Malinois
 //
-//  Whether the phone lies face down, for the camera choice Auto (BACKLOG 290, full-2). iOS's own orientation
+//  Whether the phone lies face down, for the camera choice Auto. iOS's own orientation
 //  (`UIDevice.orientation`) stands still while Portrait Orientation Lock is on, so Auto stayed on the front camera with the
 //  phone face down; the accelerometer goes on telling how the phone lies.
 //
@@ -34,7 +34,7 @@ final class PhonePosition {
     private var lay: Bool?
     /// When the phone last turned from face down or to it, or the readings began or began again; nil once that was told.
     private var turnedAt: TimeInterval?
-    /// Called once the phone has lain one way for `settledAfter` since then (full-8), whichever way it lay before: a photo may have
+    /// Called once the phone has lain one way for `settledAfter` since then, whichever way it lay before: a photo may have
     /// put the camera on another lens meanwhile, so the listener compares.
     var onSettled: (() -> Void)?
 
@@ -55,7 +55,7 @@ final class PhonePosition {
         run += 1
         guard manager.isAccelerometerAvailable else { return }
         manager.accelerometerUpdateInterval = 0.1
-        // @Sendable: CoreMotion calls this on `queue`, never the main actor (item 97, as in MotionMonitor).
+        // @Sendable: CoreMotion calls this on `queue`, never the main actor (as in MotionMonitor).
         manager.startAccelerometerUpdates(to: queue) { @Sendable [weak self, run] data, _ in
             guard let z = data?.acceleration.z else { return }
             Task { @MainActor in

@@ -73,7 +73,7 @@ Checked against the code as built (2026-12-02):
   in, dated before this install, is history and does not. One the owner has seen stays seen after this phone's pool
   drops it: if a pull brings back its iCloud copy, under its own ID, Home does not count it again (the seen mark lists
   up to 2,400 records the log has dropped, as many as one pull can bring back).
-- Failed Face ID or Touch ID tries are iOS's and are not recorded.
+- Failed Face ID or Touch ID tries are iOS's and are not recorded (until 1.17; since 1.18 normally they are, by the second amendment below).
 - This phone's own status entries share a pool of 100: once it is full, each new entry, a single mistype's included,
   takes the oldest one's place, and on Pro one removed before it reached iCloud brings the existing entry "Events not
   fully backed up to iCloud were removed to make room (log full)", at most once per armed session or once a day while
@@ -106,3 +106,16 @@ Checked against the code as built (2026-12-02):
 
 The Face ID unlock's going off for changed faces or fingers (ADR 0056) counts on Home until the Event Log next opens, by the same rule
 as a wrong PIN and for the same reason: someone else may have been at the pad (`Event.isStatusEntryCountedAsNew`).
+
+## Amendment (2026-12-27, 1.18; accepted by the developer, 2026-12-28): a refused face or finger is on the record too, and an entry that could not be compared is said
+
+- **A face or finger that iOS refuses** at the Event Log or at Test sensors is a status entry like a wrong PIN there: at once, quiet, without a
+  photo, naming the screen, and counted as new on Home. The first one for each screen that nobody has read keeps its place in a full log, among the ten that do. Until now a wrong PIN at these two left an
+  entry and a refused face left none, though either can be somebody else at the pad. At most one entry for each request of the pad's; which of iOS's answers
+  count is one pure function (`PINScreenAuthentication.wasRefused`). It doesn't count on the keypad that comes up by itself right after a disarm, when an
+  alert had been tapped while Malinois was armed. Not every attempt leaves an entry, so nobody should take a log without one for
+  proof that nobody tried. Settings, ARM and the armed screen offer no face, and what opens the two screens is unchanged (ADR 0056).
+- **Decision 2 stands:** an entry that compared no PIN is no wrong PIN and writes nothing. Now the pad says so, "Malinois can't check a PIN right
+  now. Try again in a moment.", in orange until the next digit. Before, the digits vanished without a word, and whoever typed took it for a mistake
+  of their own. During a wait the wait's own line stands alone.
+- Tests: `Item290PadAnswersTests`.

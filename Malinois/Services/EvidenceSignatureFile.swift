@@ -2,8 +2,8 @@
 //  EvidenceSignatureFile.swift
 //  Malinois
 //
-//  The file of evidence signatures beside the event log (BACKLOG item 90, phase 2; the owner's ruling of 2026-10-31,
-//  "1 - a": a file of its own, never inside the records, so a fault in signing cannot damage a record):
+//  The file of evidence signatures beside the event log
+//  (a file of its own, never inside the records, so a fault in signing cannot damage a record):
 //  `evidence-signatures.jsonl`, one entry a line, appended and synced to disk, and rewritten only to drop the signatures
 //  of records the log's limit retired. Protected as the log is: unreadable while the phone is locked.
 //
@@ -23,7 +23,7 @@ struct EvidenceSignatureFile: Sendable {
     /// install's evidence is there (`KeychainService.hasPriorLocalEvidence`). The signer writes this file at launch,
     /// before any PIN exists, so a new install's has key lines only: a key made (`keyPending`) or lost (`keyLost`), a
     /// certification naming no records (`keyCertified`), or this device's lack of App Attest (`unsupported`). Those show
-    /// nothing (item 242's A1 and A2: the file alone made a second launch before a PIN ask for PIN recovery, and a
+    /// nothing (the file alone made a second launch before a PIN ask for PIN recovery, and a
     /// reinstall owe no entry). A signed statement, an absence statement's line, a history gap, or a certification that
     /// names the log's records shows records. So does whatever this cannot rule out: a file that is not a regular file
     /// (a link) or cannot be read (the phone locked, a fault), one past `launchReadLimit`, or a line that does not
@@ -70,9 +70,9 @@ struct EvidenceSignatureFile: Sendable {
         for line in data.split(separator: newline, omittingEmptySubsequences: true) {
             guard let entry = try? StoredJSON.decode(Entry.self, from: Data(line)) else { return true }
             switch entry.kind {
-            case .keyPending, .keyLost, .unsupported:
+            case .keyLost, .unsupported:
                 continue
-            case .keyCertified:
+            case .keyPending, .keyCertified:
                 if !(entry.existing ?? []).isEmpty { return true }   // the install's first: the records the log had
             case .signature, .absenceLogged, .historyMissing:
                 return true
@@ -87,17 +87,18 @@ struct EvidenceSignatureFile: Sendable {
         case keyPending
         /// Apple's certification of that key.
         case keyCertified
-        /// A key App Attest no longer has (a restore from a backup, a reinstall): a new one follows it.
+        /// A key App Attest no longer has (a restore from a backup, a reinstall), or one that Apple did not certify: a new one
+        /// follows it.
         case keyLost
         /// A signed statement: a record's revision, or a retention, export, absence or unkept statement.
         case signature
         /// This device cannot sign (App Attest unsupported): said once.
         case unsupported
-        /// The event log's line for an absence statement is written (item 182): the records the statement names, so a
-        /// relaunch does not write it again; or the line `historyMissing` owed, under its ID (item 190).
+        /// The event log's line for an absence statement is written: the records the statement names, so a
+        /// relaunch does not write it again; or the line that `historyMissing` or a `keyCertified` owed, under its ID.
         case absenceLogged
         /// Keys the Keychain's list names that the file had lost when it was read, with records of the log's from before
-        /// that launch (an edited backup restored, item 190's A3): the keys, and the ID of the event log's line owed.
+        /// that launch (an edited backup restored): the keys, and the ID of the event log's line owed.
         case historyMissing
     }
 
@@ -116,11 +117,12 @@ struct EvidenceSignatureFile: Sendable {
         var record: UUID?
         /// The records the log held when the install's first key was certified (`keyCertified`): never signed.
         var existing: [UUID]?
-        /// The records an entry names (`absenceLogged`), or the ID of its line (`historyMissing`).
+        /// The records an entry names (`absenceLogged`), or the ID of the event log's line it owes (`historyMissing`; `keyCertified`
+        /// since 1.18, where the key takes the place of a lost one).
         var records: [UUID]?
         /// The key IDs an entry names, 32 bytes each (`historyMissing`).
         var keys: [Data]?
-        /// When, by the phone's clock (`keyLost`, `unsupported`, `absenceLogged`, `historyMissing`).
+        /// When, by the phone's clock (`keyLost`, `unsupported`, `absenceLogged`, `historyMissing`, a `keyCertified` that owes a line).
         var at: Date?
 
         init(kind: EntryKind, key: Data? = nil, statement: Data? = nil, attestation: Data? = nil, assertion: Data? = nil,
@@ -149,7 +151,7 @@ struct EvidenceSignatureFile: Sendable {
     /// The keys every bundle lists, in the order certified: each key certified after a key statement of its own, with
     /// the latest such statement before its certification (the one it was made with). A key never certified, or
     /// certified with no statement before it, is not listed. The export lists exactly these, and the signer acts on
-    /// these alone (item 182, codex-1 on 68bd96b3), so a key whose certification is itself forged is acted on only where
+    /// these alone, so a key whose certification is itself forged is acted on only where
     /// every bundle shows it failing its check.
     static func listedKeys(in entries: [Entry]) -> [ListedKey] {
         var statements: [Data: Data] = [:]
@@ -173,22 +175,38 @@ struct EvidenceSignatureFile: Sendable {
     let url: URL
 
     /// Whether this launch's question whether an earlier install's evidence is there has had its answer: the PIN decision
-    /// has read the folder, and a recovery it called for has finished (ADR 0113). Until then a link in the file's place
-    /// stays, read as "cannot read now", so the next launch counts it again.
+    /// has read the folder, and a recovery it called for has finished (ADR 0113). Until then what is no plain file
+    /// stays in the file's place, read as "cannot read now", so the next launch counts it again.
     private static let launchQuestionAnswered = Mutex(false)
 
-    /// The launch's question has had its answer.
-    static func noteLaunchQuestionAnswered() { launchQuestionAnswered.withLock { $0 = true } }
+    /// Posted as the launch's question gets its answer, once: the signer asks for the first key again then, where the file could not be read before.
+    static let launchQuestionWasAnswered = Notification.Name("com.malinois.evidence.launchQuestionWasAnswered")
 
-    /// Removes a link in the file's place, the link itself and never what it points to, once the launch's question has
-    /// had its answer; true when it removed one.
-    func removeLinkIfAnswered() -> Bool {
+    /// The launch's question has had its answer.
+    static func noteLaunchQuestionAnswered() {
+        let isNew = launchQuestionAnswered.withLock { answered in
+            defer { answered = true }
+            return !answered
+        }
+        if isNew { NotificationCenter.default.post(name: launchQuestionWasAnswered, object: nil) }
+    }
+
+    /// Frees the file's place of what is no plain file, once the launch's question has had its answer: a link is removed, the link itself
+    /// and never what it points to; anything else is moved aside with what is in it, as from the log's place
+    /// (`EventStore.setAsideURL`). A plain file stays, also one that the lock keeps from being read. True when the place is free again.
+    func freeItsPlaceIfAnswered() -> Bool {
         guard Self.launchQuestionAnswered.withLock({ $0 }) else { return false }
         var inPlace = stat()
-        guard lstat(url.path, &inPlace) == 0, (inPlace.st_mode & S_IFMT) == S_IFLNK, unlink(url.path) == 0 else {
-            return false
+        guard lstat(url.path, &inPlace) == 0 else { return false }
+        switch inPlace.st_mode & S_IFMT {
+        case S_IFREG: return false
+        case S_IFLNK:
+            guard unlink(url.path) == 0 else { return false }
+            Log.store.error("Evidence signatures: a link stood in the file's place: removed, the file begins again")
+        default:
+            guard (try? FileManager.default.moveItem(at: url, to: EventStore.setAsideURL(for: url))) != nil else { return false }
+            Log.store.error("Evidence signatures: no plain file stood in the file's place: moved aside, the file begins again")
         }
-        Log.store.error("Evidence signatures: a link stood in the file's place: removed, the file begins again")
         return true
     }
 
@@ -228,7 +246,7 @@ struct EvidenceSignatureFile: Sendable {
     /// Whether the file can take a line now: it opens for writing, or there is none yet. The log is written as a new file
     /// each time, which its protection allows while the phone is locked; this one is appended to, which it does not. It
     /// checks the lock, not the space: a line a full disk refuses once App Attest has made its signature, the signer holds
-    /// and writes first at its next turn (item 188, ADR 0073).
+    /// and writes first at its next turn (ADR 0073).
     func canAppend() -> Bool {
         switch Self.opening(url, forWriting: true) {
         case .missing: return true

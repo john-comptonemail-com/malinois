@@ -1,3 +1,5 @@
+What became of each finding: see [the page for this release](../README.md). The report below stands as its writer left it.
+
 # gpt6-astra — independent adversarial review
 
 **Date:** 13 November 2026  

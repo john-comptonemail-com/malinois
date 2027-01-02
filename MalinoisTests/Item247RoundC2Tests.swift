@@ -147,7 +147,7 @@ final class Item247RoundC2Tests: XCTestCase {
         try JSONEncoder().encode([note]).write(to: notes)
         let launched = try launchSealingJustAfterTheLogIsRead(notes)
         _ = TestIsolation.track(MonitoringEngine(settings: AppSettings(alarm: true), eventStore: launched.store, cloud: CloudExfiltrator(),
-                                                 camera: FakeCamera(), entitlements: ProEntitlements(resolvedAs: .free),
+                                                 camera: FakeCamera(),
                                                  timing: EngineCharacterizationTests.fastTiming))
         XCTAssertFalse(launched.events.contains { $0.id == earlier.id }, "what was read dropped")
         XCTAssertTrue(FileManager.default.fileExists(atPath: notes.path), "the note left as it is")

@@ -946,7 +946,7 @@ final class CloudExfiltratorTests: XCTestCase {
         XCTAssertEqual(toSave(disarmBody: "Malinois was disarmed on one of your devices."), [disarmID],
                        "1.8.1's sentence is replaced")
         XCTAssertEqual(toSave(disarmBody: "A sentence from a later build."), [], "an unknown sentence is left alone")
-        XCTAssertEqual(toSave(disarmBody: nil), [], "no sentence read: left alone")
+        XCTAssertEqual(toSave(disarmBody: nil), [disarmID], "one without a sentence shows nothing: put right (1.18)")
     }
 
     /// BACKLOG 267's R4, ruled into 1.15 (ADR 0113): a subscription under the tamper alert's ID, with this build's sentence
