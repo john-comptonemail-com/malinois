@@ -52,7 +52,7 @@
 
   <h1>Privacy Policy — Malinois</h1>
   <div class="meta">
-    <div><strong>Effective date:</strong> 27 December 2026</div>
+    <div><strong>Effective date:</strong> 2 January 2027</div>
     <div><strong>Developer:</strong> John Compton</div>
     <div><strong>Contact:</strong> <a href="mailto:support@comptonemail.com">support@comptonemail.com</a></div>
   </div>
@@ -75,7 +75,8 @@
     The indicator is on the screen, so a phone placed face down for the rear camera, or with its screen
     turned away, shows it only to whoever picks it up or looks at the screen.
     Nothing is recorded or stored while the camera is
-    merely held ready — images are written only when a tripwire fires, when someone
+    merely held ready — images are written only when a tripwire fires, when the
+    <strong>Sound</strong> tripwire hears a noise that goes on, when someone
     enters a wrong PIN on the armed screen, or, with <em>Alarm on suspected attack</em> on (off on a new
     install since version 1.17; an update keeps your setting), when the armed phone has been without a connection it had while
     armed for 30 seconds and the Motion tripwire has not tripped in the last 10 seconds; an
@@ -86,7 +87,7 @@
     successive frames in memory, a few times a second, to notice movement in the camera’s view.
     Those frames never leave the device, and the app saves none of them while it watches. As
     with every other tripwire, an image is saved only once something trips. If Vision trips on a
-    slow change, the frame it was comparing against is saved with that event too, so you can see
+    slow change, a photo of the view it was comparing against is saved with that event too, so you can see
     what changed; it can be from minutes or hours earlier, and it stays on your iPhone unless
     you share the event’s evidence. This tripwire is off unless you switch it on.</li>
     <li><strong>Microphone</strong> — to listen or record, only if you turn on the Sound tripwire
@@ -156,8 +157,8 @@
     ID or your passcode. From then on one record still uploads: the status entry saying backup was
     turned off, sent (and retried) until it reaches your iCloud, so your iCloud log shows when backup
     stopped. Nothing else new is uploaded: an upload already under way stops at its next step, though
-    what iCloud has already received stays there, and events recorded while backup is off stay on
-    the device for good, even after you turn it back on. Turning Malinois off in the iOS Settings app,
+    what iCloud has already received stays there, and events recorded while backup is off are never
+    uploaded, even after you turn it back on. Turning Malinois off in the iOS Settings app,
     under your name → iCloud, also stops uploads; events recorded meanwhile stay on the device and
     are uploaded once it is back on. The app’s <em>Cross-device alerts</em> setting turns off the
     alerts to your other devices, not these copies; another device where that setting is still on
@@ -216,23 +217,24 @@
     delete a single event. One exception to both: an event log that Malinois set aside because it
     could not read it stays, with the photos and clips it names, until you delete it in the Event
     Log; the storage limits do not remove it. A clip that could not be added to its event, for example
-    because the iPhone restarted during the recording, stays unseen in the app’s storage, normally until the
-    app’s first start after 30 days.</li>
-    <li>Deleting the app removes all locally stored evidence and settings, except your Malinois
-    PIN (with its length, its count of wrong attempts and any lockout they set off, and the time it
-    was last entered correctly), the date
-    of Malinois’s first launch and a mark called Early Access, both left from a purchase that Malinois offered
-    up to version 1.16.2, and, if you turned on Face ID or Touch ID
-    unlock, a marker of the faces or fingers enrolled at the time, which holds no biometric data.
-    These stay in the device’s Keychain, so a reinstall can’t bypass the PIN;
-    when iCloud Keychain is on, the Early Access mark also syncs through it. Two signing records stay in the Keychain too, on this iPhone only: the IDs of its
-    evidence-signing keys, and a key that checks the log’s record of what its size limit removed,
-    so that a reinstall cannot hide earlier signing. Neither holds photos, clips or event records.
-    Since 1.15 the random identifier described above stays in the Keychain too, on this iPhone only, so a
-    reinstalled Malinois goes on using it.</li>
+    because the iPhone restarted during the recording, stays unseen in the app’s storage until a start of the
+    app after 30 days.</li>
+    <li>Deleting the app removes all locally stored evidence and settings, except your Malinois PIN
+    (with its length, its count of wrong attempts and any lockout they set off, and the time it was
+    last entered correctly) and, if you turned on Face ID or Touch ID unlock, a marker of the faces
+    or fingers enrolled at the time, which holds no biometric data. Versions before 1.18 also left,
+    whether or not you bought anything, the date of Malinois’s first launch and a mark called Early
+    Access, both from a purchase that Malinois offered up to version 1.16.2. These stay in the
+    device’s Keychain, so a reinstall can’t bypass the PIN; when iCloud Keychain is on, the Early
+    Access mark can also sync through it, and can reach an iPhone that never had an earlier version.
+    Two signing records stay in the Keychain too, on this iPhone only: the IDs of its
+    evidence-signing keys, and a key that checks the log’s record of what its size limit removed, so
+    that a reinstall cannot hide earlier signing. Neither holds photos, clips or event records.
+    Since 1.15 the random identifier described above stays in the Keychain too, on this iPhone only,
+    so a reinstalled Malinois goes on using it.</li>
     <li>Evidence in your private iCloud is yours to manage and delete through your iCloud storage.
     Each time the app starts, though, and at most once an hour when it comes back to the screen, it checks that some of its uploads, the newest and some older
-    ones, are still there; if most of either are gone, it says so on Home and uploads again what it
+    ones, are still there; if at least two of either, and more than half, are gone, it says so on Home and uploads again what it
     recorded, still holds and iCloud no longer has (while the app’s <em>iCloud backup</em> is off,
     they wait until you turn it back on). To keep evidence deleted from iCloud, leave <em>iCloud
     backup</em> off on the devices that recorded it, or delete Malinois from them, which also
@@ -240,8 +242,8 @@
     Deleting evidence from iCloud, or from the device that recorded it, does not delete the copies
     in your other devices’ Event Logs. To remove those, delete Malinois from those devices too.</li>
     <li>The app also removes older full-size photos and clips from your iCloud by its <em>iCloud Photo
-    &amp; Video Storage</em> setting (only once you choose a period: 1, 3, 6 or 12 months, or manual
-    only; a new install starts at keep forever, and an install from before version 1.15 goes on with
+    &amp; Video Storage</em> setting (only once you choose a period: 1, 3, 6 or 12 months; a new
+    install starts at never auto-delete, and an install from before version 1.15 goes on with
     its setting, 12 months unless you changed it). It keeps each event’s details and thumbnail and
     the arm and disarm records, and never deletes from an event that reached iCloud less than 30 days
     ago (a photo or clip uploaded late for an older event goes with that event). When the setting is a
